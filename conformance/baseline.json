@@ -35,9 +35,9 @@
     "batch": {
       "error": 0,
       "fail": 0,
-      "pass": 11,
+      "pass": 14,
       "skipped": 0,
-      "total": 11,
+      "total": 14,
       "unimplemented": 0
     },
     "bool": {
@@ -91,9 +91,9 @@
     "ddl": {
       "error": 0,
       "fail": 8,
-      "pass": 523,
+      "pass": 550,
       "skipped": 10,
-      "total": 551,
+      "total": 578,
       "unimplemented": 10
     },
     "diverges-from-emulator": {
@@ -107,9 +107,9 @@
     "dml": {
       "error": 0,
       "fail": 5,
-      "pass": 152,
+      "pass": 155,
       "skipped": 0,
-      "total": 159,
+      "total": 162,
       "unimplemented": 2
     },
     "expression": {
@@ -347,9 +347,9 @@
     "search": {
       "error": 0,
       "fail": 0,
-      "pass": 554,
+      "pass": 585,
       "skipped": 1,
-      "total": 555,
+      "total": 586,
       "unimplemented": 0
     },
     "select": {
@@ -363,9 +363,9 @@
     "sql": {
       "error": 0,
       "fail": 23,
-      "pass": 4203,
+      "pass": 4246,
       "skipped": 3,
-      "total": 4238,
+      "total": 4281,
       "unimplemented": 9
     },
     "string": {
@@ -403,9 +403,9 @@
     "txn": {
       "error": 0,
       "fail": 0,
-      "pass": 81,
+      "pass": 91,
       "skipped": 6,
-      "total": 87,
+      "total": 97,
       "unimplemented": 0
     },
     "values": {
@@ -777,6 +777,158 @@
       "tags": [
         "ddl",
         "change_stream"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/column_dependencies/drop_stored_generated_input",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/column_dependencies/drop_virtual_generated_input",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/column_dependencies/drop_check_input",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/column_dependencies/drop_view_input",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/column_dependencies/drop_fk_column",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/column_dependencies/drop_fk_referenced_column",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/column_dependencies/drop_generated_column_control",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/column_dependencies/drop_free_control",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/column_dependencies/bytes_stored_generated_input",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/column_dependencies/bytes_virtual_generated_input",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/column_dependencies/bytes_check_input",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/column_dependencies/bytes_view_input",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/column_dependencies/bytes_fk_column",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/column_dependencies/bytes_fk_referenced_column",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/column_dependencies/bytes_free_control",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/column_dependencies/length_stored_generated_input",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/column_dependencies/length_check_input",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/column_dependencies/length_view_input",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/column_dependencies/length_fk_column",
+      "status": "pass",
+      "tags": [
+        "ddl"
       ]
     },
     {
@@ -1248,6 +1400,30 @@
     {
       "detail": null,
       "name": "ddl/generated_not_null/virtual_key",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/generated_types/gen_int_to_string",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/generated_types/gen_int_to_float",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/generated_types/gen_bytes_to_string_virtual",
       "status": "pass",
       "tags": [
         "ddl"
@@ -3438,6 +3614,46 @@
       "tags": [
         "ddl",
         "admin"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/string_bytes_conversion/string_to_bytes",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/string_bytes_conversion/string_to_shorter_bytes",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/string_bytes_conversion/bytes_to_string",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/string_bytes_conversion/bytes_to_string_by_characters",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/string_bytes_conversion/bytes_to_string_invalid_utf8",
+      "status": "pass",
+      "tags": [
+        "ddl"
       ]
     },
     {
@@ -7368,6 +7584,36 @@
     },
     {
       "detail": null,
+      "name": "sql/batch/pdml_delete_then_return_rejected",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "dml",
+        "batch"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/batch/pdml_insert_then_return_rejected",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "dml",
+        "batch"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/batch/pdml_subquery_then_return_rejected",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "dml",
+        "batch"
+      ]
+    },
+    {
+      "detail": null,
       "name": "sql/batch/pdml_not_fully_partitionable",
       "status": "pass",
       "tags": [
@@ -7656,7 +7902,7 @@
       ]
     },
     {
-      "detail": "line 259:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-12-01T08:29:00.270447Z\"]",
+      "detail": "line 259:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-12-01T09:11:52.756243Z\"]",
       "name": "sql/commit_timestamp_columns/add_column_on_update",
       "status": "fail",
       "tags": [
@@ -7866,7 +8112,7 @@
       ]
     },
     {
-      "detail": "line 558:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-12-01T08:29:00.274044Z\"]",
+      "detail": "line 558:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-12-01T09:11:52.776888Z\"]",
       "name": "sql/commit_timestamp_columns/add_column_default_pending",
       "status": "fail",
       "tags": [
@@ -7886,7 +8132,7 @@
       ]
     },
     {
-      "detail": "line 12:\n  status: expected FAILED_PRECONDITION, got OK\nline 19:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-12-01T08:29:00.274918Z\"]",
+      "detail": "line 12:\n  status: expected FAILED_PRECONDITION, got OK\nline 19:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-12-01T09:11:52.782444Z\"]",
       "name": "sql/commit_timestamp_generated_key/mutation_insert",
       "status": "fail",
       "tags": [
@@ -7895,7 +8141,7 @@
       ]
     },
     {
-      "detail": "line 28:\n  status: expected FAILED_PRECONDITION, got OK\nline 35:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-12-01T08:29:00.27489Z\"]",
+      "detail": "line 28:\n  status: expected FAILED_PRECONDITION, got OK\nline 35:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-12-01T09:11:52.782509Z\"]",
       "name": "sql/commit_timestamp_generated_key/mutation_insert_or_update",
       "status": "fail",
       "tags": [
@@ -10013,6 +10259,87 @@
       "tags": [
         "sql",
         "expression"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/for_update/read_write_txn",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "txn"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/for_update/read_write_txn_join",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "txn"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/for_update/single_use",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "txn"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/for_update/single_use_stale",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "txn"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/for_update/read_only_txn",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "txn"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/for_update/lock_scanned_ranges_exclusive",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "txn"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/for_update/lock_scanned_ranges_shared",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "txn"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/for_update/lock_scanned_ranges_without_for_update",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "txn"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/for_update/in_subquery",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "txn"
       ]
     },
     {
@@ -38669,7 +38996,286 @@
     },
     {
       "detail": null,
+      "name": "sql/search/search_for_update",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/search_for_update_force_index",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/search_in_read_write_txn",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/search_force_index_in_read_write_txn",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/search_allowed_in_txn_for_update",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/search_allowed_in_txn",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/search_allowed_in_txn_for_update_no_search",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
       "name": "sql/search/search_force_index",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/search_force_base_table",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/search_force_base_table_score",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/search_force_base_table_other_scan",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_union_search_in_other_branch",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_union_search_in_same_branch",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_outer_search_in_subquery",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_subquery_search_in_outer",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_derived_table_search_inside",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_cte_with_search",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_join_search_on_other_alias",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_join_search_on_same_alias",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_scalar_subquery_own_search",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_union_both_branches_search",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_union_second_branch_without_search",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_union_filtered_branch_search_in_other",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_union_search_in_first_branch",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_union_no_search",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_search_other_column",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_no_where_search_in_subquery",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_only_column_no_where",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_with_key_no_where",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_with_stored_column_no_where",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_with_unstored_column_no_where",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_with_key_no_where_order_by",
       "status": "pass",
       "tags": [
         "sql",
@@ -46352,6 +46958,14 @@
     },
     {
       "detail": null,
+      "name": "txn/transactions/read_write_idle_over_10s",
+      "status": "pass",
+      "tags": [
+        "txn"
+      ]
+    },
+    {
+      "detail": null,
       "name": "values/array/int_with_null",
       "status": "pass",
       "tags": [
@@ -47341,13 +47955,13 @@
       ]
     }
   ],
-  "target": "127.0.0.1:56442",
+  "target": "127.0.0.1:56056",
   "totals": {
     "error": 0,
     "fail": 30,
-    "pass": 5081,
+    "pass": 5152,
     "skipped": 21,
-    "total": 5151,
+    "total": 5222,
     "unimplemented": 19
   },
   "unimplemented": "skip"

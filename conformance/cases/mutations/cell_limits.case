@@ -1,0 +1,144 @@
+# Size limits on one cell: STRING(MAX), BYTES(MAX) and JSON values around 10 MiB, an ARRAY cell
+# whose elements together pass 10 MiB, and the declared length of ARRAY<STRING(N)> and
+# ARRAY<BYTES(N)> elements.
+tags: mutations
+schema:
+  CREATE TABLE T (
+    K INT64 NOT NULL,
+    S STRING(MAX),
+    B BYTES(MAX),
+    J JSON,
+    SA ARRAY<STRING(MAX)>,
+    S10 ARRAY<STRING(10)>,
+    B5 ARRAY<BYTES(5)>,
+  ) PRIMARY KEY (K)
+
+case string_max_3mib
+dml:
+  INSERT INTO T (K, S) VALUES (1, CONCAT(REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288)))
+expect:
+  error: FAILED_PRECONDITION
+  message: New value exceeds the maximum size limit for this column: T.S, size: 3145728, limit: 2621440.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: New value exceeds the maximum size limit for this column in this database: T.S, size: 3145728, limit: 2621440.
+
+case string_max_at_10mib
+dml:
+  INSERT INTO T (K, S) VALUES (1, CONCAT(REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288)))
+expect:
+  error: FAILED_PRECONDITION
+  message: New value exceeds the maximum size limit for this column: T.S, size: 10485760, limit: 2621440.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: New value exceeds the maximum size limit for this column in this database: T.S, size: 10485760, limit: 2621440.
+
+case string_max_over_10mib
+dml:
+  INSERT INTO T (K, S) VALUES (1, CONCAT(REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), 'a'))
+expect:
+  error: OUT_OF_RANGE
+  message: Output of CONCAT exceeds max allowed output size of 10485760 bytes
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: New value exceeds the maximum size limit for this column in this database: T.S, size: 10485761, limit: 2621440.
+
+case bytes_max_at_10mib
+dml:
+  INSERT INTO T (K, B) VALUES (1, CAST(CONCAT(REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288)) AS BYTES))
+expect:
+  count: 1
+expect@spanner:
+  error: RESOURCE_EXHAUSTED
+  message: Row is too large.
+
+case bytes_max_over_10mib
+dml:
+  INSERT INTO T (K, B) VALUES (1, CAST(CONCAT(REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), 'a') AS BYTES))
+expect:
+  error: OUT_OF_RANGE
+  message: Output of CONCAT exceeds max allowed output size of 10485760 bytes
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: New value exceeds the maximum size limit for this column in this database: T.B, size: 10485761, limit: 10485760.
+
+case json_over_10mib
+dml:
+  INSERT INTO T (K, J) VALUES (1, TO_JSON(CONCAT(REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288))))
+expect:
+  count: 1
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: New value exceeds the maximum size limit for this column in this database: T.J, size: 10485762, limit: 10485760.
+
+case string_max_over_10mib_by_update
+dml:
+  INSERT INTO T (K, S) VALUES (1, CONCAT(REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288)))
+expect:
+  error: FAILED_PRECONDITION
+  message: New value exceeds the maximum size limit for this column: T.S, size: 6291456, limit: 2621440.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: New value exceeds the maximum size limit for this column in this database: T.S, size: 6291456, limit: 2621440.
+dml:
+  UPDATE T SET S = CONCAT(S, S) WHERE K = 1
+expect:
+  count: 0
+expect@spanner:
+  same
+
+case string_array_over_10mib
+dml:
+  INSERT INTO T (K, SA) VALUES (1, ARRAY(SELECT REPEAT('a', 524288) FROM UNNEST(GENERATE_ARRAY(1, 21))))
+expect:
+  error: OUT_OF_RANGE
+  message: Cannot construct array Value larger than 10485760 bytes
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: New value exceeds the maximum size limit for this column in this database: T.SA, size: 11010153, limit: 10485760.
+
+case string_array_element_too_long
+insert T cols=K,S10:
+  [1, ["abcdefghijk"]]
+expect:
+  error: FAILED_PRECONDITION
+  message: New value exceeds the maximum size limit for this column: T.S10, size: 11, limit: 10.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: New value exceeds the maximum size limit for elements in this column in this database: T.S10, size: 11, limit: 10.
+
+case string_array_element_too_long_dml
+dml:
+  INSERT INTO T (K, S10) VALUES (1, ['abcdefghijk'])
+expect:
+  error: FAILED_PRECONDITION
+  message: New value exceeds the maximum size limit for this column: T.S10, size: 11, limit: 10.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: New value exceeds the maximum size limit for elements in this column in this database: T.S10, size: 11, limit: 10.
+
+case string_array_element_at_length_control
+insert T cols=K,S10:
+  [1, ["abcdefghij", null]]
+expect:
+  ok
+expect@spanner:
+  same
+
+case bytes_array_element_too_long
+insert T cols=K,B5:
+  [1, ["YWJjZGVm"]]
+expect:
+  error: FAILED_PRECONDITION
+  message: New value exceeds the maximum size limit for this column: T.B5, size: 6, limit: 5.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: New value exceeds the maximum size limit for elements in this column in this database: T.B5, size: 6, limit: 5.
+
+case bytes_array_element_at_length_control
+insert T cols=K,B5:
+  [1, ["YWJjZGU="]]
+expect:
+  ok
+expect@spanner:
+  same

@@ -1190,7 +1190,34 @@ impl Schema {
         Ok(())
     }
 
-    fn drop_table(&mut self, name: &str, if_exists: bool) -> R<()> {
+    /// The views whose query names `name`, in creation order.
+    fn views_using(&self, name: &str) -> Vec<&View> {
+        self.creation_order
+            .iter()
+            .filter(|(kind, _)| *kind == ObjectKind::View)
+            .filter_map(|(_, k)| self.views.get(k))
+            .filter(|v| !v.name.eq_ignore_ascii_case(name) && sql_mentions(&v.sql, name))
+            .collect()
+    }
+
+    /// The views that read `name`, directly or through other views, sorted by name and
+    /// backquoted, as Cloud Spanner lists them when `name` is dropped.
+    fn dependent_views(&self, name: &str) -> String {
+        let mut found: Vec<&str> = Vec::new();
+        let mut pending = vec![name.to_string()];
+        while let Some(n) = pending.pop() {
+            for v in self.views_using(&n) {
+                if !found.iter().any(|f| f.eq_ignore_ascii_case(&v.name)) {
+                    found.push(&v.name);
+                    pending.push(v.name.clone());
+                }
+            }
+        }
+        found.sort_unstable();
+        backquoted(&found)
+    }
+
+    fn drop_table(&mut self, name: &str, if_exists: bool, compat: bool) -> R<()> {
         let Some(k) = self.table_key_exact(name) else {
             return if if_exists {
                 Ok(())
@@ -1261,10 +1288,14 @@ impl Schema {
             .map(|v| v.name.as_str())
             .collect();
         if !views.is_empty() {
-            return Err(pre(format!(
-                "Cannot drop TABLE `{}` on which there are dependent views: {}.",
-                t.name,
+            let list = if compat {
                 views.join(", ")
+            } else {
+                self.dependent_views(&t.name)
+            };
+            return Err(pre(format!(
+                "Cannot drop TABLE `{}` on which there are dependent views: {list}.",
+                t.name
             )));
         }
         let name = t.name.clone();
@@ -2812,7 +2843,9 @@ impl Schema {
                 table,
                 if_not_exists,
             } => self.create_table(table, *if_not_exists, compat)?,
-            Statement::DropTable { name, if_exists } => self.drop_table(name, *if_exists)?,
+            Statement::DropTable { name, if_exists } => {
+                self.drop_table(name, *if_exists, compat)?
+            }
             Statement::AlterTable {
                 table,
                 action,
@@ -2934,6 +2967,20 @@ impl Schema {
                 let k = key(name);
                 // The emulator drops a view only by its declared spelling; production ignores case.
                 let exact = self.views.get(&k).is_some_and(|v| v.name == *name);
+                if let Some(view) = self.views.get(&k).filter(|_| exact || !compat) {
+                    // The emulator names the first view created over it; Spanner names them all.
+                    let list = match self.views_using(&view.name).first() {
+                        None => None,
+                        Some(first) if compat => Some(first.name.clone()),
+                        Some(_) => Some(self.dependent_views(&view.name)),
+                    };
+                    if let Some(list) = list {
+                        return Err(pre(format!(
+                            "Cannot drop VIEW `{}` on which there are dependent views: {list}.",
+                            view.name
+                        )));
+                    }
+                }
                 let view = if compat && !exact {
                     None
                 } else {

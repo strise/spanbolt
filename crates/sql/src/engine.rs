@@ -172,41 +172,34 @@ impl Engine {
             .collect()
     }
 
-    /// Checks the view `name` of `schema` as `CREATE VIEW` does; `replacing` when `CREATE OR
-    /// REPLACE` changes an existing view. The error is the statement's.
-    pub fn validate_view(&self, schema: &Arc<Schema>, name: &str, replacing: bool) -> Result<()> {
+    /// Checks the view `name` of `schema` as `CREATE VIEW` does; `replaced` is the schema before
+    /// the statement when `CREATE OR REPLACE` changes an existing view. The error is the
+    /// statement's.
+    pub fn validate_view(
+        &self,
+        schema: &Arc<Schema>,
+        name: &str,
+        replaced: Option<&Arc<Schema>>,
+    ) -> Result<()> {
         let key = name.to_ascii_lowercase();
         let Some(view) = schema.views.get(&key) else {
             return Ok(());
         };
-        // Analysed against the other objects, as the view itself is not defined yet.
-        let mut others = (**schema).clone();
-        others.views.remove(&key);
-        let others = Arc::new(others);
-        let storage = Arc::new(spanbolt_storage::Catalog::build(&others)?);
-        let cat = self.cache.get(
-            &others,
-            &storage,
-            self.opts.extra_features(),
-            self.opts.emulator_compat,
-        )?;
         let compat = self.opts.emulator_compat;
-        let body = crate::view_check::body(&view.sql);
-        let Err(e) = crate::view_check::check(&cat, body, !compat) else {
-            return Ok(());
+        let replacing = replaced.is_some();
+        let e = match self.analyse_view_columns(schema, &key) {
+            Ok(_) => {
+                return match replaced {
+                    Some(before) => self.check_dependent_views(before, schema, &view.name),
+                    None => Ok(()),
+                };
+            }
+            Err(e) => e,
         };
         if e.code == spanbolt_storage::Code::Unimplemented {
             return Err(e);
         }
-        // Positions are in the statement each prints the view as: the emulator always quotes the
-        // name, Spanner only when it must.
-        let quoted = if compat {
-            format!("`{}`", view.name)
-        } else {
-            spanbolt_ddl::quote_ident(&view.name)
-        };
-        let prefix = format!("CREATE VIEW {quoted} SQL SECURITY INVOKER AS ");
-        let reason = shift_first_line(&e.message, prefix.chars().count());
+        let reason = shift_first_line(&e.message, view_prefix(&view.name, compat).chars().count());
         let analysing = format!("Error analyzing the definition of view `{}`: ", view.name);
         Err(match (replacing, compat) {
             (false, _) => Error::invalid_argument(format!("{analysing}{reason}")),
@@ -228,6 +221,106 @@ impl Engine {
                 ),
             ),
         })
+    }
+
+    /// The output columns of the view `key` of `schema`, analysed as `CREATE VIEW` does against
+    /// the other objects, as the view itself is not defined yet. A column whose type spanbolt
+    /// has no name for is `None`.
+    fn analyse_view_columns(
+        &self,
+        schema: &Arc<Schema>,
+        key: &str,
+    ) -> Result<Vec<(String, Option<Type>)>> {
+        let Some(view) = schema.views.get(key) else {
+            return Ok(Vec::new());
+        };
+        let mut others = (**schema).clone();
+        others.views.remove(key);
+        let others = Arc::new(others);
+        let storage = Arc::new(spanbolt_storage::Catalog::build(&others)?);
+        let cat = self.cache.get(
+            &others,
+            &storage,
+            self.opts.extra_features(),
+            self.opts.emulator_compat,
+        )?;
+        let body = crate::view_check::body(&view.sql);
+        crate::view_check::check(&cat, body, !self.opts.emulator_compat)
+    }
+
+    /// Rejects replacing the view `name` (`before` to `after`) when a view that reads it no
+    /// longer analyses or would change an output column's type. Spanner reports the first such
+    /// view by name, the emulator the first one created.
+    fn check_dependent_views(
+        &self,
+        before: &Arc<Schema>,
+        after: &Arc<Schema>,
+        name: &str,
+    ) -> Result<()> {
+        let compat = self.opts.emulator_compat;
+        let mut dependents: Vec<&spanbolt_ddl::View> = after
+            .creation_order
+            .iter()
+            .filter(|(k, _)| *k == spanbolt_ddl::ObjectKind::View)
+            .filter_map(|(_, k)| after.views.get(k))
+            .filter(|v| {
+                !v.name.eq_ignore_ascii_case(name) && spanbolt_storage::expr::mentions(&v.sql, name)
+            })
+            .collect();
+        if !compat {
+            dependents.sort_by(|a, b| a.name.cmp(&b.name));
+        }
+        let head = if compat {
+            format!("Cannot alter VIEW `{name}`.")
+        } else {
+            format!("Cannot replace VIEW `{name}`.")
+        };
+        for d in dependents {
+            let dkey = d.name.to_ascii_lowercase();
+            let now = match self.analyse_view_columns(after, &dkey) {
+                Ok(cols) => cols,
+                Err(e) if e.code == spanbolt_storage::Code::Unimplemented => return Err(e),
+                Err(e) => {
+                    let reason =
+                        shift_first_line(&e.message, view_prefix(&d.name, compat).chars().count());
+                    let diagnostic = if compat {
+                        format!(" {reason}")
+                    } else {
+                        // Spanner's message has the two escaped newlines in it.
+                        format!(
+                            "\\n\\nError analyzing the definition of view `{}`: {reason}",
+                            d.name
+                        )
+                    };
+                    return Err(Error::failed_precondition(format!(
+                        "{head} The new definition causes the definition of VIEW `{}` to become \
+                         invalid with the following diagnostic message:{diagnostic}",
+                        d.name
+                    )));
+                }
+            };
+            let Ok(was) = self.analyse_view_columns(before, &dkey) else {
+                continue;
+            };
+            for ((_, old), (_, new)) in was.iter().zip(&now) {
+                let (Some(old), Some(new)) = (old, new) else {
+                    continue;
+                };
+                if !types::same(old, new) {
+                    let tip = if compat { " " } else { "\\n" };
+                    return Err(Error::failed_precondition(format!(
+                        "{head} Action would implicitly change the type of an output column for \
+                         VIEW `{}` from `{}` to `{}`.{tip}Tip: Give explicit type to output \
+                         columns in the VIEW definition before making this change by adding \
+                         casts/conversions to the intended final output type.",
+                        d.name,
+                        types::spanner_name(old),
+                        types::spanner_name(new)
+                    )));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Rejects `change` (from `before` to `after`) when a property graph depends on it, with
@@ -1118,6 +1211,17 @@ fn check_no_nested_struct_columns(fields: &[(String, Type)]) -> Result<()> {
 }
 
 /// Moves a trailing `[at 1:C]` position right by `by` columns; other lines keep theirs.
+/// The text before a view's query in the statement each prints the view as, which error
+/// positions count from: the emulator always quotes the name, Spanner only when it must.
+fn view_prefix(name: &str, emulator_compat: bool) -> String {
+    let quoted = if emulator_compat {
+        format!("`{name}`")
+    } else {
+        spanbolt_ddl::quote_ident(name)
+    };
+    format!("CREATE VIEW {quoted} SQL SECURITY INVOKER AS ")
+}
+
 fn shift_first_line(msg: &str, by: usize) -> String {
     if let Some(i) = msg.rfind("[at 1:")
         && let Some(end) = msg[i..].find(']')

@@ -332,9 +332,9 @@ impl ExprEvaluator for SchemaExprs {
         &self,
         schema: &Arc<spanbolt_ddl::Schema>,
         name: &str,
-        replacing: bool,
+        replaced: Option<&Arc<spanbolt_ddl::Schema>>,
     ) -> Result<()> {
-        self.engine.validate_view(schema, name, replacing)
+        self.engine.validate_view(schema, name, replaced)
     }
 
     fn validate_property_graph(

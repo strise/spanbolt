@@ -9,6 +9,7 @@ use googlesql_sys::proto::any_resolved_scan_proto::Node as S;
 use spanbolt_storage::{Error, Result};
 
 use crate::catalog::SqlCatalog;
+use crate::types::Type;
 
 /// The view's query without the leading comments and whitespace, which Spanner drops.
 pub fn body(sql: &str) -> &str {
@@ -26,9 +27,14 @@ pub fn body(sql: &str) -> &str {
     }
 }
 
-/// Checks the query `body` of a view against `cat`, which holds every object but the view. The
-/// error message is the reason, with its `[at L:C]` position in `body`.
-pub fn check(cat: &SqlCatalog, body: &str, strict_case: bool) -> Result<()> {
+/// Checks the query `body` of a view against `cat`, which holds every object but the view, and
+/// returns its output columns (`None` for a type spanbolt has no name for). The error message is
+/// the reason, with its `[at L:C]` position in `body`.
+pub fn check(
+    cat: &SqlCatalog,
+    body: &str,
+    strict_case: bool,
+) -> Result<Vec<(String, Option<Type>)>> {
     let exact = if strict_case {
         serde_json::to_string(&cat.table_names()).unwrap_or_default()
     } else {
@@ -65,6 +71,7 @@ pub fn check(cat: &SqlCatalog, body: &str, strict_case: bool) -> Result<()> {
         ));
     }
     let mut seen: Vec<String> = Vec::new();
+    let mut columns = Vec::with_capacity(q.output_column_list.len());
     for (i, oc) in q.output_column_list.iter().enumerate() {
         let name = oc.name.as_deref().unwrap_or_default();
         if name.is_empty() || name.starts_with('$') {
@@ -79,8 +86,14 @@ pub fn check(cat: &SqlCatalog, body: &str, strict_case: bool) -> Result<()> {
             )));
         }
         seen.push(name.to_string());
+        let ty = oc
+            .column
+            .as_ref()
+            .and_then(|c| c.r#type.as_ref())
+            .and_then(|t| crate::types::from_proto(t).ok());
+        columns.push((name.to_string(), ty));
     }
-    Ok(())
+    Ok(columns)
 }
 
 #[cfg(test)]

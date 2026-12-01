@@ -1237,3 +1237,20 @@ fn column_dependents_follow_the_mode() {
         ("ALTER TABLE T ALTER COLUMN GenIn STRING(200)", ("ok", ""), ("ok", "")),
     ]);
 }
+
+#[test]
+fn search_index_keys_are_tokenlist() {
+    let sql = "CREATE SEARCH INDEX hs2 ON H(t, a) STORING (n)";
+    let e = applied(&[sql]).unwrap_err();
+    assert_eq!(
+        kind(&e),
+        (
+            "Pre",
+            "Search Index hs2 must be indexed on TOKENLIST columns but it is defined on a which is of type STRING."
+        )
+    );
+    applied(&["CREATE SEARCH INDEX hs2 ON H(t) STORING (a, n)"]).unwrap();
+    let mut s = base();
+    s.apply_emulator_compat(&parse_statement_emulator_compat(sql).unwrap())
+        .unwrap();
+}

@@ -2048,6 +2048,18 @@ impl Schema {
                 return Err(if compat { inv(msg) } else { pre(msg) });
             }
         }
+        // The emulator accepts any key column type; production takes TOKENLIST only.
+        if !compat {
+            for c in index.columns.iter().filter_map(|c| t.column_exact(c)) {
+                if c.ty != ColumnType::TokenList {
+                    return Err(pre(format!(
+                        "Search Index {n} must be indexed on TOKENLIST columns but it is defined on {} which is of type {}.",
+                        c.name,
+                        base_type(&c.ty)
+                    )));
+                }
+            }
+        }
         for o in &index.order_by {
             match t.column(&o.column) {
                 None => {

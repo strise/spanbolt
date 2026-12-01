@@ -374,3 +374,348 @@ expect@spanner:
   ["spanner_info_reader"]
   ["spanner_secure_context_reader"]
   ["spanner_sys_reader"]
+
+case schema_usage
+schema:
+  CREATE SCHEMA private_persons_x;
+  CREATE TABLE private_persons_x.persons (
+    id STRING(36) NOT NULL,
+    col1 STRING(MAX),
+    col2 INT64,
+  ) PRIMARY KEY (id);
+  CREATE ROLE screening_pp_reader_role;
+  CREATE ROLE r
+ddl:
+  GRANT USAGE ON SCHEMA private_persons_x TO ROLE screening_pp_reader_role
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: GRANT USAGE ON SCHEMA private_persons_x TO ROLE screening_pp_reader_role : Syntax error on line 1, column 16: Encountered 'SCHEMA' while parsing: target_type
+expect@spanner:
+  ok
+ddl:
+  GRANT USAGE ON SCHEMA private_persons_x TO ROLE screening_pp_reader_role
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: GRANT USAGE ON SCHEMA private_persons_x TO ROLE screening_pp_reader_role : Syntax error on line 1, column 16: Encountered 'SCHEMA' while parsing: target_type
+expect@spanner:
+  ok
+ddl:
+  GRANT SELECT(col1, col2) ON TABLE private_persons_x.persons TO ROLE r
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: GRANT SELECT(col1, col2) ON TABLE private_persons_x.persons TO ROLE r : Emulator does not yet support column level access controls
+expect@spanner:
+  ok
+ddl:
+  GRANT USAGE ON SCHEMA DEFAULT TO ROLE r
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: GRANT USAGE ON SCHEMA DEFAULT TO ROLE r : Syntax error on line 1, column 16: Encountered 'SCHEMA' while parsing: target_type
+expect@spanner:
+  ok
+ddl:
+  GRANT USAGE ON SCHEMA Nope TO ROLE r
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: GRANT USAGE ON SCHEMA Nope TO ROLE r : Syntax error on line 1, column 16: Encountered 'SCHEMA' while parsing: target_type
+expect@spanner:
+  error: NOT_FOUND
+  message: Schema `Nope` not found.
+get_ddl
+expect:
+  statements:
+  "CREATE SCHEMA private_persons_x"
+  "CREATE TABLE private_persons_x.persons (\n  id STRING(36) NOT NULL,\n  col1 STRING(MAX),\n  col2 INT64,\n) PRIMARY KEY(id)"
+expect@spanner:
+  statements:
+  "CREATE ROLE r"
+  "CREATE ROLE screening_pp_reader_role"
+  "GRANT USAGE ON SCHEMA DEFAULT TO ROLE r"
+  "CREATE SCHEMA private_persons_x"
+  "GRANT USAGE ON SCHEMA private_persons_x TO ROLE screening_pp_reader_role"
+  "CREATE TABLE private_persons_x.persons (\n  id STRING(36) NOT NULL,\n  col1 STRING(MAX),\n  col2 INT64,\n) PRIMARY KEY(id)"
+  "GRANT SELECT(col1, col2) ON TABLE private_persons_x.persons TO ROLE r"
+ddl:
+  REVOKE USAGE ON SCHEMA DEFAULT FROM ROLE r
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: REVOKE USAGE ON SCHEMA DEFAULT FROM ROLE r : Syntax error on line 1, column 17: Encountered 'SCHEMA' while parsing: target_type
+expect@spanner:
+  ok
+ddl:
+  REVOKE USAGE ON SCHEMA private_persons_x FROM ROLE screening_pp_reader_role
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: REVOKE USAGE ON SCHEMA private_persons_x FROM ROLE screening_pp_reader_role : Syntax error on line 1, column 17: Encountered 'SCHEMA' while parsing: target_type
+expect@spanner:
+  ok
+get_ddl
+expect:
+  statements:
+  "CREATE SCHEMA private_persons_x"
+  "CREATE TABLE private_persons_x.persons (\n  id STRING(36) NOT NULL,\n  col1 STRING(MAX),\n  col2 INT64,\n) PRIMARY KEY(id)"
+expect@spanner:
+  statements:
+  "CREATE ROLE r"
+  "CREATE ROLE screening_pp_reader_role"
+  "CREATE SCHEMA private_persons_x"
+  "CREATE TABLE private_persons_x.persons (\n  id STRING(36) NOT NULL,\n  col1 STRING(MAX),\n  col2 INT64,\n) PRIMARY KEY(id)"
+  "GRANT SELECT(col1, col2) ON TABLE private_persons_x.persons TO ROLE r"
+
+case schema_usage_edges
+schema:
+  CREATE SCHEMA s;
+  CREATE SCHEMA s2;
+  CREATE TABLE s.t (
+    id INT64 NOT NULL,
+  ) PRIMARY KEY (id);
+  CREATE TABLE u (
+    id INT64 NOT NULL,
+  ) PRIMARY KEY (id);
+  CREATE VIEW v SQL SECURITY INVOKER AS SELECT u.id FROM u;
+  CREATE CHANGE STREAM c FOR u;
+  CREATE ROLE r
+ddl:
+  GRANT USAGE ON TABLE s.t TO ROLE r
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot grant USAGE on tables.
+ddl:
+  GRANT USAGE, SELECT ON SCHEMA s TO ROLE r
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: GRANT USAGE, SELECT ON SCHEMA s TO ROLE r : Syntax error on line 1, column 24: Encountered 'SCHEMA' while parsing: target_type
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot grant SELECT on schemas.
+ddl:
+  GRANT SELECT, USAGE ON SCHEMA s TO ROLE r
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: GRANT SELECT, USAGE ON SCHEMA s TO ROLE r : Syntax error on line 1, column 24: Encountered 'SCHEMA' while parsing: target_type
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot grant SELECT on schemas.
+ddl:
+  REVOKE USAGE ON TABLE s.t FROM ROLE r
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot revoke USAGE on tables.
+ddl:
+  GRANT DELETE, USAGE ON TABLE s.t TO ROLE r
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot grant USAGE on tables.
+ddl:
+  GRANT USAGE, INSERT ON TABLE s.t TO ROLE r
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot grant USAGE on tables.
+ddl:
+  GRANT INSERT ON SCHEMA s TO ROLE r
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: GRANT INSERT ON SCHEMA s TO ROLE r : Syntax error on line 1, column 17: Encountered 'SCHEMA' while parsing: target_type
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot grant INSERT on schemas.
+ddl:
+  GRANT INSERT, SELECT ON SCHEMA s TO ROLE r
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: GRANT INSERT, SELECT ON SCHEMA s TO ROLE r : Syntax error on line 1, column 25: Encountered 'SCHEMA' while parsing: target_type
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot grant INSERT on schemas.
+ddl:
+  REVOKE SELECT ON SCHEMA s FROM ROLE r
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: REVOKE SELECT ON SCHEMA s FROM ROLE r : Syntax error on line 1, column 18: Encountered 'SCHEMA' while parsing: target_type
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot revoke SELECT on schemas.
+ddl:
+  GRANT SELECT(id) ON SCHEMA s TO ROLE r
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: GRANT SELECT(id) ON SCHEMA s TO ROLE r : Syntax error on line 1, column 21: Encountered 'SCHEMA' while parsing: target_type
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot grant SELECT on schemas.
+ddl:
+  GRANT USAGE(id) ON TABLE s.t TO ROLE r
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: GRANT USAGE(id) ON TABLE s.t TO ROLE r : Emulator does not yet support column level access controls
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot grant USAGE at column level on tables.
+ddl:
+  GRANT USAGE ON VIEW v TO ROLE r
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot grant USAGE on views.
+ddl:
+  GRANT USAGE ON CHANGE STREAM c TO ROLE r
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot grant USAGE on change streams.
+ddl:
+  GRANT USAGE ON TABLE FUNCTION READ_c TO ROLE r
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot grant USAGE on table functions.
+ddl:
+  GRANT INSERT ON VIEW v TO ROLE r
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot grant INSERT on views.
+ddl:
+  GRANT SELECT(id) ON VIEW v TO ROLE r
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: GRANT SELECT(id) ON VIEW v TO ROLE r : Emulator does not yet support column level access controls
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot grant SELECT at column level on views.
+ddl:
+  GRANT DELETE ON CHANGE STREAM c TO ROLE r
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot grant DELETE on change streams.
+ddl:
+  GRANT INSERT, USAGE ON VIEW v TO ROLE r
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot grant INSERT on views.
+ddl:
+  GRANT SELECT ON TABLE FUNCTION READ_c TO ROLE r
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot grant SELECT on table functions.
+ddl:
+  REVOKE INSERT ON VIEW v FROM ROLE r
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot revoke INSERT on views.
+ddl:
+  GRANT USAGE(id) ON SCHEMA s TO ROLE r
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: GRANT USAGE(id) ON SCHEMA s TO ROLE r : Syntax error on line 1, column 20: Encountered 'SCHEMA' while parsing: target_type
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot grant USAGE at column level on schemas.
+ddl:
+  GRANT DELETE(id) ON TABLE s.t TO ROLE r
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: GRANT DELETE(id) ON TABLE s.t TO ROLE r : Emulator does not yet support column level access controls
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot grant DELETE at column level on tables.
+ddl:
+  GRANT SELECT(id), USAGE ON TABLE s.t TO ROLE r
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: GRANT SELECT(id), USAGE ON TABLE s.t TO ROLE r : Emulator does not yet support column level access controls
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot grant USAGE on tables.
+ddl:
+  GRANT USAGE ON TABLE FUNCTION READ_c, s TO ROLE r
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot grant USAGE on table functions.
+ddl:
+  GRANT USAGE ON SCHEMA DEFAULT, DEFAULT TO ROLE r
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: GRANT USAGE ON SCHEMA DEFAULT, DEFAULT TO ROLE r : Syntax error on line 1, column 16: Encountered 'SCHEMA' while parsing: target_type
+expect@spanner:
+  ok
+ddl:
+  GRANT USAGE ON SCHEMA s, s TO ROLE r
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: GRANT USAGE ON SCHEMA s, s TO ROLE r : Syntax error on line 1, column 16: Encountered 'SCHEMA' while parsing: target_type
+expect@spanner:
+  ok
+ddl:
+  GRANT USAGE ON SCHEMA s TO ROLE Nope
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: GRANT USAGE ON SCHEMA s TO ROLE Nope : Syntax error on line 1, column 16: Encountered 'SCHEMA' while parsing: target_type
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Role not found: Nope.
+ddl:
+  GRANT USAGE ON SCHEMA DEFAULT, s TO ROLE r
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: GRANT USAGE ON SCHEMA DEFAULT, s TO ROLE r : Syntax error on line 1, column 16: Encountered 'SCHEMA' while parsing: target_type
+expect@spanner:
+  ok
+ddl:
+  GRANT USAGE ON SCHEMA s, DEFAULT TO ROLE r
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: GRANT USAGE ON SCHEMA s, DEFAULT TO ROLE r : Syntax error on line 1, column 16: Encountered 'SCHEMA' while parsing: target_type
+expect@spanner:
+  ok
+ddl:
+  GRANT USAGE ON SCHEMA s.t TO ROLE r
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: GRANT USAGE ON SCHEMA s.t TO ROLE r : Syntax error on line 1, column 16: Encountered 'SCHEMA' while parsing: target_type
+expect@spanner:
+  error: NOT_FOUND
+  message: Schema `s.t` not found.
+ddl:
+  GRANT USAGE ON SCHEMA s, s2 TO ROLE r
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: GRANT USAGE ON SCHEMA s, s2 TO ROLE r : Syntax error on line 1, column 16: Encountered 'SCHEMA' while parsing: target_type
+expect@spanner:
+  ok
+ddl:
+  REVOKE USAGE ON SCHEMA DEFAULT FROM ROLE r
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: REVOKE USAGE ON SCHEMA DEFAULT FROM ROLE r : Syntax error on line 1, column 17: Encountered 'SCHEMA' while parsing: target_type
+expect@spanner:
+  ok
+ddl:
+  DROP ROLE r
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot drop role `r` which has active privileges. All privileges must be revoked from a role before it can be dropped.
+ddl:
+  DROP TABLE s.t
+ddl:
+  DROP SCHEMA s2
+get_ddl
+expect:
+  statements:
+  "CREATE SCHEMA s"
+  "CREATE TABLE u (\n  id INT64 NOT NULL,\n) PRIMARY KEY(id)"
+  "CREATE CHANGE STREAM c FOR u"
+  "CREATE VIEW v SQL SECURITY INVOKER AS SELECT u.id FROM u"
+expect@spanner:
+  statements:
+  "CREATE ROLE r"
+  "CREATE SCHEMA s"
+  "GRANT USAGE ON SCHEMA s TO ROLE r"
+  "CREATE TABLE u (\n  id INT64 NOT NULL,\n) PRIMARY KEY(id)"
+  "CREATE CHANGE STREAM c\n  FOR u"
+  "CREATE VIEW v SQL SECURITY INVOKER AS SELECT u.id FROM u"
+ddl:
+  REVOKE USAGE ON SCHEMA s FROM ROLE r
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: REVOKE USAGE ON SCHEMA s FROM ROLE r : Syntax error on line 1, column 17: Encountered 'SCHEMA' while parsing: target_type
+expect@spanner:
+  ok
+ddl:
+  DROP ROLE r

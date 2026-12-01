@@ -2603,6 +2603,13 @@ impl Schema {
                         })?,
                 ),
                 GrantObject::Role(r) => GrantObject::Role(role(r, true)?),
+                GrantObject::Schema(None) => GrantObject::Schema(None),
+                GrantObject::Schema(Some(n)) => GrantObject::Schema(Some(
+                    self.schemas
+                        .get(&key(n))
+                        .cloned()
+                        .ok_or_else(|| DdlError::NotFound(format!("Schema `{n}` not found.")))?,
+                )),
             });
         }
         Ok((roles, objects))
@@ -2836,7 +2843,10 @@ impl Schema {
                         "Cannot drop schema {name} while it has dependencies.{msg}"
                     )));
                 }
-                self.schemas.remove(&k);
+                if let Some(name) = self.schemas.remove(&k) {
+                    self.grants
+                        .retain(|g| g.object != GrantObject::Schema(Some(name.clone())));
+                }
                 self.drop_order(ObjectKind::Schema, &k);
             }
             Statement::CreateTable {

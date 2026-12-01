@@ -498,6 +498,8 @@ pub enum GrantObject {
     TableFunction(String),
     /// Membership of a role (`GRANT ROLE r TO ROLE grantee`).
     Role(String),
+    /// `USAGE ON SCHEMA`: a named schema, or `None` for the default schema.
+    Schema(Option<String>),
 }
 
 /// One privilege held by a role.

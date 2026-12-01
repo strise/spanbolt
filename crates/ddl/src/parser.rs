@@ -460,8 +460,24 @@ impl<'a> Parser<'a> {
             self.rename()
         } else if self.is_kw("GRANT") || self.is_kw("REVOKE") {
             let kind = self.found().to_ascii_uppercase();
+            let start = self.toks[self.pos].start;
             let ddl = self.rest_text();
             let grant = parse_grant(&ddl)?;
+            if !self.emulator
+                && let Some(refused) = grant.refused
+            {
+                return Err(DdlError::Syntax(refused));
+            }
+            // The emulator knows USAGE but no SCHEMA target.
+            if self.emulator
+                && let Some((at, found)) = &grant.on_schema
+            {
+                return Err(syntax(
+                    self.src,
+                    start + at,
+                    &format!("Encountered '{found}' while parsing: target_type"),
+                ));
+            }
             // The emulator reports one error per privilege with a column list.
             let error = "Emulator does not yet support column level access controls";
             if self.emulator && grant.column_privileges == 1 {
@@ -1877,6 +1893,10 @@ pub(crate) struct GrantStmt {
     pub roles: Vec<String>,
     /// Privileges given a column list (`SELECT(a, b)`), which the emulator rejects.
     pub column_privileges: usize,
+    /// Offset and text of the `SCHEMA` keyword of `ON SCHEMA`, which the emulator rejects.
+    pub on_schema: Option<(usize, String)>,
+    /// Cloud Spanner's error for a privilege the object doesn't take; the emulator accepts it.
+    pub refused: Option<String>,
 }
 
 /// Parses `GRANT ... TO ROLE ...` or `REVOKE ... FROM ROLE ...`.
@@ -1897,6 +1917,8 @@ pub(crate) fn parse_grant(ddl: &str) -> R<GrantStmt> {
     };
     let mut objects = Vec::new();
     let mut column_privileges = 0;
+    let mut on_schema = None;
+    let mut refused = None;
     if p.eat_kw("ROLE") {
         objects.extend(names(&mut p)?.into_iter().map(GrantObject::Role));
     } else if p.eat_kw("EXECUTE") {
@@ -1905,16 +1927,19 @@ pub(crate) fn parse_grant(ddl: &str) -> R<GrantStmt> {
         p.expect_kw("FUNCTION")?;
         objects.extend(names(&mut p)?.into_iter().map(GrantObject::TableFunction));
     } else {
-        let mut privileges: Vec<(Privilege, Option<Vec<String>>)> = Vec::new();
+        // `None` is USAGE, which only a schema takes.
+        let mut privileges: Vec<(Option<Privilege>, Option<Vec<String>>)> = Vec::new();
         loop {
-            let privilege = if p.eat_kw("SELECT") {
-                Privilege::Select
+            let privilege = if p.eat_kw("USAGE") {
+                None
+            } else if p.eat_kw("SELECT") {
+                Some(Privilege::Select)
             } else if p.eat_kw("INSERT") {
-                Privilege::Insert
+                Some(Privilege::Insert)
             } else if p.eat_kw("UPDATE") {
-                Privilege::Update
+                Some(Privilege::Update)
             } else if p.eat_kw("DELETE") {
-                Privilege::Delete
+                Some(Privilege::Delete)
             } else {
                 return Err(p.encountered("privilege"));
             };
@@ -1930,36 +1955,73 @@ pub(crate) fn parse_grant(ddl: &str) -> R<GrantStmt> {
             }
         }
         p.expect_kw("ON")?;
-        let select_only = |p: &Parser| -> R<()> {
-            if privileges
-                .iter()
-                .any(|(pr, c)| *pr != Privilege::Select || c.is_some())
-            {
-                return Err(p.statement_error("Only SELECT can be granted on this object."));
-            }
-            Ok(())
-        };
-        if p.eat_kw("VIEW") {
-            select_only(&p)?;
-            objects.extend(names(&mut p)?.into_iter().map(GrantObject::View));
+        let target_at = (p.toks[p.pos].start, p.found().to_string());
+        let target = if p.eat_kw("SCHEMA") {
+            on_schema = Some(target_at);
+            Target::Schema
+        } else if p.eat_kw("VIEW") {
+            Target::View
         } else if p.eat_kws(&["CHANGE", "STREAM"]) {
-            select_only(&p)?;
-            objects.extend(names(&mut p)?.into_iter().map(GrantObject::ChangeStream));
+            Target::ChangeStream
+        } else if p.eat_kws(&["TABLE", "FUNCTION"]) {
+            Target::TableFunction
         } else {
             p.expect_kw("TABLE")?;
-            for table in names(&mut p)? {
-                for (privilege, columns) in &privileges {
-                    match columns {
-                        None => objects.push(GrantObject::Table {
-                            table: table.clone(),
-                            privilege: *privilege,
-                            column: None,
-                        }),
-                        Some(cols) => objects.extend(cols.iter().map(|c| GrantObject::Table {
-                            table: table.clone(),
-                            privilege: *privilege,
-                            column: Some(c.clone()),
-                        })),
+            Target::Table
+        };
+        let mut targets = Vec::new();
+        loop {
+            targets.push(if target == Target::Schema && p.eat_kw("DEFAULT") {
+                None
+            } else {
+                Some(p.path()?)
+            });
+            if !p.eat_sym(",") {
+                break;
+            }
+        }
+        refused = privileges
+            .iter()
+            .find_map(|(privilege, columns)| target.refuses(*privilege, columns.is_some()))
+            .map(|(name, column_level)| {
+                format!(
+                    "Cannot {} {name}{} on {}.",
+                    if revoke { "revoke" } else { "grant" },
+                    if column_level { " at column level" } else { "" },
+                    target.plural()
+                )
+            });
+        if refused.is_none() {
+            for name in targets {
+                let Some(name) = name else {
+                    objects.push(GrantObject::Schema(None));
+                    continue;
+                };
+                match target {
+                    Target::Schema => objects.push(GrantObject::Schema(Some(name))),
+                    Target::View => objects.push(GrantObject::View(name)),
+                    Target::ChangeStream => objects.push(GrantObject::ChangeStream(name)),
+                    Target::TableFunction => {}
+                    Target::Table => {
+                        for (privilege, columns) in &privileges {
+                            let Some(privilege) = *privilege else {
+                                continue;
+                            };
+                            match columns {
+                                None => objects.push(GrantObject::Table {
+                                    table: name.clone(),
+                                    privilege,
+                                    column: None,
+                                }),
+                                Some(cols) => {
+                                    objects.extend(cols.iter().map(|c| GrantObject::Table {
+                                        table: name.clone(),
+                                        privilege,
+                                        column: Some(c.clone()),
+                                    }))
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1974,7 +2036,57 @@ pub(crate) fn parse_grant(ddl: &str) -> R<GrantStmt> {
         objects,
         roles,
         column_privileges,
+        on_schema,
+        refused,
     })
+}
+
+/// The kind of object a `GRANT` or `REVOKE` of privileges names after `ON`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Target {
+    Table,
+    View,
+    ChangeStream,
+    TableFunction,
+    Schema,
+}
+
+impl Target {
+    fn plural(self) -> &'static str {
+        match self {
+            Target::Table => "tables",
+            Target::View => "views",
+            Target::ChangeStream => "change streams",
+            Target::TableFunction => "table functions",
+            Target::Schema => "schemas",
+        }
+    }
+
+    /// The privilege (`None` is USAGE) Cloud Spanner refuses on this kind of object, and whether
+    /// it refuses it only at column level. On a table the column check comes first.
+    fn refuses(self, privilege: Option<Privilege>, columns: bool) -> Option<(&'static str, bool)> {
+        let name = privilege.map_or("USAGE", Privilege::as_str);
+        if self == Target::Table && columns {
+            let ok = matches!(
+                privilege,
+                Some(Privilege::Select | Privilege::Insert | Privilege::Update)
+            );
+            return (!ok).then_some((name, true));
+        }
+        let takes = match self {
+            Target::Table => privilege.is_some(),
+            Target::View | Target::ChangeStream => privilege == Some(Privilege::Select),
+            Target::TableFunction => false,
+            Target::Schema => privilege.is_none(),
+        };
+        if !takes {
+            Some((name, false))
+        } else if columns {
+            Some((name, true))
+        } else {
+            None
+        }
+    }
 }
 
 #[cfg(test)]

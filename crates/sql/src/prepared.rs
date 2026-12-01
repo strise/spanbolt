@@ -26,6 +26,17 @@ pub struct Prepared {
     pub reads: Vec<ScanRead>,
     /// The statement reads an INFORMATION_SCHEMA table.
     pub reads_info_schema: bool,
+    /// `SELECT ... FOR UPDATE`.
+    pub for_update: bool,
+}
+
+/// A FOR UPDATE error: Cloud Spanner puts a `prefix` before the emulator's message.
+pub fn lock_message(emulator_compat: bool, prefix: &str, message: &str) -> String {
+    if emulator_compat {
+        message.to_string()
+    } else {
+        format!("{prefix}{message}")
+    }
 }
 
 /// The columns one table scan reads, and the index it is forced through.
@@ -45,7 +56,27 @@ impl Prepared {
                 "Unsupported concurrency mode in query using INFORMATION_SCHEMA.",
             ));
         }
-        self.search.check_read_write()
+        self.search.check_read_write()?;
+        if self.for_update && self.search.is_search_query() {
+            return Err(spanbolt_storage::Error::invalid_argument(lock_message(
+                emulator_compat,
+                "Unsupported lock mode: ",
+                "FOR UPDATE is not supported in search queries",
+            )));
+        }
+        Ok(())
+    }
+
+    /// FOR UPDATE runs only in read-write transactions.
+    pub fn check_read_only(&self, emulator_compat: bool) -> spanbolt_storage::Result<()> {
+        if self.for_update {
+            return Err(spanbolt_storage::Error::invalid_argument(lock_message(
+                emulator_compat,
+                "Unsupported lock mode: ",
+                "FOR UPDATE is not supported in this transaction type.",
+            )));
+        }
+        Ok(())
     }
 
     /// Rejects the statement in a read-write transaction whose DML wrote, with
@@ -94,22 +125,30 @@ pub struct SearchUse {
 }
 
 impl SearchUse {
+    /// Cloud Spanner also counts a forced search index or the
+    /// `allow_search_indexes_in_transaction` hint; the emulator only a search function.
+    fn is_search_query(&self) -> bool {
+        self.function.is_some()
+            || (!self.emulator && (self.forced_index.is_some() || self.allowed_in_txn))
+    }
+
     pub fn check_read_write(&self) -> spanbolt_storage::Result<()> {
         if self.allowed_in_txn {
             return Ok(());
         }
+        // A search function is reported before a search index named in FORCE_INDEX.
         let message = match (&self.forced_index, &self.function) {
-            (Some(i), _) if self.emulator => format!(
-                "The index {i} cannot be used because it is a SEARCH index type which is not supported for transactional queries by default"
-            ),
-            (Some(i), _) => {
-                format!("The search index {i} cannot be used in transactional queries by default.")
-            }
-            (None, Some(_)) if self.emulator => "Invalid use of search related function: SQL Search functions are not supported for transactional queries by default".to_string(),
-            (None, Some(f)) => format!(
+            (_, Some(_)) if self.emulator => "Invalid use of search related function: SQL Search functions are not supported for transactional queries by default".to_string(),
+            (_, Some(f)) => format!(
                 "{} cannot be used in transactional queries by default.",
                 f.to_ascii_uppercase()
             ),
+            (Some(i), None) if self.emulator => format!(
+                "The index {i} cannot be used because it is a SEARCH index type which is not supported for transactional queries by default"
+            ),
+            (Some(i), None) => {
+                format!("The search index {i} cannot be used in transactional queries by default.")
+            }
             (None, None) => return Ok(()),
         };
         Err(spanbolt_storage::Error::invalid_argument(message))

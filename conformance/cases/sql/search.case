@@ -167,6 +167,90 @@ expect:
 expect@spanner:
   same
 
+case search_for_update
+begin txn=t
+query txn=t:
+  SELECT DocId FROM Docs WHERE SEARCH(Title_Tokens, 'beta') FOR UPDATE
+expect:
+  error: INVALID_ARGUMENT
+  message: Invalid use of search related function: SQL Search functions are not supported for transactional queries by default
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SEARCH cannot be used in transactional queries by default.
+rollback txn=t
+
+case search_for_update_force_index
+begin txn=t
+query txn=t:
+  SELECT DocId FROM Docs@{FORCE_INDEX=DocsSearch} WHERE SEARCH(Title_Tokens, 'beta') FOR UPDATE
+expect:
+  error: INVALID_ARGUMENT
+  message: Invalid use of search related function: SQL Search functions are not supported for transactional queries by default
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SEARCH cannot be used in transactional queries by default.
+rollback txn=t
+
+case search_in_read_write_txn
+begin txn=t
+query txn=t:
+  SELECT DocId FROM Docs WHERE SEARCH(Title_Tokens, 'beta')
+expect:
+  error: INVALID_ARGUMENT
+  message: Invalid use of search related function: SQL Search functions are not supported for transactional queries by default
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SEARCH cannot be used in transactional queries by default.
+rollback txn=t
+
+case search_force_index_in_read_write_txn
+begin txn=t
+query txn=t:
+  SELECT DocId FROM Docs@{FORCE_INDEX=DocsSearch} WHERE SEARCH(Title_Tokens, 'beta')
+expect:
+  error: INVALID_ARGUMENT
+  message: Invalid use of search related function: SQL Search functions are not supported for transactional queries by default
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SEARCH cannot be used in transactional queries by default.
+rollback txn=t
+
+case search_allowed_in_txn_for_update
+begin txn=t
+query txn=t:
+  @{ALLOW_SEARCH_INDEXES_IN_TRANSACTION=TRUE} SELECT DocId FROM Docs WHERE SEARCH(Title_Tokens, 'beta') FOR UPDATE
+expect:
+  error: INVALID_ARGUMENT
+  message: FOR UPDATE is not supported in search queries
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Unsupported lock mode: FOR UPDATE is not supported in search queries
+rollback txn=t
+
+case search_allowed_in_txn
+begin txn=t
+query txn=t:
+  @{ALLOW_SEARCH_INDEXES_IN_TRANSACTION=TRUE} SELECT DocId FROM Docs WHERE SEARCH(Title_Tokens, 'beta')
+expect:
+  columns: DocId INT64
+  ["1"]
+  ["2"]
+expect@spanner:
+  same
+rollback txn=t
+
+case search_allowed_in_txn_for_update_no_search
+begin txn=t
+query txn=t:
+  @{ALLOW_SEARCH_INDEXES_IN_TRANSACTION=TRUE} SELECT DocId FROM Docs WHERE DocId = 1 FOR UPDATE
+expect:
+  columns: DocId INT64
+  ["1"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Unsupported lock mode: FOR UPDATE is not supported in search queries
+rollback txn=t
+
 case search_force_index
 query:
   SELECT DocId, Weight FROM Docs@{FORCE_INDEX=DocsSearch} WHERE SEARCH(Title_Tokens, 'beta')

@@ -132,6 +132,9 @@ pub struct Case {
     /// `skip@emulator:`: run only against Cloud Spanner (`--oracle spanner`), for statements the
     /// emulator can't answer (it aborts on them).
     pub skip_emulator: Option<String>,
+    /// `skip@spanner:`: run only against the emulator, for schemas or statements Cloud Spanner
+    /// rejects at setup time that only the emulator accepts.
+    pub skip_spanner: Option<String>,
     pub file: usize,
     pub line: usize,
 }
@@ -141,7 +144,7 @@ impl Case {
     pub fn skip_for(&self, oracle: Oracle) -> Option<&str> {
         match oracle {
             Oracle::Emulator => self.skip.as_deref().or(self.skip_emulator.as_deref()),
-            Oracle::Spanner => self.skip.as_deref(),
+            Oracle::Spanner => self.skip.as_deref().or(self.skip_spanner.as_deref()),
         }
     }
 
@@ -311,6 +314,7 @@ pub fn parse(text: &str, rel: &str, file: usize) -> Result<Vec<Case>, String> {
     let top = rel.split('/').next().unwrap_or(rel).to_string();
     let mut file_tags = vec![top];
     let mut file_schema: Vec<String> = Vec::new();
+    let mut file_skip_spanner: Option<String> = None;
     let mut prelude: Vec<Step> = Vec::new();
     let mut prelude_arc: Option<Arc<Vec<Step>>> = None;
     let mut schema_arc: Option<Arc<Vec<String>>> = None;
@@ -347,6 +351,7 @@ pub fn parse(text: &str, rel: &str, file: usize) -> Result<Vec<Case>, String> {
                 steps: Vec::new(),
                 skip: None,
                 skip_emulator: None,
+                skip_spanner: file_skip_spanner.clone(),
                 file,
                 line: b.line,
             });
@@ -365,6 +370,14 @@ pub fn parse(text: &str, rel: &str, file: usize) -> Result<Vec<Case>, String> {
                 .last_mut()
                 .ok_or_else(|| at("skip@emulator: outside a case".into()))?;
             c.skip_emulator = Some(reason.trim().to_string());
+            continue;
+        }
+        if let Some(reason) = b.header.strip_prefix("skip@spanner:") {
+            let reason = reason.trim().to_string();
+            match cases.last_mut() {
+                Some(c) => c.skip_spanner = Some(reason),
+                None => file_skip_spanner = Some(reason),
+            }
             continue;
         }
         if let Some(reason) = b.header.strip_prefix("skip:") {
@@ -864,5 +877,43 @@ commit txn=a
                 "DELETE FROM T\nWHERE true"
             ]
         );
+    }
+
+    #[test]
+    fn skip_spanner_file_and_case_level() {
+        let file_level = "\
+skip@spanner: emulator-only schema
+case a
+query:
+  SELECT 1
+case b
+skip@spanner: case override
+query:
+  SELECT 2
+";
+        let cases = parse(file_level, "sql/skip", 0).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(cases[0].skip_for(Oracle::Emulator), None);
+        assert_eq!(
+            cases[0].skip_for(Oracle::Spanner),
+            Some("emulator-only schema")
+        );
+        assert_eq!(cases[1].skip_for(Oracle::Spanner), Some("case override"));
+
+        let case_only = "\
+case a
+query:
+  SELECT 1
+case b
+skip@spanner: spanner rejects this
+query:
+  SELECT 2
+";
+        let cases = parse(case_only, "sql/skip", 0).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(cases[0].skip_for(Oracle::Spanner), None);
+        assert_eq!(
+            cases[1].skip_for(Oracle::Spanner),
+            Some("spanner rejects this")
+        );
+        assert_eq!(cases[1].skip_for(Oracle::Emulator), None);
     }
 }

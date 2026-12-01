@@ -478,6 +478,25 @@ impl Target {
     }
 
     pub async fn run_case(&self, case: &Case) -> CaseRun {
+        // Real Cloud Spanner occasionally cancels or resets RPCs during a multi-hour recording
+        // run (`CreateDatabase`, `CreateSession`, or prelude writes). Retry transient setup
+        // failures on a fresh database before counting the case as a harness problem.
+        const RETRY_DELAYS: &[Duration] = &[Duration::from_secs(1), Duration::from_secs(3)];
+        let mut attempt = 0;
+        loop {
+            let run = self.run_case_once(case).await;
+            let retryable = self.is_spanner()
+                && matches!(&run.setup, Err(e) if is_transient_setup_error(e))
+                && attempt < RETRY_DELAYS.len();
+            if !retryable {
+                return run;
+            }
+            tokio::time::sleep(RETRY_DELAYS[attempt]).await;
+            attempt += 1;
+        }
+    }
+
+    async fn run_case_once(&self, case: &Case) -> CaseRun {
         let db = match self.fresh_db(case).await {
             Ok(db) => db,
             Err(e) => {
@@ -508,6 +527,13 @@ impl Target {
             steps,
         }
     }
+}
+
+fn is_transient_setup_error(e: &SetupError) -> bool {
+    matches!(
+        e.code,
+        Some(Code::Cancelled | Code::Unavailable | Code::DeadlineExceeded | Code::Aborted)
+    )
 }
 
 /// One more than the highest `<n>` the log has for `prefix` (1 for an empty log).
@@ -1644,5 +1670,27 @@ mod tests {
         let d = parse_duration("1500ms").unwrap_or_else(|e| panic!("{e}"));
         assert_eq!((d.seconds, d.nanos), (1, 500_000_000));
         assert!(parse_duration("10").is_err());
+    }
+
+    #[test]
+    fn transient_setup_errors_retry_only_transient_codes() {
+        for code in [
+            Code::Cancelled,
+            Code::Unavailable,
+            Code::DeadlineExceeded,
+            Code::Aborted,
+        ] {
+            let err = SetupError::status("CreateSession", &Status::new(code, "transient"));
+            assert!(is_transient_setup_error(&err), "{code:?}");
+        }
+        for code in [
+            Code::InvalidArgument,
+            Code::FailedPrecondition,
+            Code::PermissionDenied,
+        ] {
+            let err = SetupError::status("CreateDatabase", &Status::new(code, "permanent"));
+            assert!(!is_transient_setup_error(&err), "{code:?}");
+        }
+        assert!(!is_transient_setup_error(&SetupError::harness("bad case")));
     }
 }

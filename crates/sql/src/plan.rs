@@ -216,6 +216,8 @@ pub struct Planner<'c> {
     pub reads: Vec<crate::prepared::ScanRead>,
     /// The statement reads an INFORMATION_SCHEMA table.
     pub reads_info_schema: bool,
+    /// A table scan has `FOR UPDATE`.
+    pub for_update: bool,
 }
 
 /// What Cloud Spanner checks about where search functions appear in a statement.
@@ -856,6 +858,10 @@ pub(crate) fn literal_of(e: &AnyResolvedExprProto) -> Option<Value> {
     }
 }
 
+pub fn has_hint(hints: &[ResolvedOptionProto], qualifier: &str, name: &str) -> bool {
+    hint_value(hints, qualifier, name).is_some()
+}
+
 pub fn hint_bool(hints: &[ResolvedOptionProto], qualifier: &str, name: &str) -> bool {
     hint_value(hints, qualifier, name)
         .and_then(literal_of)
@@ -940,6 +946,7 @@ impl<'c> Planner<'c> {
             graph_ref: None,
             reads: Vec::new(),
             reads_info_schema: false,
+            for_update: false,
         }
     }
 
@@ -1335,6 +1342,7 @@ impl<'c> Planner<'c> {
             .ok_or_else(|| Error::not_found(format!("Table not found: {full}")))?;
         let idx: Vec<usize> = t.column_index_list.iter().map(|&i| i as usize).collect();
         self.hint_rules.check(Node::TableScan, &base.hint_list)?;
+        self.for_update |= t.lock_mode.is_some();
         if t.for_system_time_expr.is_some() {
             return Err(unimplemented("FOR SYSTEM_TIME AS OF"));
         }

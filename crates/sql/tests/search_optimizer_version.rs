@@ -12,6 +12,8 @@ use spanbolt_txn::{Clock, Database, ReadOnlyTxn};
 const DDL: &[&str] = &[
     "CREATE TABLE Docs (Id INT64 NOT NULL, Name STRING(MAX), T TOKENLIST AS (TOKENIZE_FULLTEXT(Name)) HIDDEN) PRIMARY KEY (Id)",
     "CREATE SEARCH INDEX DocsSearch ON Docs(T)",
+    "CREATE TABLE Grams (Id INT64 NOT NULL, Name STRING(MAX), G TOKENLIST AS (TOKENIZE_SUBSTRING(Name, ngram_size_min => 2, ngram_size_max => 3)) HIDDEN) PRIMARY KEY (Id)",
+    "CREATE SEARCH INDEX GramsSearch ON Grams(G)",
     "CREATE TABLE Other (Id INT64 NOT NULL) PRIMARY KEY (Id)",
     "CREATE VIEW OtherView SQL SECURITY INVOKER AS SELECT Other.Id FROM Other",
 ];
@@ -169,4 +171,21 @@ fn a_view_counts_the_scans_of_its_query() {
     };
     run(&e, &db, &joined(5)).expect("6 scans");
     assert_refused(run(&e, &db, &joined(6)), "SCORE");
+}
+
+#[test]
+fn ngram_functions_count_too() {
+    let (e, db) = setup();
+    let ngrams = |select: &str, subqueries: usize| {
+        format!(
+            "SELECT {select} FROM Grams AS d WHERE SEARCH_NGRAMS(d.G, 'acme'){}",
+            not_exists(subqueries)
+        )
+    };
+    run(&e, &db, &ngrams("d.Id", 5)).expect("6 scans");
+    assert_refused(run(&e, &db, &ngrams("d.Id", 6)), "SEARCH_NGRAMS");
+    assert_refused(
+        run(&e, &db, &ngrams("SCORE_NGRAMS(d.G, 'acme')", 6)),
+        "SCORE_NGRAMS",
+    );
 }

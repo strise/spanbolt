@@ -232,7 +232,7 @@ pub struct SearchRules {
     search_cols: std::collections::HashSet<(String, String)>,
     /// The column each SCORE reads (`None`: not a column).
     score_cols: Vec<(String, String)>,
-    /// Search functions the statement calls (lower case).
+    /// Search functions the statement calls, SEARCH_NGRAMS and SCORE_NGRAMS included (lower case).
     functions: std::collections::HashSet<String>,
 }
 
@@ -976,9 +976,16 @@ impl<'c> Planner<'c> {
         // Without an optimizer_version hint, Cloud Spanner refuses search functions in a statement
         // of 7 or more table scans and WITH references, whatever the default version is.
         if !self.optimizer_version_hint && self.relation_scans >= 7 {
-            let named = ["score", "snippet", "search", "search_substring"]
-                .into_iter()
-                .find(|f| r.functions.contains(*f));
+            let named = [
+                "score",
+                "score_ngrams",
+                "snippet",
+                "search",
+                "search_ngrams",
+                "search_substring",
+            ]
+            .into_iter()
+            .find(|f| r.functions.contains(*f));
             if let Some(f) = named {
                 return Err(Error::invalid_argument(format!(
                     "{} is only supported in queries with query optimizer version 6 or above.",
@@ -2748,6 +2755,8 @@ impl<'c> Planner<'c> {
             if self.search.function.is_none() {
                 self.search.function = Some(name.clone());
             }
+            self.search_rules.functions.insert(name.clone());
+        } else if matches!(name.as_str(), "search_ngrams" | "score_ngrams") {
             self.search_rules.functions.insert(name.clone());
         }
         let misplaced = if self.opts.emulator_compat {

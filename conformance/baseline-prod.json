@@ -107,8 +107,8 @@
     "dml": {
       "error": 0,
       "fail": 0,
-      "pass": 158,
-      "skipped": 0,
+      "pass": 143,
+      "skipped": 15,
       "total": 162,
       "unimplemented": 4
     },
@@ -235,8 +235,8 @@
     "mutations": {
       "error": 0,
       "fail": 0,
-      "pass": 156,
-      "skipped": 0,
+      "pass": 142,
+      "skipped": 14,
       "total": 156,
       "unimplemented": 0
     },
@@ -363,8 +363,8 @@
     "sql": {
       "error": 0,
       "fail": 33,
-      "pass": 4221,
-      "skipped": 3,
+      "pass": 4220,
+      "skipped": 4,
       "total": 4281,
       "unimplemented": 24
     },
@@ -5936,126 +5936,126 @@
       ]
     },
     {
-      "detail": null,
+      "detail": "Cloud Spanner rejects generated primary keys that depend on more than 1 non-key column or a DEFAULT column",
       "name": "mutations/generated_key_inputs/generated_key_input_omitted_dml",
-      "status": "pass",
+      "status": "skipped",
       "tags": [
         "mutations",
         "dml"
       ]
     },
     {
-      "detail": null,
+      "detail": "Cloud Spanner rejects generated primary keys that depend on more than 1 non-key column or a DEFAULT column",
       "name": "mutations/generated_key_inputs/generated_key_input_omitted_insert_or_update_dml",
-      "status": "pass",
+      "status": "skipped",
       "tags": [
         "mutations",
         "dml"
       ]
     },
     {
-      "detail": null,
+      "detail": "Cloud Spanner rejects generated primary keys that depend on more than 1 non-key column or a DEFAULT column",
       "name": "mutations/generated_key_inputs/generated_key_input_omitted_insert",
-      "status": "pass",
+      "status": "skipped",
       "tags": [
         "mutations",
         "dml"
       ]
     },
     {
-      "detail": null,
+      "detail": "Cloud Spanner rejects generated primary keys that depend on more than 1 non-key column or a DEFAULT column",
       "name": "mutations/generated_key_inputs/generated_key_input_omitted_insert_or_update",
-      "status": "pass",
+      "status": "skipped",
       "tags": [
         "mutations",
         "dml"
       ]
     },
     {
-      "detail": null,
+      "detail": "Cloud Spanner rejects generated primary keys that depend on more than 1 non-key column or a DEFAULT column",
       "name": "mutations/generated_key_inputs/generated_key_input_omitted_replace",
-      "status": "pass",
+      "status": "skipped",
       "tags": [
         "mutations",
         "dml"
       ]
     },
     {
-      "detail": null,
+      "detail": "Cloud Spanner rejects generated primary keys that depend on more than 1 non-key column or a DEFAULT column",
       "name": "mutations/generated_key_inputs/generated_key_input_omitted_update",
-      "status": "pass",
+      "status": "skipped",
       "tags": [
         "mutations",
         "dml"
       ]
     },
     {
-      "detail": null,
+      "detail": "Cloud Spanner rejects generated primary keys that depend on more than 1 non-key column or a DEFAULT column",
       "name": "mutations/generated_key_inputs/generated_key_input_all_given",
-      "status": "pass",
+      "status": "skipped",
       "tags": [
         "mutations",
         "dml"
       ]
     },
     {
-      "detail": null,
+      "detail": "Cloud Spanner rejects generated primary keys that depend on more than 1 non-key column or a DEFAULT column",
       "name": "mutations/generated_key_inputs/generated_key_input_default_omitted_dml",
-      "status": "pass",
+      "status": "skipped",
       "tags": [
         "mutations",
         "dml"
       ]
     },
     {
-      "detail": null,
+      "detail": "Cloud Spanner rejects generated primary keys that depend on more than 1 non-key column or a DEFAULT column",
       "name": "mutations/generated_key_inputs/generated_key_input_default_explicit_dml",
-      "status": "pass",
+      "status": "skipped",
       "tags": [
         "mutations",
         "dml"
       ]
     },
     {
-      "detail": null,
+      "detail": "Cloud Spanner rejects generated primary keys that depend on more than 1 non-key column or a DEFAULT column",
       "name": "mutations/generated_key_inputs/generated_key_input_default_omitted_insert",
-      "status": "pass",
+      "status": "skipped",
       "tags": [
         "mutations",
         "dml"
       ]
     },
     {
-      "detail": null,
+      "detail": "Cloud Spanner rejects generated primary keys that depend on more than 1 non-key column or a DEFAULT column",
       "name": "mutations/generated_key_inputs/generated_key_input_named_in_literal_dml",
-      "status": "pass",
+      "status": "skipped",
       "tags": [
         "mutations",
         "dml"
       ]
     },
     {
-      "detail": null,
+      "detail": "Cloud Spanner rejects generated primary keys that depend on more than 1 non-key column or a DEFAULT column",
       "name": "mutations/generated_key_inputs/generated_key_input_generated_dml",
-      "status": "pass",
+      "status": "skipped",
       "tags": [
         "mutations",
         "dml"
       ]
     },
     {
-      "detail": null,
+      "detail": "Cloud Spanner rejects generated primary keys that depend on more than 1 non-key column or a DEFAULT column",
       "name": "mutations/generated_key_inputs/generated_key_input_generated_insert_select_dml",
-      "status": "pass",
+      "status": "skipped",
       "tags": [
         "mutations",
         "dml"
       ]
     },
     {
-      "detail": null,
+      "detail": "Cloud Spanner rejects generated primary keys that depend on more than 1 non-key column or a DEFAULT column",
       "name": "mutations/generated_key_inputs/generated_key_input_generated_insert",
-      "status": "pass",
+      "status": "skipped",
       "tags": [
         "mutations",
         "dml"
@@ -9560,9 +9560,9 @@
       ]
     },
     {
-      "detail": null,
+      "detail": "Cloud Spanner rejects generated primary keys that depend on non-key DEFAULT columns",
       "name": "sql/dml_default_keys/dml_insert_key_from_volatile_column_then_return",
-      "status": "pass",
+      "status": "skipped",
       "tags": [
         "sql",
         "dml"
@@ -47955,12 +47955,12 @@
       ]
     }
   ],
-  "target": "127.0.0.1:55912",
+  "target": "127.0.0.1:55027",
   "totals": {
     "error": 0,
     "fail": 42,
-    "pass": 5137,
-    "skipped": 9,
+    "pass": 5122,
+    "skipped": 24,
     "total": 5222,
     "unimplemented": 34
   },

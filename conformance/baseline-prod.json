@@ -90,10 +90,10 @@
     },
     "ddl": {
       "error": 0,
-      "fail": 1,
-      "pass": 526,
+      "fail": 7,
+      "pass": 533,
       "skipped": 1,
-      "total": 538,
+      "total": 551,
       "unimplemented": 10
     },
     "diverges-from-emulator": {
@@ -777,6 +777,110 @@
       "tags": [
         "ddl",
         "change_stream"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/database_options/unknown_option",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": "line 19:\n  status: expected INVALID_ARGUMENT, got OK",
+      "name": "ddl/database_options/optimizer_version_out_of_range",
+      "status": "fail",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/database_options/optimizer_version_string",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": "line 39:\n  status: expected INVALID_ARGUMENT, got OK",
+      "name": "ddl/database_options/optimizer_version_control",
+      "status": "fail",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": "line 46:\n  status: expected FAILED_PRECONDITION, got OK",
+      "name": "ddl/database_options/optimizer_statistics_package_unknown",
+      "status": "fail",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/database_options/default_sequence_kind_unknown",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/database_options/default_sequence_kind_control",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": "line 72:\n  status: expected FAILED_PRECONDITION, got OK",
+      "name": "ddl/database_options/default_time_zone_unknown",
+      "status": "fail",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/database_options/enable_key_visualizer_string",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": "line 92:\n  status: expected INVALID_ARGUMENT, got OK",
+      "name": "ddl/database_options/sequence_kind_unknown",
+      "status": "fail",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/database_options/sequence_kind_missing",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": "line 106:\n  status: expected INVALID_ARGUMENT, got OK",
+      "name": "ddl/database_options/sequence_unknown_option",
+      "status": "fail",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/database_options/sequence_kind_from_database_default",
+      "status": "pass",
+      "tags": [
+        "ddl"
       ]
     },
     {
@@ -39176,7 +39280,7 @@
       ]
     },
     {
-      "detail": "line 616:\n  message:\n    - min is not allowed for algorithm IEEE_FP\n    + TOKENIZE_NUMBER: granularity (2.000000) must be less than or equal to the difference between min and max (0.000000, 1.000000)",
+      "detail": "line 615:\n  message:\n    - min is not allowed for algorithm IEEE_FP\n    + granularity (2.000000) must be less than or equal to the difference between min and max (0.000000, 1.000000)",
       "name": "sql/search_functions/tokenize_number_float_granularity",
       "status": "fail",
       "tags": [
@@ -47237,13 +47341,13 @@
       ]
     }
   ],
-  "target": "127.0.0.1:26260",
+  "target": "127.0.0.1:56422",
   "totals": {
     "error": 0,
-    "fail": 34,
-    "pass": 5061,
+    "fail": 40,
+    "pass": 5068,
     "skipped": 9,
-    "total": 5138,
+    "total": 5151,
     "unimplemented": 34
   },
   "unimplemented": "skip"

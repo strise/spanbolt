@@ -90,10 +90,10 @@
     },
     "ddl": {
       "error": 0,
-      "fail": 5,
-      "pass": 513,
+      "fail": 8,
+      "pass": 523,
       "skipped": 10,
-      "total": 538,
+      "total": 551,
       "unimplemented": 10
     },
     "diverges-from-emulator": {
@@ -777,6 +777,110 @@
       "tags": [
         "ddl",
         "change_stream"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/database_options/unknown_option",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/database_options/optimizer_version_out_of_range",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/database_options/optimizer_version_string",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/database_options/optimizer_version_control",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/database_options/optimizer_statistics_package_unknown",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/database_options/default_sequence_kind_unknown",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/database_options/default_sequence_kind_control",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": "line 72:\n  status: expected FAILED_PRECONDITION, got OK",
+      "name": "ddl/database_options/default_time_zone_unknown",
+      "status": "fail",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/database_options/enable_key_visualizer_string",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": "line 92:\n  status: expected INVALID_ARGUMENT, got OK",
+      "name": "ddl/database_options/sequence_kind_unknown",
+      "status": "fail",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/database_options/sequence_kind_missing",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": "line 106:\n  status: expected INVALID_ARGUMENT, got OK",
+      "name": "ddl/database_options/sequence_unknown_option",
+      "status": "fail",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/database_options/sequence_kind_from_database_default",
+      "status": "pass",
+      "tags": [
+        "ddl"
       ]
     },
     {
@@ -7552,7 +7656,7 @@
       ]
     },
     {
-      "detail": "line 259:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-11-26T09:16:31.366933Z\"]",
+      "detail": "line 259:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-12-01T08:29:00.270447Z\"]",
       "name": "sql/commit_timestamp_columns/add_column_on_update",
       "status": "fail",
       "tags": [
@@ -7762,7 +7866,7 @@
       ]
     },
     {
-      "detail": "line 558:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-11-26T09:16:31.372527Z\"]",
+      "detail": "line 558:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-12-01T08:29:00.274044Z\"]",
       "name": "sql/commit_timestamp_columns/add_column_default_pending",
       "status": "fail",
       "tags": [
@@ -7782,7 +7886,7 @@
       ]
     },
     {
-      "detail": "line 12:\n  status: expected FAILED_PRECONDITION, got OK\nline 19:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-11-26T09:16:31.373862Z\"]",
+      "detail": "line 12:\n  status: expected FAILED_PRECONDITION, got OK\nline 19:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-12-01T08:29:00.274918Z\"]",
       "name": "sql/commit_timestamp_generated_key/mutation_insert",
       "status": "fail",
       "tags": [
@@ -7791,7 +7895,7 @@
       ]
     },
     {
-      "detail": "line 28:\n  status: expected FAILED_PRECONDITION, got OK\nline 35:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-11-26T09:16:31.373894Z\"]",
+      "detail": "line 28:\n  status: expected FAILED_PRECONDITION, got OK\nline 35:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-12-01T08:29:00.27489Z\"]",
       "name": "sql/commit_timestamp_generated_key/mutation_insert_or_update",
       "status": "fail",
       "tags": [
@@ -47237,13 +47341,13 @@
       ]
     }
   ],
-  "target": "127.0.0.1:26260",
+  "target": "127.0.0.1:56442",
   "totals": {
     "error": 0,
-    "fail": 27,
-    "pass": 5071,
+    "fail": 30,
+    "pass": 5081,
     "skipped": 21,
-    "total": 5138,
+    "total": 5151,
     "unimplemented": 19
   },
   "unimplemented": "skip"

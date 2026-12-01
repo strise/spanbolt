@@ -1,0 +1,60 @@
+# ALTER COLUMN between STRING and BYTES on a column that holds values.
+tags: ddl
+schema:
+  CREATE TABLE T (
+    K INT64 NOT NULL,
+    S STRING(MAX),
+    B BYTES(MAX),
+  ) PRIMARY KEY (K)
+
+case string_to_bytes
+insert T cols=K,S:
+  [1, "héllo"]
+ddl:
+  ALTER TABLE T ALTER COLUMN S BYTES(MAX)
+expect:
+  ok
+read T cols=K,S:
+  all
+expect:
+  columns: K INT64, S BYTES
+  ["1","aMOpbGxv"]
+
+case string_to_shorter_bytes
+insert T cols=K,S:
+  [1, "héllo"]
+ddl:
+  ALTER TABLE T ALTER COLUMN S BYTES(5)
+expect:
+  error: FAILED_PRECONDITION
+  message: Reducing the length of column S to 5 is not allowed because it has a value of length 6 at key: {Int64(1)}
+
+case bytes_to_string
+insert T cols=K,B:
+  [1, "aMOpbGxv"]
+ddl:
+  ALTER TABLE T ALTER COLUMN B STRING(MAX)
+expect:
+  ok
+read T cols=K,B:
+  all
+expect:
+  columns: K INT64, B STRING
+  ["1","héllo"]
+
+case bytes_to_string_by_characters
+insert T cols=K,B:
+  [1, "aMOpbGxv"]
+ddl:
+  ALTER TABLE T ALTER COLUMN B STRING(5)
+expect:
+  ok
+
+case bytes_to_string_invalid_utf8
+insert T cols=K,B:
+  [1, "/w=="]
+ddl:
+  ALTER TABLE T ALTER COLUMN B STRING(MAX)
+expect:
+  error: FAILED_PRECONDITION
+  message: Alteration of column B is not allowed because it has an invalid UTF-8 character at key: {Int64(1)}

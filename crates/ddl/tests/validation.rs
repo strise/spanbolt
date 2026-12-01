@@ -1169,3 +1169,71 @@ fn proto_bundle_rules_follow_the_mode() {
         )
     );
 }
+
+/// Applies `stmts` to an empty schema, in production mode or (`compat`) the emulator's, and
+/// returns the last statement's outcome as `("ok", "")` or `kind`'s pair.
+fn last_outcome(compat: bool, stmts: &[&str]) -> (&'static str, String) {
+    let apply = |s: &mut Schema, sql: &str| {
+        if compat {
+            s.apply_emulator_compat(&parse_statement_emulator_compat(sql)?)
+        } else {
+            s.apply(&parse_statement(sql)?)
+        }
+    };
+    let mut s = Schema::default();
+    let (last, setup) = stmts.split_last().expect("a statement");
+    for stmt in setup {
+        apply(&mut s, stmt).unwrap_or_else(|e| panic!("{stmt}: {e}"));
+    }
+    match apply(&mut s, last) {
+        Ok(()) => ("ok", String::new()),
+        Err(e) => {
+            let (k, m) = kind(&e);
+            (k, m.to_string())
+        }
+    }
+}
+
+type Outcome<'a> = (&'a str, &'a str);
+
+/// Checks each `(statement, production, emulator)` after `setup`.
+fn check_modes(setup: &[&str], cases: &[(&str, Outcome, Outcome)]) {
+    for (sql, prod, compat) in cases {
+        let stmts: Vec<&str> = setup.iter().copied().chain([*sql]).collect();
+        let got = last_outcome(false, &stmts);
+        assert_eq!((got.0, got.1.as_str()), *prod, "production: {sql}");
+        let got = last_outcome(true, &stmts);
+        assert_eq!((got.0, got.1.as_str()), *compat, "emulator: {sql}");
+    }
+}
+
+#[test]
+fn column_dependents_follow_the_mode() {
+    let setup = &[
+        "CREATE TABLE P (PK INT64 NOT NULL, R STRING(100)) PRIMARY KEY (PK)",
+        "CREATE TABLE T (K INT64 NOT NULL, GenIn STRING(100), VirtIn STRING(100), CheckIn STRING(100), FkIn STRING(100), \
+         GenOut STRING(MAX) AS (UPPER(GenIn)) STORED, VirtOut STRING(MAX) AS (UPPER(VirtIn)), \
+         CONSTRAINT CkIn CHECK (CheckIn != 'x'), CONSTRAINT FkIn FOREIGN KEY (FkIn) REFERENCES P (R)) PRIMARY KEY (K)",
+    ];
+    let gen_drop = "Cannot drop column `GenIn` from table `T` because it is referenced by generated column `GenOut`.";
+    let stored = "Cannot change the data type of column `GenIn`, which has a dependent stored generated column.";
+    let virt = "Cannot change the data type of column `VirtIn`, which has a dependent stored generated column.";
+    let check = "Cannot change the data type of column `CheckIn`, which is used by check constraint `CkIn`.";
+    let fk = "Cannot change the type for column `FkIn` of table `T`. It is used by one or more foreign keys: `FkIn`.";
+    #[rustfmt::skip]
+    check_modes(setup, &[
+        ("ALTER TABLE T DROP COLUMN GenIn", ("Pre", gen_drop), ("Pre", gen_drop)),
+        (
+            "ALTER TABLE T DROP COLUMN CheckIn",
+            ("Pre", "Cannot drop column `CheckIn` from table `T` because it is referenced by check constraint `CkIn`."),
+            ("Pre", "Cannot drop column `CheckIn` on which there is a dependent check constraint: CkIn."),
+        ),
+        ("ALTER TABLE T DROP COLUMN GenOut", ("ok", ""), ("ok", "")),
+        ("ALTER TABLE T ALTER COLUMN GenIn BYTES(100)", ("Pre", stored), ("Pre", stored)),
+        // Production analyses a virtual column again instead (the server's job).
+        ("ALTER TABLE T ALTER COLUMN VirtIn BYTES(100)", ("ok", ""), ("Pre", virt)),
+        ("ALTER TABLE T ALTER COLUMN CheckIn BYTES(100)", ("Pre", check), ("Inv", check)),
+        ("ALTER TABLE T ALTER COLUMN FkIn BYTES(100)", ("Inv", fk), ("Pre", fk)),
+        ("ALTER TABLE T ALTER COLUMN GenIn STRING(200)", ("ok", ""), ("ok", "")),
+    ]);
+}

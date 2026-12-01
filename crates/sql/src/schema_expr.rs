@@ -216,6 +216,15 @@ impl ExprEvaluator for SchemaExprs {
         self.engine.check_graph_dependents(before, after, change)
     }
 
+    fn check_view_dependents(
+        &self,
+        before: &Arc<spanbolt_ddl::Schema>,
+        after: &Arc<spanbolt_ddl::Schema>,
+        change: &SchemaChange,
+    ) -> Result<()> {
+        self.engine.check_view_dependents(before, after, change)
+    }
+
     fn validate(&self, expr: &str, table: &TableMeta, kind: &ExprKind) -> Result<()> {
         // Generated columns are analysed with their parentheses, as the emulator reports them.
         let text = match kind {
@@ -235,7 +244,7 @@ impl ExprEvaluator for SchemaExprs {
                 ExprKind::Check { name } => c_escape_quotes(&format!(
                     "Error parsing expression '{expr}' from check constraint '{name}' in table '{t}': {msg}"
                 )),
-                ExprKind::Generated { column } => format!(
+                ExprKind::Generated { column, .. } => format!(
                     "Error parsing the definition of generated column `{t}`.`{column}`: {msg}"
                 ),
                 ExprKind::Default { column, .. } if self.engine.opts.emulator_compat => {
@@ -268,7 +277,13 @@ impl ExprEvaluator for SchemaExprs {
                 ))
             });
         }
-        if let ExprKind::Default { ty, .. } = kind
+        // Where the expression starts in the text the analyser saw (`wrap` shifts it back).
+        let (ty, at) = match kind {
+            ExprKind::Default { ty, .. } => (Some(ty), PREFIX.len() + 1),
+            ExprKind::Generated { ty, .. } => (Some(ty), PREFIX.len() + 2),
+            ExprKind::Check { .. } => (None, PREFIX.len() + 1),
+        };
+        if let Some(ty) = ty
             && !expr.trim().eq_ignore_ascii_case("NULL")
         {
             use googlesql_sys::proto::any_resolved_statement_proto::Node as StmtNode;
@@ -292,14 +307,14 @@ impl ExprEvaluator for SchemaExprs {
                     return match self.eval(expr, table, &nulls, ty, now) {
                         Ok(_) => Ok(()),
                         Err(_) => Err(wrap(&format!(
-                            "Could not cast literal {} to type {} [at 1:1]",
+                            "Could not cast literal {} to type {} [at 1:{at}]",
                             literal_text(expr),
                             types::spanner_name(ty)
                         ))),
                     };
                 }
                 return Err(wrap(&format!(
-                    "Expected type {}; found {} [at 1:1]",
+                    "Expected type {}; found {} [at 1:{at}]",
                     types::spanner_name(ty),
                     types::spanner_name(&found)
                 )));

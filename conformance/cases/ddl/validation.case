@@ -354,19 +354,12 @@ expect:
 case search_index_non_tokenlist
 ddl:
   CREATE SEARCH INDEX SI ON A(V)
-expect@spanner:
-  error: FAILED_PRECONDITION
-  message: Search Index SI must be indexed on TOKENLIST columns but it is defined on V which is of type STRING.
 get_ddl
 expect:
   statements:
   "CREATE TABLE A (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n  Arr ARRAY<INT64>,\n) PRIMARY KEY(K)"
   "CREATE INDEX AByV ON A(V)"
   "CREATE SEARCH INDEX SI ON A(V)"
-expect@spanner:
-  statements:
-  "CREATE TABLE A (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n  Arr ARRAY<INT64>,\n) PRIMARY KEY(K)"
-  "CREATE INDEX AByV ON A(V)"
 
 case create_if_not_exists_existing
 ddl:

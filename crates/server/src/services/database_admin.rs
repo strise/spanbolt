@@ -108,7 +108,11 @@ pub fn apply_ddl(
 /// the registered SQL evaluator (none without the `googlesql` feature).
 /// A property graph is kept as the definition the evaluator prints for it (its `ALL COLUMNS`
 /// written out), as Cloud Spanner keeps it.
-fn validate_exprs(schema: &mut Schema, stmt: &Statement) -> Result<(), Status> {
+fn validate_exprs(
+    schema: &mut Schema,
+    stmt: &Statement,
+    emulator_compat: bool,
+) -> Result<(), Status> {
     use spanbolt_storage::expr::ExprKind;
     let (table, only): (&str, Option<&str>) = match stmt {
         Statement::Opaque {
@@ -163,6 +167,7 @@ fn validate_exprs(schema: &mut Schema, stmt: &Statement) -> Result<(), Status> {
                 e.to_string(),
                 ExprKind::Generated {
                     column: c.name.clone(),
+                    ty: c.ty.clone(),
                 },
             ));
         }
@@ -177,7 +182,39 @@ fn validate_exprs(schema: &mut Schema, stmt: &Statement) -> Result<(), Status> {
             ));
         }
     }
-    if work.is_empty() {
+    // Cloud Spanner analyses the virtual generated columns that read an altered column again
+    // (DDL rejects a type change under a stored one outright, and the emulator under either).
+    let mut dependents: Vec<(String, ExprKind)> = Vec::new();
+    let mut altered = String::new();
+    if let Statement::AlterTable {
+        action: AlterTable::AlterColumn { column },
+        ..
+    } = stmt
+        && !emulator_compat
+    {
+        altered = t
+            .column(&column.name)
+            .map_or_else(|| column.name.clone(), |c| c.name.clone());
+        for c in &t.columns {
+            let Some((e, false)) = c.generated.as_ref().and_then(|g| g.expr()) else {
+                continue;
+            };
+            if !c.name.eq_ignore_ascii_case(&column.name)
+                && spanbolt_storage::expr::column_references(e)
+                    .iter()
+                    .any(|w| w.eq_ignore_ascii_case(&column.name))
+            {
+                dependents.push((
+                    e.to_string(),
+                    ExprKind::Generated {
+                        column: c.name.clone(),
+                        ty: c.ty.clone(),
+                    },
+                ));
+            }
+        }
+    }
+    if work.is_empty() && dependents.is_empty() {
         return Ok(());
     }
     let Some(ev) = expr_evaluator() else {
@@ -189,6 +226,17 @@ fn validate_exprs(schema: &mut Schema, stmt: &Statement) -> Result<(), Status> {
     };
     for (expr, kind) in &work {
         ev.validate(expr, tm, kind).map_err(to_status)?;
+    }
+    for (expr, kind) in &dependents {
+        if let Err(e) = ev.validate(expr, tm, kind) {
+            if e.code == spanbolt_storage::Code::Unimplemented {
+                return Err(to_status(e));
+            }
+            return Err(Status::failed_precondition(format!(
+                "Cannot change the column `{}.{}`. There is a dependent generated column that will become invalid: {}",
+                t.name, altered, e.message
+            )));
+        }
     }
     Ok(())
 }
@@ -237,12 +285,14 @@ fn apply_schema(
     };
     let graph_change = expr_evaluator()
         .and_then(|ev| Some((ev, graph_change(schema, &stmt)?, Arc::new(schema.clone()))));
+    let view_change = expr_evaluator()
+        .and_then(|ev| Some((ev, view_change(schema, &stmt)?, Arc::new(schema.clone()))));
     if emulator_compat {
         schema.apply_emulator_compat(&stmt).map_err(ddl)?;
     } else {
         schema.apply(&stmt).map_err(ddl)?;
     }
-    validate_exprs(schema, &stmt)?;
+    validate_exprs(schema, &stmt, emulator_compat)?;
     if let Statement::CreateView { view, .. } = &stmt
         && let Some(ev) = expr_evaluator()
     {
@@ -253,7 +303,40 @@ fn apply_schema(
         ev.check_graph_dependents(&before, &Arc::new(schema.clone()), &change)
             .map_err(to_status)?;
     }
+    if let Some((ev, change, before)) = view_change {
+        ev.check_view_dependents(&before, &Arc::new(schema.clone()), &change)
+            .map_err(to_status)?;
+    }
     Ok(checks)
+}
+
+/// The column `stmt` drops or alters, when a view of `schema` names its table.
+fn view_change(schema: &Schema, stmt: &Statement) -> Option<SchemaChange> {
+    let Statement::AlterTable {
+        table: t, action, ..
+    } = stmt
+    else {
+        return None;
+    };
+    let name = match action {
+        AlterTable::DropColumn { name } => name,
+        AlterTable::AlterColumn { column } => &column.name,
+        _ => return None,
+    };
+    let t = schema.table(t)?;
+    let column = t.column(name)?.name.clone();
+    let table = t.name.clone();
+    if !schema
+        .views
+        .values()
+        .any(|v| spanbolt_storage::expr::mentions(&v.sql, &table))
+    {
+        return None;
+    }
+    Some(match action {
+        AlterTable::DropColumn { .. } => SchemaChange::DropColumn { table, column },
+        _ => SchemaChange::AlterColumn { table, column },
+    })
 }
 
 /// What `stmt` drops or changes that a property graph of `schema` may use: only when a graph's

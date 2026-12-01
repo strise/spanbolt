@@ -427,7 +427,19 @@ impl DbState {
                 tm.columns.iter().map(|c| old.column(&c.name)).collect();
             let same_layout = mapping.len() == old.columns.len()
                 && mapping.iter().enumerate().all(|(i, m)| *m == Some(i));
-            if same_layout && old.pk_desc == tm.pk_desc && old.pk.len() == tm.pk.len() {
+            // Columns whose values change representation: STRING <-> BYTES (or arrays of them).
+            let converted: Vec<usize> = (0..tm.columns.len())
+                .filter(|&c| {
+                    mapping[c].is_some_and(|o| {
+                        string_bytes(&old.columns[o].ty) != string_bytes(&tm.columns[c].ty)
+                    })
+                })
+                .collect();
+            if same_layout
+                && converted.is_empty()
+                && old.pk_desc == tm.pk_desc
+                && old.pk.len() == tm.pk.len()
+            {
                 tables.push_back(self.tables[old_id].clone());
                 continue;
             }
@@ -447,6 +459,15 @@ impl DbState {
                     .iter()
                     .map(|m| m.map_or(Value::Null, |i| row[i].clone()))
                     .collect();
+                for &c in &converted {
+                    new_row[c] = convert_string_bytes(&new_row[c]).ok_or_else(|| {
+                        Error::failed_precondition(format!(
+                            "Alteration of column {} is not allowed because it has an invalid UTF-8 character at key: {}",
+                            tm.columns[c].name,
+                            pk_debug(tm, &new_row)
+                        ))
+                    })?;
+                }
                 if fill {
                     crate::expr::compute_row(tm, &mut new_row, now, &added, &added)?;
                     // Spanner backfills a new `DEFAULT (PENDING_COMMIT_TIMESTAMP())` column with
@@ -508,6 +529,34 @@ fn pk_debug(tm: &TableMeta, row: &[Value]) -> String {
 }
 
 /// Length of a STRING (characters) or BYTES value, or of the longest array element.
+/// Whether `ty` holds STRING (`Some(true)`) or BYTES (`Some(false)`) values, also as array
+/// elements; `None` for other types.
+fn string_bytes(ty: &ColumnType) -> Option<bool> {
+    match ty {
+        ColumnType::String(_) => Some(true),
+        ColumnType::Bytes(_) => Some(false),
+        ColumnType::Array(e) => string_bytes(e),
+        _ => None,
+    }
+}
+
+/// A STRING value as BYTES (its UTF-8) or a BYTES value as STRING; `None` when the bytes are not
+/// valid UTF-8.
+fn convert_string_bytes(v: &Value) -> Option<Value> {
+    Some(match v {
+        Value::String(s) => Value::Bytes(Arc::from(s.as_bytes())),
+        Value::Bytes(b) => Value::String(Arc::from(std::str::from_utf8(b).ok()?)),
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(convert_string_bytes)
+                .collect::<Option<Vec<_>>>()?
+                .into(),
+        ),
+        other => other.clone(),
+    })
+}
+
 fn longest(v: &Value) -> Option<u64> {
     match v {
         Value::String(s) => Some(s.chars().count() as u64),

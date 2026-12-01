@@ -70,9 +70,20 @@ pub trait ExprEvaluator: Send + Sync {
     ) -> Result<()> {
         Ok(())
     }
+
+    /// Rejects `change`, which took `before` to `after`, when a view of `after` selects a
+    /// dropped column or would change an output column's type, with Cloud Spanner's error.
+    fn check_view_dependents(
+        &self,
+        _before: &Arc<spanbolt_ddl::Schema>,
+        _after: &Arc<spanbolt_ddl::Schema>,
+        _change: &SchemaChange,
+    ) -> Result<()> {
+        Ok(())
+    }
 }
 
-/// A schema change property graphs may depend on, with the names the schema spells them with.
+/// A schema change property graphs and views may depend on, with the names the schema spells them with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SchemaChange {
     DropTable(String),
@@ -86,7 +97,7 @@ pub enum SchemaChange {
 #[derive(Debug, Clone)]
 pub enum ExprKind {
     Default { column: String, ty: ColumnType },
-    Generated { column: String },
+    Generated { column: String, ty: ColumnType },
     Check { name: String },
 }
 

@@ -384,6 +384,83 @@ impl Engine {
         Ok(())
     }
 
+    /// Rejects dropping or altering a column of a table that views select from, when a view no
+    /// longer analyses (a dropped column) or one of its output columns changes type, with Cloud
+    /// Spanner's and the emulator's errors. Other changes pass.
+    pub fn check_view_dependents(
+        &self,
+        before: &Arc<Schema>,
+        after: &Arc<Schema>,
+        change: &SchemaChange,
+    ) -> Result<()> {
+        let (table, column, dropped) = match change {
+            SchemaChange::DropColumn { table, column } => (table, column, true),
+            SchemaChange::AlterColumn { table, column } => (table, column, false),
+            _ => return Ok(()),
+        };
+        let compat = self.opts.emulator_compat;
+        let views: Vec<&spanbolt_ddl::View> = after
+            .creation_order
+            .iter()
+            .filter(|(k, _)| *k == spanbolt_ddl::ObjectKind::View)
+            .filter_map(|(_, n)| after.views.get(n))
+            .filter(|v| spanbolt_storage::expr::mentions(&v.sql, table))
+            .collect();
+        if views.is_empty() {
+            return Ok(());
+        }
+        let catalog = |schema: &Arc<Schema>| -> Result<Arc<SqlCatalog>> {
+            let storage = Arc::new(spanbolt_storage::Catalog::build(schema)?);
+            self.cache
+                .get(schema, &storage, self.opts.extra_features(), compat)
+        };
+        let old = catalog(before)?;
+        let new = catalog(after)?;
+        let mut broken: Vec<&str> = Vec::new();
+        for v in views {
+            let Some(was) = view_columns(&old, &v.name) else {
+                continue;
+            };
+            let Some(now) = view_columns(&new, &v.name) else {
+                if dropped {
+                    broken.push(&v.name);
+                }
+                continue;
+            };
+            if dropped {
+                continue;
+            }
+            let Some((from, to)) = was.iter().zip(&now).find(|(a, b)| !types::same(a, b)) else {
+                continue;
+            };
+            let what = format!(
+                "Action would implicitly change the type of an output column for VIEW `{}` from `{}` to `{}`.",
+                v.name,
+                types::gsql_name(from),
+                types::gsql_name(to)
+            );
+            let tip = "Tip: Give explicit type to output columns in the VIEW definition before making this change by adding casts/conversions to the intended final output type.";
+            return Err(if compat {
+                Error::failed_precondition(format!(
+                    "Cannot alter column `{table}.{column}`. {what} {tip}"
+                ))
+            } else {
+                // Spanner's message has the escaped newline in it.
+                Error::invalid_argument(format!("{what}\\n{tip}"))
+            });
+        }
+        match broken.first() {
+            Some(_) if compat => Err(Error::failed_precondition(format!(
+                "Cannot drop column `{column}` on which there are dependent views: {}.",
+                broken.join(", ")
+            ))),
+            Some(v) => Err(Error::failed_precondition(format!(
+                "Cannot drop column `{column}` from TABLE `{table}` because it is used by VIEW `{v}`."
+            ))),
+            None => Ok(()),
+        }
+    }
+
     /// GoogleSQL catalogs this engine holds (pruned when the next catalog is looked up).
     pub fn cached_catalogs(&self) -> usize {
         self.cache.len()
@@ -1053,6 +1130,16 @@ fn shift_first_line(msg: &str, by: usize) -> String {
 
 /// Whether an element table of `g` over `table` reads `column`: as a key, an edge's source or
 /// destination column, a node column an edge references, or in a property definition.
+/// The output column types of view `name` in `cat`; `None` when it doesn't analyse there.
+fn view_columns(cat: &SqlCatalog, name: &str) -> Option<Vec<Type>> {
+    cat.view(name)?
+        .query
+        .output_column_list
+        .iter()
+        .map(|oc| types::from_proto(oc.column.as_ref()?.r#type.as_ref()?).ok())
+        .collect()
+}
+
 fn graph_reads_column(g: &crate::graph::GraphDef, table: &str, column: &str) -> bool {
     let over = |e: &crate::graph::ElementTable| {
         matches!(e.input, crate::graph::ElementInput::Table(_))

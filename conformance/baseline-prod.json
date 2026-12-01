@@ -90,8 +90,8 @@
     },
     "ddl": {
       "error": 0,
-      "fail": 9,
-      "pass": 558,
+      "fail": 8,
+      "pass": 559,
       "skipped": 1,
       "total": 578,
       "unimplemented": 10
@@ -956,9 +956,9 @@
       ]
     },
     {
-      "detail": "line 39:\n  status: expected INVALID_ARGUMENT, got OK",
+      "detail": null,
       "name": "ddl/database_options/optimizer_version_control",
-      "status": "fail",
+      "status": "pass",
       "tags": [
         "ddl"
       ]
@@ -47958,8 +47958,8 @@
   "target": "127.0.0.1:55027",
   "totals": {
     "error": 0,
-    "fail": 42,
-    "pass": 5122,
+    "fail": 41,
+    "pass": 5123,
     "skipped": 24,
     "total": 5222,
     "unimplemented": 34

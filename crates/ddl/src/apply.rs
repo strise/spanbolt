@@ -2791,9 +2791,14 @@ impl Schema {
                         .iter()
                         .any(|(k, _)| k.eq_ignore_ascii_case("default_sequence_kind"));
                 if !has_kind {
-                    return Err(inv(
-                        "The sequence does not have a valid sequence kind. Please specify the sequence kind explicitly or set the database option `default_sequence_kind`.".to_string(),
-                    ));
+                    let subject = if compat {
+                        "The sequence".to_string()
+                    } else {
+                        sequence.name.clone()
+                    };
+                    return Err(inv(format!(
+                        "{subject} does not have a valid sequence kind. Please specify the sequence kind explicitly or set the database option `default_sequence_kind`."
+                    )));
                 }
                 self.sequences.insert(k.clone(), sequence.clone());
                 self.push_order(ObjectKind::Sequence, k);

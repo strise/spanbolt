@@ -186,6 +186,8 @@ query:
   SELECT EntityId FROM Entities WHERE Data = JSON '{}'
 expect:
   columns: EntityId STRING
+expect@spanner:
+  same
 
 case json_invalid_path
 query:

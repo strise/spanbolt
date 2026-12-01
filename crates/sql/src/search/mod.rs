@@ -10,9 +10,10 @@
 //! - stopwords in a query with other terms match every document (`score::drop_stopwords`), and
 //!   a top-level AND of negations that had a stopword dropped also matches NULL documents;
 //! - placement (`plan.rs`, `SearchRules`): SEARCH, SEARCH_SUBSTRING and SEARCH_NGRAMS only as
-//!   predicates, SCORE only with a SEARCH over the same column, and every search function only
-//!   through a search index whose PARTITION BY columns the WHERE clause fixes and whose
-//!   `WHERE ... IS NOT NULL` filter it implies;
+//!   predicates, SCORE only with a SEARCH over the same table scan and search index, and every
+//!   search function only through a search index (not under `FORCE_INDEX=_BASE_TABLE`) whose
+//!   PARTITION BY columns the WHERE clause fixes and whose `WHERE ... IS NOT NULL` filter it
+//!   implies;
 //! - SNIPPET's JSON (`eval::snippet`), SEARCH_SUBSTRING with a relative search type over several
 //!   words, and some error messages.
 //!

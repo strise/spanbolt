@@ -216,7 +216,7 @@ pub struct Planner<'c> {
     pub reads: Vec<crate::prepared::ScanRead>,
     /// The statement reads an INFORMATION_SCHEMA table.
     pub reads_info_schema: bool,
-    /// Table scans and WITH references planned so far, the size Cloud Spanner's search check
+    /// Table scans planned so far outside WITH queries, the size Cloud Spanner's search check
     /// counts. A view counts the scans of its query, not itself.
     relation_scans: usize,
     /// The statement sets the `optimizer_version` hint.
@@ -1000,8 +1000,7 @@ impl<'c> Planner<'c> {
         self.hint_rules.check(node, hints)
     }
 
-    /// Cloud Spanner refuses search functions in a statement of 7 or more table scans and WITH
-    /// references unless the statement or the request names an optimizer version, whatever the
+    /// Cloud Spanner refuses search functions in a statement of 7 or more table scans unless the statement or the request names an optimizer version, whatever the
     /// database default is. The error to raise when the request does not name one either.
     pub fn optimizer_version_needed(&self) -> Option<Error> {
         if self.opts.emulator_compat || self.optimizer_version_hint || self.relation_scans < 7 {
@@ -1302,6 +1301,9 @@ impl<'c> Planner<'c> {
                     return Err(unimplemented("WITH RECURSIVE"));
                 }
                 let mut entries = Vec::new();
+                // How Cloud Spanner counts WITH queries toward the search size limit is unsettled,
+                // so their scans are left out: undercounting only accepts more.
+                let relation_scans = self.relation_scans;
                 for e in &w.with_entry_list {
                     let sub = e
                         .with_subquery
@@ -1317,6 +1319,7 @@ impl<'c> Planner<'c> {
                         }) as BoxOp,
                     ));
                 }
+                self.relation_scans = relation_scans;
                 let body = w
                     .query
                     .as_deref()
@@ -1330,15 +1333,12 @@ impl<'c> Planner<'c> {
                     layout: b.layout,
                 })
             }
-            S::ResolvedWithRefScanNode(r) => {
-                self.relation_scans += 1;
-                Ok(Planned {
-                    op: Box::new(WithRef {
-                        name: r.with_query_name.clone().unwrap_or_default(),
-                    }),
-                    layout: scan_columns(s),
-                })
-            }
+            S::ResolvedWithRefScanNode(r) => Ok(Planned {
+                op: Box::new(WithRef {
+                    name: r.with_query_name.clone().unwrap_or_default(),
+                }),
+                layout: scan_columns(s),
+            }),
             S::ResolvedSampleScanNode(x) => self.sample_scan(x, outer),
             S::ResolvedAnalyticScanNode(a) => Err(analytic_scan_error(a)),
             S::ResolvedGraphTableScanNode(g) => self.graph_table(g, outer),

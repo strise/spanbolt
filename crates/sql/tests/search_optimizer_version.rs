@@ -116,28 +116,22 @@ fn every_kind_of_scan_counts() {
 }
 
 #[test]
-fn a_with_query_counts_its_scans_once_and_each_reference() {
+fn with_queries_are_not_counted() {
     let (e, db) = setup();
-    let refs = |cte: &str, n: usize| {
+    let refs = |n: usize, subqueries: usize| {
         let joins: String = (0..n)
             .map(|i| format!(" JOIN w AS w{i} ON w{i}.Id = d.Id"))
             .collect();
         format!(
-            "WITH w AS ({cte}) SELECT SCORE(d.T, 'acme') FROM Docs AS d{joins} WHERE SEARCH(d.T, 'acme')"
+            "WITH w AS (SELECT o.Id FROM Other AS o JOIN Other AS p ON p.Id = o.Id) SELECT SCORE(d.T, 'acme') FROM Docs AS d{joins} WHERE SEARCH(d.T, 'acme'){}",
+            not_exists(subqueries)
         )
     };
-    // 1 (definition) + 1 (Docs) + 5 references.
-    assert_refused(run(&e, &db, &refs("SELECT Id FROM Other", 5)), "SCORE");
-    // 2 (definition) + 1 (Docs) + 3 references: the references do not repeat the definition's scans.
-    run(
-        &e,
-        &db,
-        &refs(
-            "SELECT o.Id FROM Other AS o JOIN Other AS p ON p.Id = o.Id",
-            3,
-        ),
-    )
-    .expect("6 scans");
+    // Cloud Spanner accepted a CTE referenced twice beside a base table and 4 subqueries.
+    run(&e, &db, &refs(2, 4)).expect("CTE scans left out");
+    run(&e, &db, &refs(8, 0)).expect("CTE references left out");
+    // Scans outside the WITH queries still count.
+    assert_refused(run(&e, &db, &refs(1, 6)), "SCORE");
 }
 
 #[test]

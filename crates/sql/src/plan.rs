@@ -216,6 +216,11 @@ pub struct Planner<'c> {
     pub reads: Vec<crate::prepared::ScanRead>,
     /// The statement reads an INFORMATION_SCHEMA table.
     pub reads_info_schema: bool,
+    /// Table scans planned so far outside WITH queries, the size Cloud Spanner's search check
+    /// counts. A view counts the scans of its query, not itself.
+    relation_scans: usize,
+    /// The statement sets the `optimizer_version` hint.
+    optimizer_version_hint: bool,
     /// A table scan has `FOR UPDATE`.
     pub for_update: bool,
 }
@@ -234,6 +239,8 @@ pub struct SearchRules {
     search_scans: std::collections::HashSet<(usize, String)>,
     /// The column each SCORE reads.
     score_cols: Vec<ScoreUse>,
+    /// Search functions the statement calls, SEARCH_NGRAMS and SCORE_NGRAMS included (lower case).
+    functions: std::collections::HashSet<String>,
 }
 
 /// A base-table scan, for pairing SCORE with a SEARCH over the same scan.
@@ -974,6 +981,8 @@ impl<'c> Planner<'c> {
             graph_ref: None,
             reads: Vec::new(),
             reads_info_schema: false,
+            relation_scans: 0,
+            optimizer_version_hint: false,
             for_update: false,
         }
     }
@@ -981,7 +990,37 @@ impl<'c> Planner<'c> {
     /// Checks a statement's own hints and sets the rules for the hints inside it.
     pub fn statement_hints(&mut self, node: Node, hints: &[ResolvedOptionProto]) -> Result<()> {
         self.hint_rules = HintRules::statement(self.opts.emulator_compat, hints)?;
+        self.optimizer_version_hint = hints.iter().any(|h| {
+            let q = h.qualifier.as_deref().unwrap_or("");
+            (q.is_empty() || q.eq_ignore_ascii_case("spanner"))
+                && h.name
+                    .as_deref()
+                    .is_some_and(|n| n.eq_ignore_ascii_case("optimizer_version"))
+        });
         self.hint_rules.check(node, hints)
+    }
+
+    /// Cloud Spanner refuses search functions in a statement of 7 or more table scans unless the statement or the request names an optimizer version, whatever the
+    /// database default is. The error to raise when the request does not name one either.
+    pub fn optimizer_version_needed(&self) -> Option<Error> {
+        if self.opts.emulator_compat || self.optimizer_version_hint || self.relation_scans < 7 {
+            return None;
+        }
+        let functions = &self.search_rules.functions;
+        let named = [
+            "score",
+            "score_ngrams",
+            "snippet",
+            "search",
+            "search_ngrams",
+            "search_substring",
+        ]
+        .into_iter()
+        .find(|f| functions.contains(*f))?;
+        Some(Error::invalid_argument(format!(
+            "{} is only supported in queries with query optimizer version 6 or above.",
+            named.to_ascii_uppercase()
+        )))
     }
 
     /// Statement-level search checks once the whole statement is planned: on Cloud Spanner,
@@ -1262,6 +1301,9 @@ impl<'c> Planner<'c> {
                     return Err(unimplemented("WITH RECURSIVE"));
                 }
                 let mut entries = Vec::new();
+                // How Cloud Spanner counts WITH queries toward the search size limit is unsettled,
+                // so their scans are left out: undercounting only accepts more.
+                let relation_scans = self.relation_scans;
                 for e in &w.with_entry_list {
                     let sub = e
                         .with_subquery
@@ -1277,6 +1319,7 @@ impl<'c> Planner<'c> {
                         }) as BoxOp,
                     ));
                 }
+                self.relation_scans = relation_scans;
                 let body = w
                     .query
                     .as_deref()
@@ -1438,6 +1481,7 @@ impl<'c> Planner<'c> {
         }
         match rel {
             Relation::Table(tid) => {
+                self.relation_scans += 1;
                 let read = self.reads.len();
                 let op = self.base_table(tid, t, &base.hint_list, &layout, &idx, outer, conj)?;
                 let base_table_only = hint_value(&base.hint_list, "", "FORCE_INDEX")
@@ -1482,6 +1526,7 @@ impl<'c> Planner<'c> {
                 })
             }
             Relation::Info(it) => {
+                self.relation_scans += 1;
                 self.reads_info_schema = true;
                 let key = it
                     .columns
@@ -2847,8 +2892,13 @@ impl<'c> Planner<'c> {
         crate::validate::function(full_fn_name(b))?;
         let name = fn_name(b).to_string();
         self.analysis_error(&name, b)?;
-        if crate::search::is_search_function(&name) && self.search.function.is_none() {
-            self.search.function = Some(name.clone());
+        if crate::search::is_search_function(&name) {
+            if self.search.function.is_none() {
+                self.search.function = Some(name.clone());
+            }
+            self.search_rules.functions.insert(name.clone());
+        } else if matches!(name.as_str(), "search_ngrams" | "score_ngrams") {
+            self.search_rules.functions.insert(name.clone());
         }
         let misplaced = if self.opts.emulator_compat {
             None

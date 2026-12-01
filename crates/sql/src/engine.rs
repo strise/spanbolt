@@ -70,6 +70,8 @@ pub struct Stmt<'a> {
     pub sql: &'a str,
     pub params: Option<&'a prost_types::Struct>,
     pub param_types: &'a HashMap<String, pb::Type>,
+    /// The request names an optimizer version (`QueryOptions.optimizer_version`).
+    pub optimizer_version: bool,
 }
 
 impl Engine {
@@ -575,6 +577,11 @@ impl Engine {
         }
         let params_json = serde_json::to_string(&decl).unwrap_or_else(|_| "{}".into());
         let p = self.prepare_sql(cat, st.sql, params_json)?;
+        if let Some(e) = &p.needs_optimizer_version
+            && !st.optimizer_version
+        {
+            return Err(e.clone());
+        }
         // Schema expressions (generated TOKENLIST columns) may produce TOKENLIST; queries may not.
         if matches!(p.body, Body::Query { .. })
             && p.fields.iter().any(|(_, t)| matches!(t, Type::TokenList))
@@ -681,6 +688,7 @@ impl Engine {
                 check_no_struct_columns(&fields)?;
                 let p = planner.scan(scan, &Scope::TOP)?;
                 planner.finish_search()?;
+                let needs_optimizer_version = planner.optimizer_version_needed();
                 if planner.for_update && has_hint(hints, "", "lock_scanned_ranges") {
                     return Err(Error::invalid_argument(lock_message(
                         self.opts.emulator_compat,
@@ -710,12 +718,14 @@ impl Engine {
                     subplans: planner.subplans,
                     reads: planner.reads,
                     reads_info_schema: planner.reads_info_schema,
+                    needs_optimizer_version,
                     for_update: planner.for_update,
                 })
             }
             Some(node) => {
                 let (dml, fields) = crate::dml::plan(&mut planner, &node)?;
                 planner.finish_search()?;
+                let needs_optimizer_version = planner.optimizer_version_needed();
                 check_no_struct_columns(&fields)?;
                 Ok(Prepared {
                     body: Body::Dml(dml),
@@ -725,6 +735,7 @@ impl Engine {
                     subplans: planner.subplans,
                     reads: planner.reads,
                     reads_info_schema: planner.reads_info_schema,
+                    needs_optimizer_version,
                     for_update: planner.for_update,
                 })
             }
@@ -796,6 +807,10 @@ impl Engine {
             sql: &req.sql,
             params: req.params.as_ref(),
             param_types: &req.param_types,
+            optimizer_version: req
+                .query_options
+                .as_ref()
+                .is_some_and(|o| !o.optimizer_version.is_empty()),
         };
         let mode = pb::execute_sql_request::QueryMode::try_from(req.query_mode)
             .unwrap_or(pb::execute_sql_request::QueryMode::Normal);
@@ -964,6 +979,8 @@ impl Engine {
                 sql: &s.sql,
                 params: s.params.as_ref(),
                 param_types: &s.param_types,
+                // ExecuteBatchDmlRequest carries no QueryOptions.
+                optimizer_version: false,
             };
             let run = || -> Result<pb::ResultSet> {
                 if !looks_like_dml(&s.sql) {
@@ -1025,6 +1042,10 @@ impl Engine {
             sql: &req.sql,
             params: req.params.as_ref(),
             param_types: &req.param_types,
+            optimizer_version: req
+                .query_options
+                .as_ref()
+                .is_some_and(|o| !o.optimizer_version.is_empty()),
         };
         let p = self.prepare(&cat, &st)?;
         match &p.body {
@@ -1045,6 +1066,8 @@ impl Engine {
             sql: &req.sql,
             params: req.params.as_ref(),
             param_types: &req.param_types,
+            // PartitionQueryRequest carries no QueryOptions.
+            optimizer_version: false,
         };
         let p = self.prepare(&cat, &st)?;
         if let Body::Dml(_) = p.body {

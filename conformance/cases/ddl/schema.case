@@ -150,6 +150,9 @@ ddl:
 expect:
   error: FAILED_PRECONDITION
   message: Reducing the length of column V to 3 is not allowed because it has a value of length 6 at key: {Int64(1)}
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Reducing the length of column T.V to 3 is not allowed because it has a value of length 6 at key: [1]
 
 case add_column_then_read
 schema:

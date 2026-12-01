@@ -90,8 +90,8 @@
     },
     "ddl": {
       "error": 0,
-      "fail": 9,
-      "pass": 558,
+      "fail": 8,
+      "pass": 559,
       "skipped": 1,
       "total": 578,
       "unimplemented": 10
@@ -235,9 +235,9 @@
     "mutations": {
       "error": 0,
       "fail": 0,
-      "pass": 142,
+      "pass": 143,
       "skipped": 14,
-      "total": 156,
+      "total": 157,
       "unimplemented": 0
     },
     "net": {
@@ -956,9 +956,9 @@
       ]
     },
     {
-      "detail": "line 39:\n  status: expected INVALID_ARGUMENT, got OK",
+      "detail": null,
       "name": "ddl/database_options/optimizer_version_control",
-      "status": "fail",
+      "status": "pass",
       "tags": [
         "ddl"
       ]
@@ -5162,6 +5162,14 @@
         "ddl",
         "views",
         "oracle"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/cell_limits/string_max_over_limit_by_update",
+      "status": "pass",
+      "tags": [
+        "mutations"
       ]
     },
     {
@@ -47958,10 +47966,10 @@
   "target": "127.0.0.1:55027",
   "totals": {
     "error": 0,
-    "fail": 42,
-    "pass": 5122,
+    "fail": 41,
+    "pass": 5124,
     "skipped": 24,
-    "total": 5222,
+    "total": 5223,
     "unimplemented": 34
   },
   "unimplemented": "skip"

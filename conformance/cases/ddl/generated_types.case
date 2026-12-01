@@ -13,12 +13,16 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: Error parsing the definition of generated column `T`.`G`: Expected type STRING; found INT64 [at 1:2]
+expect@spanner:
+  same
 
 case gen_int_to_float
 ddl:
   ALTER TABLE T ADD COLUMN G FLOAT64 AS (A) STORED
 expect:
   ok
+expect@spanner:
+  same
 
 case gen_bytes_to_string_virtual
 ddl:
@@ -26,3 +30,5 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: Error parsing the definition of generated column `T`.`G`: Expected type STRING; found BYTES [at 1:2]
+expect@spanner:
+  same

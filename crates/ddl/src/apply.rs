@@ -2139,6 +2139,18 @@ impl Schema {
                 return Err(if compat { inv(msg) } else { pre(msg) });
             }
         }
+        // The emulator accepts any key column type; production takes TOKENLIST only.
+        if !compat {
+            for c in index.columns.iter().filter_map(|c| t.column_exact(c)) {
+                if c.ty != ColumnType::TokenList {
+                    return Err(pre(format!(
+                        "Search Index {n} must be indexed on TOKENLIST columns but it is defined on {} which is of type {}.",
+                        c.name,
+                        base_type(&c.ty)
+                    )));
+                }
+            }
+        }
         for o in &index.order_by {
             match t.column(&o.column) {
                 None => {
@@ -2870,9 +2882,14 @@ impl Schema {
                         .iter()
                         .any(|(k, _)| k.eq_ignore_ascii_case("default_sequence_kind"));
                 if !has_kind {
-                    return Err(inv(
-                        "The sequence does not have a valid sequence kind. Please specify the sequence kind explicitly or set the database option `default_sequence_kind`.".to_string(),
-                    ));
+                    let subject = if compat {
+                        "The sequence".to_string()
+                    } else {
+                        sequence.name.clone()
+                    };
+                    return Err(inv(format!(
+                        "{subject} does not have a valid sequence kind. Please specify the sequence kind explicitly or set the database option `default_sequence_kind`."
+                    )));
                 }
                 self.sequences.insert(k.clone(), sequence.clone());
                 self.push_order(ObjectKind::Sequence, k);

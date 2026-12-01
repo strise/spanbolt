@@ -1,0 +1,130 @@
+# How a cell's size is measured against its limit: STRING(MAX) in characters, multi-byte
+# characters, ARRAY cells as the sum of their elements, and BYTES(MAX) just under 10 MiB.
+tags: mutations
+schema:
+  CREATE TABLE T (
+    K INT64 NOT NULL,
+    S STRING(MAX),
+    B BYTES(MAX),
+    SA ARRAY<STRING(MAX)>,
+    BA ARRAY<BYTES(MAX)>,
+  ) PRIMARY KEY (K)
+
+case string_max_at_char_limit
+dml:
+  INSERT INTO T (K, S) VALUES (1, CONCAT(REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 524288)))
+expect:
+  count: 1
+expect@spanner:
+  same
+
+case string_max_over_char_limit
+dml:
+  INSERT INTO T (K, S) VALUES (1, CONCAT(REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 524289)))
+expect:
+  error: FAILED_PRECONDITION
+  message: New value exceeds the maximum size limit for this column: T.S, size: 2621441, limit: 2621440.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: New value exceeds the maximum size limit for this column in this database: T.S, size: 2621441, limit: 2621440.
+
+case string_max_two_byte_at_char_limit
+dml:
+  INSERT INTO T (K, S) VALUES (1, CONCAT(REPEAT('é', 524288), REPEAT('é', 524288), REPEAT('é', 524288), REPEAT('é', 524288), REPEAT('é', 524288)))
+expect:
+  count: 1
+expect@spanner:
+  same
+
+case string_max_two_byte_over_char_limit
+dml:
+  INSERT INTO T (K, S) VALUES (1, CONCAT(REPEAT('é', 524288), REPEAT('é', 524288), REPEAT('é', 524288), REPEAT('é', 524288), REPEAT('é', 524288), REPEAT('é', 1)))
+expect:
+  error: FAILED_PRECONDITION
+  message: New value exceeds the maximum size limit for this column: T.S, size: 2621441, limit: 2621440.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: New value exceeds the maximum size limit for this column in this database: T.S, size: 2621441, limit: 2621440.
+
+case string_max_four_byte_at_char_limit
+dml:
+  INSERT INTO T (K, S) VALUES (1, CONCAT(REPEAT('😀', 262144), REPEAT('😀', 262144), REPEAT('😀', 262144), REPEAT('😀', 262144), REPEAT('😀', 262144), REPEAT('😀', 262144), REPEAT('😀', 262144), REPEAT('😀', 262144), REPEAT('😀', 262144), REPEAT('😀', 262144)))
+expect:
+  count: 1
+expect@spanner:
+  error: RESOURCE_EXHAUSTED
+  message: Row is too large.
+
+case string_array_element_over_char_limit
+dml:
+  INSERT INTO T (K, SA) VALUES (1, [CONCAT(REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 524289))])
+expect:
+  error: FAILED_PRECONDITION
+  message: New value exceeds the maximum size limit for this column: T.SA, size: 2621441, limit: 2621440.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: New value exceeds the maximum size limit for elements in this column in this database: T.SA, size: 2621441, limit: 2621440.
+
+case string_array_four_elements_at_char_limit
+dml:
+  INSERT INTO T (K, SA) VALUES (1, [CONCAT(REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 524288)), CONCAT(REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 524288)), CONCAT(REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 524288)), CONCAT(REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 524288))])
+expect:
+  error: OUT_OF_RANGE
+  message: Cannot construct array Value larger than 10485760 bytes
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: New value exceeds the maximum size limit for this column in this database: T.SA, size: 10485780, limit: 10485760.
+
+case string_array_two_byte_elements
+dml:
+  INSERT INTO T (K, SA) VALUES (1, [CONCAT(REPEAT('é', 524288), REPEAT('é', 524288), REPEAT('é', 524288), REPEAT('é', 524288), REPEAT('é', 524288)), CONCAT(REPEAT('é', 524288), REPEAT('é', 524288), REPEAT('é', 524288), REPEAT('é', 524288), REPEAT('é', 524288))])
+expect:
+  error: OUT_OF_RANGE
+  message: Cannot construct array Value larger than 10485760 bytes
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: New value exceeds the maximum size limit for this column in this database: T.SA, size: 10485770, limit: 10485760.
+
+case bytes_array_two_halves
+dml:
+  INSERT INTO T (K, BA) VALUES (1, [CAST(CONCAT(REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 1048576)) AS BYTES), CAST(CONCAT(REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 1048576)) AS BYTES)])
+expect:
+  error: OUT_OF_RANGE
+  message: Cannot construct array Value larger than 10485760 bytes
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: New value exceeds the maximum size limit for this column in this database: T.BA, size: 10485770, limit: 10485760.
+
+case bytes_array_with_null
+dml:
+  INSERT INTO T (K, BA) VALUES (1, [CAST(CONCAT(REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 1048576)) AS BYTES), NULL, CAST(CONCAT(REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 1048576)) AS BYTES)])
+expect:
+  error: OUT_OF_RANGE
+  message: Cannot construct array Value larger than 10485760 bytes
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: New value exceeds the maximum size limit for this column in this database: T.BA, size: 10485771, limit: 10485760.
+
+case bytes_max_10mib_less_100
+dml:
+  INSERT INTO T (K, B) VALUES (1, CAST(CONCAT(REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 1048476)) AS BYTES))
+expect:
+  count: 1
+expect@spanner:
+  same
+
+case bytes_max_10mib_less_1kib
+dml:
+  INSERT INTO T (K, B) VALUES (1, CAST(CONCAT(REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 1047552)) AS BYTES))
+expect:
+  count: 1
+expect@spanner:
+  same
+
+case bytes_max_9mib
+dml:
+  INSERT INTO T (K, B) VALUES (1, CAST(CONCAT(REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 1048576), REPEAT('a', 1048576)) AS BYTES))
+expect:
+  count: 1
+expect@spanner:
+  same

@@ -3148,6 +3148,7 @@ impl<'c> Planner<'c> {
         ));
         match kind {
             SubqueryType::Scalar | SubqueryType::Array | SubqueryType::Exists => {
+                let compat = self.opts.emulator_compat;
                 let compute = move |cx: &Cx, env: &Env| -> Result<Value> {
                     let mut it = op.open(cx, env)?;
                     match kind {
@@ -3157,7 +3158,7 @@ impl<'c> Planner<'c> {
                             for r in it {
                                 v.push(r?.get(pos).cloned().unwrap_or(Value::Null));
                             }
-                            Ok(Value::Array(Arc::from(v)))
+                            crate::value_ops::make_array(v, compat)
                         }
                         _ => {
                             let first = it.next().transpose()?;

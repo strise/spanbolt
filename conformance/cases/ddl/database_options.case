@@ -41,6 +41,8 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: Error parsing Spanner DDL statement: ALTER DATABASE `<dbid>` SET OPTIONS (optimizer_version = 6) : Option: optimizer_version is unknown.
+expect@spanner:
+  ok
 
 case optimizer_statistics_package_unknown
 ddl:
@@ -67,6 +69,8 @@ ddl:
   ALTER DATABASE `<dbid>` SET OPTIONS (default_sequence_kind = 'bit_reversed_positive')
 expect:
   ok
+expect@spanner:
+  same
 
 case default_time_zone_unknown
 ddl:
@@ -94,6 +98,8 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: Error parsing Spanner DDL statement: CREATE SEQUENCE S OPTIONS (sequence_kind = 'no_such_kind') : Unsupported sequence kind: no_such_kind
+expect@spanner:
+  same
 
 case sequence_kind_missing
 ddl:
@@ -101,6 +107,9 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: The sequence does not have a valid sequence kind. Please specify the sequence kind explicitly or set the database option `default_sequence_kind`.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: S does not have a valid sequence kind. Please specify the sequence kind explicitly or set the database option `default_sequence_kind`.
 
 case sequence_unknown_option
 ddl:
@@ -108,6 +117,8 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: Error parsing Spanner DDL statement: CREATE SEQUENCE S OPTIONS (sequence_kind = 'bit_reversed_positive', no_such_option = 1) : Option: no_such_option is unknown.
+expect@spanner:
+  same
 
 case sequence_kind_from_database_default
 ddl:
@@ -115,3 +126,5 @@ ddl:
   CREATE SEQUENCE S
 expect:
   ok
+expect@spanner:
+  same

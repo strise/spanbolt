@@ -1,0 +1,42 @@
+# Dropping or replacing a view another view selects from.
+tags: ddl
+schema:
+  CREATE TABLE T (
+    K INT64 NOT NULL,
+    V INT64,
+  ) PRIMARY KEY (K);
+  CREATE VIEW V1 SQL SECURITY INVOKER AS SELECT T.K AS K, T.V AS V FROM T;
+  CREATE VIEW V2 SQL SECURITY INVOKER AS SELECT V1.K AS K FROM V1
+
+case drop_view_used_by_view
+ddl:
+  DROP VIEW V1
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot drop VIEW `V1` on which there are dependent views: V2.
+
+case drop_view_leaf_control
+ddl:
+  DROP VIEW V2
+expect:
+  ok
+
+case replace_view_drops_used_column
+ddl:
+  CREATE OR REPLACE VIEW V1 SQL SECURITY INVOKER AS SELECT T.V AS V FROM T
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot alter VIEW `V1`. The new definition causes the definition of VIEW `V2` to become invalid with the following diagnostic message: Name K not found inside V1 [at 1:52]
+
+case replace_view_changes_used_column_type
+ddl:
+  CREATE OR REPLACE VIEW V1 SQL SECURITY INVOKER AS SELECT CAST(T.K AS STRING) AS K, T.V AS V FROM T
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot alter VIEW `V1`. Action would implicitly change the type of an output column for VIEW `V2` from `INT64` to `STRING`. Tip: Give explicit type to output columns in the VIEW definition before making this change by adding casts/conversions to the intended final output type.
+
+case replace_view_adds_column_control
+ddl:
+  CREATE OR REPLACE VIEW V1 SQL SECURITY INVOKER AS SELECT T.K AS K, T.V AS V, 1 AS X FROM T
+expect:
+  ok

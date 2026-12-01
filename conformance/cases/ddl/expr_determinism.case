@@ -1,0 +1,201 @@
+# What CHECK constraints, generated columns and DEFAULT expressions may contain: non-deterministic
+# functions, subqueries and references to other columns. Each case has one statement; the
+# `*_control` cases are shapes that must be accepted.
+tags: ddl
+schema:
+  CREATE TABLE T (
+    K INT64 NOT NULL,
+    A INT64,
+    B INT64,
+    S STRING(MAX),
+    D DATE,
+    TS TIMESTAMP OPTIONS (allow_commit_timestamp = true),
+  ) PRIMARY KEY (K)
+
+case check_current_timestamp
+ddl:
+  ALTER TABLE T ADD CONSTRAINT C1 CHECK (TS < CURRENT_TIMESTAMP())
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing expression 'TS < CURRENT_TIMESTAMP()' from check constraint 'C1' in table 'T': Expression is non-deterministic due to the use of non-deterministic function `CURRENT_TIMESTAMP`. Expression of check constraints must yield the same value for the same dependent column values. Non-deterministic functions inside the expressions are not allowed.
+
+case check_current_date
+ddl:
+  ALTER TABLE T ADD CONSTRAINT C1 CHECK (D <= CURRENT_DATE())
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing expression 'D <= CURRENT_DATE()' from check constraint 'C1' in table 'T': Expression is non-deterministic due to the use of non-deterministic function `CURRENT_DATE`. Expression of check constraints must yield the same value for the same dependent column values. Non-deterministic functions inside the expressions are not allowed.
+
+case check_generate_uuid
+ddl:
+  ALTER TABLE T ADD CONSTRAINT C1 CHECK (S != GENERATE_UUID())
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing expression 'S != GENERATE_UUID()' from check constraint 'C1' in table 'T': Expression is non-deterministic due to the use of non-deterministic function `GENERATE_UUID`. Expression of check constraints must yield the same value for the same dependent column values. Non-deterministic functions inside the expressions are not allowed.
+
+case check_rand
+ddl:
+  ALTER TABLE T ADD CONSTRAINT C1 CHECK (A > RAND())
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing expression 'A > RAND()' from check constraint 'C1' in table 'T': Unsupported built-in function: RAND
+
+case check_pending_commit_timestamp
+ddl:
+  ALTER TABLE T ADD CONSTRAINT C1 CHECK (TS != PENDING_COMMIT_TIMESTAMP())
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing expression 'TS != PENDING_COMMIT_TIMESTAMP()' from check constraint 'C1' in table 'T': The PENDING_COMMIT_TIMESTAMP() function may only be used as a value for INSERT or UPDATE of an appropriately typed column. It cannot be used in SELECT, or as the input to any other scalar expression.
+
+case check_scalar_subquery
+ddl:
+  ALTER TABLE T ADD CONSTRAINT C1 CHECK (A < (SELECT 5))
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing expression 'A < (SELECT 5)' from check constraint 'C1' in table 'T': Cannot use non-scalar expressions inside check constraints.
+
+case check_exists_subquery
+ddl:
+  ALTER TABLE T ADD CONSTRAINT C1 CHECK (EXISTS (SELECT 1))
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing expression 'EXISTS (SELECT 1)' from check constraint 'C1' in table 'T': Cannot use non-scalar expressions inside check constraints.
+
+case check_create_table_current_timestamp
+ddl:
+  CREATE TABLE U (
+    K INT64 NOT NULL,
+    TS TIMESTAMP,
+    CONSTRAINT C1 CHECK (TS < CURRENT_TIMESTAMP()),
+  ) PRIMARY KEY (K)
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing expression 'TS < CURRENT_TIMESTAMP()' from check constraint 'C1' in table 'U': Expression is non-deterministic due to the use of non-deterministic function `CURRENT_TIMESTAMP`. Expression of check constraints must yield the same value for the same dependent column values. Non-deterministic functions inside the expressions are not allowed.
+
+case check_control
+ddl:
+  ALTER TABLE T ADD CONSTRAINT C1 CHECK (A > B)
+expect:
+  ok
+
+case stored_current_timestamp
+ddl:
+  ALTER TABLE T ADD COLUMN G TIMESTAMP AS (CURRENT_TIMESTAMP()) STORED
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the definition of generated column `T`.`G`: Expression is non-deterministic due to the use of non-deterministic function `CURRENT_TIMESTAMP`. Expression of stored generated columns must yield the same value for the same dependent column values. Non-deterministic functions inside the expressions are not allowed.
+
+case virtual_current_timestamp
+ddl:
+  ALTER TABLE T ADD COLUMN G TIMESTAMP AS (CURRENT_TIMESTAMP())
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the definition of generated column `T`.`G`: Expression is non-deterministic due to the use of non-deterministic function `CURRENT_TIMESTAMP`. Expression of stored generated columns must yield the same value for the same dependent column values. Non-deterministic functions inside the expressions are not allowed.
+
+case stored_current_date
+ddl:
+  ALTER TABLE T ADD COLUMN G DATE AS (CURRENT_DATE()) STORED
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the definition of generated column `T`.`G`: Expression is non-deterministic due to the use of non-deterministic function `CURRENT_DATE`. Expression of stored generated columns must yield the same value for the same dependent column values. Non-deterministic functions inside the expressions are not allowed.
+
+case stored_generate_uuid
+ddl:
+  ALTER TABLE T ADD COLUMN G STRING(MAX) AS (GENERATE_UUID()) STORED
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the definition of generated column `T`.`G`: Expression is non-deterministic due to the use of non-deterministic function `GENERATE_UUID`. Expression of stored generated columns must yield the same value for the same dependent column values. Non-deterministic functions inside the expressions are not allowed.
+
+case virtual_generate_uuid
+ddl:
+  ALTER TABLE T ADD COLUMN G STRING(MAX) AS (GENERATE_UUID())
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the definition of generated column `T`.`G`: Expression is non-deterministic due to the use of non-deterministic function `GENERATE_UUID`. Expression of stored generated columns must yield the same value for the same dependent column values. Non-deterministic functions inside the expressions are not allowed.
+
+case stored_rand
+ddl:
+  ALTER TABLE T ADD COLUMN G FLOAT64 AS (RAND()) STORED
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the definition of generated column `T`.`G`: Unsupported built-in function: RAND
+
+case stored_pending_commit_timestamp
+ddl:
+  ALTER TABLE T ADD COLUMN G TIMESTAMP AS (PENDING_COMMIT_TIMESTAMP()) STORED
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the definition of generated column `T`.`G`: The PENDING_COMMIT_TIMESTAMP() function may only be used as a value for INSERT or UPDATE of an appropriately typed column. It cannot be used in SELECT, or as the input to any other scalar expression.
+
+case stored_scalar_subquery
+ddl:
+  ALTER TABLE T ADD COLUMN G INT64 AS ((SELECT 1)) STORED
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the definition of generated column `T`.`G`: Cannot use non-scalar expressions inside stored generated columns.
+
+case stored_create_table_current_timestamp
+ddl:
+  CREATE TABLE U (
+    K INT64 NOT NULL,
+    G TIMESTAMP AS (CURRENT_TIMESTAMP()) STORED,
+  ) PRIMARY KEY (K)
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the definition of generated column `U`.`G`: Expression is non-deterministic due to the use of non-deterministic function `CURRENT_TIMESTAMP`. Expression of stored generated columns must yield the same value for the same dependent column values. Non-deterministic functions inside the expressions are not allowed.
+
+case stored_control
+ddl:
+  ALTER TABLE T ADD COLUMN G INT64 AS (A + B) STORED
+expect:
+  ok
+
+case default_column_reference
+ddl:
+  ALTER TABLE T ADD COLUMN E INT64 DEFAULT (A)
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the default value of column `T`.`E`: Default value expression of column `E` has a reference to another column. Default expressions referencing other columns are not supported.
+
+case default_column_reference_create_table
+ddl:
+  CREATE TABLE U (
+    K INT64 NOT NULL,
+    A INT64,
+    E INT64 DEFAULT (A + 1),
+  ) PRIMARY KEY (K)
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the default value of column `U`.`E`: Default value expression of column `E` has a reference to another column. Default expressions referencing other columns are not supported.
+
+case default_set_column_reference
+ddl:
+  ALTER TABLE T ALTER COLUMN B SET DEFAULT (A)
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the default value of column `T`.`B`: Default value expression of column `B` has a reference to another column. Default expressions referencing other columns are not supported.
+
+case default_scalar_subquery
+ddl:
+  ALTER TABLE T ADD COLUMN E INT64 DEFAULT ((SELECT 1))
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the default value of column `T`.`E`: Cannot use non-scalar expressions inside column default.
+
+case default_pending_commit_timestamp
+ddl:
+  ALTER TABLE T ADD COLUMN E TIMESTAMP DEFAULT (PENDING_COMMIT_TIMESTAMP()) OPTIONS (allow_commit_timestamp = true)
+expect:
+  ok
+
+case default_current_timestamp_control
+ddl:
+  ALTER TABLE T ADD COLUMN E TIMESTAMP DEFAULT (CURRENT_TIMESTAMP())
+expect:
+  ok
+
+case default_generate_uuid_control
+ddl:
+  ALTER TABLE T ADD COLUMN E STRING(36) DEFAULT (GENERATE_UUID())
+expect:
+  ok

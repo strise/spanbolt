@@ -1,0 +1,22 @@
+# Dropping a sequence a DEFAULT uses.
+tags: ddl
+schema:
+  CREATE SEQUENCE Seq OPTIONS (sequence_kind = 'bit_reversed_positive');
+  CREATE SEQUENCE Free OPTIONS (sequence_kind = 'bit_reversed_positive');
+  CREATE TABLE U (
+    K INT64 NOT NULL,
+    N INT64 DEFAULT (GET_NEXT_SEQUENCE_VALUE(SEQUENCE Seq)),
+  ) PRIMARY KEY (K)
+
+case drop_sequence_used_by_default
+ddl:
+  DROP SEQUENCE Seq
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot drop SEQUENCE `Seq` on which there is a dependent column: U.N.
+
+case drop_sequence_free_control
+ddl:
+  DROP SEQUENCE Free
+expect:
+  ok

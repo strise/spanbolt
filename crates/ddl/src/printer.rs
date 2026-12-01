@@ -454,12 +454,24 @@ impl Schema {
                     .collect()
             }
         };
+        if access {
+            out.extend(self.object_grants(
+                |g| *g == GrantObject::Schema(None),
+                "USAGE ON SCHEMA DEFAULT",
+            ));
+        }
         for key in ordered(ObjectKind::Schema) {
             if let Some(name) = self.schemas.get(key) {
                 out.push(format!(
                     "CREATE SCHEMA {}",
                     crate::parser::quote_ident(name)
                 ));
+                if access {
+                    out.extend(self.object_grants(
+                        |g| matches!(g, GrantObject::Schema(Some(n)) if n == name),
+                        &format!("USAGE ON SCHEMA {}", crate::parser::quote_ident(name)),
+                    ));
+                }
             }
         }
         for key in ordered(ObjectKind::Sequence) {

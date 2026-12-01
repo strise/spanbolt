@@ -374,3 +374,49 @@ expect@spanner:
   ["spanner_info_reader"]
   ["spanner_secure_context_reader"]
   ["spanner_sys_reader"]
+
+case schema_usage
+schema:
+  CREATE SCHEMA private_persons_x;
+  CREATE TABLE private_persons_x.persons (
+    id STRING(36) NOT NULL,
+    col1 STRING(MAX),
+    col2 INT64,
+  ) PRIMARY KEY (id);
+  CREATE ROLE screening_pp_reader_role;
+  CREATE ROLE r
+ddl:
+  GRANT USAGE ON SCHEMA private_persons_x TO ROLE screening_pp_reader_role
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: GRANT USAGE ON SCHEMA private_persons_x TO ROLE screening_pp_reader_role : Syntax error on line 1, column 16: Encountered 'SCHEMA' while parsing: target_type
+ddl:
+  GRANT USAGE ON SCHEMA private_persons_x TO ROLE screening_pp_reader_role
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: GRANT USAGE ON SCHEMA private_persons_x TO ROLE screening_pp_reader_role : Syntax error on line 1, column 16: Encountered 'SCHEMA' while parsing: target_type
+ddl:
+  GRANT SELECT(col1, col2) ON TABLE private_persons_x.persons TO ROLE r
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: GRANT SELECT(col1, col2) ON TABLE private_persons_x.persons TO ROLE r : Emulator does not yet support column level access controls
+ddl:
+  GRANT USAGE ON SCHEMA DEFAULT TO ROLE r
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: GRANT USAGE ON SCHEMA DEFAULT TO ROLE r : Syntax error on line 1, column 16: Encountered 'SCHEMA' while parsing: target_type
+ddl:
+  GRANT USAGE ON SCHEMA Nope TO ROLE r
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: GRANT USAGE ON SCHEMA Nope TO ROLE r : Syntax error on line 1, column 16: Encountered 'SCHEMA' while parsing: target_type
+ddl:
+  REVOKE USAGE ON SCHEMA DEFAULT FROM ROLE r
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: REVOKE USAGE ON SCHEMA DEFAULT FROM ROLE r : Syntax error on line 1, column 17: Encountered 'SCHEMA' while parsing: target_type
+get_ddl
+expect:
+  statements:
+  "CREATE SCHEMA private_persons_x"
+  "CREATE TABLE private_persons_x.persons (\n  id STRING(36) NOT NULL,\n  col1 STRING(MAX),\n  col2 INT64,\n) PRIMARY KEY(id)"

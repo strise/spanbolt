@@ -460,8 +460,19 @@ impl<'a> Parser<'a> {
             self.rename()
         } else if self.is_kw("GRANT") || self.is_kw("REVOKE") {
             let kind = self.found().to_ascii_uppercase();
+            let start = self.toks[self.pos].start;
             let ddl = self.rest_text();
             let grant = parse_grant(&ddl)?;
+            // The emulator knows USAGE but no SCHEMA target.
+            if self.emulator
+                && let Some((at, found)) = &grant.usage_schema
+            {
+                return Err(syntax(
+                    self.src,
+                    start + at,
+                    &format!("Encountered '{found}' while parsing: target_type"),
+                ));
+            }
             // The emulator reports one error per privilege with a column list.
             let error = "Emulator does not yet support column level access controls";
             if self.emulator && grant.column_privileges == 1 {
@@ -1877,6 +1888,8 @@ pub(crate) struct GrantStmt {
     pub roles: Vec<String>,
     /// Privileges given a column list (`SELECT(a, b)`), which the emulator rejects.
     pub column_privileges: usize,
+    /// Offset and text of the `SCHEMA` keyword of `USAGE ON SCHEMA`, which the emulator rejects.
+    pub usage_schema: Option<(usize, String)>,
 }
 
 /// Parses `GRANT ... TO ROLE ...` or `REVOKE ... FROM ROLE ...`.
@@ -1897,6 +1910,7 @@ pub(crate) fn parse_grant(ddl: &str) -> R<GrantStmt> {
     };
     let mut objects = Vec::new();
     let mut column_privileges = 0;
+    let mut usage_schema = None;
     if p.eat_kw("ROLE") {
         objects.extend(names(&mut p)?.into_iter().map(GrantObject::Role));
     } else if p.eat_kw("EXECUTE") {
@@ -1904,6 +1918,19 @@ pub(crate) fn parse_grant(ddl: &str) -> R<GrantStmt> {
         p.expect_kw("TABLE")?;
         p.expect_kw("FUNCTION")?;
         objects.extend(names(&mut p)?.into_iter().map(GrantObject::TableFunction));
+    } else if p.eat_kw("USAGE") {
+        p.expect_kw("ON")?;
+        usage_schema = Some((p.toks[p.pos].start, p.found().to_string()));
+        p.expect_kw("SCHEMA")?;
+        if p.eat_kw("DEFAULT") {
+            objects.push(GrantObject::Schema(None));
+        } else {
+            objects.extend(
+                names(&mut p)?
+                    .into_iter()
+                    .map(|s| GrantObject::Schema(Some(s))),
+            );
+        }
     } else {
         let mut privileges: Vec<(Privilege, Option<Vec<String>>)> = Vec::new();
         loop {
@@ -1974,6 +2001,7 @@ pub(crate) fn parse_grant(ddl: &str) -> R<GrantStmt> {
         objects,
         roles,
         column_privileges,
+        usage_schema,
     })
 }
 

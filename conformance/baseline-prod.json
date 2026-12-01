@@ -2,8 +2,8 @@
   "by_tag": {
     "admin": {
       "error": 0,
-      "fail": 1,
-      "pass": 24,
+      "fail": 0,
+      "pass": 25,
       "skipped": 0,
       "total": 25,
       "unimplemented": 0
@@ -90,8 +90,8 @@
     },
     "ddl": {
       "error": 0,
-      "fail": 9,
-      "pass": 558,
+      "fail": 8,
+      "pass": 559,
       "skipped": 1,
       "total": 578,
       "unimplemented": 10
@@ -964,7 +964,7 @@
       ]
     },
     {
-      "detail": "line 48:\n  status: expected FAILED_PRECONDITION, got OK",
+      "detail": "line 46:\n  status: expected FAILED_PRECONDITION, got OK",
       "name": "ddl/database_options/optimizer_statistics_package_unknown",
       "status": "fail",
       "tags": [
@@ -988,7 +988,7 @@
       ]
     },
     {
-      "detail": "line 76:\n  status: expected FAILED_PRECONDITION, got OK",
+      "detail": "line 72:\n  status: expected FAILED_PRECONDITION, got OK",
       "name": "ddl/database_options/default_time_zone_unknown",
       "status": "fail",
       "tags": [
@@ -1004,7 +1004,7 @@
       ]
     },
     {
-      "detail": "line 96:\n  status: expected INVALID_ARGUMENT, got OK",
+      "detail": "line 92:\n  status: expected INVALID_ARGUMENT, got OK",
       "name": "ddl/database_options/sequence_kind_unknown",
       "status": "fail",
       "tags": [
@@ -1020,7 +1020,7 @@
       ]
     },
     {
-      "detail": "line 115:\n  status: expected INVALID_ARGUMENT, got OK",
+      "detail": "line 106:\n  status: expected INVALID_ARGUMENT, got OK",
       "name": "ddl/database_options/sequence_unknown_option",
       "status": "fail",
       "tags": [
@@ -3581,9 +3581,9 @@
       ]
     },
     {
-      "detail": "line 148:\n  message:\n    - Reducing the length of column V to 3 is not allowed because it has a value of length 6 at key: {Int64(1)}\n    + Reducing the length of column T.V to 3 is not allowed because it has a value of length 6 at key: [1]",
+      "detail": null,
       "name": "ddl/schema/shrink_string_with_long_data",
-      "status": "fail",
+      "status": "pass",
       "tags": [
         "ddl",
         "admin"
@@ -47955,11 +47955,11 @@
       ]
     }
   ],
-  "target": "127.0.0.1:57149",
+  "target": "127.0.0.1:55027",
   "totals": {
     "error": 0,
-    "fail": 42,
-    "pass": 5122,
+    "fail": 41,
+    "pass": 5123,
     "skipped": 24,
     "total": 5222,
     "unimplemented": 34

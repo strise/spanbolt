@@ -71,19 +71,26 @@ expect@spanner:
   error: FAILED_PRECONDITION
   message: New value exceeds the maximum size limit for this column in this database: T.J, size: 10485762, limit: 10485760.
 
-case string_max_over_10mib_by_update
+case string_max_over_limit_by_update
 dml:
-  INSERT INTO T (K, S) VALUES (1, CONCAT(REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288), REPEAT('a', 524288)))
+  INSERT INTO T (K, S) VALUES (1, CONCAT(REPEAT('a', 500000), REPEAT('a', 500000), REPEAT('a', 500000)))
 expect:
-  error: FAILED_PRECONDITION
-  message: New value exceeds the maximum size limit for this column: T.S, size: 6291456, limit: 2621440.
+  count: 1
 expect@spanner:
-  error: FAILED_PRECONDITION
-  message: New value exceeds the maximum size limit for this column in this database: T.S, size: 6291456, limit: 2621440.
+  same
 dml:
   UPDATE T SET S = CONCAT(S, S) WHERE K = 1
 expect:
-  count: 0
+  error: FAILED_PRECONDITION
+  message: New value exceeds the maximum size limit for this column: T.S, size: 3000000, limit: 2621440.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: New value exceeds the maximum size limit for this column in this database: T.S, size: 3000000, limit: 2621440.
+query:
+  SELECT CHAR_LENGTH(S) FROM T WHERE K = 1
+expect:
+  columns: INT64
+  ["1500000"]
 expect@spanner:
   same
 

@@ -988,7 +988,7 @@
       ]
     },
     {
-      "detail": "line 72:\n  status: expected FAILED_PRECONDITION, got OK",
+      "detail": "line 76:\n  status: expected FAILED_PRECONDITION, got OK",
       "name": "ddl/database_options/default_time_zone_unknown",
       "status": "fail",
       "tags": [
@@ -1004,7 +1004,7 @@
       ]
     },
     {
-      "detail": "line 92:\n  status: expected INVALID_ARGUMENT, got OK",
+      "detail": "line 96:\n  status: expected INVALID_ARGUMENT, got OK",
       "name": "ddl/database_options/sequence_kind_unknown",
       "status": "fail",
       "tags": [
@@ -1020,7 +1020,7 @@
       ]
     },
     {
-      "detail": "line 106:\n  status: expected INVALID_ARGUMENT, got OK",
+      "detail": "line 115:\n  status: expected INVALID_ARGUMENT, got OK",
       "name": "ddl/database_options/sequence_unknown_option",
       "status": "fail",
       "tags": [
@@ -7902,7 +7902,7 @@
       ]
     },
     {
-      "detail": "line 259:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-12-01T09:11:52.756243Z\"]",
+      "detail": "line 259:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-12-01T09:43:16.95617Z\"]",
       "name": "sql/commit_timestamp_columns/add_column_on_update",
       "status": "fail",
       "tags": [
@@ -8112,7 +8112,7 @@
       ]
     },
     {
-      "detail": "line 558:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-12-01T09:11:52.776888Z\"]",
+      "detail": "line 558:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-12-01T09:43:16.959476Z\"]",
       "name": "sql/commit_timestamp_columns/add_column_default_pending",
       "status": "fail",
       "tags": [
@@ -8132,7 +8132,7 @@
       ]
     },
     {
-      "detail": "line 12:\n  status: expected FAILED_PRECONDITION, got OK\nline 19:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-12-01T09:11:52.782444Z\"]",
+      "detail": "line 12:\n  status: expected FAILED_PRECONDITION, got OK\nline 19:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-12-01T09:43:16.960326Z\"]",
       "name": "sql/commit_timestamp_generated_key/mutation_insert",
       "status": "fail",
       "tags": [
@@ -8141,7 +8141,7 @@
       ]
     },
     {
-      "detail": "line 28:\n  status: expected FAILED_PRECONDITION, got OK\nline 35:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-12-01T09:11:52.782509Z\"]",
+      "detail": "line 28:\n  status: expected FAILED_PRECONDITION, got OK\nline 35:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-12-01T09:43:16.960322Z\"]",
       "name": "sql/commit_timestamp_generated_key/mutation_insert_or_update",
       "status": "fail",
       "tags": [
@@ -47955,7 +47955,7 @@
       ]
     }
   ],
-  "target": "127.0.0.1:56056",
+  "target": "127.0.0.1:57215",
   "totals": {
     "error": 0,
     "fail": 30,

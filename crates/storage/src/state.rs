@@ -186,7 +186,7 @@ impl DbState {
                         "Adding a NOT NULL constraint on a column {}.{} is not allowed because it has a NULL value at key: {}",
                         tm.name,
                         tm.columns[c].name,
-                        prod_key(&tm.pk.iter().map(|&c| r[c].clone()).collect::<Vec<_>>())
+                        pk_prod(tm, r)
                     ))),
                     Some(r) => Err(Error::failed_precondition(format!(
                         "Cannot specify a null value for column: {} in table: {} referenced by key: {}",
@@ -213,10 +213,16 @@ impl DbState {
                     if let Some(len) = longest(&r[c])
                         && len > *limit
                     {
+                        let (column, key) = if self.prod_messages {
+                            (
+                                format!("{}.{}", tm.name, tm.columns[c].name),
+                                pk_prod(tm, r),
+                            )
+                        } else {
+                            (tm.columns[c].name.clone(), pk_debug(tm, r))
+                        };
                         return Err(Error::failed_precondition(format!(
-                            "Reducing the length of column {} to {limit} is not allowed because it has a value of length {len} at key: {}",
-                            tm.columns[c].name,
-                            pk_debug(tm, r)
+                            "Reducing the length of column {column} to {limit} is not allowed because it has a value of length {len} at key: {key}"
                         )));
                     }
                 }
@@ -461,10 +467,13 @@ impl DbState {
                     .collect();
                 for &c in &converted {
                     new_row[c] = convert_string_bytes(&new_row[c]).ok_or_else(|| {
+                        let (column, key) = if self.prod_messages {
+                            (format!("{}.{}", tm.name, tm.columns[c].name), pk_prod(tm, &new_row))
+                        } else {
+                            (tm.columns[c].name.clone(), pk_debug(tm, &new_row))
+                        };
                         Error::failed_precondition(format!(
-                            "Alteration of column {} is not allowed because it has an invalid UTF-8 character at key: {}",
-                            tm.columns[c].name,
-                            pk_debug(tm, &new_row)
+                            "Alteration of column {column} is not allowed because it has an invalid UTF-8 character at key: {key}"
                         ))
                     })?;
                 }
@@ -526,6 +535,11 @@ fn pk_debug(tm: &TableMeta, row: &[Value]) -> String {
     let vals: Vec<Value> = tm.pk.iter().map(|&c| row[c].clone()).collect();
     let types: Vec<&ColumnType> = tm.pk.iter().map(|&c| &tm.columns[c].ty).collect();
     key_debug(&vals, &types)
+}
+
+/// The primary key of `row` as Cloud Spanner prints it in errors.
+fn pk_prod(tm: &TableMeta, row: &[Value]) -> String {
+    prod_key(&tm.pk.iter().map(|&c| row[c].clone()).collect::<Vec<_>>())
 }
 
 /// Length of a STRING (characters) or BYTES value, or of the longest array element.

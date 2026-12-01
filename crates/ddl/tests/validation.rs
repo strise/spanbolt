@@ -336,11 +336,6 @@ fn rejects_like_the_emulator() {
             Pre,
             "Cannot drop schema s while it has dependencies.\nDependent tables:s.T",
         ),
-        (
-            "CREATE SEQUENCE sq",
-            Inv,
-            "The sequence does not have a valid sequence kind. Please specify the sequence kind explicitly or set the database option `default_sequence_kind`.",
-        ),
         ("DROP SEQUENCE nope", Nf, "Sequence not found: nope"),
         (
             "CREATE CHANGE STREAM cs2 FOR nope",
@@ -1205,6 +1200,19 @@ fn check_modes(setup: &[&str], cases: &[(&str, Outcome, Outcome)]) {
         let got = last_outcome(true, &stmts);
         assert_eq!((got.0, got.1.as_str()), *compat, "emulator: {sql}");
     }
+}
+
+#[test]
+fn sequence_without_kind_follows_the_mode() {
+    let tail = "does not have a valid sequence kind. Please specify the sequence kind explicitly or set the database option `default_sequence_kind`.";
+    check_modes(
+        &[],
+        &[(
+            "CREATE SEQUENCE sq",
+            ("Inv", &format!("sq {tail}")),
+            ("Inv", &format!("The sequence {tail}")),
+        )],
+    );
 }
 
 #[test]

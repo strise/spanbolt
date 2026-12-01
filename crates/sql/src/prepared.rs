@@ -26,6 +26,8 @@ pub struct Prepared {
     pub reads: Vec<ScanRead>,
     /// The statement reads an INFORMATION_SCHEMA table.
     pub reads_info_schema: bool,
+    /// Raised unless the request names an optimizer version (`Planner::optimizer_version_needed`).
+    pub needs_optimizer_version: Option<spanbolt_storage::Error>,
 }
 
 /// The columns one table scan reads, and the index it is forced through.

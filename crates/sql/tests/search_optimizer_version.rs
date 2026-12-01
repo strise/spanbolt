@@ -189,3 +189,29 @@ fn ngram_functions_count_too() {
         "SCORE_NGRAMS",
     );
 }
+
+#[test]
+fn the_request_can_name_the_optimizer_version() {
+    let (e, db) = setup();
+    let with_option = |version: &str| {
+        let req = pb::ExecuteSqlRequest {
+            sql: scored(6),
+            query_options: Some(pb::execute_sql_request::QueryOptions {
+                optimizer_version: version.into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let txn = ReadOnlyTxn::new(db.latest());
+        e.execute_sql(&db, Txn::ReadOnly(&txn), &req)
+            .map(|_| ())
+            .map_err(|err| err.to_string())
+    };
+    for version in ["9", "latest"] {
+        with_option(version).expect(version);
+    }
+    assert_refused(with_option(""), "SCORE");
+    // The plan is cached by SQL text: a request without the option is still refused after one
+    // with it.
+    assert_refused(run(&e, &db, &scored(6)), "SCORE");
+}

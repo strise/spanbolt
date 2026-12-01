@@ -965,34 +965,37 @@ impl<'c> Planner<'c> {
         self.hint_rules.check(node, hints)
     }
 
+    /// Cloud Spanner refuses search functions in a statement of 7 or more table scans and WITH
+    /// references unless the statement or the request names an optimizer version, whatever the
+    /// database default is. The error to raise when the request does not name one either.
+    pub fn optimizer_version_needed(&self) -> Option<Error> {
+        if self.opts.emulator_compat || self.optimizer_version_hint || self.relation_scans < 7 {
+            return None;
+        }
+        let functions = &self.search_rules.functions;
+        let named = [
+            "score",
+            "score_ngrams",
+            "snippet",
+            "search",
+            "search_ngrams",
+            "search_substring",
+        ]
+        .into_iter()
+        .find(|f| functions.contains(*f))?;
+        Some(Error::invalid_argument(format!(
+            "{} is only supported in queries with query optimizer version 6 or above.",
+            named.to_ascii_uppercase()
+        )))
+    }
+
     /// Statement-level search checks once the whole statement is planned: on Cloud Spanner,
-    /// search functions need an `optimizer_version` hint in a statement of 7 or more table scans
-    /// and WITH references, and SCORE needs a SEARCH predicate over the same TOKENLIST column.
+    /// SCORE needs a SEARCH predicate over the same TOKENLIST column.
     pub fn finish_search(&self) -> Result<()> {
         if self.opts.emulator_compat {
             return Ok(());
         }
         let r = &self.search_rules;
-        // Without an optimizer_version hint, Cloud Spanner refuses search functions in a statement
-        // of 7 or more table scans and WITH references, whatever the default version is.
-        if !self.optimizer_version_hint && self.relation_scans >= 7 {
-            let named = [
-                "score",
-                "score_ngrams",
-                "snippet",
-                "search",
-                "search_ngrams",
-                "search_substring",
-            ]
-            .into_iter()
-            .find(|f| r.functions.contains(*f));
-            if let Some(f) = named {
-                return Err(Error::invalid_argument(format!(
-                    "{} is only supported in queries with query optimizer version 6 or above.",
-                    f.to_ascii_uppercase()
-                )));
-            }
-        }
         if let Some((table, column)) = r.score_cols.iter().find(|c| !r.search_cols.contains(*c)) {
             // Without a SEARCH no WHERE clause picks a partition: a partitioned or filtered
             // search index on the column cannot serve SCORE at all.

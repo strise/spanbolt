@@ -1,0 +1,305 @@
+# SCORE with enhance_query => TRUE next to the plain SCORE on the same rows: one and several query
+# terms, repeated terms, phrases, OR, a term no row contains, rows of different lengths, a query
+# parameter for the option, and SCORE_NGRAMS. The prelude is two rows; most cases add more.
+# Prod needs a SEARCH predicate next to SCORE, so every query has one in WHERE. Without
+# require_enhance_query, prod sometimes skips the enhancement and returns the plain score for the
+# same query, so the enhanced queries set it, with a longer timeout, to record stable values.
+tags: sql search
+schema:
+  CREATE TABLE Docs (
+    Id STRING(MAX) NOT NULL,
+    Name STRING(MAX),
+    Name_Tokens TOKENLIST AS (TOKENIZE_FULLTEXT(Name)) HIDDEN,
+    Name_Ngrams TOKENLIST AS (TOKENIZE_NGRAMS(Name)) HIDDEN,
+  ) PRIMARY KEY (Id);
+  CREATE SEARCH INDEX DocsSearch ON Docs(Name_Tokens, Name_Ngrams)
+insert Docs cols=Id,Name:
+  ["d1", "Acme Shipping AS"]
+  ["d2", "Kari Acme"]
+
+case two_rows_one_term
+query:
+  @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, 'acme') AS plain, SCORE(Name_Tokens, 'acme', enhance_query => TRUE) AS enhanced FROM Docs WHERE SEARCH(Name_Tokens, 'acme') ORDER BY Id
+expect:
+  columns: Id STRING, plain FLOAT64, enhanced FLOAT64
+  ["d1",1.0,1.0]
+  ["d2",1.0,1.0]
+expect@spanner:
+  columns: Id STRING, plain FLOAT64, enhanced FLOAT64
+  ["d1",1.2588917016983032,0.799025297164917]
+  ["d2",1.2588917016983032,0.799025297164917]
+
+case two_rows_enhanced_search
+query:
+  @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, 'acme', enhance_query => TRUE) AS enhanced FROM Docs WHERE SEARCH(Name_Tokens, 'acme', enhance_query => TRUE) ORDER BY Id
+expect:
+  columns: Id STRING, enhanced FLOAT64
+  ["d1",1.0]
+  ["d2",1.0]
+expect@spanner:
+  columns: Id STRING, enhanced FLOAT64
+  ["d1",0.799025297164917]
+  ["d2",0.799025297164917]
+
+case enhance_query_false
+query:
+  SELECT Id, SCORE(Name_Tokens, 'acme', enhance_query => FALSE) AS s FROM Docs WHERE SEARCH(Name_Tokens, 'acme') ORDER BY Id
+expect:
+  columns: Id STRING, s FLOAT64
+  ["d1",1.0]
+  ["d2",1.0]
+expect@spanner:
+  columns: Id STRING, s FLOAT64
+  ["d1",1.2588917016983032]
+  ["d2",1.2588917016983032]
+
+case enhance_query_param
+query:
+  @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, 'acme', enhance_query => @e) AS s FROM Docs WHERE SEARCH(Name_Tokens, 'acme') ORDER BY Id
+params:
+  @e BOOL = true
+expect:
+  columns: Id STRING, s FLOAT64
+  ["d1",1.0]
+  ["d2",1.0]
+expect@spanner:
+  columns: Id STRING, s FLOAT64
+  ["d1",0.799025297164917]
+  ["d2",0.799025297164917]
+query:
+  @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, 'acme', enhance_query => @e) AS s FROM Docs WHERE SEARCH(Name_Tokens, 'acme') ORDER BY Id
+params:
+  @e BOOL = false
+expect:
+  columns: Id STRING, s FLOAT64
+  ["d1",1.0]
+  ["d2",1.0]
+expect@spanner:
+  columns: Id STRING, s FLOAT64
+  ["d1",1.2588917016983032]
+  ["d2",1.2588917016983032]
+
+case upper_case_query
+query:
+  @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, 'ACME') AS plain, SCORE(Name_Tokens, 'ACME', enhance_query => TRUE) AS enhanced FROM Docs WHERE SEARCH(Name_Tokens, 'ACME') ORDER BY Id
+expect:
+  columns: Id STRING, plain FLOAT64, enhanced FLOAT64
+  ["d1",1.0,1.0]
+  ["d2",1.0,1.0]
+expect@spanner:
+  columns: Id STRING, plain FLOAT64, enhanced FLOAT64
+  ["d1",1.2588917016983032,0.799025297164917]
+  ["d2",1.2588917016983032,0.799025297164917]
+
+case each_word_alone
+query:
+  @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, 'shipping') AS plain, SCORE(Name_Tokens, 'shipping', enhance_query => TRUE) AS enhanced FROM Docs WHERE SEARCH(Name_Tokens, 'shipping') ORDER BY Id
+expect:
+  columns: Id STRING, plain FLOAT64, enhanced FLOAT64
+  ["d1",1.0,1.0]
+expect@spanner:
+  columns: Id STRING, plain FLOAT64, enhanced FLOAT64
+  ["d1",1.2588917016983032,0.3807564079761505]
+query:
+  @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, 'kari') AS plain, SCORE(Name_Tokens, 'kari', enhance_query => TRUE) AS enhanced FROM Docs WHERE SEARCH(Name_Tokens, 'kari') ORDER BY Id
+expect:
+  columns: Id STRING, plain FLOAT64, enhanced FLOAT64
+  ["d2",1.0,1.0]
+expect@spanner:
+  columns: Id STRING, plain FLOAT64, enhanced FLOAT64
+  ["d2",1.2588917016983032,0.7480107545852661]
+
+case term_frequency_and_length
+insert Docs cols=Id,Name:
+  ["d3", "Acme Acme Logistics"]
+  ["d4", "Acme Acme Acme"]
+  ["d5", "Acme"]
+  ["d6", "Shipping Lines Acme International Holdings Limited Partners Group North"]
+  ["d7", "Nordic Shipping Group"]
+query:
+  @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, 'acme') AS plain, SCORE(Name_Tokens, 'acme', enhance_query => TRUE) AS enhanced FROM Docs WHERE SEARCH(Name_Tokens, 'acme') ORDER BY Id
+expect:
+  columns: Id STRING, plain FLOAT64, enhanced FLOAT64
+  ["d1",1.0,1.0]
+  ["d2",1.0,1.0]
+  ["d3",2.0,2.0]
+  ["d4",3.0,3.0]
+  ["d5",1.0,1.0]
+  ["d6",1.0,1.0]
+expect@spanner:
+  columns: Id STRING, plain FLOAT64, enhanced FLOAT64
+  ["d1",1.2588917016983032,0.799025297164917]
+  ["d2",1.2588917016983032,0.799025297164917]
+  ["d3",1.6450823545455933,1.0034092664718628]
+  ["d4",1.9531786441802979,1.1664632558822632]
+  ["d5",1.2588917016983032,0.799025297164917]
+  ["d6",1.2588917016983032,0.799025297164917]
+
+case several_terms
+insert Docs cols=Id,Name:
+  ["d3", "Acme Acme Logistics"]
+  ["d6", "Shipping Lines Acme International Holdings Limited Partners Group North"]
+  ["d7", "Nordic Shipping Group"]
+  ["d8", "Shipping Acme"]
+query:
+  @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, 'acme shipping') AS plain, SCORE(Name_Tokens, 'acme shipping', enhance_query => TRUE) AS enhanced FROM Docs WHERE SEARCH(Name_Tokens, 'acme shipping') ORDER BY Id
+expect:
+  columns: Id STRING, plain FLOAT64, enhanced FLOAT64
+  ["d1",2.0,2.0]
+  ["d6",2.0,2.0]
+  ["d8",2.0,2.0]
+expect@spanner:
+  columns: Id STRING, plain FLOAT64, enhanced FLOAT64
+  ["d1",3.2661805152893066,1.5663397312164307]
+  ["d6",2.5408987998962402,1.1361404657363892]
+  ["d8",2.5408987998962402,1.1361404657363892]
+query:
+  @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, 'shipping group') AS plain, SCORE(Name_Tokens, 'shipping group', enhance_query => TRUE) AS enhanced FROM Docs WHERE SEARCH(Name_Tokens, 'shipping group') ORDER BY Id
+expect:
+  columns: Id STRING, plain FLOAT64, enhanced FLOAT64
+  ["d6",2.0,2.0]
+  ["d7",2.0,2.0]
+expect@spanner:
+  columns: Id STRING, plain FLOAT64, enhanced FLOAT64
+  ["d6",2.5408987998962402,0.6342738270759583]
+  ["d7",3.2661805152893066,0.7913910746574402]
+query:
+  @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, 'acme shipping group') AS plain, SCORE(Name_Tokens, 'acme shipping group', enhance_query => TRUE) AS enhanced FROM Docs WHERE SEARCH(Name_Tokens, 'acme shipping group') ORDER BY Id
+expect:
+  columns: Id STRING, plain FLOAT64, enhanced FLOAT64
+  ["d6",3.0,3.0]
+expect@spanner:
+  columns: Id STRING, plain FLOAT64, enhanced FLOAT64
+  ["d6",3.838944911956787,1.4024665355682373]
+
+case repeated_terms
+insert Docs cols=Id,Name:
+  ["d3", "Acme Acme Logistics"]
+query:
+  @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, 'acme acme') AS plain, SCORE(Name_Tokens, 'acme acme', enhance_query => TRUE) AS enhanced FROM Docs WHERE SEARCH(Name_Tokens, 'acme acme') ORDER BY Id
+expect:
+  columns: Id STRING, plain FLOAT64, enhanced FLOAT64
+  ["d1",2.0,2.0]
+  ["d2",2.0,2.0]
+  ["d3",4.0,4.0]
+expect@spanner:
+  columns: Id STRING, plain FLOAT64, enhanced FLOAT64
+  ["d1",2.5408987998962402,1.5801063776016235]
+  ["d2",2.5408987998962402,1.5801063776016235]
+  ["d3",3.937390089035034,2.3191726207733154]
+query:
+  @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, 'acme kari acme') AS plain, SCORE(Name_Tokens, 'acme kari acme', enhance_query => TRUE) AS enhanced FROM Docs WHERE SEARCH(Name_Tokens, 'acme kari acme') ORDER BY Id
+expect:
+  columns: Id STRING, plain FLOAT64, enhanced FLOAT64
+  ["d2",3.0,3.0]
+expect@spanner:
+  columns: Id STRING, plain FLOAT64, enhanced FLOAT64
+  ["d2",4.58889627456665,2.6775081157684326]
+
+case phrase
+insert Docs cols=Id,Name:
+  ["d8", "Shipping Acme"]
+query:
+  @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, '"acme shipping"') AS plain, SCORE(Name_Tokens, '"acme shipping"', enhance_query => TRUE) AS enhanced FROM Docs WHERE SEARCH(Name_Tokens, '"acme shipping"') ORDER BY Id
+expect:
+  columns: Id STRING, plain FLOAT64, enhanced FLOAT64
+  ["d1",2.0,2.0]
+expect@spanner:
+  columns: Id STRING, plain FLOAT64, enhanced FLOAT64
+  ["d1",3.2661805152893066,1.6130703687667847]
+query:
+  @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, '"kari acme"') AS plain, SCORE(Name_Tokens, '"kari acme"', enhance_query => TRUE) AS enhanced FROM Docs WHERE SEARCH(Name_Tokens, '"kari acme"') ORDER BY Id
+expect:
+  columns: Id STRING, plain FLOAT64, enhanced FLOAT64
+  ["d2",2.0,2.0]
+expect@spanner:
+  columns: Id STRING, plain FLOAT64, enhanced FLOAT64
+  ["d2",3.2661805152893066,1.9062044620513916]
+
+case or_terms
+insert Docs cols=Id,Name:
+  ["d7", "Nordic Shipping Group"]
+query:
+  @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, 'acme OR kari') AS plain, SCORE(Name_Tokens, 'acme OR kari', enhance_query => TRUE) AS enhanced FROM Docs WHERE SEARCH(Name_Tokens, 'acme OR kari') ORDER BY Id
+expect:
+  columns: Id STRING, plain FLOAT64, enhanced FLOAT64
+  ["d1",1.0,1.0]
+  ["d2",2.0,2.0]
+expect@spanner:
+  columns: Id STRING, plain FLOAT64, enhanced FLOAT64
+  ["d1",1.2704493999481201,0.7770935297012329]
+  ["d2",2.5408987998962402,1.5183501243591309]
+query:
+  @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, 'acme OR shipping') AS plain, SCORE(Name_Tokens, 'acme OR shipping', enhance_query => TRUE) AS enhanced FROM Docs WHERE SEARCH(Name_Tokens, 'acme OR shipping') ORDER BY Id
+expect:
+  columns: Id STRING, plain FLOAT64, enhanced FLOAT64
+  ["d1",2.0,2.0]
+  ["d2",1.0,1.0]
+  ["d7",1.0,1.0]
+expect@spanner:
+  columns: Id STRING, plain FLOAT64, enhanced FLOAT64
+  ["d1",2.5408987998962402,1.0993235111236572]
+  ["d2",1.2704493999481201,0.7546688914299011]
+  ["d7",1.2704493999481201,0.3446546494960785]
+
+case term_no_row_contains
+query:
+  @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, 'acme OR qzxvbn') AS plain, SCORE(Name_Tokens, 'acme OR qzxvbn', enhance_query => TRUE) AS enhanced FROM Docs WHERE SEARCH(Name_Tokens, 'acme OR qzxvbn') ORDER BY Id
+expect:
+  columns: Id STRING, plain FLOAT64, enhanced FLOAT64
+  ["d1",1.0,1.0]
+  ["d2",1.0,1.0]
+expect@spanner:
+  columns: Id STRING, plain FLOAT64, enhanced FLOAT64
+  ["d1",1.2704493999481201,0.7829121351242065]
+  ["d2",1.2704493999481201,0.7829121351242065]
+query:
+  @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, 'qzxvbn') AS plain, SCORE(Name_Tokens, 'qzxvbn', enhance_query => TRUE) AS enhanced FROM Docs WHERE SEARCH(Name_Tokens, 'acme') ORDER BY Id
+expect:
+  columns: Id STRING, plain FLOAT64, enhanced FLOAT64
+  ["d1",0.0,0.0]
+  ["d2",0.0,0.0]
+expect@spanner:
+  same
+
+case stopword_in_query
+query:
+  @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, 'acme as') AS plain, SCORE(Name_Tokens, 'acme as', enhance_query => TRUE) AS enhanced FROM Docs WHERE SEARCH(Name_Tokens, 'acme as') ORDER BY Id
+expect:
+  columns: Id STRING, plain FLOAT64, enhanced FLOAT64
+  ["d1",2.0,2.0]
+expect@spanner:
+  columns: Id STRING, plain FLOAT64, enhanced FLOAT64
+  ["d1",1.2588917016983032,0.7900531888008118]
+  ["d2",1.2588917016983032,0.7900531888008118]
+
+case score_ngrams_enhance_query
+query:
+  SELECT Id, SCORE_NGRAMS(Name_Ngrams, 'acme', enhance_query => TRUE) AS s FROM Docs WHERE SEARCH_NGRAMS(Name_Ngrams, 'acme') ORDER BY Id
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function SPANNER:SCORE_NGRAMS Argument types: TOKENLIST, STRING, enhance_query => BOOL Signature: SCORE_NGRAMS([tokens=>]TOKENLIST, [ngrams_query=>]STRING, [algorithm => STRING], [language_tag => STRING]) Named argument `enhance_query` does not exist in signature [at 1:12]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function SPANNER:SCORE_NGRAMS\n Argument types: TOKENLIST, STRING, enhance_query => BOOL\n Signature: SCORE_NGRAMS([tokens=>]TOKENLIST, [ngrams_query=>]STRING, [algorithm => STRING], [language_tag => STRING], [array_aggregator => STRING])\n Named argument `enhance_query` does not exist in signature [at 1:12]
+
+case made_up_term
+insert Docs cols=Id,Name:
+  ["d9", "Qzxvbn Holdings"]
+  ["d10", "Wplkrt"]
+query:
+  @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, 'qzxvbn') AS plain, SCORE(Name_Tokens, 'qzxvbn', enhance_query => TRUE) AS enhanced FROM Docs WHERE SEARCH(Name_Tokens, 'qzxvbn') ORDER BY Id
+expect:
+  columns: Id STRING, plain FLOAT64, enhanced FLOAT64
+  ["d9",1.0,1.0]
+expect@spanner:
+  columns: Id STRING, plain FLOAT64, enhanced FLOAT64
+  ["d9",1.2588917016983032,1.2588917016983032]
+query:
+  @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, 'wplkrt') AS plain, SCORE(Name_Tokens, 'wplkrt', enhance_query => TRUE) AS enhanced FROM Docs WHERE SEARCH(Name_Tokens, 'wplkrt') ORDER BY Id
+expect:
+  columns: Id STRING, plain FLOAT64, enhanced FLOAT64
+  ["d10",1.0,1.0]
+expect@spanner:
+  columns: Id STRING, plain FLOAT64, enhanced FLOAT64
+  ["d10",1.2588917016983032,1.2588917016983032]

@@ -2744,6 +2744,21 @@ impl Schema {
                     .retain(|g| g.object != GrantObject::View(view.name.clone()));
             }
             Statement::AlterDatabase { options, name } => {
+                for (k, v) in options {
+                    if !k.eq_ignore_ascii_case("default_sequence_kind") || v == "NULL" {
+                        continue;
+                    }
+                    let kind = unquote(v).unwrap_or_else(|| v.clone());
+                    if !kind.eq_ignore_ascii_case("bit_reversed_positive") {
+                        return Err(pre(if compat {
+                            format!("Invalid Sequence Kind: {kind}.")
+                        } else {
+                            format!(
+                                "Database has invalid default_sequence_kind option: \"{kind}\". The value of default_sequence_kind option is incorrect."
+                            )
+                        }));
+                    }
+                }
                 self.database_name = Some(name.clone());
                 merge_options(&mut self.options, options);
             }

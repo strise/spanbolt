@@ -1,0 +1,117 @@
+# ALTER DATABASE SET OPTIONS names and values, and CREATE SEQUENCE's sequence_kind.
+# `<dbid>` is the case database's id.
+tags: ddl
+schema:
+  CREATE TABLE T (
+    K INT64,
+  ) PRIMARY KEY (K)
+
+case unknown_option
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (no_such_option = 'x')
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: ALTER DATABASE `<dbid>` SET OPTIONS (no_such_option = 'x') : Option: no_such_option is unknown.
+expect@spanner:
+  same
+
+case optimizer_version_out_of_range
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (optimizer_version = 9999)
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: ALTER DATABASE `<dbid>` SET OPTIONS (optimizer_version = 9999) : Option: optimizer_version is unknown.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: 
+
+case optimizer_version_string
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (optimizer_version = '6')
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: ALTER DATABASE `<dbid>` SET OPTIONS (optimizer_version = '6') : Option: optimizer_version is unknown.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: ALTER DATABASE `<dbid>` SET OPTIONS (optimizer_version = '6') : Unexpected value for option: optimizer_version. Supported option values are integers and NULL.
+
+case optimizer_version_control
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (optimizer_version = 6)
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: ALTER DATABASE `<dbid>` SET OPTIONS (optimizer_version = 6) : Option: optimizer_version is unknown.
+
+case optimizer_statistics_package_unknown
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (optimizer_statistics_package = 'no_such_package')
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: ALTER DATABASE `<dbid>` SET OPTIONS (optimizer_statistics_package = 'no_such_package') : Option: optimizer_statistics_package is unknown.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Optimizer statistics package not found: no_such_package.
+
+case default_sequence_kind_unknown
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (default_sequence_kind = 'no_such_kind')
+expect:
+  error: FAILED_PRECONDITION
+  message: Invalid Sequence Kind: no_such_kind.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Database has invalid default_sequence_kind option: "no_such_kind". The value of default_sequence_kind option is incorrect.
+
+case default_sequence_kind_control
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (default_sequence_kind = 'bit_reversed_positive')
+expect:
+  ok
+
+case default_time_zone_unknown
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (default_time_zone = 'No/Such_Zone')
+expect:
+  error: FAILED_PRECONDITION
+  message: The 'default_time_zone' database option cannot be changed on a database with user defined tables.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Database has invalid default_time_zone option: No/Such_Zone. Invalid time zone name.
+
+case enable_key_visualizer_string
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (enable_key_visualizer = 'yes')
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: ALTER DATABASE `<dbid>` SET OPTIONS (enable_key_visualizer = 'yes') : Option: enable_key_visualizer is unknown.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: ALTER DATABASE `<dbid>` SET OPTIONS (enable_key_visualizer = 'yes') : Unexpected value for option: enable_key_visualizer. Supported option values are bool and NULL.
+
+case sequence_kind_unknown
+ddl:
+  CREATE SEQUENCE S OPTIONS (sequence_kind = 'no_such_kind')
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: CREATE SEQUENCE S OPTIONS (sequence_kind = 'no_such_kind') : Unsupported sequence kind: no_such_kind
+
+case sequence_kind_missing
+ddl:
+  CREATE SEQUENCE S
+expect:
+  error: INVALID_ARGUMENT
+  message: The sequence does not have a valid sequence kind. Please specify the sequence kind explicitly or set the database option `default_sequence_kind`.
+
+case sequence_unknown_option
+ddl:
+  CREATE SEQUENCE S OPTIONS (sequence_kind = 'bit_reversed_positive', no_such_option = 1)
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: CREATE SEQUENCE S OPTIONS (sequence_kind = 'bit_reversed_positive', no_such_option = 1) : Option: no_such_option is unknown.
+
+case sequence_kind_from_database_default
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (default_sequence_kind = 'bit_reversed_positive');
+  CREATE SEQUENCE S
+expect:
+  ok

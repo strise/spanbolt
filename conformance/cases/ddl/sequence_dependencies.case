@@ -14,9 +14,14 @@ ddl:
 expect:
   error: FAILED_PRECONDITION
   message: Cannot drop SEQUENCE `Seq` on which there is a dependent column: U.N.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot drop SEQUENCE `Seq` on which there are dependent columns: U.N.
 
 case drop_sequence_free_control
 ddl:
   DROP SEQUENCE Free
 expect:
   ok
+expect@spanner:
+  same

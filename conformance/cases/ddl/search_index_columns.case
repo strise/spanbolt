@@ -13,15 +13,23 @@ ddl:
   CREATE SEARCH INDEX SI ON A(N)
 expect:
   ok
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Search Index SI must be indexed on TOKENLIST columns but it is defined on N which is of type INT64.
 
 case string_and_tokenlist_columns
 ddl:
   CREATE SEARCH INDEX SI ON A(T, V)
 expect:
   ok
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Search Index SI must be indexed on TOKENLIST columns but it is defined on V which is of type STRING.
 
 case tokenlist_storing_control
 ddl:
   CREATE SEARCH INDEX SI ON A(T) STORING (V)
 expect:
   ok
+expect@spanner:
+  same

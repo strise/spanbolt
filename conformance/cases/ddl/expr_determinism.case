@@ -18,6 +18,8 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: Error parsing expression 'TS < CURRENT_TIMESTAMP()' from check constraint 'C1' in table 'T': Expression is non-deterministic due to the use of non-deterministic function `CURRENT_TIMESTAMP`. Expression of check constraints must yield the same value for the same dependent column values. Non-deterministic functions inside the expressions are not allowed.
+expect@spanner:
+  same
 
 case check_current_date
 ddl:
@@ -25,6 +27,8 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: Error parsing expression 'D <= CURRENT_DATE()' from check constraint 'C1' in table 'T': Expression is non-deterministic due to the use of non-deterministic function `CURRENT_DATE`. Expression of check constraints must yield the same value for the same dependent column values. Non-deterministic functions inside the expressions are not allowed.
+expect@spanner:
+  same
 
 case check_generate_uuid
 ddl:
@@ -32,6 +36,8 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: Error parsing expression 'S != GENERATE_UUID()' from check constraint 'C1' in table 'T': Expression is non-deterministic due to the use of non-deterministic function `GENERATE_UUID`. Expression of check constraints must yield the same value for the same dependent column values. Non-deterministic functions inside the expressions are not allowed.
+expect@spanner:
+  same
 
 case check_rand
 ddl:
@@ -39,6 +45,9 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: Error parsing expression 'A > RAND()' from check constraint 'C1' in table 'T': Unsupported built-in function: RAND
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error parsing expression 'A > RAND()' from check constraint 'C1' in table 'T': Unsupported built-in function: rand.
 
 case check_pending_commit_timestamp
 ddl:
@@ -46,6 +55,8 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: Error parsing expression 'TS != PENDING_COMMIT_TIMESTAMP()' from check constraint 'C1' in table 'T': The PENDING_COMMIT_TIMESTAMP() function may only be used as a value for INSERT or UPDATE of an appropriately typed column. It cannot be used in SELECT, or as the input to any other scalar expression.
+expect@spanner:
+  same
 
 case check_scalar_subquery
 ddl:
@@ -53,6 +64,9 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: Error parsing expression 'A < (SELECT 5)' from check constraint 'C1' in table 'T': Cannot use non-scalar expressions inside check constraints.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error parsing expression 'A < (SELECT 5)' from check constraint 'C1' in table 'T': Expression is non-scalar due to the use of non-scalar expression subquery `SELECT`. Cannot use non-scalar expressions inside check constraints.
 
 case check_exists_subquery
 ddl:
@@ -60,6 +74,9 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: Error parsing expression 'EXISTS (SELECT 1)' from check constraint 'C1' in table 'T': Cannot use non-scalar expressions inside check constraints.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error parsing expression 'EXISTS (SELECT 1)' from check constraint 'C1' in table 'T': Expression is non-scalar due to the use of non-scalar expression subquery `SELECT`. Cannot use non-scalar expressions inside check constraints.
 
 case check_create_table_current_timestamp
 ddl:
@@ -71,12 +88,16 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: Error parsing expression 'TS < CURRENT_TIMESTAMP()' from check constraint 'C1' in table 'U': Expression is non-deterministic due to the use of non-deterministic function `CURRENT_TIMESTAMP`. Expression of check constraints must yield the same value for the same dependent column values. Non-deterministic functions inside the expressions are not allowed.
+expect@spanner:
+  same
 
 case check_control
 ddl:
   ALTER TABLE T ADD CONSTRAINT C1 CHECK (A > B)
 expect:
   ok
+expect@spanner:
+  same
 
 case stored_current_timestamp
 ddl:
@@ -84,6 +105,8 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: Error parsing the definition of generated column `T`.`G`: Expression is non-deterministic due to the use of non-deterministic function `CURRENT_TIMESTAMP`. Expression of stored generated columns must yield the same value for the same dependent column values. Non-deterministic functions inside the expressions are not allowed.
+expect@spanner:
+  same
 
 case virtual_current_timestamp
 ddl:
@@ -91,6 +114,8 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: Error parsing the definition of generated column `T`.`G`: Expression is non-deterministic due to the use of non-deterministic function `CURRENT_TIMESTAMP`. Expression of stored generated columns must yield the same value for the same dependent column values. Non-deterministic functions inside the expressions are not allowed.
+expect@spanner:
+  ok
 
 case stored_current_date
 ddl:
@@ -98,6 +123,8 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: Error parsing the definition of generated column `T`.`G`: Expression is non-deterministic due to the use of non-deterministic function `CURRENT_DATE`. Expression of stored generated columns must yield the same value for the same dependent column values. Non-deterministic functions inside the expressions are not allowed.
+expect@spanner:
+  same
 
 case stored_generate_uuid
 ddl:
@@ -105,6 +132,8 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: Error parsing the definition of generated column `T`.`G`: Expression is non-deterministic due to the use of non-deterministic function `GENERATE_UUID`. Expression of stored generated columns must yield the same value for the same dependent column values. Non-deterministic functions inside the expressions are not allowed.
+expect@spanner:
+  same
 
 case virtual_generate_uuid
 ddl:
@@ -112,6 +141,8 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: Error parsing the definition of generated column `T`.`G`: Expression is non-deterministic due to the use of non-deterministic function `GENERATE_UUID`. Expression of stored generated columns must yield the same value for the same dependent column values. Non-deterministic functions inside the expressions are not allowed.
+expect@spanner:
+  ok
 
 case stored_rand
 ddl:
@@ -119,6 +150,9 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: Error parsing the definition of generated column `T`.`G`: Unsupported built-in function: RAND
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error parsing the definition of generated column `T`.`G`: Unsupported built-in function: rand.
 
 case stored_pending_commit_timestamp
 ddl:
@@ -126,6 +160,8 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: Error parsing the definition of generated column `T`.`G`: The PENDING_COMMIT_TIMESTAMP() function may only be used as a value for INSERT or UPDATE of an appropriately typed column. It cannot be used in SELECT, or as the input to any other scalar expression.
+expect@spanner:
+  same
 
 case stored_scalar_subquery
 ddl:
@@ -133,6 +169,9 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: Error parsing the definition of generated column `T`.`G`: Cannot use non-scalar expressions inside stored generated columns.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error parsing the definition of generated column `T`.`G`: Expression is non-scalar due to the use of non-scalar expression subquery `SELECT`. Cannot use non-scalar expressions inside stored generated columns.
 
 case stored_create_table_current_timestamp
 ddl:
@@ -143,12 +182,16 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: Error parsing the definition of generated column `U`.`G`: Expression is non-deterministic due to the use of non-deterministic function `CURRENT_TIMESTAMP`. Expression of stored generated columns must yield the same value for the same dependent column values. Non-deterministic functions inside the expressions are not allowed.
+expect@spanner:
+  same
 
 case stored_control
 ddl:
   ALTER TABLE T ADD COLUMN G INT64 AS (A + B) STORED
 expect:
   ok
+expect@spanner:
+  same
 
 case default_column_reference
 ddl:
@@ -156,6 +199,9 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: Error parsing the default value of column `T`.`E`: Default value expression of column `E` has a reference to another column. Default expressions referencing other columns are not supported.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Default value expression of column `E` has a reference to another column. Default expressions referencing other columns are not supported.
 
 case default_column_reference_create_table
 ddl:
@@ -167,6 +213,9 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: Error parsing the default value of column `U`.`E`: Default value expression of column `E` has a reference to another column. Default expressions referencing other columns are not supported.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Default value expression of column `E` has a reference to another column. Default expressions referencing other columns are not supported.
 
 case default_set_column_reference
 ddl:
@@ -174,6 +223,9 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: Error parsing the default value of column `T`.`B`: Default value expression of column `B` has a reference to another column. Default expressions referencing other columns are not supported.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Default value expression of column `B` has a reference to another column. Default expressions referencing other columns are not supported.
 
 case default_scalar_subquery
 ddl:
@@ -181,21 +233,30 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: Error parsing the default value of column `T`.`E`: Cannot use non-scalar expressions inside column default.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error parsing default value expression '(SELECT 1)' from column 'E' in table 'T': Expression is non-scalar due to the use of non-scalar expression subquery `SELECT`. Cannot use non-scalar expressions inside column defaults.
 
 case default_pending_commit_timestamp
 ddl:
   ALTER TABLE T ADD COLUMN E TIMESTAMP DEFAULT (PENDING_COMMIT_TIMESTAMP()) OPTIONS (allow_commit_timestamp = true)
 expect:
   ok
+expect@spanner:
+  same
 
 case default_current_timestamp_control
 ddl:
   ALTER TABLE T ADD COLUMN E TIMESTAMP DEFAULT (CURRENT_TIMESTAMP())
 expect:
   ok
+expect@spanner:
+  same
 
 case default_generate_uuid_control
 ddl:
   ALTER TABLE T ADD COLUMN E STRING(36) DEFAULT (GENERATE_UUID())
 expect:
   ok
+expect@spanner:
+  same

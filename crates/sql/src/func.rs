@@ -364,7 +364,10 @@ fn core(sig: &Sig) -> Option<ScalarFn> {
                 Value::Bool(false)
             }),
         }),
-        "$make_array" => f(|_, a| Ok(Value::Array(Arc::from(a.to_vec())))),
+        "$make_array" => {
+            let compat = sig.emulator_compat;
+            f(move |_, a| crate::value_ops::make_array(a.to_vec(), compat))
+        }
         "$array_at_offset" => array_index("$array_at_offset"),
         "$array_at_ordinal" => array_index("$array_at_ordinal"),
         "$safe_array_at_offset" => array_index("$safe_array_at_offset"),

@@ -17,8 +17,6 @@ pub struct ColumnMeta {
     pub ty: ColumnType,
     pub not_null: bool,
     pub allow_commit_timestamp: bool,
-    /// STRING/BYTES length limit (characters / bytes).
-    pub max_len: Option<u64>,
     /// Any generated column (`AS (expr)` or identity): not required by NOT NULL on insert.
     pub generated: bool,
     /// `DEFAULT (expr)` SQL text.
@@ -307,10 +305,6 @@ impl Catalog {
                         ty: c.ty.clone(),
                         not_null: c.not_null,
                         allow_commit_timestamp: c.allow_commit_timestamp,
-                        max_len: match c.ty {
-                            ColumnType::String(n) | ColumnType::Bytes(n) => n,
-                            _ => None,
-                        },
                         generated: c.generated.is_some(),
                         default: c.default.as_deref().map(Arc::from),
                         expr,

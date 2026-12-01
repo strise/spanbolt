@@ -266,8 +266,8 @@
     },
     "oracle2": {
       "error": 0,
-      "fail": 1,
-      "pass": 72,
+      "fail": 0,
+      "pass": 73,
       "skipped": 0,
       "total": 73,
       "unimplemented": 0
@@ -346,8 +346,8 @@
     },
     "search": {
       "error": 0,
-      "fail": 20,
-      "pass": 523,
+      "fail": 18,
+      "pass": 525,
       "skipped": 1,
       "total": 555,
       "unimplemented": 11
@@ -362,8 +362,8 @@
     },
     "sql": {
       "error": 0,
-      "fail": 33,
-      "pass": 4178,
+      "fail": 31,
+      "pass": 4180,
       "skipped": 3,
       "total": 4238,
       "unimplemented": 24
@@ -39176,7 +39176,7 @@
       ]
     },
     {
-      "detail": "line 616:\n  message:\n    - min is not allowed for algorithm IEEE_FP\n    + TOKENIZE_NUMBER: granularity (2.000000) must be less than or equal to the difference between min and max (0.000000, 1.000000)",
+      "detail": "line 615:\n  message:\n    - min is not allowed for algorithm IEEE_FP\n    + granularity (2.000000) must be less than or equal to the difference between min and max (0.000000, 1.000000)",
       "name": "sql/search_functions/tokenize_number_float_granularity",
       "status": "fail",
       "tags": [
@@ -39760,9 +39760,9 @@
       ]
     },
     {
-      "detail": "line 118:\n  status: expected INVALID_ARGUMENT, got OK\n  columns:\n    - (none)\n    + id STRING, publisher STRING, entities ARRAY<STRING>\n  rows (ordered): expected 0, got 3\n    + [\"e4\",\"Testbladet\",[\"x1\"]]\n    + [\"e2\",\"Test Times\",[\"x1\"]]\n    + [\"e1\",\"Testavisa\",[\"x1\",\"x2\"]]",
+      "detail": null,
       "name": "sql/search_media/paged_events_by_mentions",
-      "status": "fail",
+      "status": "pass",
       "tags": [
         "sql",
         "search"
@@ -39889,9 +39889,9 @@
       ]
     },
     {
-      "detail": "line 507:\n  status: expected INVALID_ARGUMENT, got OK\n  columns:\n    - (none)\n    + id STRING, publisher STRING, entities ARRAY<STRING>\n  rows (ordered): expected 0, got 3\n    + [\"e4\",\"Testbladet\",[\"x1\"]]\n    + [\"e2\",\"Test Times\",[\"x1\"]]\n    + [\"e1\",\"Testavisa\",[\"x1\",\"x2\"]]",
+      "detail": null,
       "name": "sql/search_media/paged_events_without_join_hints",
-      "status": "fail",
+      "status": "pass",
       "tags": [
         "sql",
         "search",
@@ -47237,11 +47237,11 @@
       ]
     }
   ],
-  "target": "127.0.0.1:26260",
+  "target": "127.0.0.1:56380",
   "totals": {
     "error": 0,
-    "fail": 34,
-    "pass": 5061,
+    "fail": 32,
+    "pass": 5063,
     "skipped": 9,
     "total": 5138,
     "unimplemented": 34

@@ -216,6 +216,10 @@ pub struct Planner<'c> {
     pub reads: Vec<crate::prepared::ScanRead>,
     /// The statement reads an INFORMATION_SCHEMA table.
     pub reads_info_schema: bool,
+    /// Table scans and WITH references planned so far, the size Cloud Spanner's search check counts.
+    relation_scans: usize,
+    /// The statement sets the `optimizer_version` hint.
+    optimizer_version_hint: bool,
 }
 
 /// What Cloud Spanner checks about where search functions appear in a statement.
@@ -227,6 +231,8 @@ pub struct SearchRules {
     search_cols: std::collections::HashSet<(String, String)>,
     /// The column each SCORE reads (`None`: not a column).
     score_cols: Vec<(String, String)>,
+    /// Search functions the statement calls (lower case).
+    functions: std::collections::HashSet<String>,
 }
 
 fn escorer() -> Error {
@@ -940,12 +946,21 @@ impl<'c> Planner<'c> {
             graph_ref: None,
             reads: Vec::new(),
             reads_info_schema: false,
+            relation_scans: 0,
+            optimizer_version_hint: false,
         }
     }
 
     /// Checks a statement's own hints and sets the rules for the hints inside it.
     pub fn statement_hints(&mut self, node: Node, hints: &[ResolvedOptionProto]) -> Result<()> {
         self.hint_rules = HintRules::statement(self.opts.emulator_compat, hints)?;
+        self.optimizer_version_hint = hints.iter().any(|h| {
+            let q = h.qualifier.as_deref().unwrap_or("");
+            (q.is_empty() || q.eq_ignore_ascii_case("spanner"))
+                && h.name
+                    .as_deref()
+                    .is_some_and(|n| n.eq_ignore_ascii_case("optimizer_version"))
+        });
         self.hint_rules.check(node, hints)
     }
 
@@ -956,6 +971,19 @@ impl<'c> Planner<'c> {
             return Ok(());
         }
         let r = &self.search_rules;
+        // Without an optimizer_version hint, Cloud Spanner refuses search functions in a statement
+        // of 7 or more table scans and WITH references, whatever the default version is.
+        if !self.optimizer_version_hint && self.relation_scans >= 7 {
+            let named = ["score", "snippet", "search", "search_substring"]
+                .into_iter()
+                .find(|f| r.functions.contains(*f));
+            if let Some(f) = named {
+                return Err(Error::invalid_argument(format!(
+                    "{} is only supported in queries with query optimizer version 6 or above.",
+                    f.to_ascii_uppercase()
+                )));
+            }
+        }
         if let Some((table, column)) = r.score_cols.iter().find(|c| !r.search_cols.contains(*c)) {
             // Without a SEARCH no WHERE clause picks a partition: a partitioned or filtered
             // search index on the column cannot serve SCORE at all.
@@ -1193,12 +1221,15 @@ impl<'c> Planner<'c> {
                     layout: b.layout,
                 })
             }
-            S::ResolvedWithRefScanNode(r) => Ok(Planned {
-                op: Box::new(WithRef {
-                    name: r.with_query_name.clone().unwrap_or_default(),
-                }),
-                layout: scan_columns(s),
-            }),
+            S::ResolvedWithRefScanNode(r) => {
+                self.relation_scans += 1;
+                Ok(Planned {
+                    op: Box::new(WithRef {
+                        name: r.with_query_name.clone().unwrap_or_default(),
+                    }),
+                    layout: scan_columns(s),
+                })
+            }
             S::ResolvedSampleScanNode(x) => self.sample_scan(x, outer),
             S::ResolvedAnalyticScanNode(a) => Err(analytic_scan_error(a)),
             S::ResolvedGraphTableScanNode(g) => self.graph_table(g, outer),
@@ -1334,6 +1365,7 @@ impl<'c> Planner<'c> {
             .cloned()
             .ok_or_else(|| Error::not_found(format!("Table not found: {full}")))?;
         let idx: Vec<usize> = t.column_index_list.iter().map(|&i| i as usize).collect();
+        self.relation_scans += 1;
         self.hint_rules.check(Node::TableScan, &base.hint_list)?;
         if t.for_system_time_expr.is_some() {
             return Err(unimplemented("FOR SYSTEM_TIME AS OF"));
@@ -2711,6 +2743,9 @@ impl<'c> Planner<'c> {
         self.analysis_error(&name, b)?;
         if crate::search::is_search_function(&name) && self.search.function.is_none() {
             self.search.function = Some(name.clone());
+        }
+        if crate::search::is_search_function(&name) {
+            self.search_rules.functions.insert(name.clone());
         }
         let misplaced = if self.opts.emulator_compat {
             None

@@ -1262,3 +1262,45 @@ fn search_index_keys_are_tokenlist() {
     s.apply_emulator_compat(&parse_statement_emulator_compat(sql).unwrap())
         .unwrap();
 }
+
+#[test]
+fn generated_primary_key_dependencies_follow_the_mode() {
+    #[rustfmt::skip]
+    check_modes(&[], &[
+        (
+            "CREATE TABLE P (A STRING(MAX), B STRING(MAX), K STRING(MAX) NOT NULL AS (CONCAT(IFNULL(A, ''), IFNULL(B, ''))) STORED) PRIMARY KEY (K)",
+            ("Inv", "Generated primary key column `P.K` can depend on at most 1 non-key column."),
+            ("ok", ""),
+        ),
+        (
+            "CREATE TABLE R (Src STRING(MAX) NOT NULL, Tag STRING(36) DEFAULT (GENERATE_UUID()), K STRING(MAX) NOT NULL AS (CONCAT(Tag, '-', Src)) STORED) PRIMARY KEY (K)",
+            ("Inv", "Generated primary key column `R.K` cannot depend on non-key default columns."),
+            ("ok", ""),
+        ),
+        (
+            "CREATE TABLE C (Src STRING(MAX) NOT NULL, Tag STRING(36) DEFAULT (GENERATE_UUID()), Mid STRING(MAX) AS (CONCAT(Tag, '-', Src)) STORED, K STRING(MAX) NOT NULL AS (UPPER(Mid)) STORED) PRIMARY KEY (K)",
+            ("Inv", "Generated primary key column `C.K` cannot depend on non-key default columns."),
+            ("ok", ""),
+        ),
+        (
+            "CREATE TABLE Q (A STRING(MAX), B STRING(MAX), K STRING(MAX) NOT NULL AS (CONCAT(A, 'B')) STORED) PRIMARY KEY (K)",
+            ("ok", ""),
+            ("ok", ""),
+        ),
+    ]);
+
+    // Adding a DEFAULT to a non-key column that a generated primary key depends on is also rejected in production.
+    check_modes(
+        &[
+            "CREATE TABLE Q (A STRING(MAX), K STRING(MAX) NOT NULL AS (UPPER(A)) STORED) PRIMARY KEY (K)",
+        ],
+        &[(
+            "ALTER TABLE Q ALTER COLUMN A SET DEFAULT ('x')",
+            (
+                "Inv",
+                "Generated primary key column `Q.K` cannot depend on non-key default columns.",
+            ),
+            ("ok", ""),
+        )],
+    );
+}

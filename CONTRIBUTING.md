@@ -69,6 +69,13 @@ cargo run --release -p spanbolt-conformance -- check --target 127.0.0.1:19220
 
 Review the recorded diff before committing.
 
+CI enforces this in `conformance-gate`: `feat` and `fix` PRs that modify runtime/engine code
+(`crates/sql`, `crates/ddl`, `crates/storage`, `crates/txn`, `crates/server`, `native/googlesql`)
+must add or modify at least one `.case` file under `conformance/cases`, and any changed `.case`
+files are checked against the official emulator. For genuinely exempt changes (such as internal
+fixes or prod-only behaviour when no throwaway Spanner instance is available), a maintainer can add
+the `no-conformance` label.
+
 ## Pull requests
 
 - PRs are squash-merged, and the **PR title becomes the commit message**. It must be a conventional

@@ -1,4 +1,5 @@
 tags: mutations dml
+skip@spanner: Cloud Spanner rejects generated primary keys that depend on more than 1 non-key column or a DEFAULT column
 # A write must give every column a stored generated primary key reads, unless that column has a
 # DEFAULT (an Update must give them, or the key itself). Names inside string literals don't count.
 schema:

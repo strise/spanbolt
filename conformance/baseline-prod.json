@@ -35,9 +35,9 @@
     "batch": {
       "error": 0,
       "fail": 0,
-      "pass": 11,
+      "pass": 14,
       "skipped": 0,
-      "total": 11,
+      "total": 14,
       "unimplemented": 0
     },
     "bool": {
@@ -90,10 +90,10 @@
     },
     "ddl": {
       "error": 0,
-      "fail": 1,
-      "pass": 526,
+      "fail": 9,
+      "pass": 558,
       "skipped": 1,
-      "total": 538,
+      "total": 578,
       "unimplemented": 10
     },
     "diverges-from-emulator": {
@@ -107,9 +107,9 @@
     "dml": {
       "error": 0,
       "fail": 0,
-      "pass": 155,
-      "skipped": 0,
-      "total": 159,
+      "pass": 143,
+      "skipped": 15,
+      "total": 162,
       "unimplemented": 4
     },
     "expression": {
@@ -235,8 +235,8 @@
     "mutations": {
       "error": 0,
       "fail": 0,
-      "pass": 156,
-      "skipped": 0,
+      "pass": 142,
+      "skipped": 14,
       "total": 156,
       "unimplemented": 0
     },
@@ -266,8 +266,8 @@
     },
     "oracle2": {
       "error": 0,
-      "fail": 0,
-      "pass": 73,
+      "fail": 1,
+      "pass": 72,
       "skipped": 0,
       "total": 73,
       "unimplemented": 0
@@ -346,10 +346,10 @@
     },
     "search": {
       "error": 0,
-      "fail": 18,
-      "pass": 525,
+      "fail": 20,
+      "pass": 554,
       "skipped": 1,
-      "total": 555,
+      "total": 586,
       "unimplemented": 11
     },
     "select": {
@@ -362,10 +362,10 @@
     },
     "sql": {
       "error": 0,
-      "fail": 31,
-      "pass": 4180,
-      "skipped": 3,
-      "total": 4238,
+      "fail": 33,
+      "pass": 4220,
+      "skipped": 4,
+      "total": 4281,
       "unimplemented": 24
     },
     "string": {
@@ -403,9 +403,9 @@
     "txn": {
       "error": 0,
       "fail": 0,
-      "pass": 81,
+      "pass": 91,
       "skipped": 6,
-      "total": 87,
+      "total": 97,
       "unimplemented": 0
     },
     "values": {
@@ -781,6 +781,262 @@
     },
     {
       "detail": null,
+      "name": "ddl/column_dependencies/drop_stored_generated_input",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/column_dependencies/drop_virtual_generated_input",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/column_dependencies/drop_check_input",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/column_dependencies/drop_view_input",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": "line 63:\n  status: expected INVALID_ARGUMENT, got FAILED_PRECONDITION",
+      "name": "ddl/column_dependencies/drop_fk_column",
+      "status": "fail",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": "line 73:\n  status: expected INVALID_ARGUMENT, got FAILED_PRECONDITION",
+      "name": "ddl/column_dependencies/drop_fk_referenced_column",
+      "status": "fail",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/column_dependencies/drop_generated_column_control",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/column_dependencies/drop_free_control",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/column_dependencies/bytes_stored_generated_input",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/column_dependencies/bytes_virtual_generated_input",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/column_dependencies/bytes_check_input",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/column_dependencies/bytes_view_input",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/column_dependencies/bytes_fk_column",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/column_dependencies/bytes_fk_referenced_column",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/column_dependencies/bytes_free_control",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/column_dependencies/length_stored_generated_input",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/column_dependencies/length_check_input",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/column_dependencies/length_view_input",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/column_dependencies/length_fk_column",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/database_options/unknown_option",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": "line 19:\n  status: expected INVALID_ARGUMENT, got OK",
+      "name": "ddl/database_options/optimizer_version_out_of_range",
+      "status": "fail",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/database_options/optimizer_version_string",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": "line 39:\n  status: expected INVALID_ARGUMENT, got OK",
+      "name": "ddl/database_options/optimizer_version_control",
+      "status": "fail",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": "line 46:\n  status: expected FAILED_PRECONDITION, got OK",
+      "name": "ddl/database_options/optimizer_statistics_package_unknown",
+      "status": "fail",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/database_options/default_sequence_kind_unknown",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/database_options/default_sequence_kind_control",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": "line 72:\n  status: expected FAILED_PRECONDITION, got OK",
+      "name": "ddl/database_options/default_time_zone_unknown",
+      "status": "fail",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/database_options/enable_key_visualizer_string",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": "line 92:\n  status: expected INVALID_ARGUMENT, got OK",
+      "name": "ddl/database_options/sequence_kind_unknown",
+      "status": "fail",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/database_options/sequence_kind_missing",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": "line 106:\n  status: expected INVALID_ARGUMENT, got OK",
+      "name": "ddl/database_options/sequence_unknown_option",
+      "status": "fail",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/database_options/sequence_kind_from_database_default",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
       "name": "ddl/default_coercion/timestamp_string_literal",
       "status": "pass",
       "tags": [
@@ -1144,6 +1400,30 @@
     {
       "detail": null,
       "name": "ddl/generated_not_null/virtual_key",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/generated_types/gen_int_to_string",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/generated_types/gen_int_to_float",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/generated_types/gen_bytes_to_string_virtual",
       "status": "pass",
       "tags": [
         "ddl"
@@ -3334,6 +3614,46 @@
       "tags": [
         "ddl",
         "admin"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/string_bytes_conversion/string_to_bytes",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/string_bytes_conversion/string_to_shorter_bytes",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/string_bytes_conversion/bytes_to_string",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/string_bytes_conversion/bytes_to_string_by_characters",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/string_bytes_conversion/bytes_to_string_invalid_utf8",
+      "status": "pass",
+      "tags": [
+        "ddl"
       ]
     },
     {
@@ -5616,126 +5936,126 @@
       ]
     },
     {
-      "detail": null,
+      "detail": "Cloud Spanner rejects generated primary keys that depend on more than 1 non-key column or a DEFAULT column",
       "name": "mutations/generated_key_inputs/generated_key_input_omitted_dml",
-      "status": "pass",
+      "status": "skipped",
       "tags": [
         "mutations",
         "dml"
       ]
     },
     {
-      "detail": null,
+      "detail": "Cloud Spanner rejects generated primary keys that depend on more than 1 non-key column or a DEFAULT column",
       "name": "mutations/generated_key_inputs/generated_key_input_omitted_insert_or_update_dml",
-      "status": "pass",
+      "status": "skipped",
       "tags": [
         "mutations",
         "dml"
       ]
     },
     {
-      "detail": null,
+      "detail": "Cloud Spanner rejects generated primary keys that depend on more than 1 non-key column or a DEFAULT column",
       "name": "mutations/generated_key_inputs/generated_key_input_omitted_insert",
-      "status": "pass",
+      "status": "skipped",
       "tags": [
         "mutations",
         "dml"
       ]
     },
     {
-      "detail": null,
+      "detail": "Cloud Spanner rejects generated primary keys that depend on more than 1 non-key column or a DEFAULT column",
       "name": "mutations/generated_key_inputs/generated_key_input_omitted_insert_or_update",
-      "status": "pass",
+      "status": "skipped",
       "tags": [
         "mutations",
         "dml"
       ]
     },
     {
-      "detail": null,
+      "detail": "Cloud Spanner rejects generated primary keys that depend on more than 1 non-key column or a DEFAULT column",
       "name": "mutations/generated_key_inputs/generated_key_input_omitted_replace",
-      "status": "pass",
+      "status": "skipped",
       "tags": [
         "mutations",
         "dml"
       ]
     },
     {
-      "detail": null,
+      "detail": "Cloud Spanner rejects generated primary keys that depend on more than 1 non-key column or a DEFAULT column",
       "name": "mutations/generated_key_inputs/generated_key_input_omitted_update",
-      "status": "pass",
+      "status": "skipped",
       "tags": [
         "mutations",
         "dml"
       ]
     },
     {
-      "detail": null,
+      "detail": "Cloud Spanner rejects generated primary keys that depend on more than 1 non-key column or a DEFAULT column",
       "name": "mutations/generated_key_inputs/generated_key_input_all_given",
-      "status": "pass",
+      "status": "skipped",
       "tags": [
         "mutations",
         "dml"
       ]
     },
     {
-      "detail": null,
+      "detail": "Cloud Spanner rejects generated primary keys that depend on more than 1 non-key column or a DEFAULT column",
       "name": "mutations/generated_key_inputs/generated_key_input_default_omitted_dml",
-      "status": "pass",
+      "status": "skipped",
       "tags": [
         "mutations",
         "dml"
       ]
     },
     {
-      "detail": null,
+      "detail": "Cloud Spanner rejects generated primary keys that depend on more than 1 non-key column or a DEFAULT column",
       "name": "mutations/generated_key_inputs/generated_key_input_default_explicit_dml",
-      "status": "pass",
+      "status": "skipped",
       "tags": [
         "mutations",
         "dml"
       ]
     },
     {
-      "detail": null,
+      "detail": "Cloud Spanner rejects generated primary keys that depend on more than 1 non-key column or a DEFAULT column",
       "name": "mutations/generated_key_inputs/generated_key_input_default_omitted_insert",
-      "status": "pass",
+      "status": "skipped",
       "tags": [
         "mutations",
         "dml"
       ]
     },
     {
-      "detail": null,
+      "detail": "Cloud Spanner rejects generated primary keys that depend on more than 1 non-key column or a DEFAULT column",
       "name": "mutations/generated_key_inputs/generated_key_input_named_in_literal_dml",
-      "status": "pass",
+      "status": "skipped",
       "tags": [
         "mutations",
         "dml"
       ]
     },
     {
-      "detail": null,
+      "detail": "Cloud Spanner rejects generated primary keys that depend on more than 1 non-key column or a DEFAULT column",
       "name": "mutations/generated_key_inputs/generated_key_input_generated_dml",
-      "status": "pass",
+      "status": "skipped",
       "tags": [
         "mutations",
         "dml"
       ]
     },
     {
-      "detail": null,
+      "detail": "Cloud Spanner rejects generated primary keys that depend on more than 1 non-key column or a DEFAULT column",
       "name": "mutations/generated_key_inputs/generated_key_input_generated_insert_select_dml",
-      "status": "pass",
+      "status": "skipped",
       "tags": [
         "mutations",
         "dml"
       ]
     },
     {
-      "detail": null,
+      "detail": "Cloud Spanner rejects generated primary keys that depend on more than 1 non-key column or a DEFAULT column",
       "name": "mutations/generated_key_inputs/generated_key_input_generated_insert",
-      "status": "pass",
+      "status": "skipped",
       "tags": [
         "mutations",
         "dml"
@@ -7255,6 +7575,36 @@
     {
       "detail": null,
       "name": "sql/batch/pdml_then_return_rejected",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "dml",
+        "batch"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/batch/pdml_delete_then_return_rejected",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "dml",
+        "batch"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/batch/pdml_insert_then_return_rejected",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "dml",
+        "batch"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/batch/pdml_subquery_then_return_rejected",
       "status": "pass",
       "tags": [
         "sql",
@@ -9210,9 +9560,9 @@
       ]
     },
     {
-      "detail": null,
+      "detail": "Cloud Spanner rejects generated primary keys that depend on non-key DEFAULT columns",
       "name": "sql/dml_default_keys/dml_insert_key_from_volatile_column_then_return",
-      "status": "pass",
+      "status": "skipped",
       "tags": [
         "sql",
         "dml"
@@ -9909,6 +10259,87 @@
       "tags": [
         "sql",
         "expression"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/for_update/read_write_txn",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "txn"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/for_update/read_write_txn_join",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "txn"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/for_update/single_use",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "txn"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/for_update/single_use_stale",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "txn"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/for_update/read_only_txn",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "txn"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/for_update/lock_scanned_ranges_exclusive",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "txn"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/for_update/lock_scanned_ranges_shared",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "txn"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/for_update/lock_scanned_ranges_without_for_update",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "txn"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/for_update/in_subquery",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "txn"
       ]
     },
     {
@@ -38565,7 +38996,286 @@
     },
     {
       "detail": null,
+      "name": "sql/search/search_for_update",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/search_for_update_force_index",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/search_in_read_write_txn",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/search_force_index_in_read_write_txn",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/search_allowed_in_txn_for_update",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/search_allowed_in_txn",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/search_allowed_in_txn_for_update_no_search",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
       "name": "sql/search/search_force_index",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/search_force_base_table",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/search_force_base_table_score",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/search_force_base_table_other_scan",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_union_search_in_other_branch",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_union_search_in_same_branch",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_outer_search_in_subquery",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_subquery_search_in_outer",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_derived_table_search_inside",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_cte_with_search",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_join_search_on_other_alias",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_join_search_on_same_alias",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_scalar_subquery_own_search",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_union_both_branches_search",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_union_second_branch_without_search",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_union_filtered_branch_search_in_other",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_union_search_in_first_branch",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_union_no_search",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_search_other_column",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_no_where_search_in_subquery",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_only_column_no_where",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_with_key_no_where",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_with_stored_column_no_where",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_with_unstored_column_no_where",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search/score_with_key_no_where_order_by",
       "status": "pass",
       "tags": [
         "sql",
@@ -39760,9 +40470,9 @@
       ]
     },
     {
-      "detail": null,
+      "detail": "line 118:\n  status: expected INVALID_ARGUMENT, got OK\n  columns:\n    - (none)\n    + id STRING, publisher STRING, entities ARRAY<STRING>\n  rows (ordered): expected 0, got 3\n    + [\"e4\",\"Testbladet\",[\"x1\"]]\n    + [\"e2\",\"Test Times\",[\"x1\"]]\n    + [\"e1\",\"Testavisa\",[\"x1\",\"x2\"]]",
       "name": "sql/search_media/paged_events_by_mentions",
-      "status": "pass",
+      "status": "fail",
       "tags": [
         "sql",
         "search"
@@ -39889,9 +40599,9 @@
       ]
     },
     {
-      "detail": null,
+      "detail": "line 507:\n  status: expected INVALID_ARGUMENT, got OK\n  columns:\n    - (none)\n    + id STRING, publisher STRING, entities ARRAY<STRING>\n  rows (ordered): expected 0, got 3\n    + [\"e4\",\"Testbladet\",[\"x1\"]]\n    + [\"e2\",\"Test Times\",[\"x1\"]]\n    + [\"e1\",\"Testavisa\",[\"x1\",\"x2\"]]",
       "name": "sql/search_media/paged_events_without_join_hints",
-      "status": "pass",
+      "status": "fail",
       "tags": [
         "sql",
         "search",
@@ -46248,6 +46958,14 @@
     },
     {
       "detail": null,
+      "name": "txn/transactions/read_write_idle_over_10s",
+      "status": "pass",
+      "tags": [
+        "txn"
+      ]
+    },
+    {
+      "detail": null,
       "name": "values/array/int_with_null",
       "status": "pass",
       "tags": [
@@ -47237,13 +47955,13 @@
       ]
     }
   ],
-  "target": "127.0.0.1:56380",
+  "target": "127.0.0.1:55027",
   "totals": {
     "error": 0,
-    "fail": 32,
-    "pass": 5063,
-    "skipped": 9,
-    "total": 5138,
+    "fail": 42,
+    "pass": 5122,
+    "skipped": 24,
+    "total": 5222,
     "unimplemented": 34
   },
   "unimplemented": "skip"

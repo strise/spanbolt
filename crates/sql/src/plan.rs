@@ -221,6 +221,8 @@ pub struct Planner<'c> {
     relation_scans: usize,
     /// The statement sets the `optimizer_version` hint.
     optimizer_version_hint: bool,
+    /// A table scan has `FOR UPDATE`.
+    pub for_update: bool,
 }
 
 /// What Cloud Spanner checks about where search functions appear in a statement.
@@ -230,10 +232,31 @@ pub struct SearchRules {
     select_list: bool,
     /// (table, column) of TOKENLIST columns that SEARCH reads.
     search_cols: std::collections::HashSet<(String, String)>,
-    /// The column each SCORE reads (`None`: not a column).
-    score_cols: Vec<(String, String)>,
+    /// The base-table scans planned so far, and the scan each of their column ids belongs to.
+    scans: Vec<SearchScan>,
+    scan_of: HashMap<i64, usize>,
+    /// (scan, column) of TOKENLIST columns that SEARCH reads.
+    search_scans: std::collections::HashSet<(usize, String)>,
+    /// The column each SCORE reads.
+    score_cols: Vec<ScoreUse>,
     /// Search functions the statement calls, SEARCH_NGRAMS and SCORE_NGRAMS included (lower case).
     functions: std::collections::HashSet<String>,
+}
+
+/// A base-table scan, for pairing SCORE with a SEARCH over the same scan.
+struct SearchScan {
+    table: TableId,
+    /// Its entry in `Planner::reads`.
+    read: usize,
+    /// `@{FORCE_INDEX=_BASE_TABLE}`.
+    base_table_only: bool,
+}
+
+struct ScoreUse {
+    /// `None` for a column that is not read from a base-table scan (a view's, for one).
+    scan: Option<usize>,
+    table: String,
+    column: String,
 }
 
 fn escorer() -> Error {
@@ -384,6 +407,13 @@ fn tokenlist_column(e: Option<&AnyResolvedExprProto>) -> Option<(String, String)
                 c.name.clone().unwrap_or_default().to_ascii_lowercase(),
             ))
         }
+        _ => None,
+    }
+}
+
+fn column_name(e: &AnyResolvedExprProto) -> Option<String> {
+    match e.node.as_ref()? {
+        E::ResolvedColumnRefNode(c) => c.column.as_ref()?.name.clone(),
         _ => None,
     }
 }
@@ -863,6 +893,10 @@ pub(crate) fn literal_of(e: &AnyResolvedExprProto) -> Option<Value> {
     }
 }
 
+pub fn has_hint(hints: &[ResolvedOptionProto], qualifier: &str, name: &str) -> bool {
+    hint_value(hints, qualifier, name).is_some()
+}
+
 pub fn hint_bool(hints: &[ResolvedOptionProto], qualifier: &str, name: &str) -> bool {
     hint_value(hints, qualifier, name)
         .and_then(literal_of)
@@ -949,6 +983,7 @@ impl<'c> Planner<'c> {
             reads_info_schema: false,
             relation_scans: 0,
             optimizer_version_hint: false,
+            for_update: false,
         }
     }
 
@@ -990,35 +1025,97 @@ impl<'c> Planner<'c> {
     }
 
     /// Statement-level search checks once the whole statement is planned: on Cloud Spanner,
-    /// SCORE needs a SEARCH predicate over the same TOKENLIST column.
+    /// SCORE needs a SEARCH predicate over the same table scan, on a column of a search index
+    /// that also indexes SCORE's column.
     pub fn finish_search(&self) -> Result<()> {
         if self.opts.emulator_compat {
             return Ok(());
         }
+        let Some(s) = self
+            .search_rules
+            .score_cols
+            .iter()
+            .find(|s| !self.score_paired(s))
+        else {
+            return Ok(());
+        };
+        let indexes = self.search_indexes_on(&s.table, &s.column);
+        // Without a SEARCH no WHERE clause picks a partition: a partitioned or filtered
+        // search index on the column cannot serve SCORE at all.
+        if !indexes.is_empty()
+            && indexes
+                .iter()
+                .all(|si| !si.partition_by.is_empty() || si.filter.is_some())
+        {
+            return Err(not_supported_in_query("score"));
+        }
+        // Fitted to prod recordings (`search.case`, `score_*_no_where`): a scan that reads only
+        // TOKENLIST columns, or a column no such index has, fails before SCORE is evaluated.
+        if let Some(scan) = s.scan
+            && !self.scan_covered(scan, &indexes)
+        {
+            return Err(not_supported_in_query("score"));
+        }
+        Err(escorer())
+    }
+
+    fn search_indexes_on(&self, table: &str, column: &str) -> Vec<&spanbolt_ddl::SearchIndex> {
+        self.cat
+            .schema
+            .search_indexes
+            .values()
+            .filter(|si| {
+                si.table.eq_ignore_ascii_case(table)
+                    && si.columns.iter().any(|c| c.eq_ignore_ascii_case(column))
+            })
+            .collect()
+    }
+
+    fn score_paired(&self, s: &ScoreUse) -> bool {
         let r = &self.search_rules;
-        if let Some((table, column)) = r.score_cols.iter().find(|c| !r.search_cols.contains(*c)) {
-            // Without a SEARCH no WHERE clause picks a partition: a partitioned or filtered
-            // search index on the column cannot serve SCORE at all.
-            let indexes: Vec<_> = self
-                .cat
-                .schema
-                .search_indexes
-                .values()
-                .filter(|si| {
-                    si.table.eq_ignore_ascii_case(table)
-                        && si.columns.iter().any(|c| c.eq_ignore_ascii_case(column))
-                })
-                .collect();
-            if !indexes.is_empty()
+        let Some(scan) = s.scan else {
+            return r.search_cols.contains(&(s.table.clone(), s.column.clone()));
+        };
+        let indexes = self.search_indexes_on(&s.table, &s.column);
+        r.search_scans.iter().any(|(sc, col)| {
+            *sc == scan
                 && indexes
                     .iter()
-                    .all(|si| !si.partition_by.is_empty() || si.filter.is_some())
-            {
-                return Err(not_supported_in_query("score"));
-            }
-            return Err(escorer());
+                    .any(|si| si.columns.iter().any(|c| c.eq_ignore_ascii_case(col)))
+        })
+    }
+
+    /// The scan reads a column other than TOKENLISTs, and one of `indexes` has all of those
+    /// (as key, STORING, PARTITION BY or ORDER BY columns).
+    fn scan_covered(&self, scan: usize, indexes: &[&spanbolt_ddl::SearchIndex]) -> bool {
+        let sc = &self.search_rules.scans[scan];
+        let Some(read) = self.reads.get(sc.read) else {
+            return true;
+        };
+        let tm = self.cat.storage.table(sc.table);
+        let names: Vec<&str> = read
+            .columns
+            .iter()
+            .filter_map(|&c| tm.columns.get(c))
+            .filter(|c| !matches!(c.ty, spanbolt_ddl::ColumnType::TokenList))
+            .map(|c| c.name.as_str())
+            .collect();
+        if names.is_empty() {
+            return false;
         }
-        Ok(())
+        indexes.iter().any(|si| {
+            names.iter().all(|n| {
+                tm.pk
+                    .iter()
+                    .any(|&k| tm.columns[k].name.eq_ignore_ascii_case(n))
+                    || si
+                        .storing
+                        .iter()
+                        .chain(&si.partition_by)
+                        .chain(si.order_by.iter().map(|k| &k.column))
+                        .any(|c| c.eq_ignore_ascii_case(n))
+            })
+        })
     }
 
     // ---------------------------------------------------------------- scans
@@ -1378,13 +1475,28 @@ impl<'c> Planner<'c> {
             .ok_or_else(|| Error::not_found(format!("Table not found: {full}")))?;
         let idx: Vec<usize> = t.column_index_list.iter().map(|&i| i as usize).collect();
         self.hint_rules.check(Node::TableScan, &base.hint_list)?;
+        self.for_update |= t.lock_mode.is_some();
         if t.for_system_time_expr.is_some() {
             return Err(unimplemented("FOR SYSTEM_TIME AS OF"));
         }
         match rel {
             Relation::Table(tid) => {
                 self.relation_scans += 1;
+                let read = self.reads.len();
                 let op = self.base_table(tid, t, &base.hint_list, &layout, &idx, outer, conj)?;
+                let base_table_only = hint_value(&base.hint_list, "", "FORCE_INDEX")
+                    .and_then(literal_of)
+                    .is_some_and(
+                        |v| matches!(&v, Value::String(n) if n.eq_ignore_ascii_case("_BASE_TABLE")),
+                    );
+                let r = &mut self.search_rules;
+                let scan = r.scans.len();
+                r.scans.push(SearchScan {
+                    table: tid,
+                    read,
+                    base_table_only,
+                });
+                r.scan_of.extend(layout.iter().map(|&id| (id, scan)));
                 Ok(Planned { op, layout })
             }
             Relation::View(v) => {
@@ -2724,9 +2836,25 @@ impl<'c> Planner<'c> {
                     }
                     return Ok(Some(e));
                 }
-                if name == "search"
-                    && let Some(c) = tokenlist_column(b.argument_list.first())
+                let arg = b.argument_list.first();
+                let scan = arg
+                    .and_then(column_ref)
+                    .and_then(|id| self.search_rules.scan_of.get(&id).copied());
+                if let Some(scan) = scan
+                    && self.search_rules.scans[scan].base_table_only
                 {
+                    let col = arg.and_then(column_name).unwrap_or_default();
+                    return Err(Error::invalid_argument(format!(
+                        "{} cannot be used because there is no search index indexing the column {col}, or the query is executed with base table only hint.",
+                        name.to_ascii_uppercase()
+                    )));
+                }
+                if name == "search"
+                    && let Some(c) = tokenlist_column(arg)
+                {
+                    if let Some(scan) = scan {
+                        self.search_rules.search_scans.insert((scan, c.1.clone()));
+                    }
                     self.search_rules.search_cols.insert(c);
                 }
             }
@@ -2738,8 +2866,18 @@ impl<'c> Planner<'c> {
                     .and_then(|a| type_of(a).ok())
                     .is_some_and(|t| matches!(t, Type::Bytes(..)));
                 if !bytes {
-                    match tokenlist_column(b.argument_list.first()) {
-                        Some(c) => self.search_rules.score_cols.push(c),
+                    let arg = b.argument_list.first();
+                    match tokenlist_column(arg) {
+                        Some((table, column)) => {
+                            let scan = arg
+                                .and_then(column_ref)
+                                .and_then(|id| self.search_rules.scan_of.get(&id).copied());
+                            self.search_rules.score_cols.push(ScoreUse {
+                                scan,
+                                table,
+                                column,
+                            });
+                        }
                         None => return Ok(Some(escorer())),
                     }
                 }

@@ -1,0 +1,28 @@
+# A generated column's expression must have the column's type, or one that coerces to it.
+tags: ddl
+schema:
+  CREATE TABLE T (
+    K INT64 NOT NULL,
+    A INT64,
+    S STRING(MAX),
+  ) PRIMARY KEY (K)
+
+case gen_int_to_string
+ddl:
+  ALTER TABLE T ADD COLUMN G STRING(MAX) AS (A) STORED
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the definition of generated column `T`.`G`: Expected type STRING; found INT64 [at 1:2]
+
+case gen_int_to_float
+ddl:
+  ALTER TABLE T ADD COLUMN G FLOAT64 AS (A) STORED
+expect:
+  ok
+
+case gen_bytes_to_string_virtual
+ddl:
+  ALTER TABLE T ADD COLUMN G STRING(MAX) AS (CAST(S AS BYTES))
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the definition of generated column `T`.`G`: Expected type STRING; found BYTES [at 1:2]

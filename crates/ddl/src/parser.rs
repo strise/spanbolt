@@ -26,6 +26,26 @@ pub fn parse_statement_emulator_compat(sql: &str) -> R<Statement> {
     parse(sql, true)
 }
 
+/// The options `ALTER DATABASE SET OPTIONS` takes on Cloud Spanner, lowercase.
+const DATABASE_OPTIONS: &[&str] = &[
+    "default_leader",
+    "default_sequence_kind",
+    "default_time_zone",
+    "enable_key_visualizer",
+    "optimizer_statistics_package",
+    "optimizer_version",
+    "read_lease_regions",
+    crate::retention::VERSION_RETENTION_PERIOD,
+];
+
+/// The options the official emulator knows (`conformance/cases/ddl/database_options.case`).
+const EMULATOR_DATABASE_OPTIONS: &[&str] = &[
+    "default_leader",
+    "default_sequence_kind",
+    "default_time_zone",
+    crate::retention::VERSION_RETENTION_PERIOD,
+];
+
 fn parse(sql: &str, emulator: bool) -> R<Statement> {
     let mut p = Parser::new(sql)?;
     p.emulator = emulator;
@@ -1302,6 +1322,32 @@ impl<'a> Parser<'a> {
             self.expect_kw("SET")?;
             let options = self.options()?;
             for (k, v) in &options {
+                let lower = k.to_ascii_lowercase();
+                let known = if self.emulator {
+                    EMULATOR_DATABASE_OPTIONS
+                } else {
+                    DATABASE_OPTIONS
+                };
+                let syntax = |what: String| {
+                    DdlError::Syntax(format!(
+                        "Error parsing Spanner DDL statement: {} : {what}",
+                        self.src
+                    ))
+                };
+                if !known.contains(&lower.as_str()) {
+                    return Err(syntax(format!("Option: {k} is unknown.")));
+                }
+                let quoted = v.starts_with('\'') || v.starts_with('"');
+                let supported = match lower.as_str() {
+                    "optimizer_version" if quoted || v == "true" || v == "false" => "integers",
+                    "enable_key_visualizer" if v != "true" && v != "false" && v != "NULL" => "bool",
+                    _ => "",
+                };
+                if !supported.is_empty() {
+                    return Err(syntax(format!(
+                        "Unexpected value for option: {k}. Supported option values are {supported} and NULL."
+                    )));
+                }
                 if v == "NULL" && k.eq_ignore_ascii_case("default_leader") {
                     return Err(DdlError::Syntax(format!(
                         "Error parsing Spanner DDL statement: {} : Option: {k} is null.",

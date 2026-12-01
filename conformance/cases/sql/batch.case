@@ -152,6 +152,34 @@ expect:
   ["u1"]
   ["u2"]
   ["u4"]
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: THEN RETURN is not supported in Partitioned DML.
+
+case pdml_delete_then_return_rejected
+pdml:
+  DELETE FROM Signals WHERE Confidence < 0.5 THEN RETURN EntityId
+expect:
+  count: 1
+  columns: EntityId STRING
+  ["e1"]
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: THEN RETURN is not supported in Partitioned DML.
+
+case pdml_insert_then_return_rejected
+pdml:
+  INSERT INTO Users (UserId, Email) VALUES ('p1', 'x') THEN RETURN UserId
+expect:
+  error: INVALID_ARGUMENT
+  message: INSERT is not supported for Partitioned DML
+
+case pdml_subquery_then_return_rejected
+pdml:
+  DELETE FROM Users WHERE UserId IN (SELECT CreatedBy FROM Reviews) THEN RETURN UserId
+expect:
+  error: INVALID_ARGUMENT
+  message: Partitioned DML only supports fully partitionable statements.
 
 case pdml_not_fully_partitionable
 pdml:

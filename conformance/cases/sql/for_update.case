@@ -1,0 +1,111 @@
+# SELECT ... FOR UPDATE: where it is accepted (read-write transactions) and where it is not
+# (read-only and single-use transactions, next to LOCK_SCANNED_RANGES).
+tags: sql txn
+schema:
+  CREATE TABLE T (
+    K INT64 NOT NULL,
+    V STRING(MAX),
+  ) PRIMARY KEY (K)
+insert T cols=K,V:
+  [1, "a"]
+  [2, "b"]
+
+case read_write_txn
+begin txn=t
+query txn=t:
+  SELECT K, V FROM T WHERE K = 1 FOR UPDATE
+expect:
+  columns: K INT64, V STRING
+  ["1","a"]
+expect@spanner:
+  same
+commit txn=t
+
+case read_write_txn_join
+begin txn=t
+query txn=t:
+  SELECT a.K FROM T a JOIN T b ON a.K = b.K ORDER BY a.K FOR UPDATE
+expect:
+  columns: K INT64
+  ["1"]
+  ["2"]
+expect@spanner:
+  same
+commit txn=t
+
+case single_use
+query:
+  SELECT K FROM T WHERE K = 1 FOR UPDATE
+expect:
+  error: INVALID_ARGUMENT
+  message: FOR UPDATE is not supported in this transaction type.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Unsupported lock mode: FOR UPDATE is not supported in this transaction type.
+
+case single_use_stale
+query bound=exact_staleness:0s:
+  SELECT K FROM T WHERE K = 1 FOR UPDATE
+expect:
+  error: INVALID_ARGUMENT
+  message: FOR UPDATE is not supported in this transaction type.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Unsupported lock mode: FOR UPDATE is not supported in this transaction type.
+
+case read_only_txn
+begin txn=ro ro
+query txn=ro:
+  SELECT K FROM T WHERE K = 1 FOR UPDATE
+expect:
+  error: INVALID_ARGUMENT
+  message: FOR UPDATE is not supported in this transaction type.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Unsupported lock mode: FOR UPDATE is not supported in this transaction type.
+
+case lock_scanned_ranges_exclusive
+begin txn=t
+query txn=t:
+  @{LOCK_SCANNED_RANGES=exclusive} SELECT K FROM T WHERE K = 1 FOR UPDATE
+expect:
+  error: INVALID_ARGUMENT
+  message: FOR UPDATE cannot be combined with statement-level lock hints
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Unexpected lock hint: FOR UPDATE cannot be combined with statement-level lock hints
+rollback txn=t
+
+case lock_scanned_ranges_shared
+begin txn=t
+query txn=t:
+  @{LOCK_SCANNED_RANGES=shared} SELECT K FROM T WHERE K = 1 FOR UPDATE
+expect:
+  error: INVALID_ARGUMENT
+  message: FOR UPDATE cannot be combined with statement-level lock hints
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Unexpected lock hint: FOR UPDATE cannot be combined with statement-level lock hints
+rollback txn=t
+
+case lock_scanned_ranges_without_for_update
+begin txn=t
+query txn=t:
+  @{LOCK_SCANNED_RANGES=exclusive} SELECT K FROM T WHERE K = 1
+expect:
+  columns: K INT64
+  ["1"]
+expect@spanner:
+  same
+rollback txn=t
+
+case in_subquery
+begin txn=t
+query txn=t:
+  SELECT K FROM (SELECT K FROM T WHERE K = 1 FOR UPDATE)
+expect:
+  columns: K INT64
+  ["1"]
+expect@spanner:
+  same
+rollback txn=t

@@ -755,6 +755,27 @@ fn keyed_rows(
     })
 }
 
+/// What partitioned DML can't run. The emulator returns THEN RETURN rows; Cloud Spanner rejects them.
+pub fn check_partitioned(d: &DmlPlan, emulator_compat: bool) -> Result<()> {
+    if let Kind::Insert { .. } = d.kind {
+        return Err(Error::invalid_argument(
+            "INSERT is not supported for Partitioned DML",
+        ));
+    }
+    if d.has_subquery {
+        return Err(Error::invalid_argument(
+            "Partitioned DML only supports fully partitionable statements.",
+        ));
+    }
+    if d.returning.is_some() && !emulator_compat {
+        return Err(Error::new(
+            Code::Unimplemented,
+            "THEN RETURN is not supported in Partitioned DML.",
+        ));
+    }
+    Ok(())
+}
+
 pub fn execute(
     cat: &SqlCatalog,
     d: &DmlPlan,
@@ -764,18 +785,6 @@ pub fn execute(
     now: Timestamp,
     partitioned: bool,
 ) -> Result<pb::ResultSet> {
-    if partitioned {
-        if let Kind::Insert { .. } = d.kind {
-            return Err(Error::invalid_argument(
-                "INSERT is not supported for Partitioned DML",
-            ));
-        }
-        if d.has_subquery {
-            return Err(Error::invalid_argument(
-                "Partitioned DML only supports fully partitionable statements.",
-            ));
-        }
-    }
     let state = rw.current_state()?;
     let tm = state.catalog.table(d.table).clone();
     let cx = Cx {

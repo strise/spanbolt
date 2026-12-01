@@ -167,6 +167,90 @@ expect:
 expect@spanner:
   same
 
+case search_for_update
+begin txn=t
+query txn=t:
+  SELECT DocId FROM Docs WHERE SEARCH(Title_Tokens, 'beta') FOR UPDATE
+expect:
+  error: INVALID_ARGUMENT
+  message: Invalid use of search related function: SQL Search functions are not supported for transactional queries by default
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SEARCH cannot be used in transactional queries by default.
+rollback txn=t
+
+case search_for_update_force_index
+begin txn=t
+query txn=t:
+  SELECT DocId FROM Docs@{FORCE_INDEX=DocsSearch} WHERE SEARCH(Title_Tokens, 'beta') FOR UPDATE
+expect:
+  error: INVALID_ARGUMENT
+  message: Invalid use of search related function: SQL Search functions are not supported for transactional queries by default
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SEARCH cannot be used in transactional queries by default.
+rollback txn=t
+
+case search_in_read_write_txn
+begin txn=t
+query txn=t:
+  SELECT DocId FROM Docs WHERE SEARCH(Title_Tokens, 'beta')
+expect:
+  error: INVALID_ARGUMENT
+  message: Invalid use of search related function: SQL Search functions are not supported for transactional queries by default
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SEARCH cannot be used in transactional queries by default.
+rollback txn=t
+
+case search_force_index_in_read_write_txn
+begin txn=t
+query txn=t:
+  SELECT DocId FROM Docs@{FORCE_INDEX=DocsSearch} WHERE SEARCH(Title_Tokens, 'beta')
+expect:
+  error: INVALID_ARGUMENT
+  message: Invalid use of search related function: SQL Search functions are not supported for transactional queries by default
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SEARCH cannot be used in transactional queries by default.
+rollback txn=t
+
+case search_allowed_in_txn_for_update
+begin txn=t
+query txn=t:
+  @{ALLOW_SEARCH_INDEXES_IN_TRANSACTION=TRUE} SELECT DocId FROM Docs WHERE SEARCH(Title_Tokens, 'beta') FOR UPDATE
+expect:
+  error: INVALID_ARGUMENT
+  message: FOR UPDATE is not supported in search queries
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Unsupported lock mode: FOR UPDATE is not supported in search queries
+rollback txn=t
+
+case search_allowed_in_txn
+begin txn=t
+query txn=t:
+  @{ALLOW_SEARCH_INDEXES_IN_TRANSACTION=TRUE} SELECT DocId FROM Docs WHERE SEARCH(Title_Tokens, 'beta')
+expect:
+  columns: DocId INT64
+  ["1"]
+  ["2"]
+expect@spanner:
+  same
+rollback txn=t
+
+case search_allowed_in_txn_for_update_no_search
+begin txn=t
+query txn=t:
+  @{ALLOW_SEARCH_INDEXES_IN_TRANSACTION=TRUE} SELECT DocId FROM Docs WHERE DocId = 1 FOR UPDATE
+expect:
+  columns: DocId INT64
+  ["1"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Unsupported lock mode: FOR UPDATE is not supported in search queries
+rollback txn=t
+
 case search_force_index
 query:
   SELECT DocId, Weight FROM Docs@{FORCE_INDEX=DocsSearch} WHERE SEARCH(Title_Tokens, 'beta')
@@ -176,6 +260,305 @@ expect:
   ["2",0.4]
 expect@spanner:
   same
+
+case search_force_base_table
+query:
+  SELECT DocId FROM Docs@{FORCE_INDEX=_BASE_TABLE} WHERE SEARCH(Title_Tokens, 'beta')
+expect:
+  columns: DocId INT64
+  ["1"]
+  ["2"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SEARCH cannot be used because there is no search index indexing the column Title_Tokens, or the query is executed with base table only hint.
+
+case search_force_base_table_score
+query:
+  SELECT DocId, SCORE(Title_Tokens, 'beta') FROM Docs@{FORCE_INDEX=_BASE_TABLE} WHERE SEARCH(Title_Tokens, 'beta')
+expect:
+  columns: DocId INT64, FLOAT64
+  ["2",1.0]
+  ["1",1.0]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SEARCH cannot be used because there is no search index indexing the column Title_Tokens, or the query is executed with base table only hint.
+
+case search_force_base_table_other_scan
+query:
+  SELECT d.DocId FROM Docs d JOIN Docs@{FORCE_INDEX=_BASE_TABLE} b ON b.DocId = d.DocId WHERE SEARCH(d.Title_Tokens, 'beta')
+expect:
+  columns: DocId INT64
+  ["2"]
+  ["1"]
+expect@spanner:
+  same
+
+case score_union_search_in_other_branch
+query:
+  (SELECT SCORE(Title_Tokens, 'beta') AS s FROM Docs) UNION ALL (SELECT 0.0 FROM Docs WHERE SEARCH(Title_Tokens, 'beta'))
+expect:
+  columns: s FLOAT64
+  [0.0]
+  [1.0]
+  [0.0]
+  [0.0]
+  [1.0]
+  [0.0]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SCORE is not supported in this query. Possible reasons are: There is no appropriate search index to use, or the function is used in unsupported query shapes. You can get more details on why a specific search index cannot be used by adding @{force_index} hint to the query.
+
+case score_union_search_in_same_branch
+query:
+  (SELECT SCORE(Title_Tokens, 'beta') AS s FROM Docs WHERE SEARCH(Title_Tokens, 'beta')) UNION ALL (SELECT 0.0 FROM Docs WHERE DocId = 3)
+expect:
+  columns: s FLOAT64
+  [1.0]
+  [1.0]
+  [0.0]
+expect@spanner:
+  columns: s FLOAT64
+  [1.2588917016983032]
+  [1.2588917016983032]
+  [0.0]
+
+case score_outer_search_in_subquery
+query:
+  SELECT DocId, SCORE(Title_Tokens, 'beta') AS s FROM Docs WHERE DocId IN (SELECT DocId FROM Docs WHERE SEARCH(Title_Tokens, 'beta'))
+expect:
+  columns: DocId INT64, s FLOAT64
+  ["2",1.0]
+  ["1",1.0]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: ESCORER_SCORE: This function may only be used with a compatible SEARCH predicate
+
+case score_subquery_search_in_outer
+query:
+  SELECT DocId, (SELECT MAX(SCORE(i.Title_Tokens, 'beta')) FROM Docs i WHERE i.DocId = o.DocId) AS s FROM Docs o WHERE SEARCH(o.Title_Tokens, 'beta')
+expect:
+  columns: DocId INT64, s FLOAT64
+  ["2",1.0]
+  ["1",1.0]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: ESCORER_SCORE: This function may only be used with a compatible SEARCH predicate
+
+case score_derived_table_search_inside
+query:
+  SELECT t.DocId, SCORE(t.Title_Tokens, 'beta') AS s FROM (SELECT DocId, Title_Tokens FROM Docs WHERE SEARCH(Title_Tokens, 'beta')) t
+expect:
+  columns: DocId INT64, s FLOAT64
+  ["2",1.0]
+  ["1",1.0]
+expect@spanner:
+  columns: DocId INT64, s FLOAT64
+  ["2",1.2588917016983032]
+  ["1",1.2588917016983032]
+
+case score_cte_with_search
+query:
+  WITH h AS (SELECT DocId, SCORE(Title_Tokens, 'beta') AS s FROM Docs WHERE SEARCH(Title_Tokens, 'beta')) SELECT DocId, s FROM h
+expect:
+  columns: DocId INT64, s FLOAT64
+  ["1",1.0]
+  ["2",1.0]
+expect@spanner:
+  columns: DocId INT64, s FLOAT64
+  ["2",1.2588917016983032]
+  ["1",1.2588917016983032]
+
+case score_join_search_on_other_alias
+query:
+  SELECT a.DocId, SCORE(a.Title_Tokens, 'beta') AS s FROM Docs a JOIN Docs b ON a.DocId = b.DocId WHERE SEARCH(b.Title_Tokens, 'beta')
+expect:
+  columns: DocId INT64, s FLOAT64
+  ["2",1.0]
+  ["1",1.0]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: ESCORER_SCORE: This function may only be used with a compatible SEARCH predicate
+
+case score_join_search_on_same_alias
+query:
+  SELECT a.DocId, SCORE(a.Title_Tokens, 'beta') AS s FROM Docs a JOIN Docs b ON a.DocId = b.DocId WHERE SEARCH(a.Title_Tokens, 'beta')
+expect:
+  columns: DocId INT64, s FLOAT64
+  ["1",1.0]
+  ["2",1.0]
+expect@spanner:
+  columns: DocId INT64, s FLOAT64
+  ["2",1.2588917016983032]
+  ["1",1.2588917016983032]
+
+case score_scalar_subquery_own_search
+query:
+  SELECT o.DocId, (SELECT SCORE(i.Title_Tokens, 'beta') FROM Docs i WHERE SEARCH(i.Title_Tokens, 'beta') AND i.DocId = 1) AS s FROM Docs o WHERE o.DocId = 3
+expect:
+  columns: DocId INT64, s FLOAT64
+  ["3",1.0]
+expect@spanner:
+  columns: DocId INT64, s FLOAT64
+  ["3",1.2588917016983032]
+
+case score_union_both_branches_search
+query:
+  (SELECT SCORE(Title_Tokens, 'beta') AS s FROM Docs WHERE SEARCH(Title_Tokens, 'beta')) UNION ALL (SELECT SCORE(Title_Tokens, 'sanctions') FROM Docs WHERE SEARCH(Title_Tokens, 'sanctions'))
+expect:
+  columns: s FLOAT64
+  [1.0]
+  [1.0]
+  [1.0]
+expect@spanner:
+  columns: s FLOAT64
+  [1.2588917016983032]
+  [1.2588917016983032]
+  [1.2588917016983032]
+
+case score_union_second_branch_without_search
+query:
+  (SELECT SCORE(Title_Tokens, 'beta') AS s FROM Docs WHERE SEARCH(Title_Tokens, 'beta')) UNION ALL (SELECT SCORE(Title_Tokens, 'beta') FROM Docs WHERE DocId = 3)
+expect:
+  columns: s FLOAT64
+  [1.0]
+  [1.0]
+  [0.0]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: ESCORER_SCORE: This function may only be used with a compatible SEARCH predicate
+
+case score_union_filtered_branch_search_in_other
+query:
+  (SELECT SCORE(Title_Tokens, 'beta') AS s FROM Docs WHERE DocId = 3) UNION ALL (SELECT 0.0 FROM Docs WHERE SEARCH(Title_Tokens, 'beta'))
+expect:
+  columns: s FLOAT64
+  [0.0]
+  [0.0]
+  [0.0]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: ESCORER_SCORE: This function may only be used with a compatible SEARCH predicate
+
+case score_union_search_in_first_branch
+query:
+  (SELECT 0.0 AS s FROM Docs WHERE SEARCH(Title_Tokens, 'beta')) UNION ALL (SELECT SCORE(Title_Tokens, 'beta') FROM Docs)
+expect:
+  columns: s FLOAT64
+  [0.0]
+  [0.0]
+  [1.0]
+  [0.0]
+  [0.0]
+  [1.0]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SCORE is not supported in this query. Possible reasons are: There is no appropriate search index to use, or the function is used in unsupported query shapes. You can get more details on why a specific search index cannot be used by adding @{force_index} hint to the query.
+
+case score_union_no_search
+query:
+  (SELECT SCORE(Title_Tokens, 'beta') AS s FROM Docs) UNION ALL (SELECT 0.0 FROM Docs)
+expect:
+  columns: s FLOAT64
+  [0.0]
+  [1.0]
+  [0.0]
+  [0.0]
+  [0.0]
+  [1.0]
+  [0.0]
+  [0.0]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SCORE is not supported in this query. Possible reasons are: There is no appropriate search index to use, or the function is used in unsupported query shapes. You can get more details on why a specific search index cannot be used by adding @{force_index} hint to the query.
+
+case score_search_other_column
+query:
+  SELECT DocId, SCORE(Body_Tokens, 'beta') AS s FROM Docs WHERE SEARCH(Title_Tokens, 'beta')
+expect:
+  columns: DocId INT64, s FLOAT64
+  ["2",1.0]
+  ["1",1.0]
+expect@spanner:
+  columns: DocId INT64, s FLOAT64
+  ["2",1.2588917016983032]
+  ["1",1.2588917016983032]
+
+case score_no_where_search_in_subquery
+query:
+  SELECT DocId, SCORE(Title_Tokens, 'beta') AS s FROM Docs WHERE DocId IN (SELECT DocId FROM Docs WHERE SEARCH(Title_Tokens, 'beta')) OR DocId = 3
+expect:
+  columns: DocId INT64, s FLOAT64
+  ["2",1.0]
+  ["1",1.0]
+  ["3",0.0]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: ESCORER_SCORE: This function may only be used with a compatible SEARCH predicate
+
+case score_only_column_no_where
+query:
+  SELECT SCORE(Title_Tokens, 'beta') AS s FROM Docs
+expect:
+  columns: s FLOAT64
+  [0.0]
+  [0.0]
+  [1.0]
+  [1.0]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SCORE is not supported in this query. Possible reasons are: There is no appropriate search index to use, or the function is used in unsupported query shapes. You can get more details on why a specific search index cannot be used by adding @{force_index} hint to the query.
+
+case score_with_key_no_where
+query:
+  SELECT DocId, SCORE(Title_Tokens, 'beta') AS s FROM Docs
+expect:
+  columns: DocId INT64, s FLOAT64
+  ["4",0.0]
+  ["3",0.0]
+  ["2",1.0]
+  ["1",1.0]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: ESCORER_SCORE: This function may only be used with a compatible SEARCH predicate
+
+case score_with_stored_column_no_where
+query:
+  SELECT Weight, SCORE(Title_Tokens, 'beta') AS s FROM Docs
+expect:
+  columns: Weight FLOAT64, s FLOAT64
+  [0.7,0.0]
+  [null,0.0]
+  [0.4,1.0]
+  [0.9,1.0]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: ESCORER_SCORE: This function may only be used with a compatible SEARCH predicate
+
+case score_with_unstored_column_no_where
+query:
+  SELECT Kind, SCORE(Title_Tokens, 'beta') AS s FROM Docs
+expect:
+  columns: Kind STRING, s FLOAT64
+  ["news",0.0]
+  ["filing",0.0]
+  ["news",1.0]
+  ["news",1.0]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SCORE is not supported in this query. Possible reasons are: There is no appropriate search index to use, or the function is used in unsupported query shapes. You can get more details on why a specific search index cannot be used by adding @{force_index} hint to the query.
+
+case score_with_key_no_where_order_by
+query:
+  SELECT DocId, SCORE(Title_Tokens, 'beta') AS s FROM Docs ORDER BY DocId
+expect:
+  columns: DocId INT64, s FLOAT64
+  ["1",1.0]
+  ["2",1.0]
+  ["3",0.0]
+  ["4",0.0]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: ESCORER_SCORE: This function may only be used with a compatible SEARCH predicate
 
 case tokenize_select_hidden
 query:

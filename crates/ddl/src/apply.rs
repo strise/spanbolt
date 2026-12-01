@@ -386,6 +386,42 @@ fn check_virtual_not_null(table: &str, c: &Column) -> R<()> {
     Ok(())
 }
 
+/// Whether the schema expression `expr` reads `column`.
+fn reads_column(expr: &str, column: &str) -> bool {
+    crate::lexer::column_references(expr)
+        .unwrap_or_default()
+        .iter()
+        .any(|w| w.eq_ignore_ascii_case(column))
+}
+
+/// The generated columns of `t` whose expressions read `column`, with whether each is stored.
+fn generated_readers<'a>(t: &'a Table, column: &'a str) -> impl Iterator<Item = (&'a str, bool)> {
+    t.columns.iter().filter_map(move |c| {
+        let (e, stored) = c.generated.as_ref().and_then(Generated::expr)?;
+        (!c.name.eq_ignore_ascii_case(column) && reads_column(e, column))
+            .then_some((c.name.as_str(), stored))
+    })
+}
+
+/// The CHECK constraints of `t` that read `column`.
+fn check_readers<'a>(t: &'a Table, column: &'a str) -> impl Iterator<Item = &'a str> {
+    t.checks
+        .iter()
+        .filter(move |c| reads_column(&c.expr, column))
+        .map(|c| c.name.as_str())
+}
+
+/// `ty` with every STRING and BYTES length dropped, so two types compare equal when an
+/// `ALTER COLUMN` between them changes only lengths.
+fn without_lengths(ty: &ColumnType) -> ColumnType {
+    match ty {
+        ColumnType::String(_) => ColumnType::String(None),
+        ColumnType::Bytes(_) => ColumnType::Bytes(None),
+        ColumnType::Array(e) => ColumnType::Array(Box::new(without_lengths(e))),
+        t => t.clone(),
+    }
+}
+
 /// Rejects generated columns that read each other in a cycle.
 fn check_generated_cycles(t: &Table) -> R<()> {
     let reads = |c: &Column| -> Vec<usize> {
@@ -1164,6 +1200,49 @@ impl Schema {
         Ok(())
     }
 
+    /// Rejects a change of `column`'s type (not only its length) while a stored generated
+    /// column, a CHECK constraint or a foreign key uses it. A virtual generated column that
+    /// reads it is checked by analysing its expression again (the server's job), except under
+    /// `compat`: the emulator rejects it like a stored one.
+    fn check_type_change_dependents(&self, t: &Table, column: &str, compat: bool) -> R<()> {
+        if generated_readers(t, column).any(|(_, stored)| stored || compat) {
+            return Err(pre(format!(
+                "Cannot change the data type of column `{column}`, which has a dependent stored generated column."
+            )));
+        }
+        if let Some(ck) = check_readers(t, column).next() {
+            let msg = format!(
+                "Cannot change the data type of column `{column}`, which is used by check constraint `{ck}`."
+            );
+            return Err(if compat { inv(msg) } else { pre(msg) });
+        }
+        let mut fks: Vec<&str> = Vec::new();
+        let using = t
+            .foreign_keys
+            .iter()
+            .filter(|f| f.columns.iter().any(|c| c.eq_ignore_ascii_case(column)))
+            .map(|f| f.name.as_str())
+            .chain(
+                self.fks_referencing(&t.name)
+                    .filter(|(_, f)| f.ref_columns.iter().any(|c| c.eq_ignore_ascii_case(column)))
+                    .map(|(_, f)| f.name.as_str()),
+            );
+        for f in using {
+            if !fks.contains(&f) {
+                fks.push(f);
+            }
+        }
+        if !fks.is_empty() {
+            let msg = format!(
+                "Cannot change the type for column `{column}` of table `{}`. It is used by one or more foreign keys: {}.",
+                t.name,
+                backquoted(&fks)
+            );
+            return Err(if compat { pre(msg) } else { inv(msg) });
+        }
+        Ok(())
+    }
+
     fn alter_table(&mut self, table: &str, action: &AlterTable, compat: bool) -> R<()> {
         let k = self.need_table(table)?;
         let t = &self.tables[&k];
@@ -1287,6 +1366,22 @@ impl Schema {
                         backquoted(&fks)
                     )));
                 }
+                if let Some((g, _)) = generated_readers(t, name).next() {
+                    return Err(pre(format!(
+                        "Cannot drop column `{cname}` from table `{tname}` because it is referenced by generated column `{g}`."
+                    )));
+                }
+                if let Some(ck) = check_readers(t, name).next() {
+                    return Err(pre(if compat {
+                        format!(
+                            "Cannot drop column `{cname}` on which there is a dependent check constraint: {ck}."
+                        )
+                    } else {
+                        format!(
+                            "Cannot drop column `{cname}` from table `{tname}` because it is referenced by check constraint `{ck}`."
+                        )
+                    }));
+                }
                 self.table_mut(&k)?
                     .columns
                     .retain(|c| !c.name.eq_ignore_ascii_case(name));
@@ -1326,6 +1421,9 @@ impl Schema {
                         base_type(&old.ty),
                         base_type(&column.ty)
                     )));
+                }
+                if without_lengths(&old.ty) != without_lengths(&column.ty) {
+                    self.check_type_change_dependents(t, &old.name, compat)?;
                 }
                 if t.primary_key
                     .iter()
@@ -2744,6 +2842,21 @@ impl Schema {
                     .retain(|g| g.object != GrantObject::View(view.name.clone()));
             }
             Statement::AlterDatabase { options, name } => {
+                for (k, v) in options {
+                    if !k.eq_ignore_ascii_case("default_sequence_kind") || v == "NULL" {
+                        continue;
+                    }
+                    let kind = unquote(v).unwrap_or_else(|| v.clone());
+                    if !kind.eq_ignore_ascii_case("bit_reversed_positive") {
+                        return Err(pre(if compat {
+                            format!("Invalid Sequence Kind: {kind}.")
+                        } else {
+                            format!(
+                                "Database has invalid default_sequence_kind option: \"{kind}\". The value of default_sequence_kind option is incorrect."
+                            )
+                        }));
+                    }
+                }
                 self.database_name = Some(name.clone());
                 merge_options(&mut self.options, options);
             }

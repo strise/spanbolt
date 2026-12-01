@@ -114,6 +114,7 @@ expect:
 | `proto [NAME]:` | `.proto` source, compiled with the vendored `protoc` (`--include_imports`) into a `FileDescriptorSet`; or `bytes: <base64>` for raw bytes (`bytes:` alone is empty). The unnamed block is the `proto_descriptors` of the `CreateDatabase` for `schema:`; `ddl protos` / `ddl protos=NAME` sends one with an `UpdateDatabaseDdl`. A case's blocks add to (or replace, by name) the file's. |
 | `skip: reason` | Do not run (reported as skipped). |
 | `skip@emulator: reason` | Run only against Cloud Spanner (`record`/`check --oracle spanner`), for statements the emulator can't answer (it aborts on them); its steps have `expect@spanner:` blocks only. |
+| `skip@spanner: reason` | Run only against the emulator (skipped by `record`/`check --oracle spanner`), for schemas or statements Cloud Spanner rejects at setup time that only the emulator accepts. Allowed at file level or case level. |
 
 ### Steps
 

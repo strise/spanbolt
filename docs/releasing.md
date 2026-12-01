@@ -1,7 +1,8 @@
 # Releasing
 
-spanbolt versions follow semver; the version lives once, in the workspace `Cargo.toml`. Only
-repository admins can create `v*` and `shim-*` tags (a tag ruleset).
+spanbolt versions follow semver; the version lives once, in the workspace `Cargo.toml`. Repository
+admins and members of the `strise/tech` team can create `v*` and `shim-*` tags; only admins can move
+or delete them (two tag rulesets).
 
 ## Cut vX.Y.Z
 

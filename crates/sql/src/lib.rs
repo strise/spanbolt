@@ -10,6 +10,7 @@ pub mod catalog;
 mod dml;
 mod engine;
 mod exec;
+mod expr_uses;
 mod func;
 mod func_array;
 mod func_hash;

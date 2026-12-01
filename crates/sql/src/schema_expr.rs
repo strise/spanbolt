@@ -13,6 +13,7 @@ use spanbolt_storage::{DbState, Error, Result, TableMeta, Value};
 use crate::catalog::SqlCatalog;
 use crate::engine::Engine;
 use crate::exec::{Cx, Env};
+use crate::expr_uses::Uses;
 use crate::prepared::Body;
 use crate::types;
 
@@ -185,7 +186,148 @@ fn is_string_literal(e: &str) -> bool {
     false
 }
 
+fn bare_name(full: &str) -> &str {
+    full.rsplit_once(':').map_or(full, |(_, n)| n)
+}
+
+impl SchemaExprs {
+    /// Rejects what a schema expression may not use: functions Spanner lacks,
+    /// `PENDING_COMMIT_TIMESTAMP()` outside a DEFAULT, subqueries, non-deterministic functions
+    /// where the value is stored or checked, and other columns in a DEFAULT.
+    fn check_uses(
+        &self,
+        table: &TableMeta,
+        kind: &ExprKind,
+        uses: &Uses,
+        wrap: &dyn Fn(&str) -> Error,
+    ) -> Result<()> {
+        let compat = self.engine.opts.emulator_compat;
+        if let Some(f) = uses
+            .functions
+            .iter()
+            .find(|f| crate::validate::function(f).is_err())
+        {
+            let name = bare_name(f).trim_start_matches('$');
+            return Err(wrap(&if compat {
+                format!(
+                    "Unsupported built-in function: {}",
+                    name.to_ascii_uppercase()
+                )
+            } else {
+                format!("Unsupported built-in function: {name}.")
+            }));
+        }
+        if !matches!(kind, ExprKind::Default { .. })
+            && uses
+                .functions
+                .iter()
+                .any(|f| bare_name(f) == "pending_commit_timestamp")
+        {
+            return Err(wrap(crate::plan::PENDING_COMMIT_TIMESTAMP_USE));
+        }
+        let t = &table.name;
+        if uses.subquery {
+            let inside = match kind {
+                ExprKind::Check { .. } => "check constraints",
+                ExprKind::Generated { stored: false, .. } if !compat => "generated columns",
+                ExprKind::Generated { .. } => "stored generated columns",
+                ExprKind::Default { .. } if compat => "column default",
+                ExprKind::Default { .. } => "column defaults",
+            };
+            return Err(wrap(&if compat {
+                format!("Cannot use non-scalar expressions inside {inside}.")
+            } else {
+                format!(
+                    "Expression is non-scalar due to the use of non-scalar expression subquery `SELECT`. Cannot use non-scalar expressions inside {inside}."
+                )
+            }));
+        }
+        // Production computes a virtual generated column when it is read, so it may be
+        // non-deterministic; the emulator stores every generated column.
+        let of = match kind {
+            ExprKind::Check { .. } => Some("check constraints"),
+            ExprKind::Generated { stored, .. } if *stored || compat => {
+                Some("stored generated columns")
+            }
+            _ => None,
+        };
+        if let Some(of) = of
+            && let Some(f) = uses.non_deterministic()
+        {
+            return Err(wrap(&format!(
+                "Expression is non-deterministic due to the use of non-deterministic function `{}`. Expression of {of} must yield the same value for the same dependent column values. Non-deterministic functions inside the expressions are not allowed.",
+                f.to_ascii_uppercase()
+            )));
+        }
+        if let ExprKind::Default { column, .. } = kind
+            && !uses.columns.is_empty()
+        {
+            let msg = format!(
+                "Default value expression of column `{column}` has a reference to another column. Default expressions referencing other columns are not supported."
+            );
+            return Err(if compat {
+                wrap(&msg)
+            } else {
+                Error::invalid_argument(msg)
+            });
+        }
+        if compat {
+            return Ok(());
+        }
+        let depth = table.columns.len();
+        let Some(dep) = uses
+            .columns
+            .iter()
+            .filter_map(|&i| table.columns.get(i))
+            .find(|c| {
+                c.expr
+                    .as_deref()
+                    .is_some_and(|e| self.non_deterministic_within(e, table, depth))
+            })
+        else {
+            return Ok(());
+        };
+        let dep = &dep.name;
+        match kind {
+            ExprKind::Check { name } => Err(wrap(&format!(
+                "check constraint `{t}`.`{name}` depends on non-deterministic generated column `{t}`.`{dep}`. check constraint must use expressions that yield the same value with the same input."
+            ))),
+            ExprKind::Generated {
+                column,
+                stored: true,
+                ..
+            } => Err(Error::invalid_argument(format!(
+                "stored generated column `{t}`.`{column}` depends on non-deterministic generated column `{t}`.`{dep}`. stored generated column must use expressions that yield the same value with the same input."
+            ))),
+            _ => Ok(()),
+        }
+    }
+
+    /// `non_deterministic`, following generated columns at most `depth` deep.
+    fn non_deterministic_within(&self, expr: &str, table: &TableMeta, depth: usize) -> bool {
+        let Ok(cat) = self.catalog(table) else {
+            return false;
+        };
+        let sql = format!("SELECT ({expr}) FROM UNNEST(@__row)");
+        let Ok(stmt) = crate::analyze::statement(&cat, &sql, &row_param(table)) else {
+            return false;
+        };
+        let uses = Uses::of_row_query(&stmt);
+        uses.non_deterministic().is_some()
+            || depth > 0
+                && uses
+                    .columns
+                    .iter()
+                    .filter_map(|&i| table.columns.get(i)?.expr.as_deref())
+                    .any(|e| self.non_deterministic_within(e, table, depth - 1))
+    }
+}
+
 impl ExprEvaluator for SchemaExprs {
+    fn non_deterministic(&self, expr: &str, table: &TableMeta) -> bool {
+        self.non_deterministic_within(expr, table, table.columns.len())
+    }
+
     fn validate_view(
         &self,
         schema: &Arc<spanbolt_ddl::Schema>,
@@ -233,28 +375,35 @@ impl ExprEvaluator for SchemaExprs {
         };
         const PREFIX: &str = "SELECT ";
         let sql = format!("{PREFIX}{text} FROM UNNEST(@__row)");
-        let wrap = |msg: &str| {
-            let msg = relocate(msg, PREFIX.len());
+        let compat = self.engine.opts.emulator_compat;
+        let prefixed = |msg: &str| {
             let t = &table.name;
-            Error::invalid_argument(match kind {
-                ExprKind::Check { name } if self.engine.opts.emulator_compat => format!(
+            match kind {
+                ExprKind::Check { name } => format!(
                     "Error parsing expression '{expr}' from check constraint '{name}' in table '{t}': {msg}"
                 ),
-                // Production escapes these quotes too (`ddl/qualified_columns.case`).
-                ExprKind::Check { name } => c_escape_quotes(&format!(
-                    "Error parsing expression '{expr}' from check constraint '{name}' in table '{t}': {msg}"
-                )),
                 ExprKind::Generated { column, .. } => format!(
                     "Error parsing the definition of generated column `{t}`.`{column}`: {msg}"
                 ),
-                ExprKind::Default { column, .. } if self.engine.opts.emulator_compat => {
+                ExprKind::Default { column, .. } if compat => {
                     format!("Error parsing the default value of column `{t}`.`{column}`: {msg}")
                 }
-                // Production Spanner's wording, with its quotes escaped as Spanner sends them.
-                ExprKind::Default { column, .. } => c_escape_quotes(&format!(
+                ExprKind::Default { column, .. } => format!(
                     "Error parsing default value expression '{expr}' from column '{column}' in table '{t}': {msg}"
-                )),
-            })
+                ),
+            }
+        };
+        // Production escapes the quotes of an analyser error in a CHECK or DEFAULT
+        // (`ddl/qualified_columns.case`), not those of its own checks.
+        let wrap = |msg: &str| {
+            let text = prefixed(&relocate(msg, PREFIX.len()));
+            Error::invalid_argument(
+                if !compat && matches!(kind, ExprKind::Check { .. } | ExprKind::Default { .. }) {
+                    c_escape_quotes(&text)
+                } else {
+                    text
+                },
+            )
         };
         let cat = self.catalog(table)?;
         let stmt = match crate::analyze::statement(&cat, &sql, &row_param(table)) {
@@ -262,20 +411,18 @@ impl ExprEvaluator for SchemaExprs {
             Err(e) if e.code == spanbolt_storage::Code::Unimplemented => return Err(e),
             Err(e) => return Err(wrap(&e.message)),
         };
+        let uses = Uses::of_row_query(&stmt);
+        self.check_uses(table, kind, &uses, &|m| {
+            Error::invalid_argument(prefixed(m))
+        })?;
         // PENDING_COMMIT_TIMESTAMP() analyses anywhere; as a DEFAULT it must be the whole value.
-        if let ExprKind::Default { column, .. } = kind
+        if let ExprKind::Default { .. } = kind
             && !spanbolt_ddl::is_pending_commit_timestamp(expr)
             && spanbolt_storage::expr::mentions(expr, "pending_commit_timestamp")
         {
-            let msg = crate::plan::PENDING_COMMIT_TIMESTAMP_USE;
-            return Err(if self.engine.opts.emulator_compat {
-                wrap(msg)
-            } else {
-                Error::invalid_argument(format!(
-                    "Error parsing default value expression '{expr}' from column '{column}' in table '{}': {msg}",
-                    table.name
-                ))
-            });
+            return Err(Error::invalid_argument(prefixed(
+                crate::plan::PENDING_COMMIT_TIMESTAMP_USE,
+            )));
         }
         // Where the expression starts in the text the analyser saw (`wrap` shifts it back).
         let (ty, at) = match kind {

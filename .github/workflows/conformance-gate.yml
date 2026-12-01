@@ -1,0 +1,153 @@
+# Enforces that behaviour-changing PRs (feat/fix touching runtime/engine code) include conformance
+# cases under conformance/cases/, and verifies that changed .case files' expect: blocks match the
+# official Cloud Spanner emulator (CONTRIBUTING.md, crates/conformance/README.md).
+name: conformance-gate
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: conformance-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  conformance-cases:
+    name: conformance-cases
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      has_case_changes: ${{ steps.check.outputs.has_case_changes }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check conformance case requirement
+        id: check
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          TITLE: ${{ github.event.pull_request.title }}
+          LABELS_JSON: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          set -euo pipefail
+          base=$(git merge-base HEAD "origin/$BASE_REF")
+          changed_all=$(git diff --name-only "$base" HEAD)
+          changed_cases=$(git diff --name-only --diff-filter=ACMR "$base" HEAD -- conformance/cases | grep '\.case$' || true)
+
+          if [ -n "$changed_cases" ]; then
+            echo "has_case_changes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_case_changes=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          re='^(feat|fix)(\([a-z0-9._/-]+\))?!?: '
+          if [[ ! "$TITLE" =~ $re ]]; then
+            echo "ok: PR title is not feat/fix ($TITLE); conformance case check not required."
+            exit 0
+          fi
+
+          runtime_changed=$(printf '%s\n' "$changed_all" | grep -E '^(crates/(sql|ddl|storage|txn|server)|native/googlesql)/' || true)
+          if [ -z "$runtime_changed" ]; then
+            echo "ok: no runtime/engine files modified; conformance case check not required."
+            exit 0
+          fi
+
+          if [ -n "$changed_cases" ]; then
+            echo "ok: conformance cases added or modified:"
+            while IFS= read -r f; do echo "  $f"; done <<< "$changed_cases"
+            exit 0
+          fi
+
+          if jq -e 'index("no-conformance") != null' <<< "$LABELS_JSON" >/dev/null; then
+            echo "ok: exempt via the 'no-conformance' label."
+            exit 0
+          fi
+
+          echo "::error::Behaviour-changing PRs (feat/fix) touching runtime/engine code must add or modify conformance cases under conformance/cases/."
+          echo ""
+          echo "Modified runtime/engine files:"
+          while IFS= read -r f; do echo "  $f"; done <<< "$runtime_changed"
+          echo ""
+          echo "Record conformance cases from the official Cloud Spanner emulator (or Cloud Spanner) rather than writing expectations by hand."
+          echo "See CONTRIBUTING.md and crates/conformance/README.md for the case format and recording instructions."
+          echo ""
+          echo "If this change is genuinely exempt (e.g. an internal/infra fix or prod-only behaviour when no throwaway Spanner instance is available), a maintainer can add the 'no-conformance' label."
+          exit 1
+
+  emulator-oracle:
+    name: emulator-oracle
+    needs: conformance-cases
+    if: needs.conformance-cases.outputs.has_case_changes == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+      BASE_REF: ${{ github.base_ref }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: "1.91"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build spanbolt-conformance
+        run: cargo build --release -p spanbolt-conformance
+      - name: Check changed conformance cases against the official emulator
+        run: |
+          set -euo pipefail
+          base=$(git merge-base HEAD "origin/$BASE_REF")
+          mapfile -t changed < <(git diff --name-only --diff-filter=ACMR "$base" HEAD -- conformance/cases | grep '\.case$' || true)
+          if [ "${#changed[@]}" -eq 0 ]; then
+            echo "ok: no changed .case files."
+            exit 0
+          fi
+
+          filters=()
+          echo "Checking changed case files against the official emulator:"
+          for f in "${changed[@]}"; do
+            echo "  $f"
+            rel="${f#conformance/cases/}"
+            rel="${rel%.case}"
+            filters+=(--filter "${rel}/")
+          done
+
+          container="sb-conf-oracle-$$"
+          trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
+          docker run -d --name "$container" -p 127.0.0.1:19210:9010 \
+            gcr.io/cloud-spanner-emulator/emulator:1.5.59 >/dev/null
+
+          ready=0
+          for _ in $(seq 1 300); do
+            if docker logs "$container" 2>&1 | grep -Eq 'Cloud Spanner emulator running\.'; then
+              ready=1
+              break
+            fi
+            if [ "$(docker inspect -f '{{.State.Running}}' "$container" 2>/dev/null || echo false)" != "true" ]; then
+              break
+            fi
+            sleep 0.1
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo "::error::Official Cloud Spanner emulator container failed to start."
+            docker logs "$container" || true
+            exit 1
+          fi
+
+          if ! ./target/release/spanbolt-conformance check \
+            --target 127.0.0.1:19210 \
+            --oracle emulator \
+            --unimplemented fail \
+            --verbose \
+            "${filters[@]}"; then
+            echo ""
+            echo "::error::Changed conformance cases do not match the official Cloud Spanner emulator (gcr.io/cloud-spanner-emulator/emulator:1.5.59)."
+            echo "Expectations in expect: blocks must be recorded from the official emulator, never hand-written or edited to make spanbolt pass."
+            echo "See CONTRIBUTING.md and crates/conformance/README.md for recording instructions (or use skip@emulator: when the emulator aborts on a case)."
+            exit 1
+          fi

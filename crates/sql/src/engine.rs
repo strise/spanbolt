@@ -697,6 +697,7 @@ impl Engine {
                             "Partitioned DML transactions can only execute DML statements.",
                         ));
                     };
+                    crate::dml::check_partitioned(d, self.opts.emulator_compat)?;
                     let params = self.bind(&p, &st)?;
                     let rs = crate::dml::execute(
                         &cat,

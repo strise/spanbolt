@@ -439,3 +439,31 @@ expect:
   columns: Id INT64, Balance INT64
   ["1","1"]
   ["2","50"]
+
+case read_write_idle_over_10s
+begin txn=t
+dml txn=t:
+  UPDATE Acct SET Balance = Balance + 1 WHERE Id = 1
+expect:
+  count: 1
+expect@spanner:
+  same
+query txn=t wait=12s:
+  SELECT Balance FROM Acct WHERE Id = 1
+expect:
+  columns: Balance INT64
+  ["101"]
+expect@spanner:
+  same
+commit txn=t
+expect:
+  ok
+expect@spanner:
+  same
+read Acct cols=Id,Balance:
+  [1]
+expect:
+  columns: Id INT64, Balance INT64
+  ["1","101"]
+expect@spanner:
+  same

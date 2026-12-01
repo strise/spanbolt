@@ -13,6 +13,7 @@ const DDL: &[&str] = &[
     "CREATE TABLE Docs (Id INT64 NOT NULL, Name STRING(MAX), T TOKENLIST AS (TOKENIZE_FULLTEXT(Name)) HIDDEN) PRIMARY KEY (Id)",
     "CREATE SEARCH INDEX DocsSearch ON Docs(T)",
     "CREATE TABLE Other (Id INT64 NOT NULL) PRIMARY KEY (Id)",
+    "CREATE VIEW OtherView SQL SECURITY INVOKER AS SELECT Other.Id FROM Other",
 ];
 
 fn setup() -> (Engine, Arc<Database>) {
@@ -155,4 +156,17 @@ fn the_emulator_mode_accepts_them() {
         emulator_compat: true,
     });
     run(&e, &db, &scored(8)).expect("the emulator has no such check");
+}
+
+#[test]
+fn a_view_counts_the_scans_of_its_query() {
+    let (e, db) = setup();
+    let joined = |n: usize| {
+        let joins: String = (0..n)
+            .map(|i| format!(" JOIN OtherView AS v{i} ON v{i}.Id = d.Id"))
+            .collect();
+        format!("SELECT SCORE(d.T, 'acme') FROM Docs AS d{joins} WHERE SEARCH(d.T, 'acme')")
+    };
+    run(&e, &db, &joined(5)).expect("6 scans");
+    assert_refused(run(&e, &db, &joined(6)), "SCORE");
 }

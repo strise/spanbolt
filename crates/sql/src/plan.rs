@@ -216,7 +216,8 @@ pub struct Planner<'c> {
     pub reads: Vec<crate::prepared::ScanRead>,
     /// The statement reads an INFORMATION_SCHEMA table.
     pub reads_info_schema: bool,
-    /// Table scans and WITH references planned so far, the size Cloud Spanner's search check counts.
+    /// Table scans and WITH references planned so far, the size Cloud Spanner's search check
+    /// counts. A view counts the scans of its query, not itself.
     relation_scans: usize,
     /// The statement sets the `optimizer_version` hint.
     optimizer_version_hint: bool,
@@ -965,7 +966,8 @@ impl<'c> Planner<'c> {
     }
 
     /// Statement-level search checks once the whole statement is planned: on Cloud Spanner,
-    /// SCORE needs a SEARCH predicate over the same TOKENLIST column.
+    /// search functions need an `optimizer_version` hint in a statement of 7 or more table scans
+    /// and WITH references, and SCORE needs a SEARCH predicate over the same TOKENLIST column.
     pub fn finish_search(&self) -> Result<()> {
         if self.opts.emulator_compat {
             return Ok(());
@@ -1365,13 +1367,13 @@ impl<'c> Planner<'c> {
             .cloned()
             .ok_or_else(|| Error::not_found(format!("Table not found: {full}")))?;
         let idx: Vec<usize> = t.column_index_list.iter().map(|&i| i as usize).collect();
-        self.relation_scans += 1;
         self.hint_rules.check(Node::TableScan, &base.hint_list)?;
         if t.for_system_time_expr.is_some() {
             return Err(unimplemented("FOR SYSTEM_TIME AS OF"));
         }
         match rel {
             Relation::Table(tid) => {
+                self.relation_scans += 1;
                 let op = self.base_table(tid, t, &base.hint_list, &layout, &idx, outer, conj)?;
                 Ok(Planned { op, layout })
             }
@@ -1402,6 +1404,7 @@ impl<'c> Planner<'c> {
                 })
             }
             Relation::Info(it) => {
+                self.relation_scans += 1;
                 self.reads_info_schema = true;
                 let key = it
                     .columns
@@ -2741,10 +2744,10 @@ impl<'c> Planner<'c> {
         crate::validate::function(full_fn_name(b))?;
         let name = fn_name(b).to_string();
         self.analysis_error(&name, b)?;
-        if crate::search::is_search_function(&name) && self.search.function.is_none() {
-            self.search.function = Some(name.clone());
-        }
         if crate::search::is_search_function(&name) {
+            if self.search.function.is_none() {
+                self.search.function = Some(name.clone());
+            }
             self.search_rules.functions.insert(name.clone());
         }
         let misplaced = if self.opts.emulator_compat {

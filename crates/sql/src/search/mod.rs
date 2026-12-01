@@ -62,7 +62,8 @@ use crate::func::{ScalarFn, Sig, f};
 use crate::types::Type;
 
 /// Functions that need `allow_search_indexes_in_transaction` in a read-write transaction and are
-/// rejected in partitioned queries (the emulator's `CheckSearchFunctionsAreAllowed`).
+/// rejected in partitioned queries (the emulator's `CheckSearchFunctionsAreAllowed`), and in a
+/// large statement without an `optimizer_version` hint (`Planner::finish_search`).
 pub fn is_search_function(name: &str) -> bool {
     matches!(name, "search" | "search_substring" | "score" | "snippet")
 }

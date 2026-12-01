@@ -1,0 +1,152 @@
+# Schema objects built on a virtual generated column that is not deterministic: an index that
+# stores it, a stored column that reads it through another virtual column, and controls.
+tags: ddl
+schema:
+  CREATE TABLE T (
+    K INT64 NOT NULL,
+    A INT64,
+    TS TIMESTAMP,
+  ) PRIMARY KEY (K)
+
+case index_storing_virtual_current_timestamp
+ddl:
+  ALTER TABLE T ADD COLUMN G TIMESTAMP AS (CURRENT_TIMESTAMP())
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the definition of generated column `T`.`G`: Expression is non-deterministic due to the use of non-deterministic function `CURRENT_TIMESTAMP`. Expression of stored generated columns must yield the same value for the same dependent column values. Non-deterministic functions inside the expressions are not allowed.
+expect@spanner:
+  ok
+ddl:
+  CREATE INDEX TByA ON T(A) STORING (G)
+expect:
+  error: INVALID_ARGUMENT
+  message: Index TByA specifies key column G which does not exist in the index's base table.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Index `TByA` references non-deterministic generated column `G`. Generated columns that are stored on index must have expressions that yield the same value when data is written or when data is read. So having non-deterministic functions such as COMMIT_TIMESTAMP(), CURRENT_DATE() or CURRENT_TIMESTAMP() inside expressions are not allowed.
+
+case stored_on_virtual_chain
+ddl:
+  ALTER TABLE T ADD COLUMN G1 TIMESTAMP AS (CURRENT_TIMESTAMP())
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the definition of generated column `T`.`G1`: Expression is non-deterministic due to the use of non-deterministic function `CURRENT_TIMESTAMP`. Expression of stored generated columns must yield the same value for the same dependent column values. Non-deterministic functions inside the expressions are not allowed.
+expect@spanner:
+  ok
+ddl:
+  ALTER TABLE T ADD COLUMN G2 TIMESTAMP AS (TIMESTAMP_ADD(G1, INTERVAL 1 DAY))
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the definition of generated column `T`.`G2`: Unrecognized name: G1 [at 1:16]
+expect@spanner:
+  ok
+ddl:
+  ALTER TABLE T ADD COLUMN G3 TIMESTAMP AS (G2) STORED
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the definition of generated column `T`.`G3`: Unrecognized name: G2 [at 1:2]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: stored generated column `T`.`G3` depends on non-deterministic generated column `T`.`G2`. stored generated column must use expressions that yield the same value with the same input.
+
+case check_on_virtual_chain
+ddl:
+  ALTER TABLE T ADD COLUMN G1 STRING(MAX) AS (GENERATE_UUID())
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the definition of generated column `T`.`G1`: Expression is non-deterministic due to the use of non-deterministic function `GENERATE_UUID`. Expression of stored generated columns must yield the same value for the same dependent column values. Non-deterministic functions inside the expressions are not allowed.
+expect@spanner:
+  ok
+ddl:
+  ALTER TABLE T ADD COLUMN G2 INT64 AS (LENGTH(G1))
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the definition of generated column `T`.`G2`: Unrecognized name: G1 [at 1:9]
+expect@spanner:
+  ok
+ddl:
+  ALTER TABLE T ADD CONSTRAINT C1 CHECK (G2 > 0)
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing expression 'G2 > 0' from check constraint 'C1' in table 'T': Unrecognized name: G2 [at 1:1]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error parsing expression 'G2 > 0' from check constraint 'C1' in table 'T': check constraint `T`.`C1` depends on non-deterministic generated column `T`.`G2`. check constraint must use expressions that yield the same value with the same input.
+
+case index_on_virtual_deterministic_control
+ddl:
+  ALTER TABLE T ADD COLUMN G INT64 AS (A + 1)
+expect:
+  ok
+expect@spanner:
+  same
+ddl:
+  CREATE INDEX TByG ON T(G)
+expect:
+  ok
+expect@spanner:
+  same
+
+case create_table_index_on_virtual_current_timestamp
+ddl:
+  CREATE TABLE U (
+    K INT64 NOT NULL,
+    G TIMESTAMP AS (CURRENT_TIMESTAMP()),
+  ) PRIMARY KEY (K);
+  CREATE INDEX UByG ON U(G)
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the definition of generated column `U`.`G`: Expression is non-deterministic due to the use of non-deterministic function `CURRENT_TIMESTAMP`. Expression of stored generated columns must yield the same value for the same dependent column values. Non-deterministic functions inside the expressions are not allowed.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Index `UByG` references non-deterministic generated column `G`. Generated columns that are stored on index must have expressions that yield the same value when data is written or when data is read. So having non-deterministic functions such as COMMIT_TIMESTAMP(), CURRENT_DATE() or CURRENT_TIMESTAMP() inside expressions are not allowed.
+
+case stored_generate_uuid_in_create_table_check
+ddl:
+  CREATE TABLE U (
+    K INT64 NOT NULL,
+    G STRING(MAX) AS (GENERATE_UUID()),
+    CONSTRAINT C1 CHECK (G IS NOT NULL),
+  ) PRIMARY KEY (K)
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the definition of generated column `U`.`G`: Expression is non-deterministic due to the use of non-deterministic function `GENERATE_UUID`. Expression of stored generated columns must yield the same value for the same dependent column values. Non-deterministic functions inside the expressions are not allowed.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error parsing expression 'G IS NOT NULL' from check constraint 'C1' in table 'U': check constraint `U`.`C1` depends on non-deterministic generated column `U`.`G`. check constraint must use expressions that yield the same value with the same input.
+
+case virtual_current_timestamp_primary_key
+ddl:
+  CREATE TABLE U (
+    G TIMESTAMP AS (CURRENT_TIMESTAMP()),
+    K INT64 NOT NULL,
+  ) PRIMARY KEY (G, K)
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the definition of generated column `U`.`G`: Expression is non-deterministic due to the use of non-deterministic function `CURRENT_TIMESTAMP`. Expression of stored generated columns must yield the same value for the same dependent column values. Non-deterministic functions inside the expressions are not allowed.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Generated column `U.G` must be STORED to be part of the primary key.
+
+case stored_new_uuid
+ddl:
+  ALTER TABLE T ADD COLUMN G STRING(MAX) AS (CAST(NEW_UUID() AS STRING)) STORED
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the definition of generated column `T`.`G`: Expression is non-deterministic due to the use of non-deterministic function `NEW_UUID`. Expression of stored generated columns must yield the same value for the same dependent column values. Non-deterministic functions inside the expressions are not allowed.
+expect@spanner:
+  same
+
+case stored_on_virtual_subquery_control
+ddl:
+  ALTER TABLE T ADD COLUMN G1 INT64 AS (A * 2)
+expect:
+  ok
+expect@spanner:
+  same
+ddl:
+  ALTER TABLE T ADD COLUMN G2 INT64 AS (G1 + 1) STORED
+expect:
+  ok
+expect@spanner:
+  same

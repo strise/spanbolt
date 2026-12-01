@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use spanbolt_ddl::{AlterTable, DataCheck, Schema, Statement};
+use spanbolt_ddl::{AlterIndex, AlterTable, DataCheck, Schema, Statement};
 use spanbolt_proto::database_admin as da;
 use spanbolt_proto::database_admin::database_admin_server::DatabaseAdmin;
 use spanbolt_proto::google::iam::v1 as iam;
@@ -162,12 +162,13 @@ fn validate_exprs(
                 },
             ));
         }
-        if let Some((e, _)) = c.generated.as_ref().and_then(|g| g.expr()) {
+        if let Some((e, stored)) = c.generated.as_ref().and_then(|g| g.expr()) {
             work.push((
                 e.to_string(),
                 ExprKind::Generated {
                     column: c.name.clone(),
                     ty: c.ty.clone(),
+                    stored,
                 },
             ));
         }
@@ -209,6 +210,7 @@ fn validate_exprs(
                     ExprKind::Generated {
                         column: c.name.clone(),
                         ty: c.ty.clone(),
+                        stored: false,
                     },
                 ));
             }
@@ -235,6 +237,61 @@ fn validate_exprs(
             return Err(Status::failed_precondition(format!(
                 "Cannot change the column `{}.{}`. There is a dependent generated column that will become invalid: {}",
                 t.name, altered, e.message
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Rejects an index that keys or stores a generated column that is not deterministic, which only
+/// a virtual column can be.
+fn check_index_determinism(schema: &Schema, stmt: &Statement) -> Result<(), Status> {
+    let (name, columns): (&str, Vec<&str>) = match stmt {
+        Statement::CreateIndex { index, .. } => (
+            &index.name,
+            index
+                .key
+                .iter()
+                .map(|k| k.column.as_str())
+                .chain(index.storing.iter().map(String::as_str))
+                .collect(),
+        ),
+        Statement::AlterIndex {
+            name,
+            action: AlterIndex::AddStoredColumn(c),
+        } => (name, vec![c.as_str()]),
+        _ => return Ok(()),
+    };
+    let Some(index) = schema.index(name) else {
+        return Ok(());
+    };
+    let Some(t) = schema.table(&index.table) else {
+        return Ok(());
+    };
+    let generated: Vec<&str> = columns
+        .iter()
+        .filter_map(|c| t.columns.iter().find(|x| x.name.eq_ignore_ascii_case(c)))
+        .filter(|c| c.generated.as_ref().and_then(|g| g.expr()).is_some())
+        .map(|c| c.name.as_str())
+        .collect();
+    if generated.is_empty() {
+        return Ok(());
+    }
+    let Some(ev) = expr_evaluator() else {
+        return Ok(());
+    };
+    let catalog = spanbolt_storage::Catalog::build(schema).map_err(to_status)?;
+    let Some(tm) = catalog.table_id(&t.name).map(|id| catalog.table(id)) else {
+        return Ok(());
+    };
+    for column in generated {
+        if let Some(c) = tm.columns.iter().find(|c| c.name == column)
+            && let Some(expr) = c.expr.as_deref()
+            && ev.non_deterministic(expr, tm)
+        {
+            return Err(Status::invalid_argument(format!(
+                "Index `{}` references non-deterministic generated column `{column}`. Generated columns that are stored on index must have expressions that yield the same value when data is written or when data is read. So having non-deterministic functions such as COMMIT_TIMESTAMP(), CURRENT_DATE() or CURRENT_TIMESTAMP() inside expressions are not allowed.",
+                index.name
             )));
         }
     }
@@ -293,6 +350,7 @@ fn apply_schema(
         schema.apply(&stmt).map_err(ddl)?;
     }
     validate_exprs(schema, &stmt, emulator_compat)?;
+    check_index_determinism(schema, &stmt)?;
     if let Statement::CreateView { view, .. } = &stmt
         && let Some(ev) = expr_evaluator()
     {

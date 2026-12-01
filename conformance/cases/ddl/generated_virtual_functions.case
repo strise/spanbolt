@@ -1,0 +1,143 @@
+# Functions and subqueries in virtual (not stored) generated columns, and stored columns or
+# indexes built on a virtual column that is not deterministic.
+tags: ddl
+schema:
+  CREATE TABLE T (
+    K INT64 NOT NULL,
+    A INT64,
+    TS TIMESTAMP OPTIONS (allow_commit_timestamp = true),
+  ) PRIMARY KEY (K)
+
+case virtual_current_date
+ddl:
+  ALTER TABLE T ADD COLUMN G DATE AS (CURRENT_DATE())
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the definition of generated column `T`.`G`: Expression is non-deterministic due to the use of non-deterministic function `CURRENT_DATE`. Expression of stored generated columns must yield the same value for the same dependent column values. Non-deterministic functions inside the expressions are not allowed.
+expect@spanner:
+  ok
+
+case virtual_rand
+ddl:
+  ALTER TABLE T ADD COLUMN G FLOAT64 AS (RAND())
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the definition of generated column `T`.`G`: Unsupported built-in function: RAND
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error parsing the definition of generated column `T`.`G`: Unsupported built-in function: rand.
+
+case virtual_pending_commit_timestamp
+ddl:
+  ALTER TABLE T ADD COLUMN G TIMESTAMP AS (PENDING_COMMIT_TIMESTAMP())
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the definition of generated column `T`.`G`: The PENDING_COMMIT_TIMESTAMP() function may only be used as a value for INSERT or UPDATE of an appropriately typed column. It cannot be used in SELECT, or as the input to any other scalar expression.
+expect@spanner:
+  same
+
+case virtual_scalar_subquery
+ddl:
+  ALTER TABLE T ADD COLUMN G INT64 AS ((SELECT 1))
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the definition of generated column `T`.`G`: Cannot use non-scalar expressions inside stored generated columns.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error parsing the definition of generated column `T`.`G`: Expression is non-scalar due to the use of non-scalar expression subquery `SELECT`. Cannot use non-scalar expressions inside generated columns.
+
+case virtual_current_timestamp_create_table
+ddl:
+  CREATE TABLE U (
+    K INT64 NOT NULL,
+    G TIMESTAMP AS (CURRENT_TIMESTAMP()),
+  ) PRIMARY KEY (K)
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the definition of generated column `U`.`G`: Expression is non-deterministic due to the use of non-deterministic function `CURRENT_TIMESTAMP`. Expression of stored generated columns must yield the same value for the same dependent column values. Non-deterministic functions inside the expressions are not allowed.
+expect@spanner:
+  ok
+
+case stored_on_virtual_current_timestamp
+ddl:
+  ALTER TABLE T ADD COLUMN G1 TIMESTAMP AS (CURRENT_TIMESTAMP())
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the definition of generated column `T`.`G1`: Expression is non-deterministic due to the use of non-deterministic function `CURRENT_TIMESTAMP`. Expression of stored generated columns must yield the same value for the same dependent column values. Non-deterministic functions inside the expressions are not allowed.
+expect@spanner:
+  ok
+ddl:
+  ALTER TABLE T ADD COLUMN G2 TIMESTAMP AS (G1) STORED
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the definition of generated column `T`.`G2`: Unrecognized name: G1 [at 1:2]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: stored generated column `T`.`G2` depends on non-deterministic generated column `T`.`G1`. stored generated column must use expressions that yield the same value with the same input.
+
+case index_on_virtual_current_timestamp
+ddl:
+  ALTER TABLE T ADD COLUMN G TIMESTAMP AS (CURRENT_TIMESTAMP())
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the definition of generated column `T`.`G`: Expression is non-deterministic due to the use of non-deterministic function `CURRENT_TIMESTAMP`. Expression of stored generated columns must yield the same value for the same dependent column values. Non-deterministic functions inside the expressions are not allowed.
+expect@spanner:
+  ok
+ddl:
+  CREATE INDEX TByG ON T(G)
+expect:
+  error: INVALID_ARGUMENT
+  message: Index TByG specifies key column G which does not exist in the index's base table.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Index `TByG` references non-deterministic generated column `G`. Generated columns that are stored on index must have expressions that yield the same value when data is written or when data is read. So having non-deterministic functions such as COMMIT_TIMESTAMP(), CURRENT_DATE() or CURRENT_TIMESTAMP() inside expressions are not allowed.
+
+case check_on_virtual_current_timestamp
+ddl:
+  ALTER TABLE T ADD COLUMN G TIMESTAMP AS (CURRENT_TIMESTAMP())
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the definition of generated column `T`.`G`: Expression is non-deterministic due to the use of non-deterministic function `CURRENT_TIMESTAMP`. Expression of stored generated columns must yield the same value for the same dependent column values. Non-deterministic functions inside the expressions are not allowed.
+expect@spanner:
+  ok
+ddl:
+  ALTER TABLE T ADD CONSTRAINT C1 CHECK (G > TS)
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing expression 'G > TS' from check constraint 'C1' in table 'T': Unrecognized name: G [at 1:1]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error parsing expression 'G > TS' from check constraint 'C1' in table 'T': check constraint `T`.`C1` depends on non-deterministic generated column `T`.`G`. check constraint must use expressions that yield the same value with the same input.
+
+case virtual_current_timestamp_read
+ddl:
+  ALTER TABLE T ADD COLUMN G TIMESTAMP AS (CURRENT_TIMESTAMP())
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the definition of generated column `T`.`G`: Expression is non-deterministic due to the use of non-deterministic function `CURRENT_TIMESTAMP`. Expression of stored generated columns must yield the same value for the same dependent column values. Non-deterministic functions inside the expressions are not allowed.
+expect@spanner:
+  ok
+insert T cols=K:
+  [1]
+expect:
+  ok
+expect@spanner:
+  same
+query:
+  SELECT K, G IS NOT NULL AS HasG FROM T
+expect:
+  error: INVALID_ARGUMENT
+  message: Unrecognized name: G [at 1:11]
+expect@spanner:
+  columns: K INT64, HasG BOOL
+  ["1",true]
+
+case default_rand
+ddl:
+  ALTER TABLE T ADD COLUMN E FLOAT64 DEFAULT (RAND())
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the default value of column `T`.`E`: Unsupported built-in function: RAND
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error parsing default value expression 'RAND()' from column 'E' in table 'T': Unsupported built-in function: rand.

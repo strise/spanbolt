@@ -32,6 +32,13 @@ pub trait ExprEvaluator: Send + Sync {
         Ok(())
     }
 
+    /// Whether the generated column expression `expr` of `table` can yield different values for
+    /// the same row: it calls a function such as `CURRENT_TIMESTAMP()`, directly or through
+    /// another generated column it reads.
+    fn non_deterministic(&self, _expr: &str, _table: &TableMeta) -> bool {
+        false
+    }
+
     /// Checks the view `name` of `schema` when DDL creates or replaces it; `replacing` when it
     /// existed before.
     fn validate_view(
@@ -96,9 +103,18 @@ pub enum SchemaChange {
 /// Where a schema expression appears.
 #[derive(Debug, Clone)]
 pub enum ExprKind {
-    Default { column: String, ty: ColumnType },
-    Generated { column: String, ty: ColumnType },
-    Check { name: String },
+    Default {
+        column: String,
+        ty: ColumnType,
+    },
+    Generated {
+        column: String,
+        ty: ColumnType,
+        stored: bool,
+    },
+    Check {
+        name: String,
+    },
 }
 
 static EVALUATOR: RwLock<Option<Arc<dyn ExprEvaluator>>> = RwLock::new(None);

@@ -167,8 +167,8 @@ fn prod_value_error(
     ))
 }
 
-/// Production Spanner's error for a write whose PROTO or ENUM value doesn't decode (`e` is the
-/// emulator-worded one): `Invalid value for column C in table T: Expected ENUM.` Other types keep
+/// Production Spanner's error for a write whose BYTES, PROTO or ENUM value doesn't decode (`e` is
+/// the emulator-worded one): `Invalid value for column C in table T: Expected ENUM.` Other types keep
 /// `e`. Only runs on a failed write.
 pub fn prod_write_error(
     cat: &spanbolt_storage::Catalog,
@@ -188,6 +188,7 @@ pub fn prod_write_error(
                 continue;
             }
             let expected = match cm.ty {
+                ColumnType::Bytes(_) => "Base64 encoded BYTES",
                 ColumnType::Proto(_) => "Base64 encoded PROTO",
                 ColumnType::Enum(_) => "ENUM",
                 _ => return e,

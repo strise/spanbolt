@@ -5,7 +5,7 @@ use std::sync::Arc;
 use imbl::{OrdMap, Vector};
 use spanbolt_ddl::{ColumnType, DataCheck, OnDelete, Schema};
 
-use crate::catalog::{Catalog, FkId, IndexId, IndexMeta, Lookup, TableId, TableMeta};
+use crate::catalog::{Catalog, ColumnMeta, FkId, IndexId, IndexMeta, Lookup, TableId, TableMeta};
 use crate::error::{Code, Error, Result};
 use crate::key::{
     Key, KeySet, PointMode, Span, encode_key, encode_keyset, encode_part, prefix_end,
@@ -1453,18 +1453,14 @@ impl Writer {
                     tm.name, cm.name, tm.name
                 ),
             )),
-            Value::String(s) => match cm.max_len {
-                Some(limit) if s.len() as u64 > limit && s.chars().count() as u64 > limit => {
-                    Err(too_long(tm, cm.name.as_str(), s.chars().count(), limit))
-                }
-                _ => Ok(()),
+            Value::String(_) | Value::Bytes(_) => match cell_too_long(&cm.ty, v) {
+                Some((size, limit)) => Err(too_long(self.state.prod_messages, tm, cm, size, limit)),
+                None => Ok(()),
             },
-            Value::Bytes(b) => match cm.max_len {
-                Some(limit) if b.len() as u64 > limit => {
-                    Err(too_long(tm, cm.name.as_str(), b.len(), limit))
-                }
-                _ => Ok(()),
-            },
+            Value::Json(j) if self.state.prod_messages && j.len() > MAX_CELL_BYTES => {
+                Err(too_long(true, tm, cm, j.len(), MAX_CELL_BYTES as u64))
+            }
+            Value::Array(items) => self.check_array(tm, cm, items),
             Value::Timestamp(ts) if cm.allow_commit_timestamp && *ts > self.max_ts => {
                 Err(Error::constraint(
                     Code::FailedPrecondition,
@@ -1473,6 +1469,23 @@ impl Writer {
                         ts.format_offset()
                     ),
                 ))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn check_array(&self, tm: &TableMeta, cm: &ColumnMeta, items: &[Value]) -> Result<()> {
+        let prod = self.state.prod_messages;
+        if let ColumnType::Array(elem) = &cm.ty {
+            for v in items {
+                if let Some((size, limit)) = cell_too_long(elem, v) {
+                    return Err(element_too_long(prod, tm, cm, size, limit));
+                }
+            }
+        }
+        match array_cell_bytes(items) {
+            Some(size) if prod && size > MAX_CELL_BYTES => {
+                Err(too_long(true, tm, cm, size, MAX_CELL_BYTES as u64))
             }
             _ => Ok(()),
         }
@@ -1697,12 +1710,68 @@ impl Writer {
     }
 }
 
-fn too_long(tm: &TableMeta, col: &str, size: usize, limit: u64) -> Error {
+/// The limit on one STRING(MAX) value, in characters.
+const MAX_STRING_CHARS: u64 = 2_621_440;
+
+/// The limit on one cell in bytes: a BYTES(MAX) value, and in production a JSON value's text and
+/// an ARRAY cell.
+const MAX_CELL_BYTES: usize = 10 << 20;
+
+/// `(size, limit)` when a STRING or BYTES value `v` is longer than a column (or array element) of
+/// type `ty` allows; STRING lengths count characters.
+fn cell_too_long(ty: &ColumnType, v: &Value) -> Option<(usize, u64)> {
+    match (ty, v) {
+        (ColumnType::String(n), Value::String(s)) => {
+            let limit = n.unwrap_or(MAX_STRING_CHARS);
+            if s.len() as u64 <= limit {
+                return None;
+            }
+            let chars = s.chars().count();
+            (chars as u64 > limit).then_some((chars, limit))
+        }
+        (ColumnType::Bytes(n), Value::Bytes(b)) => {
+            let limit = n.unwrap_or(MAX_CELL_BYTES as u64);
+            (b.len() as u64 > limit).then_some((b.len(), limit))
+        }
+        _ => None,
+    }
+}
+
+/// The size production counts for an ARRAY cell of STRING or BYTES elements: the elements' bytes
+/// plus 5 per element, 1 per NULL element (fitted to recorded sizes).
+fn array_cell_bytes(items: &[Value]) -> Option<usize> {
+    items.iter().try_fold(0usize, |n, v| match v {
+        Value::Null => Some(n + 1),
+        Value::String(s) => Some(n + s.len() + 5),
+        Value::Bytes(b) => Some(n + b.len() + 5),
+        _ => None,
+    })
+}
+
+fn too_long(prod: bool, tm: &TableMeta, cm: &ColumnMeta, size: usize, limit: u64) -> Error {
+    let what = if prod {
+        "this column in this database"
+    } else {
+        "this column"
+    };
     Error::constraint(
         Code::FailedPrecondition,
         format!(
-            "New value exceeds the maximum size limit for this column: {}.{col}, size: {size}, limit: {limit}.",
-            tm.name
+            "New value exceeds the maximum size limit for {what}: {}.{}, size: {size}, limit: {limit}.",
+            tm.name, cm.name
+        ),
+    )
+}
+
+fn element_too_long(prod: bool, tm: &TableMeta, cm: &ColumnMeta, size: usize, limit: u64) -> Error {
+    if !prod {
+        return too_long(false, tm, cm, size, limit);
+    }
+    Error::constraint(
+        Code::FailedPrecondition,
+        format!(
+            "New value exceeds the maximum size limit for elements in this column in this database: {}.{}, size: {size}, limit: {limit}.",
+            tm.name, cm.name
         ),
     )
 }

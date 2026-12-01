@@ -9,6 +9,31 @@ pub fn out_of_range(m: impl Into<String>) -> Error {
     Error::new(Code::OutOfRange, m)
 }
 
+/// The emulator's limit on the size of a constructed STRING, BYTES or ARRAY value.
+pub const EMULATOR_MAX_VALUE_BYTES: usize = 10 << 20;
+
+/// An array value built from `items`, refused as the emulator refuses one larger than
+/// [`EMULATOR_MAX_VALUE_BYTES`] when `emulator_limit` is set.
+pub fn make_array(items: Vec<Value>, emulator_limit: bool) -> Result<Value, Error> {
+    if emulator_limit && items.iter().map(value_bytes).sum::<usize>() > EMULATOR_MAX_VALUE_BYTES {
+        return Err(out_of_range(format!(
+            "Cannot construct array Value larger than {EMULATOR_MAX_VALUE_BYTES} bytes"
+        )));
+    }
+    Ok(Value::Array(items.into()))
+}
+
+/// An estimate of a value's in-memory size in GoogleSQL: 16 bytes plus any string, bytes or
+/// element contents.
+fn value_bytes(v: &Value) -> usize {
+    16 + match v {
+        Value::String(s) | Value::Json(s) => s.len(),
+        Value::Bytes(b) => b.len(),
+        Value::Array(items) => items.iter().map(value_bytes).sum(),
+        _ => 0,
+    }
+}
+
 fn float_order(a: f64, b: f64) -> Ordering {
     // ORDER BY: NaN sorts before every other float.
     match (a.is_nan(), b.is_nan()) {

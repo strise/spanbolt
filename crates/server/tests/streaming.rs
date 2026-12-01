@@ -167,7 +167,7 @@ fn rows(parts: &[pb::PartialResultSet]) -> Vec<(String, String)> {
 async fn value_larger_than_a_chunk_round_trips() {
     let env = setup().await;
     let session = env.session().await;
-    let big: String = (0..3_000_000u32)
+    let big: String = (0..2_600_000u32)
         .map(|i| char::from(b'a' + (i % 26) as u8))
         .collect();
     env.put(

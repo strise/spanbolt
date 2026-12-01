@@ -33,6 +33,8 @@ read V cols=K,Y:
 expect:
   columns: K INT64, Y BYTES
   ["1",""]
+expect@spanner:
+  same
 
 case binary
 insert V cols=K,Y:
@@ -42,6 +44,8 @@ read V cols=K,Y:
 expect:
   columns: K INT64, Y BYTES
   ["1","AAEC/w=="]
+expect@spanner:
+  same
 
 case bad_base64
 insert V cols=K,Y:
@@ -49,10 +53,15 @@ insert V cols=K,Y:
 expect:
   error: FAILED_PRECONDITION
   message: Could not parse !!! as BYTES. Byte strings must be base64-encoded. For more details, see https://cloud.google.com/spanner/docs/reference/rpc/google.spanner.v1#typecode
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Invalid value for column Y in table V: Expected Base64 encoded BYTES.
 read V cols=K,Y:
   [1]
 expect:
   columns: K INT64, Y BYTES
+expect@spanner:
+  same
 
 case len_ok
 insert V cols=K,Y2:
@@ -62,6 +71,8 @@ read V cols=K,Y2:
 expect:
   columns: K INT64, Y2 BYTES
   ["1","AAE="]
+expect@spanner:
+  same
 
 case too_long
 insert V cols=K,Y2:
@@ -69,10 +80,15 @@ insert V cols=K,Y2:
 expect:
   error: FAILED_PRECONDITION
   message: New value exceeds the maximum size limit for this column: V.Y2, size: 3, limit: 2.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: New value exceeds the maximum size limit for this column in this database: V.Y2, size: 3, limit: 2.
 read V cols=K,Y2:
   [1]
 expect:
   columns: K INT64, Y2 BYTES
+expect@spanner:
+  same
 
 case unpadded
 insert V cols=K,Y:
@@ -82,4 +98,6 @@ read V cols=K,Y:
 expect:
   columns: K INT64, Y BYTES
   ["1","AAE="]
+expect@spanner:
+  same
 

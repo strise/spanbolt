@@ -748,3 +748,61 @@ fn snapshot_keeps_the_proto_bundle() {
     let bundle = schema.proto_bundle.as_ref().expect("bundle");
     assert_eq!(&bundle.enum_numbers["m.Genre"][..], [0, 2]);
 }
+
+#[test]
+fn cell_size_limits() {
+    let sch = ddl(&[
+        "CREATE TABLE T (K INT64 NOT NULL, S STRING(MAX), J JSON, S3 ARRAY<STRING(3)>, \
+         BA ARRAY<BYTES(MAX)>) PRIMARY KEY (K)",
+    ]);
+    let mut st = DbState::new(sch).unwrap_or_default();
+    let list = |vals: Vec<prost_types::Value>| prost_types::Value {
+        kind: Some(Kind::ListValue(row(vals))),
+    };
+    let half = base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        vec![b'a'; 5 << 20],
+    );
+    let cases = |st: &DbState| {
+        [
+            ("S", s(&"é".repeat(2_621_441))),
+            ("J", s(&format!("\"{}\"", "a".repeat(10 << 20)))),
+            ("S3", list(vec![s("abcd")])),
+            ("BA", list(vec![s(&half), null(), s(&half)])),
+        ]
+        .map(|(col, v)| {
+            apply(
+                st,
+                &[write(
+                    st,
+                    WriteKind::Insert,
+                    "T",
+                    &["K", col],
+                    vec![row(vec![s("1"), v])],
+                )],
+            )
+            .err()
+            .map(|e| (e.code, e.message))
+        })
+    };
+    let fp = Code::FailedPrecondition;
+    assert_eq!(
+        cases(&st),
+        [
+            Some((fp, "New value exceeds the maximum size limit for this column: T.S, size: 2621441, limit: 2621440.".into())),
+            None,
+            Some((fp, "New value exceeds the maximum size limit for this column: T.S3, size: 4, limit: 3.".into())),
+            None,
+        ]
+    );
+    st.prod_messages = true;
+    assert_eq!(
+        cases(&st),
+        [
+            Some((fp, "New value exceeds the maximum size limit for this column in this database: T.S, size: 2621441, limit: 2621440.".into())),
+            Some((fp, "New value exceeds the maximum size limit for this column in this database: T.J, size: 10485762, limit: 10485760.".into())),
+            Some((fp, "New value exceeds the maximum size limit for elements in this column in this database: T.S3, size: 4, limit: 3.".into())),
+            Some((fp, "New value exceeds the maximum size limit for this column in this database: T.BA, size: 10485771, limit: 10485760.".into())),
+        ]
+    );
+}

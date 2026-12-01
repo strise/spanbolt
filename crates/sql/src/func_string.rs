@@ -1654,13 +1654,22 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
     let bytes_kind = is_bytes(sig);
     let n = sig.args.len();
     Some(match sig.name {
-        "concat" => strict(move |a| {
-            let mut r = Vec::new();
-            for v in a {
-                r.extend_from_slice(b(v));
-            }
-            Ok(out(bytes_kind, r))
-        }),
+        "concat" => {
+            let compat = sig.emulator_compat;
+            strict(move |a| {
+                let mut r = Vec::new();
+                for v in a {
+                    r.extend_from_slice(b(v));
+                }
+                if compat && r.len() > crate::value_ops::EMULATOR_MAX_VALUE_BYTES {
+                    return Err(out_of_range(format!(
+                        "Output of CONCAT exceeds max allowed output size of {} bytes",
+                        crate::value_ops::EMULATOR_MAX_VALUE_BYTES
+                    )));
+                }
+                Ok(out(bytes_kind, r))
+            })
+        }
         "lower" => strict(|a| match &a[0] {
             Value::String(x) => Ok(st(x.to_lowercase())),
             Value::Bytes(x) => Ok(by(x.to_ascii_lowercase())),

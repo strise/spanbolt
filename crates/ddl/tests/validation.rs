@@ -336,11 +336,6 @@ fn rejects_like_the_emulator() {
             Pre,
             "Cannot drop schema s while it has dependencies.\nDependent tables:s.T",
         ),
-        (
-            "CREATE SEQUENCE sq",
-            Inv,
-            "The sequence does not have a valid sequence kind. Please specify the sequence kind explicitly or set the database option `default_sequence_kind`.",
-        ),
         ("DROP SEQUENCE nope", Nf, "Sequence not found: nope"),
         (
             "CREATE CHANGE STREAM cs2 FOR nope",
@@ -1208,6 +1203,19 @@ fn check_modes(setup: &[&str], cases: &[(&str, Outcome, Outcome)]) {
 }
 
 #[test]
+fn sequence_without_kind_follows_the_mode() {
+    let tail = "does not have a valid sequence kind. Please specify the sequence kind explicitly or set the database option `default_sequence_kind`.";
+    check_modes(
+        &[],
+        &[(
+            "CREATE SEQUENCE sq",
+            ("Inv", &format!("sq {tail}")),
+            ("Inv", &format!("The sequence {tail}")),
+        )],
+    );
+}
+
+#[test]
 fn column_dependents_follow_the_mode() {
     let setup = &[
         "CREATE TABLE P (PK INT64 NOT NULL, R STRING(100)) PRIMARY KEY (PK)",
@@ -1236,4 +1244,63 @@ fn column_dependents_follow_the_mode() {
         ("ALTER TABLE T ALTER COLUMN FkIn BYTES(100)", ("Inv", fk), ("Pre", fk)),
         ("ALTER TABLE T ALTER COLUMN GenIn STRING(200)", ("ok", ""), ("ok", "")),
     ]);
+}
+
+#[test]
+fn search_index_keys_are_tokenlist() {
+    let sql = "CREATE SEARCH INDEX hs2 ON H(t, a) STORING (n)";
+    let e = applied(&[sql]).unwrap_err();
+    assert_eq!(
+        kind(&e),
+        (
+            "Pre",
+            "Search Index hs2 must be indexed on TOKENLIST columns but it is defined on a which is of type STRING."
+        )
+    );
+    applied(&["CREATE SEARCH INDEX hs2 ON H(t) STORING (a, n)"]).unwrap();
+    let mut s = base();
+    s.apply_emulator_compat(&parse_statement_emulator_compat(sql).unwrap())
+        .unwrap();
+}
+
+#[test]
+fn generated_primary_key_dependencies_follow_the_mode() {
+    #[rustfmt::skip]
+    check_modes(&[], &[
+        (
+            "CREATE TABLE P (A STRING(MAX), B STRING(MAX), K STRING(MAX) NOT NULL AS (CONCAT(IFNULL(A, ''), IFNULL(B, ''))) STORED) PRIMARY KEY (K)",
+            ("Inv", "Generated primary key column `P.K` can depend on at most 1 non-key column."),
+            ("ok", ""),
+        ),
+        (
+            "CREATE TABLE R (Src STRING(MAX) NOT NULL, Tag STRING(36) DEFAULT (GENERATE_UUID()), K STRING(MAX) NOT NULL AS (CONCAT(Tag, '-', Src)) STORED) PRIMARY KEY (K)",
+            ("Inv", "Generated primary key column `R.K` cannot depend on non-key default columns."),
+            ("ok", ""),
+        ),
+        (
+            "CREATE TABLE C (Src STRING(MAX) NOT NULL, Tag STRING(36) DEFAULT (GENERATE_UUID()), Mid STRING(MAX) AS (CONCAT(Tag, '-', Src)) STORED, K STRING(MAX) NOT NULL AS (UPPER(Mid)) STORED) PRIMARY KEY (K)",
+            ("Inv", "Generated primary key column `C.K` cannot depend on non-key default columns."),
+            ("ok", ""),
+        ),
+        (
+            "CREATE TABLE Q (A STRING(MAX), B STRING(MAX), K STRING(MAX) NOT NULL AS (CONCAT(A, 'B')) STORED) PRIMARY KEY (K)",
+            ("ok", ""),
+            ("ok", ""),
+        ),
+    ]);
+
+    // Adding a DEFAULT to a non-key column that a generated primary key depends on is also rejected in production.
+    check_modes(
+        &[
+            "CREATE TABLE Q (A STRING(MAX), K STRING(MAX) NOT NULL AS (UPPER(A)) STORED) PRIMARY KEY (K)",
+        ],
+        &[(
+            "ALTER TABLE Q ALTER COLUMN A SET DEFAULT ('x')",
+            (
+                "Inv",
+                "Generated primary key column `Q.K` cannot depend on non-key default columns.",
+            ),
+            ("ok", ""),
+        )],
+    );
 }

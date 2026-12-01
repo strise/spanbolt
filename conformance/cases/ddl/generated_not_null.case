@@ -81,3 +81,29 @@ expect:
 expect@spanner:
   error: INVALID_ARGUMENT
   message: Generated column `X.G` must be STORED to be part of the primary key.
+
+case generated_pk_multiple_non_key_cols
+ddl:
+  CREATE TABLE P (A STRING(MAX), B STRING(MAX), K STRING(MAX) NOT NULL AS (CONCAT(IFNULL(A, ''), IFNULL(B, ''))) STORED) PRIMARY KEY (K)
+expect:
+  ok
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Generated primary key column `P.K` can depend on at most 1 non-key column.
+
+case generated_pk_non_key_default
+ddl:
+  CREATE TABLE R (Src STRING(MAX) NOT NULL, Tag STRING(36) DEFAULT (GENERATE_UUID()), K STRING(MAX) NOT NULL AS (CONCAT(Tag, '-', Src)) STORED) PRIMARY KEY (K)
+expect:
+  ok
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Generated primary key column `R.K` cannot depend on non-key default columns.
+
+case generated_pk_single_non_key_col
+ddl:
+  CREATE TABLE Q (A STRING(MAX), B STRING(MAX), K STRING(MAX) NOT NULL AS (CONCAT(A, 'B')) STORED) PRIMARY KEY (K)
+expect:
+  ok
+expect@spanner:
+  same

@@ -14,12 +14,7 @@ schema:
     Id STRING(36) NOT NULL DEFAULT (GENERATE_UUID()),
     Note STRING(MAX) DEFAULT ('fresh'),
     N INT64,
-  ) PRIMARY KEY (Id);
-  CREATE TABLE R (
-    Src STRING(MAX) NOT NULL,
-    Tag STRING(36) DEFAULT (GENERATE_UUID()),
-    K STRING(MAX) NOT NULL AS (CONCAT(Tag, '-', Src)) STORED,
-  ) PRIMARY KEY (K)
+  ) PRIMARY KEY (Id)
 
 case dml_insert_default_key_then_return
 dml:
@@ -74,6 +69,13 @@ expect:
   ["x","kept","2"]
 
 case dml_insert_key_from_volatile_column_then_return
+skip@spanner: Cloud Spanner rejects generated primary keys that depend on non-key DEFAULT columns
+schema:
+  CREATE TABLE R (
+    Src STRING(MAX) NOT NULL,
+    Tag STRING(36) DEFAULT (GENERATE_UUID()),
+    K STRING(MAX) NOT NULL AS (CONCAT(Tag, '-', Src)) STORED,
+  ) PRIMARY KEY (K)
 dml:
   INSERT INTO R (Src) VALUES ('a') THEN RETURN Src, LENGTH(K) AS len, K = CONCAT(Tag, '-', Src) AS consistent
 expect:

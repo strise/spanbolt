@@ -2577,7 +2577,7 @@ impl Schema {
                     self.schemas
                         .get(&key(n))
                         .cloned()
-                        .ok_or_else(|| DdlError::NotFound(format!("Schema not found: {n}")))?,
+                        .ok_or_else(|| DdlError::NotFound(format!("Schema `{n}` not found.")))?,
                 )),
             });
         }

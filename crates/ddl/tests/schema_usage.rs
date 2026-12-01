@@ -147,7 +147,7 @@ fn unknown_schema_or_role_is_refused() {
     let mut s = base();
     let err = apply(&mut s, "GRANT USAGE ON SCHEMA nope TO ROLE r").unwrap_err();
     assert!(matches!(err, DdlError::NotFound(_)), "{err:?}");
-    assert_eq!(err.to_string(), "Schema not found: nope");
+    assert_eq!(err.to_string(), "Schema `nope` not found.");
     let err = apply(
         &mut s,
         "GRANT USAGE ON SCHEMA private_persons_x TO ROLE nope",

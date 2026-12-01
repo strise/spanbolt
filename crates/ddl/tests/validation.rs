@@ -226,7 +226,7 @@ fn rejects_like_the_emulator() {
         (
             "DROP TABLE F",
             Pre,
-            "Cannot drop TABLE `F` on which there are dependent views: v.",
+            "Cannot drop TABLE `F` on which there are dependent views: `v`.",
         ),
         ("DROP INDEX Nope", Nf, "Index not found: Nope"),
         (
@@ -1303,4 +1303,49 @@ fn generated_primary_key_dependencies_follow_the_mode() {
             ("ok", ""),
         )],
     );
+}
+
+#[test]
+fn drop_names_dependent_views() {
+    let mut s = Schema::default();
+    for stmt in [
+        "CREATE TABLE T (K INT64 NOT NULL) PRIMARY KEY (K)",
+        "CREATE VIEW V1 SQL SECURITY INVOKER AS SELECT T.K AS K FROM T",
+        "CREATE VIEW V3 SQL SECURITY INVOKER AS SELECT V1.K AS K FROM V1",
+        "CREATE VIEW V2 SQL SECURITY INVOKER AS SELECT V1.K AS K FROM V1",
+        "CREATE VIEW W SQL SECURITY INVOKER AS SELECT V2.K AS K FROM V2",
+    ] {
+        s.apply(&parse_statement(stmt).unwrap()).unwrap();
+    }
+    let err = |prod: bool, sql: &str| {
+        let mut s = s.clone();
+        let stmt = parse_statement(sql).unwrap();
+        let e = if prod {
+            s.apply(&stmt)
+        } else {
+            s.apply_emulator_compat(&stmt)
+        };
+        kind(&e.unwrap_err()).1.to_string()
+    };
+    // Cloud Spanner names every view that reads it, also through other views, by name.
+    assert_eq!(
+        err(true, "DROP VIEW V1"),
+        "Cannot drop VIEW `V1` on which there are dependent views: `V2`, `V3`, `W`."
+    );
+    assert_eq!(
+        err(true, "DROP TABLE T"),
+        "Cannot drop TABLE `T` on which there are dependent views: `V1`, `V2`, `V3`, `W`."
+    );
+    // The emulator names the first view created over it.
+    assert_eq!(
+        err(false, "DROP VIEW V1"),
+        "Cannot drop VIEW `V1` on which there are dependent views: V3."
+    );
+    assert_eq!(
+        err(false, "DROP TABLE T"),
+        "Cannot drop TABLE `T` on which there are dependent views: V1."
+    );
+    let mut leaf = s.clone();
+    leaf.apply(&parse_statement("DROP VIEW W").unwrap())
+        .unwrap();
 }

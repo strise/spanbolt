@@ -91,9 +91,9 @@
     "ddl": {
       "error": 0,
       "fail": 8,
-      "pass": 595,
+      "pass": 605,
       "skipped": 10,
-      "total": 623,
+      "total": 633,
       "unimplemented": 10
     },
     "diverges-from-emulator": {
@@ -5522,6 +5522,86 @@
         "ddl",
         "views",
         "oracle"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/view_dependencies/drop_view_leaf_control",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/view_dependencies/drop_view_used_by_view",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/view_dependencies/replace_view_adds_column_control",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/view_dependencies/replace_view_changes_used_column_type",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/view_dependencies/replace_view_drops_used_column",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/view_dependents/drop_table_used_by_view",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/view_dependents/drop_view_two_dependents",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/view_dependents/replace_view_breaks_both_dependents",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/view_dependents/replace_view_breaks_view_through_view",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/view_dependents/replace_view_type_change_through_view",
+      "status": "pass",
+      "tags": [
+        "ddl"
       ]
     },
     {
@@ -48327,9 +48407,9 @@
   "totals": {
     "error": 0,
     "fail": 30,
-    "pass": 5198,
+    "pass": 5208,
     "skipped": 21,
-    "total": 5268,
+    "total": 5278,
     "unimplemented": 19
   },
   "unimplemented": "skip"

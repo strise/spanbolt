@@ -332,13 +332,16 @@ fn apply_schema(
             return Err(Status::unimplemented(message.clone()));
         }
     }
-    // `CREATE OR REPLACE VIEW` of an existing view words a bad query differently.
-    let replacing = match &stmt {
+    // `CREATE OR REPLACE VIEW` of an existing view words a bad query differently, and must
+    // keep the views that read it valid.
+    let replaced = match &stmt {
         Statement::CreateView {
             view,
             or_replace: true,
-        } => schema.views.contains_key(&view.name.to_ascii_lowercase()),
-        _ => false,
+        } if schema.views.contains_key(&view.name.to_ascii_lowercase()) => {
+            Some(Arc::new(schema.clone()))
+        }
+        _ => None,
     };
     let graph_change = expr_evaluator()
         .and_then(|ev| Some((ev, graph_change(schema, &stmt)?, Arc::new(schema.clone()))));
@@ -354,7 +357,7 @@ fn apply_schema(
     if let Statement::CreateView { view, .. } = &stmt
         && let Some(ev) = expr_evaluator()
     {
-        ev.validate_view(&Arc::new(schema.clone()), &view.name, replacing)
+        ev.validate_view(&Arc::new(schema.clone()), &view.name, replaced.as_ref())
             .map_err(to_status)?;
     }
     if let Some((ev, change, before)) = graph_change {

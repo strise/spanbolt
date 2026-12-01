@@ -39,13 +39,13 @@ pub trait ExprEvaluator: Send + Sync {
         false
     }
 
-    /// Checks the view `name` of `schema` when DDL creates or replaces it; `replacing` when it
-    /// existed before.
+    /// Checks the view `name` of `schema` when DDL creates or replaces it; `replaced` is the
+    /// schema before the statement when the view existed in it.
     fn validate_view(
         &self,
         _schema: &Arc<spanbolt_ddl::Schema>,
         _name: &str,
-        _replacing: bool,
+        _replaced: Option<&Arc<spanbolt_ddl::Schema>>,
     ) -> Result<()> {
         Ok(())
     }

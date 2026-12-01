@@ -158,16 +158,140 @@ fn unknown_schema_or_role_is_refused() {
 }
 
 #[test]
-fn usage_takes_no_other_privilege_or_column_list() {
-    for stmt in [
-        "GRANT USAGE, SELECT ON SCHEMA private_persons_x TO ROLE r",
-        "GRANT SELECT, USAGE ON SCHEMA private_persons_x TO ROLE r",
-        "GRANT USAGE(col1) ON SCHEMA private_persons_x TO ROLE r",
-        "GRANT USAGE ON TABLE private_persons_x.persons TO ROLE r",
-        "GRANT USAGE ON SCHEMA DEFAULT, private_persons_x TO ROLE r",
+fn a_privilege_the_object_does_not_take_is_named_as_cloud_spanner_names_it() {
+    // Recorded from Cloud Spanner: `ddl/roles` case `schema_usage_edges`.
+    let schema = "private_persons_x";
+    let table = "private_persons_x.persons";
+    for (stmt, message) in [
+        (
+            format!("GRANT USAGE ON TABLE {table} TO ROLE r"),
+            "Cannot grant USAGE on tables.",
+        ),
+        (
+            format!("REVOKE USAGE ON TABLE {table} FROM ROLE r"),
+            "Cannot revoke USAGE on tables.",
+        ),
+        (
+            format!("GRANT DELETE, USAGE ON TABLE {table} TO ROLE r"),
+            "Cannot grant USAGE on tables.",
+        ),
+        (
+            format!("GRANT SELECT(id), USAGE ON TABLE {table} TO ROLE r"),
+            "Cannot grant USAGE on tables.",
+        ),
+        (
+            format!("GRANT USAGE(id) ON TABLE {table} TO ROLE r"),
+            "Cannot grant USAGE at column level on tables.",
+        ),
+        (
+            format!("GRANT DELETE(id) ON TABLE {table} TO ROLE r"),
+            "Cannot grant DELETE at column level on tables.",
+        ),
+        (
+            format!("GRANT USAGE, SELECT ON SCHEMA {schema} TO ROLE r"),
+            "Cannot grant SELECT on schemas.",
+        ),
+        (
+            format!("GRANT SELECT, USAGE ON SCHEMA {schema} TO ROLE r"),
+            "Cannot grant SELECT on schemas.",
+        ),
+        (
+            format!("GRANT INSERT, SELECT ON SCHEMA {schema} TO ROLE r"),
+            "Cannot grant INSERT on schemas.",
+        ),
+        (
+            format!("REVOKE SELECT ON SCHEMA {schema} FROM ROLE r"),
+            "Cannot revoke SELECT on schemas.",
+        ),
+        (
+            format!("GRANT SELECT(id) ON SCHEMA {schema} TO ROLE r"),
+            "Cannot grant SELECT on schemas.",
+        ),
+        (
+            format!("GRANT USAGE(id) ON SCHEMA {schema} TO ROLE r"),
+            "Cannot grant USAGE at column level on schemas.",
+        ),
+        (
+            "GRANT USAGE ON VIEW v TO ROLE r".into(),
+            "Cannot grant USAGE on views.",
+        ),
+        (
+            "GRANT INSERT ON VIEW v TO ROLE r".into(),
+            "Cannot grant INSERT on views.",
+        ),
+        (
+            "GRANT INSERT, USAGE ON VIEW v TO ROLE r".into(),
+            "Cannot grant INSERT on views.",
+        ),
+        (
+            "REVOKE INSERT ON VIEW v FROM ROLE r".into(),
+            "Cannot revoke INSERT on views.",
+        ),
+        (
+            "GRANT SELECT(id) ON VIEW v TO ROLE r".into(),
+            "Cannot grant SELECT at column level on views.",
+        ),
+        (
+            "GRANT USAGE ON CHANGE STREAM c TO ROLE r".into(),
+            "Cannot grant USAGE on change streams.",
+        ),
+        (
+            "GRANT DELETE ON CHANGE STREAM c TO ROLE r".into(),
+            "Cannot grant DELETE on change streams.",
+        ),
+        (
+            "GRANT USAGE ON TABLE FUNCTION READ_c TO ROLE r".into(),
+            "Cannot grant USAGE on table functions.",
+        ),
+        (
+            "GRANT SELECT ON TABLE FUNCTION READ_c TO ROLE r".into(),
+            "Cannot grant SELECT on table functions.",
+        ),
     ] {
-        assert!(parse_statement(stmt).is_err(), "{stmt}");
+        let err = parse_statement(&stmt).expect_err(&stmt);
+        assert_eq!(err.to_string(), message, "{stmt}");
     }
+}
+
+#[test]
+fn default_mixes_with_named_schemas_in_one_list() {
+    let mut s = base();
+    apply(&mut s, "CREATE SCHEMA s2").unwrap();
+    for stmt in [
+        "GRANT USAGE ON SCHEMA DEFAULT, private_persons_x TO ROLE r",
+        "GRANT USAGE ON SCHEMA s2, DEFAULT TO ROLE r",
+        "GRANT USAGE ON SCHEMA DEFAULT, DEFAULT TO ROLE r",
+        "GRANT USAGE ON SCHEMA s2, s2 TO ROLE r",
+    ] {
+        apply(&mut s, stmt).unwrap_or_else(|e| panic!("{stmt}: {e}"));
+    }
+    assert_eq!(
+        grants(&s),
+        [
+            "GRANT USAGE ON SCHEMA DEFAULT TO ROLE r",
+            "GRANT USAGE ON SCHEMA private_persons_x TO ROLE r",
+            "GRANT USAGE ON SCHEMA s2 TO ROLE r",
+        ]
+    );
+}
+
+#[test]
+fn emulator_compat_accepts_privileges_the_object_does_not_take() {
+    for stmt in [
+        "GRANT USAGE ON TABLE t TO ROLE r",
+        "GRANT USAGE, INSERT ON TABLE t TO ROLE r",
+        "GRANT INSERT ON VIEW v TO ROLE r",
+        "GRANT USAGE ON CHANGE STREAM c TO ROLE r",
+        "GRANT SELECT ON TABLE FUNCTION READ_c TO ROLE r",
+    ] {
+        parse_statement_emulator_compat(stmt).unwrap_or_else(|e| panic!("{stmt}: {e}"));
+    }
+    let err =
+        parse_statement_emulator_compat("GRANT INSERT, SELECT ON SCHEMA s TO ROLE r").unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "Error parsing Spanner DDL statement: GRANT INSERT, SELECT ON SCHEMA s TO ROLE r : Syntax error on line 1, column 25: Encountered 'SCHEMA' while parsing: target_type"
+    );
 }
 
 #[test]

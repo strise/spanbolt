@@ -477,6 +477,78 @@ fn check_generated_cycles(t: &Table) -> R<()> {
     Ok(())
 }
 
+/// Cloud Spanner rejects a generated primary key column that depends (directly or through another
+/// generated column) on a non-key column with a `DEFAULT`, or on more than one non-key column.
+/// The emulator accepts both, so this runs in default (production) mode only.
+fn check_generated_pk_deps(t: &Table) -> R<()> {
+    let is_pk = |name: &str| {
+        t.primary_key
+            .iter()
+            .any(|p| p.column.eq_ignore_ascii_case(name))
+    };
+    for k in &t.primary_key {
+        let Some(pk_idx) = t
+            .columns
+            .iter()
+            .position(|c| c.name.eq_ignore_ascii_case(&k.column))
+        else {
+            continue;
+        };
+        let pk_col = &t.columns[pk_idx];
+        if pk_col
+            .generated
+            .as_ref()
+            .and_then(Generated::expr)
+            .is_none()
+        {
+            continue;
+        }
+        let mut visited = vec![false; t.columns.len()];
+        visited[pk_idx] = true;
+        let mut stack = vec![pk_idx];
+        let mut non_key_base = 0usize;
+        let mut has_non_key_default = false;
+        while let Some(idx) = stack.pop() {
+            let Some((expr, _)) = t.columns[idx].generated.as_ref().and_then(Generated::expr)
+            else {
+                continue;
+            };
+            let ids = crate::lexer::column_references(expr).unwrap_or_default();
+            for (dep_idx, dep) in t.columns.iter().enumerate() {
+                if visited[dep_idx] || !ids.iter().any(|w| w.eq_ignore_ascii_case(&dep.name)) {
+                    continue;
+                }
+                visited[dep_idx] = true;
+                if !is_pk(&dep.name) {
+                    if dep.default.is_some() {
+                        has_non_key_default = true;
+                    }
+                    if dep.generated.as_ref().and_then(Generated::expr).is_none() {
+                        non_key_base += 1;
+                    }
+                }
+                if dep.generated.as_ref().and_then(Generated::expr).is_some() {
+                    stack.push(dep_idx);
+                }
+            }
+        }
+        // Cloud Spanner reports non-key default dependencies before the >1 non-key column limit.
+        if has_non_key_default {
+            return Err(inv(format!(
+                "Generated primary key column `{}.{}` cannot depend on non-key default columns.",
+                t.name, pk_col.name
+            )));
+        }
+        if non_key_base > 1 {
+            return Err(inv(format!(
+                "Generated primary key column `{}.{}` can depend on at most 1 non-key column.",
+                t.name, pk_col.name
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Production finds the policy's column by its exact spelling, the emulator ignoring case.
 fn rdp_check(t: &Table, r: &RowDeletionPolicy, compat: bool) -> R<()> {
     let column = if compat {
@@ -1003,6 +1075,9 @@ impl Schema {
             validate_column(&t.name, c, compat)?;
         }
         check_generated_cycles(&t)?;
+        if !compat {
+            check_generated_pk_deps(&t)?;
+        }
         for (i, k) in t.primary_key.iter().enumerate() {
             if t.primary_key[..i]
                 .iter()
@@ -1489,7 +1564,7 @@ impl Schema {
                     new.generated = old.generated.clone();
                 }
                 check_virtual_not_null(&tname, &new)?;
-                if new.generated.is_some() {
+                if new.generated.is_some() || (!compat && new.default.is_some()) {
                     let mut next = t.clone();
                     if let Some(c) = next
                         .columns
@@ -1498,7 +1573,12 @@ impl Schema {
                     {
                         *c = new.clone();
                     }
-                    check_generated_cycles(&next)?;
+                    if new.generated.is_some() {
+                        check_generated_cycles(&next)?;
+                    }
+                    if !compat {
+                        check_generated_pk_deps(&next)?;
+                    }
                 }
                 let t = self.table_mut(&k)?;
                 if let Some(c) = t
@@ -1521,6 +1601,17 @@ impl Schema {
                         }
                         Some(_) => {}
                     }
+                }
+                if !compat && default.is_some() {
+                    let mut next = t.clone();
+                    if let Some(c) = next
+                        .columns
+                        .iter_mut()
+                        .find(|c| c.name.eq_ignore_ascii_case(name))
+                    {
+                        c.default = default.clone();
+                    }
+                    check_generated_pk_deps(&next)?;
                 }
                 let t = self.table_mut(&k)?;
                 if let Some(c) = t

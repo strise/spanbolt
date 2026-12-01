@@ -91,9 +91,9 @@
     "ddl": {
       "error": 0,
       "fail": 8,
-      "pass": 559,
+      "pass": 604,
       "skipped": 1,
-      "total": 578,
+      "total": 623,
       "unimplemented": 10
     },
     "diverges-from-emulator": {
@@ -1181,6 +1181,214 @@
     },
     {
       "detail": null,
+      "name": "ddl/expr_determinism/check_current_timestamp",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/expr_determinism/check_current_date",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/expr_determinism/check_generate_uuid",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/expr_determinism/check_rand",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/expr_determinism/check_pending_commit_timestamp",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/expr_determinism/check_scalar_subquery",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/expr_determinism/check_exists_subquery",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/expr_determinism/check_create_table_current_timestamp",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/expr_determinism/check_control",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/expr_determinism/stored_current_timestamp",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/expr_determinism/virtual_current_timestamp",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/expr_determinism/stored_current_date",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/expr_determinism/stored_generate_uuid",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/expr_determinism/virtual_generate_uuid",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/expr_determinism/stored_rand",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/expr_determinism/stored_pending_commit_timestamp",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/expr_determinism/stored_scalar_subquery",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/expr_determinism/stored_create_table_current_timestamp",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/expr_determinism/stored_control",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/expr_determinism/default_column_reference",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/expr_determinism/default_column_reference_create_table",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/expr_determinism/default_set_column_reference",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/expr_determinism/default_scalar_subquery",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/expr_determinism/default_pending_commit_timestamp",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/expr_determinism/default_current_timestamp_control",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/expr_determinism/default_generate_uuid_control",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
       "name": "ddl/fidelity/filtered_index_where_lowercase",
       "status": "pass",
       "tags": [
@@ -1343,6 +1551,78 @@
     },
     {
       "detail": null,
+      "name": "ddl/generated_nondeterministic_dependents/index_storing_virtual_current_timestamp",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/generated_nondeterministic_dependents/stored_on_virtual_chain",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/generated_nondeterministic_dependents/check_on_virtual_chain",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/generated_nondeterministic_dependents/index_on_virtual_deterministic_control",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/generated_nondeterministic_dependents/create_table_index_on_virtual_current_timestamp",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/generated_nondeterministic_dependents/stored_generate_uuid_in_create_table_check",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/generated_nondeterministic_dependents/virtual_current_timestamp_primary_key",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/generated_nondeterministic_dependents/stored_new_uuid",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/generated_nondeterministic_dependents/stored_on_virtual_subquery_control",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
       "name": "ddl/generated_not_null/create_virtual_not_null",
       "status": "pass",
       "tags": [
@@ -1424,6 +1704,86 @@
     {
       "detail": null,
       "name": "ddl/generated_types/gen_bytes_to_string_virtual",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/generated_virtual_functions/virtual_current_date",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/generated_virtual_functions/virtual_rand",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/generated_virtual_functions/virtual_pending_commit_timestamp",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/generated_virtual_functions/virtual_scalar_subquery",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/generated_virtual_functions/virtual_current_timestamp_create_table",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/generated_virtual_functions/stored_on_virtual_current_timestamp",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/generated_virtual_functions/index_on_virtual_current_timestamp",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/generated_virtual_functions/check_on_virtual_current_timestamp",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/generated_virtual_functions/virtual_current_timestamp_read",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/generated_virtual_functions/default_rand",
       "status": "pass",
       "tags": [
         "ddl"
@@ -47967,9 +48327,9 @@
   "totals": {
     "error": 0,
     "fail": 41,
-    "pass": 5124,
+    "pass": 5169,
     "skipped": 24,
-    "total": 5223,
+    "total": 5268,
     "unimplemented": 34
   },
   "unimplemented": "skip"

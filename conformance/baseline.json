@@ -235,9 +235,9 @@
     "mutations": {
       "error": 0,
       "fail": 0,
-      "pass": 156,
+      "pass": 157,
       "skipped": 0,
-      "total": 156,
+      "total": 157,
       "unimplemented": 0
     },
     "net": {
@@ -5162,6 +5162,14 @@
         "ddl",
         "views",
         "oracle"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/cell_limits/string_max_over_limit_by_update",
+      "status": "pass",
+      "tags": [
+        "mutations"
       ]
     },
     {
@@ -47959,9 +47967,9 @@
   "totals": {
     "error": 0,
     "fail": 30,
-    "pass": 5152,
+    "pass": 5153,
     "skipped": 21,
-    "total": 5222,
+    "total": 5223,
     "unimplemented": 19
   },
   "unimplemented": "skip"

@@ -84,6 +84,26 @@ pub enum SpannerExpect {
     Differs(Observation),
 }
 
+/// The SQL dialect of a case's database (`dialect:`). GoogleSQL unless a case says otherwise.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Dialect {
+    #[default]
+    GoogleSql,
+    PostgreSql,
+}
+
+impl Dialect {
+    fn parse(text: &str) -> Result<Self, String> {
+        match text {
+            "googlesql" => Ok(Self::GoogleSql),
+            "postgresql" => Ok(Self::PostgreSql),
+            other => Err(format!(
+                "unknown dialect `{other}` (expected `googlesql` or `postgresql`)"
+            )),
+        }
+    }
+}
+
 /// Which recorded expectation a run is checked against.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Oracle {
@@ -124,6 +144,8 @@ pub struct Case {
     pub name: String,
     pub tags: Vec<String>,
     pub schema: Arc<Vec<String>>,
+    /// `dialect:`: the dialect the case database is created with.
+    pub dialect: Dialect,
     /// The `proto:` block in effect: `proto_descriptors` for `CreateDatabase`.
     pub descriptors: Option<Arc<Vec<u8>>>,
     pub prelude: Arc<Vec<Step>>,
@@ -150,7 +172,8 @@ impl Case {
 
     /// Identity of the starting state (schema + prelude), for template databases.
     pub fn template_key(&self) -> String {
-        let mut key = self.schema.join(";\n");
+        let mut key = format!("{:?}\n", self.dialect);
+        key.push_str(&self.schema.join(";\n"));
         if let Some(d) = &self.descriptors {
             key.push_str(&format!("\n{d:?}"));
         }
@@ -315,6 +338,7 @@ pub fn parse(text: &str, rel: &str, file: usize) -> Result<Vec<Case>, String> {
     let mut file_tags = vec![top];
     let mut file_schema: Vec<String> = Vec::new();
     let mut file_skip_spanner: Option<String> = None;
+    let mut file_dialect = Dialect::default();
     let mut prelude: Vec<Step> = Vec::new();
     let mut prelude_arc: Option<Arc<Vec<Step>>> = None;
     let mut schema_arc: Option<Arc<Vec<String>>> = None;
@@ -346,6 +370,7 @@ pub fn parse(text: &str, rel: &str, file: usize) -> Result<Vec<Case>, String> {
                 name: format!("{rel}/{name}"),
                 tags: file_tags.clone(),
                 schema,
+                dialect: file_dialect,
                 descriptors: None,
                 prelude: pre,
                 steps: Vec::new(),
@@ -362,6 +387,14 @@ pub fn parse(text: &str, rel: &str, file: usize) -> Result<Vec<Case>, String> {
             match cases.last_mut() {
                 Some(c) => c.tags.extend(tags),
                 None => file_tags.extend(tags),
+            }
+            continue;
+        }
+        if let Some(d) = b.header.strip_prefix("dialect:") {
+            let d = Dialect::parse(d.trim()).map_err(at)?;
+            match cases.last_mut() {
+                Some(c) => c.dialect = d,
+                None => file_dialect = d,
             }
             continue;
         }
@@ -915,5 +948,48 @@ query:
             Some("spanner rejects this")
         );
         assert_eq!(cases[1].skip_for(Oracle::Emulator), None);
+    }
+
+    #[test]
+    fn dialect_defaults_to_googlesql_and_is_set_per_file_or_case() {
+        let cases = parse(FILE, "sql/basic", 0).unwrap_or_else(|e| panic!("{e}"));
+        assert!(cases.iter().all(|c| c.dialect == Dialect::GoogleSql));
+
+        let text = "\
+dialect: postgresql
+schema:
+  CREATE TABLE t (id bigint PRIMARY KEY, name varchar)
+case a
+query:
+  SELECT name FROM t WHERE id = $1
+params:
+  @p1 INT64 = 1
+case b
+dialect: googlesql
+schema:
+  CREATE TABLE t (id bigint PRIMARY KEY, name varchar)
+query:
+  SELECT 1
+";
+        let cases = parse(text, "pg/basic", 0).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(cases[0].dialect, Dialect::PostgreSql);
+        assert_eq!(cases[1].dialect, Dialect::GoogleSql);
+        // `$1` is the parameter named `p1`.
+        assert_eq!(cases[0].steps[0].params[0].name, "p1");
+        // Same schema text, different dialect: not the same template database.
+        assert_ne!(cases[0].template_key(), cases[1].template_key());
+    }
+
+    #[test]
+    fn unknown_dialect_is_a_parse_error() {
+        for text in [
+            "dialect: postgres\ncase a\nquery:\n  SELECT 1\n",
+            "case a\ndialect:\n",
+        ] {
+            let e = parse(text, "pg/bad", 0)
+                .err()
+                .unwrap_or_else(|| panic!("`{text}` parsed"));
+            assert!(e.contains("unknown dialect"), "{e}");
+        }
     }
 }

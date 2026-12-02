@@ -3,11 +3,26 @@
 use prost_types::value::Kind;
 use prost_types::{ListValue, Value};
 use serde_json::Value as Json;
-use spanbolt_proto::spanner::{StructType, Type, TypeCode, struct_type};
+use spanbolt_proto::spanner::{StructType, Type, TypeAnnotationCode, TypeCode, struct_type};
 
-/// `INT64`, `ARRAY<STRING>`, `STRUCT<a INT64, STRING>` (anonymous fields are type only).
+/// The PostgreSQL types that are a GoogleSQL type code plus a `type_annotation`. In case files they
+/// are written by their annotation's name, so `PG_NUMERIC` never matches a plain `NUMERIC`.
+const PG_TYPES: &[(TypeAnnotationCode, TypeCode)] = &[
+    (TypeAnnotationCode::PgNumeric, TypeCode::Numeric),
+    (TypeAnnotationCode::PgJsonb, TypeCode::Json),
+    (TypeAnnotationCode::PgOid, TypeCode::Int64),
+];
+
+/// `INT64`, `ARRAY<STRING>`, `STRUCT<a INT64, STRING>` (anonymous fields are type only),
+/// `PG_NUMERIC` for an annotated type.
 pub fn type_text(t: &Type) -> String {
     let code = TypeCode::try_from(t.code).unwrap_or(TypeCode::Unspecified);
+    if let Some((a, _)) = PG_TYPES
+        .iter()
+        .find(|(a, c)| *a as i32 == t.type_annotation && *c == code)
+    {
+        return a.as_str_name().to_string();
+    }
     match code {
         TypeCode::Array => match &t.array_element_type {
             Some(e) => format!("ARRAY<{}>", type_text(e)),
@@ -159,6 +174,16 @@ fn parse_type_at(tokens: &[String], pos: &mut usize) -> Result<Type, String> {
                 code: code as i32,
                 proto_type_fqn: fqn,
                 ..Default::default()
+            })
+        }
+        other if other.starts_with("PG_") => {
+            let (a, code) = PG_TYPES
+                .iter()
+                .find(|(a, _)| a.as_str_name() == other)
+                .ok_or_else(|| format!("unknown type `{other}`"))?;
+            Ok(Type {
+                type_annotation: *a as i32,
+                ..scalar(*code)
             })
         }
         other => {
@@ -386,11 +411,18 @@ mod tests {
             "ARRAY<STRING>",
             "STRUCT<a INT64, b ARRAY<STRUCT<x FLOAT64, BYTES>>>",
             "ARRAY<STRUCT<id INT64, label STRING>>",
+            "PG_NUMERIC",
+            "ARRAY<PG_JSONB>",
+            "STRUCT<o PG_OID>",
         ] {
             let t = parse_type(s).unwrap_or_else(|e| panic!("{e}"));
             assert_eq!(type_text(&t), s);
         }
         assert!(parse_type("WAT").is_err());
+        assert!(parse_type("PG_WAT").is_err());
+        let n = parse_type("PG_NUMERIC").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(n.code, TypeCode::Numeric as i32);
+        assert_ne!(type_text(&n), type_text(&scalar(TypeCode::Numeric)));
     }
 
     #[test]

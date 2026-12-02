@@ -21,7 +21,7 @@ use tonic::service::interceptor::InterceptedService;
 use tonic::transport::{Channel, ClientTlsConfig};
 use tonic::{Code, Request, Status};
 
-use crate::case::{Case, Step, Verb, WriteKind, split_statements};
+use crate::case::{Case, Dialect, Step, Verb, WriteKind, split_statements};
 use crate::observe::Observation;
 use crate::value;
 
@@ -341,24 +341,17 @@ impl Target {
 
     async fn create_db(
         &self,
+        dialect: Dialect,
         schema: &[String],
         descriptors: Option<&[u8]>,
     ) -> Result<String, Status> {
         let id = self.next_db_id('c');
         let name = format!("{}/databases/{id}", self.instance);
+        let (create, schema_ddl) =
+            create_requests(&self.instance, &name, &id, dialect, schema, descriptors);
         // Logged before the request: a create that times out on our side may still finish.
         self.log_db("create", &id);
-        let op = self
-            .db_admin()
-            .create_database(da::CreateDatabaseRequest {
-                parent: self.instance.clone(),
-                create_statement: format!("CREATE DATABASE `{id}`"),
-                extra_statements: schema.to_vec(),
-                proto_descriptors: descriptors.map(<[u8]>::to_vec).unwrap_or_default(),
-                ..Default::default()
-            })
-            .await;
-        let op = match op {
+        let op = match self.db_admin().create_database(create).await {
             Ok(op) => op.into_inner(),
             Err(s) => {
                 self.log_db("failed", &id);
@@ -369,6 +362,16 @@ impl Target {
             // The database may exist (e.g. the operation failed on a schema statement).
             self.drop_db(&name).await;
             return Err(s);
+        }
+        if let Some(req) = schema_ddl {
+            let res = match self.db_admin().update_database_ddl(req).await {
+                Ok(op) => self.wait(op.into_inner()).await.map(|_| ()),
+                Err(s) => Err(s),
+            };
+            if let Err(s) = res {
+                self.drop_db(&name).await;
+                return Err(s);
+            }
         }
         Ok(name)
     }
@@ -436,7 +439,11 @@ impl Target {
 
     async fn build_db(&self, case: &Case) -> Result<String, SetupError> {
         let db = self
-            .create_db(&case.schema, case.descriptors.as_deref().map(Vec::as_slice))
+            .create_db(
+                case.dialect,
+                &case.schema,
+                case.descriptors.as_deref().map(Vec::as_slice),
+            )
             .await
             .map_err(|s| SetupError::status("CreateDatabase", &s))?;
         let res = self.run_prelude(case, &db).await;
@@ -526,6 +533,51 @@ impl Target {
             setup: Ok(()),
             steps,
         }
+    }
+}
+
+/// The `CreateDatabase` request for a case database `id` (full name `name`), and the
+/// `UpdateDatabaseDdl` that loads its schema afterwards, if it needs one. A GoogleSQL database
+/// takes the schema as `extra_statements`. A PostgreSQL `CreateDatabase` rejects
+/// `extra_statements`, so its schema (and `proto:` descriptors) go in with a separate
+/// `UpdateDatabaseDdl` once the database exists.
+fn create_requests(
+    instance: &str,
+    name: &str,
+    id: &str,
+    dialect: Dialect,
+    schema: &[String],
+    descriptors: Option<&[u8]>,
+) -> (
+    da::CreateDatabaseRequest,
+    Option<da::UpdateDatabaseDdlRequest>,
+) {
+    let descriptors = descriptors.map(<[u8]>::to_vec).unwrap_or_default();
+    match dialect {
+        Dialect::GoogleSql => (
+            da::CreateDatabaseRequest {
+                parent: instance.to_string(),
+                create_statement: format!("CREATE DATABASE `{id}`"),
+                extra_statements: schema.to_vec(),
+                proto_descriptors: descriptors,
+                ..Default::default()
+            },
+            None,
+        ),
+        Dialect::PostgreSql => (
+            da::CreateDatabaseRequest {
+                parent: instance.to_string(),
+                create_statement: format!("CREATE DATABASE \"{id}\""),
+                database_dialect: da::DatabaseDialect::Postgresql as i32,
+                ..Default::default()
+            },
+            (!schema.is_empty()).then(|| da::UpdateDatabaseDdlRequest {
+                database: name.to_string(),
+                statements: schema.to_vec(),
+                proto_descriptors: descriptors,
+                ..Default::default()
+            }),
+        ),
     }
 }
 
@@ -1643,6 +1695,47 @@ mod tests {
             &["auth", "print-access-token"]
         );
         assert!(token_args(Some("key.json")).is_err());
+    }
+
+    #[test]
+    fn create_requests_by_dialect() {
+        let schema = vec!["CREATE TABLE t (id bigint PRIMARY KEY)".to_string()];
+        let (create, ddl) = create_requests(
+            INSTANCE,
+            "x/databases/c1",
+            "c1",
+            Dialect::GoogleSql,
+            &schema,
+            Some(b"d"),
+        );
+        assert_eq!(create.create_statement, "CREATE DATABASE `c1`");
+        assert_eq!(create.extra_statements, schema);
+        assert_eq!(create.database_dialect, 0);
+        assert_eq!(create.proto_descriptors, b"d");
+        assert!(ddl.is_none());
+
+        let (create, ddl) = create_requests(
+            INSTANCE,
+            "x/databases/c1",
+            "c1",
+            Dialect::PostgreSql,
+            &schema,
+            Some(b"d"),
+        );
+        assert_eq!(create.create_statement, "CREATE DATABASE \"c1\"");
+        assert!(create.extra_statements.is_empty());
+        assert!(create.proto_descriptors.is_empty());
+        assert_eq!(
+            create.database_dialect,
+            da::DatabaseDialect::Postgresql as i32
+        );
+        let ddl = ddl.unwrap_or_else(|| panic!("no schema DDL"));
+        assert_eq!(ddl.database, "x/databases/c1");
+        assert_eq!(ddl.statements, schema);
+        assert_eq!(ddl.proto_descriptors, b"d");
+
+        let (_, ddl) = create_requests(INSTANCE, "x", "c1", Dialect::PostgreSql, &[], None);
+        assert!(ddl.is_none(), "no UpdateDatabaseDdl without a schema");
     }
 
     #[test]

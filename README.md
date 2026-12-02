@@ -4,9 +4,9 @@ A fast drop-in replacement for the [Cloud Spanner emulator](https://github.com/G
 for tests and CI. Site: [strise.github.io/spanbolt](https://strise.github.io/spanbolt/).
 
 spanbolt speaks the same gRPC API on port 9010 and the same REST gateway on 9020. Point
-`SPANNER_EMULATOR_HOST` at it and the client libraries work unchanged. Tested with the Java and
-Python clients, the JDBC driver, Liquibase, Beam's `SpannerIO` and Testcontainers'
-`SpannerEmulatorContainer`.
+`SPANNER_EMULATOR_HOST` at it and the client libraries work unchanged. Tested with the Java,
+Python and Go clients, the JDBC driver, Liquibase, Beam's `SpannerIO`, Testcontainers'
+`SpannerEmulatorContainer`, and the test suites of wrench and spanner-mycli.
 
 ## Why
 

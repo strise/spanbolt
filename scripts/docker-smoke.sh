@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Smoke test for the spanbolt image: start it, wait for the Testcontainers ready line, run the REST
 # calls a typical e2e setup script makes (create instance and databases, update and get DDL, sessions, SQL), the Python
-# client, and the conformance `select` cases against it.
+# and Go clients, and the conformance `select` cases against it.
 #
 #   scripts/docker-smoke.sh                     # image spanbolt:latest
 #   IMAGE=spanbolt:arm64 scripts/docker-smoke.sh
 #   SMOKE_GRPC=127.0.0.1:9010 SMOKE_REST=127.0.0.1:9020 scripts/docker-smoke.sh   # no Docker
+#   SMOKE_GO=0 scripts/docker-smoke.sh          # skip the Go client (needs `go` on PATH otherwise)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -144,6 +145,11 @@ assert got == [[5, "x"]], got
 print("python client ok:", rows)
 db.drop()
 EOF
+
+if [ "${SMOKE_GO:-1}" != 0 ]; then
+  step "Go client (cloud.google.com/go/spanner, scripts/go-smoke)"
+  (cd scripts/go-smoke && SPANNER_EMULATOR_HOST="$SMOKE_GRPC" go run . -project "$PROJECT" -instance "$INSTANCE")
+fi
 
 step "conformance: --tag select (default mode, so Cloud Spanner expectations)"
 cargo run -q --release -p spanbolt-conformance -- check --target "$SMOKE_GRPC" --tag select --oracle spanner

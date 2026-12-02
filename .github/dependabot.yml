@@ -41,3 +41,18 @@ updates:
       prefix: chore
       include: scope
     labels: [dependencies]
+
+  # The Go client in the image smoke test (scripts/go-smoke).
+  - package-ecosystem: gomod
+    directory: /scripts/go-smoke
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: chore
+      include: scope
+    labels: [dependencies]
+    groups:
+      go-smoke:
+        patterns: ["*"]

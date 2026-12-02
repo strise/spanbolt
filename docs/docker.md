@@ -112,6 +112,28 @@ for which `Compiling spanbolt-*` lines appear.
 
   Code that builds its own `DockerImageName` can use
   `.asCompatibleSubstituteFor("gcr.io/cloud-spanner-emulator/emulator")` instead.
+- **Go client.** `cloud.google.com/go/spanner` and its admin clients
+  (`spanner/admin/{instance,database}/apiv1`) read `SPANNER_EMULATOR_HOST` and connect in plain
+  text without credentials, as they do for the emulator:
+
+  ```go
+  // SPANNER_EMULATOR_HOST=localhost:9010
+  client, err := spanner.NewClient(ctx, "projects/test-project/instances/test-instance/databases/db")
+  ```
+
+  The generated low-level client `cloud.google.com/go/spanner/apiv1` does not read the variable and
+  goes to the real endpoint. Point it at spanbolt yourself:
+
+  ```go
+  sc, err := sapi.NewClient(ctx,
+      option.WithEndpoint(os.Getenv("SPANNER_EMULATOR_HOST")),
+      option.WithoutAuthentication(),
+      option.WithGRPCDialOption(grpc.WithTransportCredentials(insecure.NewCredentials())))
+  ```
+
+  Recent versions of the Go client (checked with v1.96.2) use one multiplexed session for every
+  read, query and read-write transaction; spanbolt serves them. `scripts/go-smoke` is a fuller
+  example.
 - **REST gateway coverage.** The `google.api.http` bindings, transcoded to proto3 JSON
   (`prost-reflect` over the descriptor set) and served by the same in-process services as gRPC:
   - instance admin: list/get instance configs; list, get, create, update (PATCH), delete instances
@@ -156,6 +178,26 @@ JVM, Gradle daemon warm), against official emulator `1.5.40`:
 The container start and the schema replay happen inside the first test that touches Spanner, so
 they count towards that class's time. Schema replay is the main setup difference: on 1.5.40 the
 schema step alone takes about 30 s per test JVM.
+
+## Go tools
+
+The emulator-backed tests of these Go projects, run on 2026-12-02 against a spanbolt 0.4.0 release
+build and against `gcr.io/cloud-spanner-emulator/emulator:1.5.59`, top-level tests passed (details
+in [#213](https://github.com/strise/spanbolt/issues/213)):
+
+| Suite | spanbolt | emulator 1.5.59 |
+|---|---|---|
+| [wrench](https://github.com/cloudspannerecosystem/wrench) | 20/20 | 20/20 |
+| [spanner-mycli](https://github.com/apstndb/spanner-mycli) (through spanemuboost, `SPANEMUBOOST_EMULATOR_URI`) | 1583/1583 | 1583/1583 |
+| [yo](https://github.com/cloudspannerecosystem/yo) v1 / v2 | 8/9, 10/12 | 9/9, 12/12 |
+| [go-sql-spanner](https://github.com/googleapis/go-sql-spanner) (`go test .`, as its emulator workflow runs it; includes its mock-server tests) | 533/536 | 536/536 |
+
+- yo: `FindWithNull` reads two rows through an index without `ORDER BY` and expects the
+  emulator's order; spanbolt returns key order (see "Row order" in the README). yo's code
+  generator gives the same output on both.
+- go-sql-spanner: `AUTO_INCREMENT` columns ([#214](https://github.com/strise/spanbolt/issues/214)) and PostgreSQL-dialect databases ([#215](https://github.com/strise/spanbolt/issues/215)).
+  `TestAutoConfigEmulator*` dial `localhost:9010` whatever `SPANNER_EMULATOR_HOST` says, so they
+  are not counted.
 
 ## Pre-seeded images
 
@@ -278,7 +320,13 @@ then runs:
   and the error shapes
 - the Python client (`google-cloud-spanner`): DDL, mutations, DML in a read-write transaction,
   a query and a read
+- the Go client (`cloud.google.com/go/spanner`, `scripts/go-smoke`): instance and database admin,
+  DDL with a proto bundle, `Apply`, `ReadWriteTransaction` with DML and `BatchUpdate`, reads by key
+  and by index, `Single().Query` with a parameter of every type (NUMERIC, JSON, PROTO, ENUM,
+  arrays, structs), stale reads, partitioned DML, `BatchWrite`, multiplexed sessions and the retry
+  of an aborted transaction. Needs `go` on `PATH`; `SMOKE_GO=0` skips it
 - `spanbolt-conformance check --tag select`
 
 `SMOKE_GRPC=host:port SMOKE_REST=host:port` points it at a running server instead of Docker. The
-script also passes against `gcr.io/cloud-spanner-emulator/emulator:1.5.59`.
+script also passes against `gcr.io/cloud-spanner-emulator/emulator:1.5.59`. The Go module runs on
+its own too: `cd scripts/go-smoke && SPANNER_EMULATOR_HOST=localhost:9010 go run .`.

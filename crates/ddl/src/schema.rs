@@ -78,6 +78,16 @@ impl Generated {
             Generated::Identity { .. } => None,
         }
     }
+
+    /// Whether an identity column names its sequence kind (`BIT_REVERSED_POSITIVE`, the only
+    /// one), rather than taking the database's `default_sequence_kind`.
+    pub fn identity_has_kind(&self) -> bool {
+        let Generated::Identity { options: Some(o) } = self else {
+            return false;
+        };
+        o.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'))
+            .any(|w| w.eq_ignore_ascii_case("BIT_REVERSED_POSITIVE"))
+    }
 }
 
 /// Whether a DEFAULT or ON UPDATE expression is `PENDING_COMMIT_TIMESTAMP()` (any case or spacing).

@@ -335,6 +335,11 @@ fn layout_rows(cat: &SqlCatalog, table: &str) -> Result<Vec<Row>> {
                     r[13] = opt(stored);
                     if identity {
                         r[15] = s("YES");
+                        r[16] = s("BY DEFAULT");
+                        // NULL when the column takes the database's `default_sequence_kind`.
+                        if c.generated.as_ref().is_some_and(|g| g.identity_has_kind()) {
+                            r[17] = s("BIT_REVERSED_POSITIVE_SEQUENCE");
+                        }
                     }
                     out.push(r);
                 }

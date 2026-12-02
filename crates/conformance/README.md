@@ -111,6 +111,7 @@ expect:
 | `case NAME` | Starts a case. Full name is `<file path without .case>/NAME`. |
 | `tags: a b` | Extra tags (file-level tags are inherited; the top directory under `cases/` is always a tag). |
 | `schema:` | DDL statements (separated by `;` at line end) passed to `CreateDatabase`. A case's own `schema:` replaces the file's. |
+| `dialect: googlesql\|postgresql` | The case database's dialect; `googlesql` when absent. Allowed at file level or case level. `postgresql` creates the database with `database_dialect: POSTGRESQL` and `CREATE DATABASE "<id>"`, then sends `schema:` (and the `proto:` descriptors) in an `UpdateDatabaseDdl` and waits for it, because a PostgreSQL `CreateDatabase` rejects `extra_statements`. Any other value is a parse error. Template databases are keyed on the dialect too. |
 | `proto [NAME]:` | `.proto` source, compiled with the vendored `protoc` (`--include_imports`) into a `FileDescriptorSet`; or `bytes: <base64>` for raw bytes (`bytes:` alone is empty). The unnamed block is the `proto_descriptors` of the `CreateDatabase` for `schema:`; `ddl protos` / `ddl protos=NAME` sends one with an `UpdateDatabaseDdl`. A case's blocks add to (or replace, by name) the file's. |
 | `skip: reason` | Do not run (reported as skipped). |
 | `skip@emulator: reason` | Run only against Cloud Spanner (`record`/`check --oracle spanner`), for statements the emulator can't answer (it aborts on them); its steps have `expect@spanner:` blocks only. |
@@ -162,7 +163,12 @@ sleeps before the request; `bound=` accepts `strong`,
 `.`/exponent become FLOAT64, `"NaN"`/`"Infinity"`/`"-Infinity"` are strings (as on the wire); NUMERIC,
 DATE, TIMESTAMP, BYTES (base64) and JSON are strings; a JSON object becomes its JSON text; arrays are
 arrays; STRUCT params are arrays of field values. Param types: `INT64`, `FLOAT32`, `FLOAT64`, `BOOL`,
-`STRING`, `BYTES`, `NUMERIC`, `DATE`, `TIMESTAMP`, `JSON`, `ARRAY<T>`, `STRUCT<a INT64, b STRING>`.
+`STRING`, `BYTES`, `NUMERIC`, `DATE`, `TIMESTAMP`, `JSON`, `ARRAY<T>`, `STRUCT<a INT64, b STRING>`,
+and the PostgreSQL types that are a type code plus a `type_annotation`: `PG_NUMERIC`, `PG_JSONB`,
+`PG_OID` (they print the same way in `columns:`, so a `PG_NUMERIC` column never matches `NUMERIC`).
+
+In a `dialect: postgresql` case, the placeholders `$1`, `$2`, ... are the parameters named `p1`,
+`p2`, ...: write them as `@p1 INT64 = 1`.
 
 ### Expectations
 
@@ -203,6 +209,7 @@ Comparison rules:
 | `mutations` | NOT NULL, duplicate keys, missing interleave parents, cascade / NO ACTION deletes, unique indexes, foreign keys, CHECK, generated columns, defaults, mutation order within a commit, key ordering. |
 | `read` | Read API key sets, ranges with every open/closed combination, index reads (NULL_FILTERED, DESC, STORING), limits. |
 | `txn` | Visibility of buffered mutations, read-your-writes DML, rollback, read-only transactions, stale reads with every timestamp bound. |
+| `pg` | PostgreSQL-dialect databases (`dialect: postgresql`). spanbolt reports them `UNIMPLEMENTED` until it supports the dialect (#215). |
 | `sql` | Query shapes taken from real application code, against small synthetic schemas: joins, aggregates, UNNEST/arrays, subqueries, CTEs, set operations, expressions, strings, dates, JSON, hashing, hints and NULL_FILTERED errors, DML, batch and partitioned DML, INFORMATION_SCHEMA, SEARCH. |
 
 Cases marked `skip:` say why. The concurrent read-write transaction cases are skipped because the

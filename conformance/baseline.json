@@ -304,6 +304,14 @@
       "total": 2,
       "unimplemented": 0
     },
+    "pg": {
+      "error": 0,
+      "fail": 0,
+      "pass": 0,
+      "skipped": 0,
+      "total": 6,
+      "unimplemented": 6
+    },
     "pipe": {
       "error": 0,
       "fail": 0,
@@ -48401,6 +48409,54 @@
         "values",
         "timestamp"
       ]
+    },
+    {
+      "detail": "setup: CreateDatabase: UNIMPLEMENTED: The PostgreSQL dialect is not supported by spanbolt yet.",
+      "name": "pg/dialect/select_with_param",
+      "status": "unimplemented",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": "setup: CreateDatabase: UNIMPLEMENTED: The PostgreSQL dialect is not supported by spanbolt yet.",
+      "name": "pg/dialect/pg_types_in_results",
+      "status": "unimplemented",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": "setup: CreateDatabase: UNIMPLEMENTED: The PostgreSQL dialect is not supported by spanbolt yet.",
+      "name": "pg/dialect/numeric_param",
+      "status": "unimplemented",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": "setup: CreateDatabase: UNIMPLEMENTED: The PostgreSQL dialect is not supported by spanbolt yet.",
+      "name": "pg/dialect/dml_returning",
+      "status": "unimplemented",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": "setup: CreateDatabase: UNIMPLEMENTED: The PostgreSQL dialect is not supported by spanbolt yet.",
+      "name": "pg/dialect/get_ddl_after_create_index",
+      "status": "unimplemented",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": "setup: CreateDatabase: UNIMPLEMENTED: The PostgreSQL dialect is not supported by spanbolt yet.",
+      "name": "pg/dialect/unknown_table",
+      "status": "unimplemented",
+      "tags": [
+        "pg"
+      ]
     }
   ],
   "target": "127.0.0.1:56056",
@@ -48409,8 +48465,8 @@
     "fail": 30,
     "pass": 5208,
     "skipped": 21,
-    "total": 5278,
-    "unimplemented": 19
+    "total": 5284,
+    "unimplemented": 25
   },
   "unimplemented": "skip"
 }

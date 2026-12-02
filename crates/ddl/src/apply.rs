@@ -1073,6 +1073,7 @@ impl Schema {
             }
             check_column_name(&t.name, &c.name, compat)?;
             validate_column(&t.name, c, compat)?;
+            self.check_identity_kind(c)?;
         }
         check_generated_cycles(&t)?;
         if !compat {
@@ -1349,6 +1350,27 @@ impl Schema {
         Ok(())
     }
 
+    /// An identity column (and `AUTO_INCREMENT`) without a sequence kind takes the database's
+    /// `default_sequence_kind`, and is refused when that is not set.
+    fn check_identity_kind(&self, c: &Column) -> R<()> {
+        let Some(g @ Generated::Identity { .. }) = &c.generated else {
+            return Ok(());
+        };
+        if g.identity_has_kind() || self.has_default_sequence_kind() {
+            return Ok(());
+        }
+        Err(inv(format!(
+            "The sequence kind of an identity column {} is not specified. Please specify the sequence kind explicitly or set the database option `default_sequence_kind`.",
+            c.name
+        )))
+    }
+
+    fn has_default_sequence_kind(&self) -> bool {
+        self.options
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("default_sequence_kind"))
+    }
+
     fn alter_table(&mut self, table: &str, action: &AlterTable, compat: bool) -> R<()> {
         let k = self.need_table(table)?;
         let t = &self.tables[&k];
@@ -1368,6 +1390,7 @@ impl Schema {
                 }
                 check_column_name(&tname, &column.name, compat)?;
                 validate_column(&tname, column, compat)?;
+                self.check_identity_kind(column)?;
                 if column.generated.is_some() {
                     let mut next = t.clone();
                     next.columns.push(column.clone());
@@ -2920,10 +2943,7 @@ impl Schema {
                     .options
                     .iter()
                     .any(|(k, v)| k.eq_ignore_ascii_case("sequence_kind") && v != "NULL")
-                    || self
-                        .options
-                        .iter()
-                        .any(|(k, _)| k.eq_ignore_ascii_case("default_sequence_kind"));
+                    || self.has_default_sequence_kind();
                 if !has_kind {
                     let subject = if compat {
                         "The sequence".to_string()
@@ -3008,7 +3028,20 @@ impl Schema {
             }
             Statement::AlterDatabase { options, name } => {
                 for (k, v) in options {
-                    if !k.eq_ignore_ascii_case("default_sequence_kind") || v == "NULL" {
+                    if !k.eq_ignore_ascii_case("default_sequence_kind") {
+                        continue;
+                    }
+                    if v == "NULL" {
+                        if self.has_default_sequence_kind() {
+                            let msg = "The default_sequence_kind option may not be unset once set.";
+                            return Err(pre(if compat {
+                                msg.to_string()
+                            } else {
+                                format!(
+                                    "Database has invalid default_sequence_kind option: (unset). {msg}"
+                                )
+                            }));
+                        }
                         continue;
                     }
                     let kind = unquote(v).unwrap_or_else(|| v.clone());

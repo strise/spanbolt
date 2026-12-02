@@ -976,7 +976,17 @@ impl<'a> Parser<'a> {
                     None
                 };
                 col.generated = Some(Generated::Identity { options });
-            } else if self.is_kw("GENERATED") || self.is_kw("AUTO_INCREMENT") {
+            } else if self.eat_kw("AUTO_INCREMENT") {
+                // An identity column of the database's `default_sequence_kind`. Like the
+                // emulator, only an inline PRIMARY KEY may follow it.
+                col.generated = Some(Generated::Identity { options: None });
+                if self.is_kw("PRIMARY") && self.kw_at(1, "KEY") {
+                    self.bump();
+                    self.bump();
+                    self.column_pk = true;
+                }
+                return Ok(col);
+            } else if self.is_kw("GENERATED") {
                 return Err(self.unsupported("Identity column"));
             } else {
                 return Ok(col);

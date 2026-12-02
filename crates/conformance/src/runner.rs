@@ -1067,17 +1067,27 @@ impl<'a> Ctx<'a> {
                     .map(|()| Observation::default())
                     .map_err(|s| Status::new(s.code(), s.message().replace(&id, DB_ID))))
             }
-            Verb::GetDdl => Ok(self
-                .t
-                .db_admin()
-                .get_database_ddl(da::GetDatabaseDdlRequest {
-                    database: self.db.clone(),
-                })
-                .await
-                .map(|r| Observation {
-                    statements: Some(r.into_inner().statements),
-                    ..Default::default()
-                })),
+            Verb::GetDdl => {
+                // `ALTER DATABASE <id> SET OPTIONS (...)` names the case database.
+                let id = self.db_id().to_string();
+                Ok(self
+                    .t
+                    .db_admin()
+                    .get_database_ddl(da::GetDatabaseDdlRequest {
+                        database: self.db.clone(),
+                    })
+                    .await
+                    .map(|r| Observation {
+                        statements: Some(
+                            r.into_inner()
+                                .statements
+                                .into_iter()
+                                .map(|s| s.replace(&id, DB_ID))
+                                .collect(),
+                        ),
+                        ..Default::default()
+                    }))
+            }
             Verb::GetDatabase => Ok(self
                 .t
                 .db_admin()

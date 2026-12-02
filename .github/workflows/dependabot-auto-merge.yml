@@ -5,9 +5,9 @@
 # Major updates are left alone: the triage verifies, adapts and merges them. Many actions only run
 # in image.yml, shim.yml and release.yml on main or tags, so PR CI alone says little about a major
 # bump; those workflows take workflow_dispatch on a PR branch for that.
-# "Major" follows semver: X in X.y.z changes, or for 0.y.z the y changes. Grouped PRs
-# ("bump the <group> group ...") are minor/patch only by dependabot.yml, so they auto-merge. A
-# single-update title without a readable "from X to Y" is left for the triage too.
+# "Major" follows semver: X in X.y.z changes, or for 0.y.z the y changes. Grouped PRs ("Bump the
+# <group> group ...", matched in either case) are minor/patch only by dependabot.yml, so they
+# auto-merge. A single-update title without a readable "from X to Y" is left for the triage too.
 name: dependabot-auto-merge
 
 on:
@@ -41,7 +41,7 @@ jobs:
             elif [ "$from_major" = 0 ] && [ "$from_minor" != "$to_minor" ]; then
               merge=false
             fi
-          elif [[ "$TITLE" == *"bump the "*" group "* ]]; then
+          elif [[ "$TITLE" == *[Bb]"ump the "*" group "* ]]; then
             merge=true
           fi
           echo "merge=$merge" >> "$GITHUB_OUTPUT"

@@ -1,0 +1,88 @@
+# PostgreSQL-dialect databases (#215). `dialect: postgresql` creates the case database with
+# `database_dialect: POSTGRESQL`, then loads `schema:` with UpdateDatabaseDdl. Query parameters
+# `$1`, `$2`, ... are the params `@p1`, `@p2`, ...
+dialect: postgresql
+schema:
+  CREATE TABLE singers (
+    id bigint NOT NULL,
+    name character varying(100),
+    rating numeric,
+    info jsonb,
+    active boolean,
+    PRIMARY KEY (id)
+  )
+insert singers cols=id,name,rating,info,active:
+  [1, "Marc", "4.5", "{\"genre\": \"rock\"}", true]
+  [2, "Catalina", "3.25", null, false]
+
+case select_with_param
+query:
+  SELECT id, name FROM singers WHERE id = $1
+params:
+  @p1 INT64 = 2
+expect:
+  columns: id INT64, name STRING
+  ["2","Catalina"]
+expect@spanner:
+  same
+
+case pg_types_in_results
+query:
+  SELECT id, rating, info, active FROM singers ORDER BY id
+expect:
+  columns: id INT64, rating PG_NUMERIC, info PG_JSONB, active BOOL
+  ["1","4.5","{\"genre\": \"rock\"}",true]
+  ["2","3.25",null,false]
+expect@spanner:
+  same
+
+case numeric_param
+query:
+  SELECT id FROM singers WHERE rating > $1 ORDER BY id
+params:
+  @p1 PG_NUMERIC = "4"
+expect:
+  columns: id INT64
+  ["1"]
+expect@spanner:
+  same
+
+case dml_returning
+dml:
+  INSERT INTO singers (id, name) VALUES ($1, $2) RETURNING id, name
+params:
+  @p1 INT64 = 3
+  @p2 STRING = "Alice"
+expect:
+  count: 1
+  columns: id INT64, name STRING
+  ["3","Alice"]
+expect@spanner:
+  same
+query:
+  SELECT count(*) FROM singers
+expect:
+  columns: count INT64
+  ["3"]
+expect@spanner:
+  same
+
+case get_ddl_after_create_index
+ddl:
+  CREATE INDEX singers_by_name ON singers (name)
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying(100),\n  rating numeric,\n  info jsonb,\n  active boolean,\n  PRIMARY KEY(id)\n)"
+  "CREATE INDEX singers_by_name ON singers (name)"
+expect@spanner:
+  same
+
+case unknown_table
+query:
+  SELECT * FROM nosuchtable
+expect:
+  error: INVALID_ARGUMENT
+  message: relation "nosuchtable" does not exist
+expect@spanner:
+  same

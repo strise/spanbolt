@@ -34,6 +34,7 @@ mod prepared;
 pub mod protos;
 mod schema_expr;
 mod search;
+mod seq_calls;
 mod struct_result;
 mod struct_shape;
 mod time;

@@ -5,7 +5,9 @@
 //! bundle, whose descriptors the statements don't carry) and each table's rows keyed by column
 //! name (so column order changes stay loadable). From version 3 a dialect byte comes first; a
 //! PostgreSQL schema is the bytes of [`crate::pg::PgDdl::encode`] instead of bundle and statements.
-//! Indexes are rebuilt on load.
+//! From version 4 the database's sequence counters follow its rows (key and next counter, see
+//! [`crate::sequence`]); a database from an older file starts with none, as if no sequence had
+//! been used. Indexes are rebuilt on load.
 
 use std::io::{Read, Write};
 use std::path::Path;
@@ -20,10 +22,10 @@ use crate::state::{DbState, Row, RowMap};
 use crate::value::{Date, Interval, Numeric, PgNumeric, Timestamp, Value};
 
 const MAGIC: &[u8; 8] = b"SPANBOLT";
-/// Version 2 added the proto bundle, version 3 the database dialect, version 4 PostgreSQL's
-/// numeric and jsonb values (tags 16 and 17); older files still load (as GoogleSQL databases
-/// before version 3).
-const FORMAT_VERSION: u32 = 4;
+/// Version 2 added the proto bundle, version 3 the database dialect, version 4 sequence counters,
+/// version 5 PostgreSQL's numeric and jsonb values (tags 16 and 17); older files still load (as
+/// GoogleSQL databases before version 3, without counters before version 4).
+const FORMAT_VERSION: u32 = 5;
 
 #[derive(Debug, Clone, Default)]
 pub struct InstanceImage {
@@ -41,6 +43,8 @@ pub struct DatabaseImage {
     pub name: String,
     pub commit_ts: Timestamp,
     pub state: Arc<DbState>,
+    /// Sequence counters ([`crate::sequence::Sequences::entries`]).
+    pub sequences: Vec<(String, i64)>,
 }
 
 fn io_err(e: std::io::Error) -> Error {
@@ -117,6 +121,11 @@ pub fn write_to<W: Write>(mut w: W, instances: &[InstanceImage]) -> Result<()> {
                         e.buf.clear();
                     }
                 }
+            }
+            e.len(db.sequences.len());
+            for (k, v) in &db.sequences {
+                e.str(k);
+                e.i64(*v);
             }
         }
     }
@@ -203,10 +212,17 @@ pub fn read_from<R: Read>(mut r: R) -> Result<Vec<InstanceImage>> {
                 state.tables.set(tid, map);
             }
             state.rebuild_indexes()?;
+            let mut sequences = Vec::new();
+            if version >= 4 {
+                for _ in 0..d.len()? {
+                    sequences.push((d.str()?, d.i64()?));
+                }
+            }
             inst.databases.push(DatabaseImage {
                 name,
                 commit_ts,
                 state: Arc::new(state),
+                sequences,
             });
         }
         out.push(inst);

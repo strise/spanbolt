@@ -30,8 +30,19 @@ pub struct Prepared {
     pub needs_optimizer_version: Option<spanbolt_storage::Error>,
     /// `SELECT ... FOR UPDATE`.
     pub for_update: bool,
+    /// Calls `GET_NEXT_SEQUENCE_VALUE`.
+    pub draws_sequence: bool,
     /// A PostgreSQL statement (parameter names follow `engine::param_name`).
     pub pg: bool,
+}
+
+/// GET_NEXT_SEQUENCE_VALUE outside a read-write transaction.
+pub fn read_only_sequence_message(emulator_compat: bool) -> &'static str {
+    if emulator_compat {
+        "The following functions can only be used in a read-write or partitioned-dml transaction. Current transaction type is ReadOnly: get_next_sequence_value"
+    } else {
+        "Function GET_NEXT_SEQUENCE_VALUE is only allowed in read-write transactions."
+    }
 }
 
 /// A FOR UPDATE error: Cloud Spanner puts a `prefix` before the emulator's message.
@@ -71,8 +82,13 @@ impl Prepared {
         Ok(())
     }
 
-    /// FOR UPDATE runs only in read-write transactions.
+    /// FOR UPDATE and GET_NEXT_SEQUENCE_VALUE run only in read-write transactions.
     pub fn check_read_only(&self, emulator_compat: bool) -> spanbolt_storage::Result<()> {
+        if self.draws_sequence {
+            return Err(spanbolt_storage::Error::invalid_argument(
+                read_only_sequence_message(emulator_compat),
+            ));
+        }
         if self.for_update {
             return Err(spanbolt_storage::Error::invalid_argument(lock_message(
                 emulator_compat,

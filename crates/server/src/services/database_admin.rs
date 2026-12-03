@@ -395,6 +395,7 @@ fn apply_pg_schema(
     } else {
         schema.apply(&stmt).map_err(ddl)?;
     }
+    pg.after_apply(schema, &stmt);
     check_index_determinism(schema, &stmt)?;
     Ok(checks)
 }

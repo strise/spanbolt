@@ -233,20 +233,13 @@ fn info_type(ty: &str) -> Type {
 }
 
 /// The PostgreSQL system relations (`information_schema` and `pg_catalog`), parsed once per
-/// process: the emulator's with `--emulator-compat`, production's otherwise. Some aren't served
-/// yet ([`pg_served`]).
+/// process: the emulator's with `--emulator-compat`, production's otherwise.
 pub(crate) fn pg_info_tables(emulator_compat: bool) -> &'static [Arc<InfoTable>] {
     static EMULATOR: std::sync::LazyLock<Vec<Arc<InfoTable>>> =
         std::sync::LazyLock::new(|| parse_pg_tables(include_str!("pg_columns.tsv")));
     static SPANNER: std::sync::LazyLock<Vec<Arc<InfoTable>>> =
         std::sync::LazyLock::new(|| parse_pg_tables(include_str!("pg_columns_spanner.tsv")));
     if emulator_compat { &EMULATOR } else { &SPANNER }
-}
-
-/// Whether spanbolt serves a PostgreSQL system relation: not yet the ones with `oid` columns,
-/// which need the PostgreSQL oid type (#229).
-pub(crate) fn pg_served(it: &InfoTable) -> bool {
-    !it.pg_types.iter().any(|t| t.starts_with("oid"))
 }
 
 /// A PostgreSQL system column type as GoogleSQL sees it: `character varying` → STRING.
@@ -257,6 +250,7 @@ fn pg_info_type(ty: &str) -> Type {
     match ty {
         "bigint" => Type::Int64,
         "boolean" => Type::Bool,
+        "oid" => Type::PgOid,
         "double precision" => Type::Float64,
         "timestamp with time zone" => Type::Timestamp,
         _ => Type::String(None),
@@ -595,7 +589,7 @@ pub fn build(
     } else {
         info_tables(emulator_compat)
     };
-    for it in system.iter().filter(|it| pg_served(it)) {
+    for it in system.iter() {
         let cols: Vec<Col> = it
             .columns
             .iter()

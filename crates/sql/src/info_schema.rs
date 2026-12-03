@@ -991,14 +991,14 @@ fn index_col_row(
 
 /// An index the emulator creates to back a foreign key (`SPANNER_IS_MANAGED`). Names follow the
 /// emulator's `GlobalSchemaNames::GenerateManagedIndexName`.
-struct ManagedIndex {
+pub(crate) struct ManagedIndex {
     /// Fully qualified, as the emulator names it: `mon.IDX_alerts_code_U_…` in a named schema.
-    name: String,
+    pub(crate) name: String,
     /// The indexed table, fully qualified.
-    table: String,
-    cols: Vec<String>,
-    unique: bool,
-    null_filtered: bool,
+    pub(crate) table: String,
+    pub(crate) cols: Vec<String>,
+    pub(crate) unique: bool,
+    pub(crate) null_filtered: bool,
     /// The index is interleaved in its own table (the table's key is a prefix of its columns).
     interleaved: bool,
 }
@@ -1154,7 +1154,18 @@ pub(crate) fn managed_index_filters(schema: &Schema) -> Vec<(String, String, Str
         .collect()
 }
 
-fn managed_indexes(schema: &Schema) -> Vec<ManagedIndex> {
+/// The names of the managed indexes a foreign key of `t` creates: on the referenced columns, on
+/// the referencing columns.
+pub(crate) fn fk_managed_index_names(
+    schema: &Schema,
+    t: &Table,
+    fk: &ForeignKey,
+) -> (Option<String>, Option<String>) {
+    let (a, b) = fk_indexes(schema, t, fk);
+    (a.map(|i| i.name), b.map(|i| i.name))
+}
+
+pub(crate) fn managed_indexes(schema: &Schema) -> Vec<ManagedIndex> {
     let mut out: Vec<ManagedIndex> = Vec::new();
     for t in schema.tables.values() {
         for fk in &t.foreign_keys {

@@ -17,7 +17,7 @@ use std::sync::{Arc, LazyLock};
 use spanbolt_ddl::{ColumnType, Schema, Table};
 use spanbolt_storage::{Result, Value};
 
-use crate::catalog::{InfoSchema, InfoTable, SqlCatalog, pg_info_tables, pg_served};
+use crate::catalog::{InfoSchema, InfoTable, SqlCatalog, pg_info_tables};
 use crate::exec::Row;
 use crate::info_schema;
 
@@ -536,7 +536,7 @@ fn tables(cat: &SqlCatalog, out: &mut Vec<Named>) {
         "supported_optimizer_versions"
     };
     out.push(view_row("spanner_sys", optimizer, false));
-    for t in info_schema_relations(cat.emulator_compat).filter(|t| pg_served(t)) {
+    for t in info_schema_relations(cat.emulator_compat) {
         out.push(view_row("information_schema", &t.name, false));
     }
 }
@@ -643,9 +643,6 @@ fn columns(cat: &SqlCatalog, out: &mut Vec<Named>) {
         if t.schema == InfoSchema::PgCatalog && cat.emulator_compat {
             continue;
         }
-        if t.schema == InfoSchema::PgInformationSchema && !pg_served(t) {
-            continue;
-        }
         let sch = if t.schema == InfoSchema::PgCatalog {
             "pg_catalog"
         } else {
@@ -733,6 +730,9 @@ fn system_views(compat: bool) -> impl Iterator<Item = (&'static str, &'static st
 
 /// The `pg_catalog` views spanbolt serves. Each sets every column, in both modes.
 fn pg_catalog(cat: &SqlCatalog, view: &str) -> Vec<Named> {
+    if let Some(rows) = crate::pg_catalog::rows(cat, view) {
+        return rows;
+    }
     let schema: &Schema = &cat.schema;
     let compat = cat.emulator_compat;
     let mut out = Vec::new();
@@ -866,7 +866,6 @@ fn pg_catalog(cat: &SqlCatalog, view: &str) -> Vec<Named> {
                 out.push(row(sch, name, Value::Null));
             }
         }
-        // The other views without oid columns are empty in both.
         _ => {}
     }
     out

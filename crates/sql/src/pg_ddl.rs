@@ -1417,6 +1417,7 @@ pub fn decode_schema(bytes: &[u8]) -> Result<Schema> {
         schema
             .apply_emulator_compat(&stmt)
             .map_err(|e| Error::failed_precondition(format!("Snapshot schema: {e}")))?;
+        crate::pg_oids::assign(&mut schema, &stmt);
     }
     Ok(schema)
 }
@@ -1441,6 +1442,9 @@ impl spanbolt_storage::pg::PgDdl for PgDdl {
         database_id: &str,
     ) -> Result<Vec<String>> {
         get_ddl(schema, emulator_compat, database_id)
+    }
+    fn after_apply(&self, schema: &mut Schema, stmt: &Statement) {
+        crate::pg_oids::assign(schema, stmt);
     }
     fn encode(&self, schema: &Schema) -> Vec<u8> {
         encode_schema(schema)

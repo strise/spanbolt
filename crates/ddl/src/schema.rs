@@ -506,6 +506,25 @@ pub struct Schema {
     /// The options the last `ALTER DATABASE` set: the emulator's GetDatabaseDdl for a PostgreSQL
     /// database prints only those.
     pub last_options: Vec<(String, String)>,
+    /// PostgreSQL databases: the oids `pg_catalog` shows for schema objects.
+    pub pg_oids: PgOids,
+}
+
+/// The oids of a PostgreSQL database's schema objects, assigned as DDL applies (by the SQL engine,
+/// `PgDdl::after_apply`). Cloud Spanner and the emulator hand them out in different orders, so
+/// each has its own numbering; a server reads the one of its mode.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PgOids {
+    pub emulator: OidMap,
+    pub spanner: OidMap,
+}
+
+/// Oids by object key (the SQL engine's encoding), and the next one to hand out.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OidMap {
+    /// The next oid; 0 means none handed out yet (the first is 100000).
+    pub next: u32,
+    pub oids: BTreeMap<String, u32>,
 }
 
 /// Roles every database has. They are not stored and GetDatabaseDdl leaves them out.

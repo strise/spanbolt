@@ -16,6 +16,8 @@ pub trait PgDdl: Send + Sync {
     fn check_syntax(&self, sql: &str) -> Result<()>;
     /// One PostgreSQL DDL statement as a statement of the schema model, against `schema`.
     fn statement(&self, schema: &Schema, sql: &str) -> Result<Statement>;
+    /// After `stmt` applied to `schema`: hands out the oids of the objects it created.
+    fn after_apply(&self, _schema: &mut Schema, _stmt: &Statement) {}
     /// GetDatabaseDdl: the emulator's form with `emulator_compat`, else production's.
     fn get_ddl(
         &self,

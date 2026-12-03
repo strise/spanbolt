@@ -1,0 +1,80 @@
+# PG.OID parameters out of uint32's range (#229 follow-up): the emulator wraps them modulo 2^32,
+# production returns the INT64 it was sent.
+dialect: postgresql
+schema:
+  CREATE TABLE refs (
+    id bigint NOT NULL,
+    PRIMARY KEY (id)
+  )
+
+case minus_one
+query:
+  SELECT $1
+params:
+  @p1 PG_OID = -1
+expect:
+  columns: ?column? PG_OID
+  ["4294967295"]
+expect@spanner:
+  columns: ?column? PG_OID
+  ["-1"]
+
+case two_to_the_32
+query:
+  SELECT $1
+params:
+  @p1 PG_OID = 4294967296
+expect:
+  columns: ?column? PG_OID
+  ["0"]
+expect@spanner:
+  columns: ?column? PG_OID
+  ["4294967296"]
+
+case minus_three_cast
+query:
+  SELECT $1::oid AS o, $1::oid::bigint AS b
+params:
+  @p1 PG_OID = -3
+expect:
+  columns: o PG_OID, b INT64
+  ["4294967293","4294967293"]
+expect@spanner:
+  columns: o PG_OID, b INT64
+  ["-3","-3"]
+
+case above_two_to_the_32_cast
+query:
+  SELECT $1::oid AS o
+params:
+  @p1 PG_OID = 4294967306
+expect:
+  columns: o PG_OID
+  ["10"]
+expect@spanner:
+  columns: o PG_OID
+  ["4294967306"]
+
+case int64_min
+query:
+  SELECT $1 AS o
+params:
+  @p1 PG_OID = "-9223372036854775808"
+expect:
+  columns: o PG_OID
+  ["0"]
+expect@spanner:
+  columns: o PG_OID
+  ["-9223372036854775808"]
+
+case array
+query:
+  SELECT $1 AS a
+params:
+  @p1 ARRAY<PG_OID> = [-1, null, 4294967296, 9]
+expect:
+  columns: a ARRAY<PG_OID>
+  [["4294967295",null,"0","9"]]
+expect@spanner:
+  columns: a ARRAY<PG_OID>
+  [["-1",null,"4294967296","9"]]

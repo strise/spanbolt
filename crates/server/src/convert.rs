@@ -178,7 +178,8 @@ fn prod_value_error(
 
 /// Production Spanner's error for a write whose BYTES, PROTO or ENUM value doesn't decode (`e` is
 /// the emulator-worded one): `Invalid value for column C in table T: Expected ENUM.` PG.NUMERIC
-/// values get its numeric parser's error and PG.JSONB values a bare INVALID_ARGUMENT. Other types
+/// values get its numeric parser's error (`Expected PG_NUMERIC.` when they aren't text) and
+/// PG.JSONB values a bare INVALID_ARGUMENT. Other types
 /// keep `e`. Only runs on a failed write.
 pub fn prod_write_error(
     cat: &spanbolt_storage::Catalog,
@@ -203,7 +204,18 @@ pub fn prod_write_error(
             };
             match elem {
                 ColumnType::PgNumeric => {
-                    return spanbolt_storage::wire::prod_pg_numeric_error(v).unwrap_or(e);
+                    if let Some(e) = spanbolt_storage::wire::prod_pg_numeric_error(v) {
+                        return e;
+                    }
+                    // A value that isn't text (or, for an array, a list of text) names the
+                    // element type, also for an array column.
+                    if !pg_numeric_kind(v, matches!(cm.ty, ColumnType::Array(_))) {
+                        return spanbolt_storage::Error::failed_precondition(format!(
+                            "Invalid value for column {} in table {}: Expected PG_NUMERIC.",
+                            cm.name, tm.name
+                        ));
+                    }
+                    return e;
                 }
                 ColumnType::PgJsonb => {
                     return spanbolt_storage::Error::invalid_argument(
@@ -225,6 +237,19 @@ pub fn prod_write_error(
         }
     }
     e
+}
+
+/// Whether `v` has the wire kind of a PG.NUMERIC value: text, or for an array a list of text
+/// and NULLs.
+fn pg_numeric_kind(v: &prost_types::Value, array: bool) -> bool {
+    use prost_types::value::Kind;
+    let text =
+        |v: &prost_types::Value| matches!(v.kind, Some(Kind::StringValue(_) | Kind::NullValue(_)));
+    match (&v.kind, array) {
+        (Some(Kind::ListValue(l)), true) => l.values.iter().all(text),
+        (_, false) => text(v),
+        _ => false,
+    }
 }
 
 /// Production Spanner's error for a write of PG.NUMERIC text its own parser rejects, such as

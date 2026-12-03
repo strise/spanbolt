@@ -384,6 +384,21 @@ absl::StatusOr<googlesql::FunctionEvaluator> TimeZoneEvaluator(
   } else if (name == pt::kPGTimestamptzTruncFunctionName) {
     eval = pt::EvalTimestamptzTrunc;
     datetime_cache = true;
+  } else if (name == pt::kPGToTimestampFunctionName) {
+    // The emulator's evaluator always reads America/Los_Angeles; Cloud Spanner
+    // reads the database's time zone. The caller picks which.
+    eval = [](absl::Span<const googlesql::Value> args)
+        -> absl::StatusOr<googlesql::Value> {
+      GOOGLESQL_RET_CHECK(args.size() == 2);
+      if (args[0].is_null() || args[1].is_null()) {
+        return googlesql::Value::NullTimestamp();
+      }
+      GOOGLESQL_ASSIGN_OR_RETURN(
+          absl::Time result, fe::ToTimestamp(args[0].string_value(),
+                                             args[1].string_value()));
+      return googlesql::Value::Timestamp(result);
+    };
+    datetime_cache = true;
   } else {
     return absl::NotFoundError("not a time zone function");
   }

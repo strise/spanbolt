@@ -49,7 +49,9 @@ evaluators included.
     whole process. The five functions the emulator defines in `AddPGLambdaFunctions` (`pg.to_char`,
     `pg.extract`, `pg.cast_to_timestamp`, `pg.cast_to_string`, `pg.date_trunc`) have signatures
     only: their evaluators read the database's default time zone, which `gsql_pg_function_new`
-    takes per function instead (`TimeZoneEvaluator` in `shim/pg.cc`).
+    takes per function instead (`TimeZoneEvaluator` in `shim/pg.cc`). `pg.to_timestamp` takes it
+    the same way: the emulator's evaluator always reads America/Los_Angeles, Cloud Spanner the
+    database's zone, and the caller picks.
   - `QueryableTable`: primary key names.
   - `gsql_pg_analyze` translates over the catalog's tables plus this function catalog, as the
     emulator's engine catalog carries both. spanner_pg resolves only UDFs through it, but the

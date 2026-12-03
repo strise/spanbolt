@@ -108,6 +108,239 @@ diff -ruN -x _ a/third_party/spanner_pg/catalog/BUILD b/third_party/spanner_pg/c
          "@com_google_absl//absl/container:flat_hash_set",
          "@com_google_absl//absl/status",
          "@com_google_absl//absl/strings",
+diff -ruN -x _ a/third_party/spanner_pg/catalog/engine_system_catalog.cc b/third_party/spanner_pg/catalog/engine_system_catalog.cc
+--- a/third_party/spanner_pg/catalog/engine_system_catalog.cc
++++ b/third_party/spanner_pg/catalog/engine_system_catalog.cc
+@@ -341,6 +341,22 @@
+           // mapped builtin signature matches the input argument types.
+           if (SignatureMatches(input_argument_types, mapped_signature,
+                               &result_signature, language_options)) {
++            // SPANBOLT: a comparison over an extended type that doesn't
++            // support it in these language options (PG.JSONB in the
++            // emulator) is unsupported, as if it had no mapping.
++            bool extended = false;
++            for (const googlesql::InputArgumentType& arg :
++                 input_argument_types) {
++              extended |= arg.type() != nullptr && arg.type()->IsExtendedType();
++            }
++            if (extended &&
++                !signature->mapped_function()
++                     ->CheckPostResolutionArgumentConstraints(
++                         *result_signature, input_argument_types,
++                         language_options)
++                     .ok()) {
++              continue;
++            }
+             // We return the result signature instead of the mapped signature
+             // because the Function Signature Matcher fills in the actual types
+             // if the original signature had ARG_KIND_EXPR_ANY_1 input or output
+diff -ruN -x _ a/third_party/spanner_pg/codegen/emulator_postgresql_catalog.textproto b/third_party/spanner_pg/codegen/emulator_postgresql_catalog.textproto
+--- a/third_party/spanner_pg/codegen/emulator_postgresql_catalog.textproto
++++ b/third_party/spanner_pg/codegen/emulator_postgresql_catalog.textproto
+@@ -696,6 +696,33 @@
+     }
+     deprecated: false
+   }
++  signatures {
++    return_type {
++      oid: 16
++      name: "bool"
++    }
++    arguments {
++      type {
++        oid: 3802
++        name: "jsonb"
++      }
++      cardinality: REQUIRED
++      named_argument_kind: POSITIONAL_ONLY
++    }
++    arguments {
++      type {
++        oid: 3802
++        name: "jsonb"
++      }
++      cardinality: REQUIRED
++      named_argument_kind: POSITIONAL_ONLY
++    }
++    postgresql_name_paths {
++      name_path: "pg"
++      name_path: "jsonb_eq"
++    }
++    deprecated: false
++  }
+   mode: SCALAR
+ }
+ functions {
+@@ -1026,6 +1053,33 @@
+     }
+     deprecated: false
+   }
++  signatures {
++    return_type {
++      oid: 16
++      name: "bool"
++    }
++    arguments {
++      type {
++        oid: 3802
++        name: "jsonb"
++      }
++      cardinality: REQUIRED
++      named_argument_kind: POSITIONAL_ONLY
++    }
++    arguments {
++      type {
++        oid: 3802
++        name: "jsonb"
++      }
++      cardinality: REQUIRED
++      named_argument_kind: POSITIONAL_ONLY
++    }
++    postgresql_name_paths {
++      name_path: "pg"
++      name_path: "jsonb_gt"
++    }
++    deprecated: false
++  }
+   mode: SCALAR
+ }
+ functions {
+@@ -1356,6 +1410,33 @@
+     }
+     deprecated: false
+   }
++  signatures {
++    return_type {
++      oid: 16
++      name: "bool"
++    }
++    arguments {
++      type {
++        oid: 3802
++        name: "jsonb"
++      }
++      cardinality: REQUIRED
++      named_argument_kind: POSITIONAL_ONLY
++    }
++    arguments {
++      type {
++        oid: 3802
++        name: "jsonb"
++      }
++      cardinality: REQUIRED
++      named_argument_kind: POSITIONAL_ONLY
++    }
++    postgresql_name_paths {
++      name_path: "pg"
++      name_path: "jsonb_ge"
++    }
++    deprecated: false
++  }
+   mode: SCALAR
+ }
+ functions {
+@@ -1686,6 +1767,33 @@
+     }
+     deprecated: false
+   }
++  signatures {
++    return_type {
++      oid: 16
++      name: "bool"
++    }
++    arguments {
++      type {
++        oid: 3802
++        name: "jsonb"
++      }
++      cardinality: REQUIRED
++      named_argument_kind: POSITIONAL_ONLY
++    }
++    arguments {
++      type {
++        oid: 3802
++        name: "jsonb"
++      }
++      cardinality: REQUIRED
++      named_argument_kind: POSITIONAL_ONLY
++    }
++    postgresql_name_paths {
++      name_path: "pg"
++      name_path: "jsonb_lt"
++    }
++    deprecated: false
++  }
+   mode: SCALAR
+ }
+ functions {
+@@ -2016,6 +2124,33 @@
+     }
+     deprecated: false
+   }
++  signatures {
++    return_type {
++      oid: 16
++      name: "bool"
++    }
++    arguments {
++      type {
++        oid: 3802
++        name: "jsonb"
++      }
++      cardinality: REQUIRED
++      named_argument_kind: POSITIONAL_ONLY
++    }
++    arguments {
++      type {
++        oid: 3802
++        name: "jsonb"
++      }
++      cardinality: REQUIRED
++      named_argument_kind: POSITIONAL_ONLY
++    }
++    postgresql_name_paths {
++      name_path: "pg"
++      name_path: "jsonb_le"
++    }
++    deprecated: false
++  }
+   mode: SCALAR
+ }
+ functions {
+@@ -2498,6 +2633,33 @@
+     postgresql_name_paths {
+       name_path: "pg"
+       name_path: "uuid_ne"
++    }
++    deprecated: false
++  }
++  signatures {
++    return_type {
++      oid: 16
++      name: "bool"
++    }
++    arguments {
++      type {
++        oid: 3802
++        name: "jsonb"
++      }
++      cardinality: REQUIRED
++      named_argument_kind: POSITIONAL_ONLY
++    }
++    arguments {
++      type {
++        oid: 3802
++        name: "jsonb"
++      }
++      cardinality: REQUIRED
++      named_argument_kind: POSITIONAL_ONLY
++    }
++    postgresql_name_paths {
++      name_path: "pg"
++      name_path: "jsonb_ne"
+     }
+     deprecated: false
+   }
 diff -ruN -x _ a/third_party/spanner_pg/codegen/gen_default_values_embed.py b/third_party/spanner_pg/codegen/gen_default_values_embed.py
 --- a/third_party/spanner_pg/codegen/gen_default_values_embed.py
 +++ b/third_party/spanner_pg/codegen/gen_default_values_embed.py
@@ -147,7 +380,60 @@ diff -ruN -x _ a/third_party/spanner_pg/codegen/gen_pg_proc.py b/third_party/spa
 diff -ruN -x _ a/third_party/spanner_pg/datatypes/extended/pg_jsonb_type.cc b/third_party/spanner_pg/datatypes/extended/pg_jsonb_type.cc
 --- a/third_party/spanner_pg/datatypes/extended/pg_jsonb_type.cc
 +++ b/third_party/spanner_pg/datatypes/extended/pg_jsonb_type.cc
-@@ -225,11 +225,13 @@
+@@ -103,19 +103,31 @@
+   const absl::Cord normalized_;
+ };
+ 
++// SPANBOLT: Cloud Spanner orders, compares and groups jsonb (PostgreSQL's
++// jsonb_cmp); the emulator does none of it. spanbolt marks a translation that
++// follows Cloud Spanner with this generic entity type in its language options,
++// which are per catalog (generic entity types only matter to googlesql's DDL
++// parser, which never sees them).
++static bool SpanboltProduction(const LanguageOptions& language_options) {
++  return language_options.GenericEntityTypeSupported("SPANBOLT_PRODUCTION");
++}
++
+ class PgJsonbType : public SpannerExtendedType {
+  public:
+   PgJsonbType() : SpannerExtendedType(TypeAnnotationCode::PG_JSONB) {}
+ 
+-  bool SupportsOrdering(const LanguageOptions& unused,
++  bool SupportsOrdering(const LanguageOptions& language_options,
+                         std::string* unused_type_description) const override {
+-    return false;
++    return SpanboltProduction(language_options);
+   }
+ 
+-  bool SupportsEquality() const override { return false; }
++  // The language-free form only backs googlesql's RET_CHECKs (the resolved
++  // AST validator on IN subqueries); every check that rejects a query asks
++  // the overload below, which gates on the language options.
++  bool SupportsEquality() const override { return true; }
+ 
+-  bool SupportsEquality(const LanguageOptions& unused) const override {
+-    return SupportsEquality();
++  bool SupportsEquality(const LanguageOptions& language_options) const override {
++    return SpanboltProduction(language_options);
+   }
+ 
+   std::string ShortTypeName(ProductMode unused) const override {
+@@ -157,6 +169,15 @@
+   }
+ 
+  private:
++  bool SupportsGroupingImpl(const LanguageOptions& language_options,
++                            const Type** no_grouping_type) const override {
++    const bool grouping = SpanboltProduction(language_options);
++    if (no_grouping_type != nullptr) {
++      *no_grouping_type = grouping ? nullptr : this;
++    }
++    return grouping;
++  }
++
+   bool SupportsPartitioningImpl(
+       const LanguageOptions& language_options,
+       const Type** no_partitioning_type) const override {
+@@ -225,11 +246,13 @@
      return normalized_jsonb;
    }
  
@@ -362,3 +648,16 @@ diff -ruN -x _ a/third_party/spanner_pg/src/port/strlcpy.c b/third_party/spanner
  }
 +
 +#endif /* HAVE_STRLCPY */
+diff -ruN -x _ a/third_party/spanner_pg/transformer/forward_expr.cc b/third_party/spanner_pg/transformer/forward_expr.cc
+--- a/third_party/spanner_pg/transformer/forward_expr.cc
++++ b/third_party/spanner_pg/transformer/forward_expr.cc
+@@ -829,7 +829,8 @@
+     if (resolved_in_expr->type()->IsArray()) {
+       return absl::UnimplementedError(
+           "IN subquery with array type is not supported.");
+-    } else if (!resolved_in_expr->type()->SupportsEquality()) {
++    } else if (!resolved_in_expr->type()->SupportsEquality(
++                   catalog_adapter_->analyzer_options().language())) {
+       return absl::InvalidArgumentError(
+           absl::StrCat("IN subquery with non-equality type ",
+                        resolved_in_expr->type()->DebugString(),

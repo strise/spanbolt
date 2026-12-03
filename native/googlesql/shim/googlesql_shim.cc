@@ -260,6 +260,15 @@ absl::StatusOr<SharedBase*> BaseFor(const json& features) {
       language.EnableLanguageFeature(feature);
     }
   }
+  // spanner_pg's PG.JSONB orders, compares and groups only when the language
+  // options carry this marker (patches/spanner_pg.patch), as Cloud Spanner
+  // does; the emulator rejects all three. Generic entity types matter only to
+  // googlesql's parser for CREATE/ALTER/DROP of such entities, which spanbolt
+  // never analyses.
+  if (production) {
+    language.SetSupportedGenericEntityTypes(
+        std::vector<std::string>{kProductionMarker});
+  }
   auto base = std::make_unique<SharedBase>(GlobalTypes());
   googlesql::AnalyzerOptions& options = base->options;
   options.set_language(language);

@@ -54,6 +54,12 @@ the C ABI.
   form for extended type values, so `SELECT ... WHERE amount > 1.5` fails with INVALID_ARGUMENT
   "PG.NUMERIC does not support serializing value content.". Columns and parameters of PG.NUMERIC
   and PG.JSONB work. #229 picks the wire form.
+- Every translation calls `SetLatestSchema` on spanner_pg's process-wide system catalog, with the
+  schema its function catalog carries. Ours carries none (`nullptr`), so concurrent translations
+  against different databases don't interfere. If database state is ever needed (default time
+  zone, sequences), pass it through the per-call catalog, never the function catalog. The emulator
+  reads it there, outside the singleton's lock. ThreadSanitizer is clean on concurrent
+  translations (#225).
 - The first translation in a process builds PostgreSQL's bootstrap catalog, which takes ~0.4 s.
   Translations run concurrently. In the spike's measurements, 8 threads were slower than 4
   (shared state inside spanner_pg).

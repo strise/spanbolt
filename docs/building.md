@@ -68,7 +68,8 @@ Needs `bazelisk` and clang (Xcode on macOS; clang 18 on Linux, where gcc 13 need
 ```sh
 cd native/googlesql
 bazelisk build //:libgooglesql_shim.so      # cold ~25 min on a 12-core Mac; seconds when cached
-bazelisk test //:pg_test                    # the PostgreSQL entry points through the C ABI
+bazelisk test //:pg_test                    # the PostgreSQL entry points through the C ABI (fast on
+                                            # macOS; on Linux it compiles everything again, non-PIC)
 ```
 
 Memory bounds the build: googlesql's generated sources need 5+ GB per compile job. On Linux use

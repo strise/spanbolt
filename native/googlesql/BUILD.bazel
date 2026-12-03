@@ -91,8 +91,9 @@ cc_binary(
 cc_test(
     name = "pg_test",
     srcs = ["shim/pg_test.cc"],
-    # Linked like the shim. Linked dynamically against each library, googlesql's date_time_util
-    # misses compiler-rt's __muloti4 under clang 18 on Linux.
+    # Linked dynamically against each library, googlesql's date_time_util misses compiler-rt's
+    # __muloti4 under clang 18 on Linux. Static means non-PIC copies of every object there (a second
+    # cold build), so CI runs the same cases through googlesql-sys (tests/pg.rs) instead.
     linkstatic = True,
     deps = [
         ":shim",

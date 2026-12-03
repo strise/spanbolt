@@ -25,6 +25,8 @@ step "clippy (googlesql)"
 check cargo clippy -q --all-targets -p spanbolt-sql -p spanbolt-server -p spanbolt --features spanbolt-server/googlesql -- -D warnings
 step "tests";  check cargo test -q
 step "sql tests (release)"; check cargo test -q --release -p spanbolt-sql
+# The shim's PostgreSQL entry points (googlesql-sys is outside default-members).
+step "googlesql-sys PostgreSQL tests (release)"; check cargo test -q --release -p googlesql-sys --test pg
 
 step "crate licenses (about.toml)"; check python3 scripts/check-licenses.py
 

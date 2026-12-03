@@ -13,6 +13,11 @@ pub fn spanner_type(t: &ColumnType) -> pb::Type {
         code: c as i32,
         ..Default::default()
     };
+    let annotated = |c: C, a: pb::TypeAnnotationCode| pb::Type {
+        code: c as i32,
+        type_annotation: a as i32,
+        ..Default::default()
+    };
     match t {
         ColumnType::Bool => code(C::Bool),
         ColumnType::Int64 => code(C::Int64),
@@ -26,6 +31,10 @@ pub fn spanner_type(t: &ColumnType) -> pb::Type {
         ColumnType::Json => code(C::Json),
         ColumnType::Interval => code(C::Interval),
         ColumnType::Uuid => code(C::Uuid),
+        // PostgreSQL's types: a type code plus an annotation.
+        ColumnType::PgNumeric => annotated(C::Numeric, pb::TypeAnnotationCode::PgNumeric),
+        ColumnType::PgJsonb => annotated(C::Json, pb::TypeAnnotationCode::PgJsonb),
+        ColumnType::PgOid => annotated(C::Int64, pb::TypeAnnotationCode::PgOid),
         ColumnType::Proto(name) => pb::Type {
             code: C::Proto as i32,
             proto_type_fqn: name.clone(),

@@ -1,13 +1,18 @@
-//! The `pg.*` functions the PostgreSQL translator emits for plain-type comparisons and ordering.
+//! The `pg.*` functions the PostgreSQL translator emits for plain-type comparisons, ordering and
+//! casts, and the casts between PostgreSQL's own types (numeric, jsonb, oid) and the plain ones.
 //! The rest (#230) stay UNIMPLEMENTED.
 
 use googlesql_sys::proto::TypeKind;
 use googlesql_sys::proto::any_resolved_expr_proto::Node as E;
 use googlesql_sys::proto::value_proto::Value as V;
 use googlesql_sys::proto::{AnyResolvedExprProto, ResolvedFunctionCallBaseProto};
+use spanbolt_storage::pg_jsonb;
+use spanbolt_storage::pg_numeric::{self, ParseError};
+use spanbolt_storage::value::PgNumeric;
 use spanbolt_storage::{Code, Error, Result, Value};
 
 use crate::func::{ScalarFn, Sig, strict};
+use crate::types::Type;
 
 pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
     match sig.name {
@@ -21,7 +26,261 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
                 _ => Value::Null,
             })
         })),
+        "pg.cast_to_numeric" if (1..=3).contains(&sig.args.len()) => {
+            Some(crate::func::f(|_, a| cast_to_numeric(a)))
+        }
+        "pg.cast_to_double" | "pg.cast_to_float" | "pg.cast_to_int64" | "pg.cast_to_string"
+            if matches!(sig.args, [Type::PgNumeric]) =>
+        {
+            let to = match sig.name {
+                "pg.cast_to_double" => Type::Float64,
+                "pg.cast_to_float" => Type::Float32,
+                "pg.cast_to_int64" => Type::Int64,
+                _ => Type::String(None),
+            };
+            Some(strict(move |a| match cast(&a[0], &Type::PgNumeric, &to) {
+                Some(r) => r,
+                None => Err(Error::internal("bad pg.cast_to_* input")),
+            }))
+        }
         _ => None,
+    }
+}
+
+/// `pg.cast_to_numeric(value [, precision [, scale]])`, the emulator's `EvalCastToNumeric`.
+fn cast_to_numeric(a: &[Value]) -> Result<Value> {
+    if a[1..].iter().any(Value::is_null) {
+        return Err(Error::invalid_argument(
+            "type modifiers must be simple constants or identifiers",
+        ));
+    }
+    let int = |v: &Value| match v {
+        Value::Int64(i) => Ok(*i),
+        _ => Err(Error::internal("bad pg.cast_to_numeric type modifier")),
+    };
+    let typmod = match a {
+        [_] => None,
+        [_, p] => Some((int(p)?, 0)),
+        [_, p, s] => Some((int(p)?, int(s)?)),
+        _ => return Err(Error::internal("bad pg.cast_to_numeric arguments")),
+    };
+    let typmod = typmod
+        .map(|(p, s)| pg_numeric::check_typmod(p, s))
+        .transpose()
+        .map_err(|m| Error::invalid_argument(format!("[ERROR] {m}")))?;
+    let n = match &a[0] {
+        Value::Null => return Ok(Value::Null),
+        Value::Int64(i) => PgNumeric::from_i128(i128::from(*i)),
+        Value::Float64(x) => float_to_numeric(*x, 15)?,
+        Value::Float32(x) => float_to_numeric(f64::from(*x), 6)?,
+        Value::String(s) => parse_numeric(s)?,
+        Value::PgNumeric(n) => n.clone(),
+        v => {
+            return Err(Error::internal(format!(
+                "bad pg.cast_to_numeric input {v:?}"
+            )));
+        }
+    };
+    Ok(Value::PgNumeric(match typmod {
+        None => n,
+        Some((p, s)) => n.apply_typmod(p, s).map_err(|e| match e {
+            ParseError::FieldOverflow => {
+                let max = i64::from(p) - i64::from(s);
+                let bound = if max == 0 {
+                    "1".to_string()
+                } else {
+                    format!("10^{max}")
+                };
+                Error::new(
+                    Code::OutOfRange,
+                    format!(
+                        "[ERROR] numeric field overflow Detail: A field with precision {p}, \
+                         scale {s} must round to an absolute value less than {bound}."
+                    ),
+                )
+            }
+            e => numeric_error(e, n.as_str()),
+        })?,
+    }))
+}
+
+fn unreachable_field_overflow() -> Error {
+    Error::internal("numeric field overflow outside a type modifier")
+}
+
+fn float_to_numeric(x: f64, digits10: usize) -> Result<PgNumeric> {
+    if x.is_infinite() {
+        return Err(Error::invalid_argument(
+            "Cannot cast infinity to PG.NUMERIC",
+        ));
+    }
+    PgNumeric::from_float(x, digits10)
+        .ok_or_else(|| Error::internal(format!("cannot convert {x} to PG.NUMERIC")))
+}
+
+/// Text to numeric inside a statement (`numeric_in`), with PostgreSQL's errors.
+fn parse_numeric(s: &str) -> Result<PgNumeric> {
+    PgNumeric::parse(s).map_err(|e| numeric_error(e, s))
+}
+
+fn numeric_error(e: ParseError, text: &str) -> Error {
+    match e {
+        ParseError::Syntax => Error::invalid_argument(format!(
+            "[ERROR] invalid input syntax for type numeric: \"{text}\""
+        )),
+        ParseError::Overflow => {
+            Error::new(Code::OutOfRange, "[ERROR] value overflows numeric format")
+        }
+        ParseError::FieldOverflow => unreachable_field_overflow(),
+        ParseError::Infinity => Error::invalid_argument(format!("Invalid NUMERIC value: {text}.")),
+    }
+}
+
+/// A cast to or from one of PostgreSQL's types (`ResolvedCast` with one of spanner_pg's
+/// conversion functions, or a `pg.cast_to_*` call on a numeric). `None` if neither side is one.
+/// Oid values are INT64s.
+pub fn cast(v: &Value, from: &Type, to: &Type) -> Option<Result<Value>> {
+    let r = match (v, from, to) {
+        (Value::PgNumeric(n), _, Type::Float64) => {
+            numeric_to_float(n, "double").map(Value::Float64)
+        }
+        (Value::PgNumeric(n), _, Type::Float32) => {
+            numeric_to_float(n, "float").map(|x| Value::Float32(x as f32))
+        }
+        (Value::PgNumeric(n), _, Type::Int64) => numeric_to_int8(n.as_str()).map(Value::Int64),
+        (Value::PgNumeric(n), _, Type::String(_)) => Ok(Value::string(n.as_str())),
+        (Value::PgJsonb(j), _, Type::PgNumeric) => {
+            if !j.starts_with(|c: char| c.is_ascii_digit() || c == '-') {
+                Err(jsonb_cast_error(j, "numeric"))
+            } else {
+                parse_numeric(j).map(Value::PgNumeric)
+            }
+        }
+        (_, _, Type::PgNumeric) => cast_to_numeric(std::slice::from_ref(v)),
+        (Value::String(s), _, Type::PgJsonb) => jsonb(s).map(|j| Value::PgJsonb(j.into())),
+        (Value::PgJsonb(j), _, Type::String(_)) => Ok(Value::string(j)),
+        (Value::PgJsonb(j), _, Type::Bool) => match &**j {
+            "true" => Ok(Value::Bool(true)),
+            "false" => Ok(Value::Bool(false)),
+            _ => Err(jsonb_cast_error(j, "boolean")),
+        },
+        (Value::PgJsonb(j), _, Type::Int64) => jsonb_to_int64(j).map(Value::Int64),
+        (Value::PgJsonb(j), _, Type::Float64) => {
+            jsonb_to_float(j, 326, "double precision").map(Value::Float64)
+        }
+        (Value::PgJsonb(j), _, Type::Float32) => {
+            jsonb_to_float(j, 47, "real").map(|x| Value::Float32(x as f32))
+        }
+        (Value::Int64(i), Type::PgOid, Type::Int64 | Type::PgOid) => Ok(Value::Int64(*i)),
+        (Value::Int64(i), Type::PgOid, Type::String(_)) => Ok(Value::string(&i.to_string())),
+        (Value::Int64(i), _, Type::PgOid) => {
+            if (0..=i64::from(u32::MAX)).contains(i) {
+                Ok(Value::Int64(*i))
+            } else {
+                Err(Error::new(Code::OutOfRange, "bigint out of range"))
+            }
+        }
+        (Value::String(s), _, Type::PgOid) => match s.parse::<i64>() {
+            Err(_) => Err(Error::invalid_argument("invalid varchar")),
+            // -2147483648..-1 wrap to 2147483648..4294967295.
+            Ok(i) if (i64::from(i32::MIN)..0).contains(&i) => Ok(Value::Int64(i + (1 << 32))),
+            Ok(i) if (0..=i64::from(u32::MAX)).contains(&i) => Ok(Value::Int64(i)),
+            Ok(_) => Err(Error::new(Code::OutOfRange, "varchar out of range")),
+        },
+        _ => return None,
+    };
+    Some(r)
+}
+
+/// `EvalCastNumericToDouble` / `...ToFloat`: `SimpleAtod` of the text; infinities fail.
+fn numeric_to_float(n: &PgNumeric, kind: &str) -> Result<f64> {
+    let text = n.as_str();
+    let x = if kind == "float" {
+        text.parse::<f32>().map(f64::from)
+    } else {
+        text.parse::<f64>()
+    };
+    match x {
+        Ok(x) if !x.is_infinite() => Ok(x),
+        _ => Err(Error::new(
+            Code::OutOfRange,
+            format!("Cannot cast to {kind} from {text}"),
+        )),
+    }
+}
+
+/// `string_to_pg_jsonb_conv`. The emulator's message for invalid JSON is nlohmann's, which this
+/// parser doesn't reproduce word for word.
+fn jsonb(s: &str) -> Result<String> {
+    pg_jsonb::normalize(s).map_err(|e| match e {
+        pg_jsonb::ParseError::NulCharacter => Error::invalid_argument(
+            "unsupported Unicode escape sequence \n DETAIL: \\u0000 cannot be converted to text.",
+        ),
+        pg_jsonb::ParseError::NumberTooLarge => Error::invalid_argument(format!(
+            "Error parsing user input JSON : number out of range: {s}"
+        )),
+        pg_jsonb::ParseError::Syntax => Error::invalid_argument(format!(
+            "Error parsing user input JSON : syntax error while parsing value: {s}"
+        )),
+    })
+}
+
+/// `GetPgJsonbCastErrorMessage`.
+fn jsonb_cast_error(j: &str, ty: &str) -> Error {
+    let kind = match j.as_bytes().first() {
+        Some(b'{') => "object",
+        Some(b'[') => "array",
+        Some(b'"') => "string",
+        Some(b't' | b'f') => "boolean",
+        Some(b'n') => "null",
+        _ => "numeric",
+    };
+    Error::invalid_argument(format!("cannot cast jsonb {kind} to type {ty}"))
+}
+
+/// `GetInt64FromPgJsonb`: the whole part, rounded half away from zero on the first fraction
+/// digit.
+fn jsonb_to_int64(j: &str) -> Result<i64> {
+    if !j.starts_with(|c: char| c.is_ascii_digit() || c == '-') {
+        return Err(jsonb_cast_error(j, "bigint"));
+    }
+    let out_of_range = || Error::new(Code::OutOfRange, "bigint out of range");
+    let head = &j[..j.len().min(22)];
+    let (whole, frac) = head.split_once('.').unwrap_or((head, ""));
+    let n: i64 = whole.parse().map_err(|_| out_of_range())?;
+    if frac.as_bytes().first().is_some_and(|&d| d > b'4') {
+        if n == i64::MAX || n == i64::MIN {
+            return Err(out_of_range());
+        }
+        return Ok(if j.starts_with('-') { n - 1 } else { n + 1 });
+    }
+    Ok(n)
+}
+
+/// `GetFloatingPointFromPgJsonb`: the first `max_len` characters parsed; NaN and infinities fail.
+fn jsonb_to_float(j: &str, max_len: usize, ty: &str) -> Result<f64> {
+    if !j.starts_with(|c: char| c.is_ascii_digit() || c == '-') {
+        return Err(jsonb_cast_error(j, ty));
+    }
+    let input = &j[..j.len().min(max_len)];
+    let x = if ty == "real" {
+        input.parse::<f32>().map(f64::from)
+    } else {
+        input.parse::<f64>()
+    };
+    match x {
+        Ok(x) if x.is_finite() => Ok(x),
+        _ => {
+            let (shown, more) = if input.len() > 1000 {
+                (&input[..1000], "...")
+            } else {
+                (input, "")
+            };
+            Err(Error::new(
+                Code::OutOfRange,
+                format!("\"{shown}{more}\" is out of range for type {ty}"),
+            ))
+        }
     }
 }
 
@@ -47,8 +306,8 @@ fn numeric_literal(e: &AnyResolvedExprProto) -> std::result::Result<Option<&str>
 
 /// A cast of a PG.NUMERIC literal to a plain type, as the emulator evaluates it: in PostgreSQL
 /// `1.5` is NUMERIC, so `double_column > 1.5` and `VALUES (1.5)` into a double column cast one.
-/// The value (or the cast's error) is computed when the statement is planned. Other uses of
-/// NUMERIC values wait for the type (#229).
+/// The value (or the cast's error) is computed when the statement is planned, as the emulator
+/// folds it.
 pub fn numeric_literal_cast(
     name: &str,
     b: &ResolvedFunctionCallBaseProto,
@@ -66,30 +325,23 @@ pub fn numeric_literal_cast(
     let Some(text) = text else {
         return Some(Ok(Value::Null));
     };
-    Some(match name {
-        "pg.cast_to_double" => match text.parse::<f64>() {
-            Ok(x) if !x.is_infinite() => Ok(Value::Float64(x)),
-            _ => Err(Error::new(
-                Code::OutOfRange,
-                format!("Cannot cast to double from {text}"),
-            )),
-        },
-        "pg.cast_to_float" => match text.parse::<f32>() {
-            Ok(x) if !x.is_infinite() => Ok(Value::Float32(x)),
-            _ => Err(Error::new(
-                Code::OutOfRange,
-                format!("Cannot cast to float from {text}"),
-            )),
-        },
-        "pg.cast_to_int64" => numeric_to_int8(text).map(Value::Int64),
-        _ => Ok(Value::string(text)),
-    })
+    let to = match name {
+        "pg.cast_to_double" => Type::Float64,
+        "pg.cast_to_float" => Type::Float32,
+        "pg.cast_to_int64" => Type::Int64,
+        _ => Type::String(None),
+    };
+    let n = Value::PgNumeric(PgNumeric::from_normalized(text.into()));
+    cast(&n, &Type::PgNumeric, &to)
 }
 
 /// PostgreSQL's `numeric_int8`: rounds half away from zero.
 fn numeric_to_int8(text: &str) -> Result<i64> {
     if text.eq_ignore_ascii_case("nan") {
-        return Err(Error::invalid_argument("cannot convert NaN to bigint"));
+        return Err(Error::new(
+            Code::OutOfRange,
+            "[ERROR] cannot convert NaN to bigint",
+        ));
     }
     let out_of_range = || Error::new(Code::OutOfRange, "[ERROR] bigint out of range");
     let (neg, digits) = match text.strip_prefix('-') {
@@ -142,6 +394,9 @@ pub fn add(a: &Value, b: &Value) -> Result<Value> {
                 return Err(Error::new(Code::OutOfRange, "float overflow"));
             }
             Value::Float32(r)
+        }
+        (Value::PgNumeric(x), Value::PgNumeric(y)) => {
+            Value::PgNumeric(x.add(y).map_err(|e| numeric_error(e, ""))?)
         }
         _ => return Err(Error::internal("bad pg.sum input")),
     })

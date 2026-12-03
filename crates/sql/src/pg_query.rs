@@ -16,7 +16,11 @@ fn map_error(e: googlesql_sys::AnalyzeError) -> Error {
         14 => Code::Unavailable,
         _ => Code::InvalidArgument,
     };
-    Error::new(code, e.message)
+    // RET_CHECK messages name the source file; ours sits in Bazel's external repository.
+    let message = e
+        .message
+        .replace("external/+http_archive+spanner_emulator/", "");
+    Error::new(code, message)
 }
 
 /// The catalog gives the translator the database's own tables only; PostgreSQL's

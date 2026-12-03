@@ -9,6 +9,7 @@ use dashmap::DashMap;
 use parking_lot::{Mutex, RwLock};
 use spanbolt_ddl::Schema;
 use spanbolt_proto::longrunning::Operation;
+use spanbolt_storage::sequence::Sequences;
 use spanbolt_storage::snapshot::{DatabaseImage, InstanceImage};
 use spanbolt_storage::{DbState, Timestamp};
 use spanbolt_txn::{Clock, Database, OpenReadOnlyTxn, ReadWriteTxn, Version};
@@ -672,6 +673,7 @@ impl Emulator {
                                 name: d.name.clone(),
                                 commit_ts: v.ts,
                                 state: v.state.clone(),
+                                sequences: d.db.sequences().entries(),
                             }
                         })
                         .collect(),
@@ -697,7 +699,8 @@ impl Emulator {
                     ts: d.commit_ts,
                     state: Arc::new(state),
                 });
-                let db = Database::at_version(self.clock.clone(), version);
+                let db = Database::at_version(self.clock.clone(), version)
+                    .with_sequences(Sequences::from_entries(d.sequences));
                 dbs.insert(
                     id,
                     Arc::new(DatabaseEntry {

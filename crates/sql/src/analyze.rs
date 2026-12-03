@@ -37,17 +37,46 @@ pub(crate) fn map_error(e: googlesql_sys::AnalyzeError) -> Error {
     Error::new(code, e.message)
 }
 
-/// Analyses one statement and checks it against Spanner's query size limits.
-pub fn statement(cat: &SqlCatalog, sql: &str, params: &str) -> Result<AnyResolvedStatementProto> {
+/// Analyses one statement and checks it against Spanner's query size limits. Its sequence calls
+/// become marker parameters (`crate::seq_calls`) and must name sequences of `sequences` (`None`:
+/// not checked, for a schema expression, whose catalog lacks them; DDL checked them).
+pub fn statement(
+    cat: &SqlCatalog,
+    sql: &str,
+    params: &str,
+    sequences: Option<&spanbolt_ddl::Schema>,
+) -> Result<AnyResolvedStatementProto> {
     crate::limits::check_query_string(sql)?;
-    let bytes = cat.gsql.analyze_raw(sql, params).map_err(|e| {
-        let e = unsupported(cat, map_error(e));
-        if cat.emulator_compat {
-            e
-        } else {
-            prod_analyzer_error(prod_proto_names(e))
+    let rewritten = crate::seq_calls::rewrite(sql);
+    let (text, params) = match &rewritten {
+        Some(r) => (r.sql.as_str(), declare_markers(params, &r.calls)),
+        None => (sql, params.to_string()),
+    };
+    let missing = match (&rewritten, sequences) {
+        (Some(r), Some(schema)) => crate::seq_calls::missing(sql, &r.calls, schema),
+        _ => None,
+    };
+    let bytes = match cat.gsql.analyze_raw(text, &params) {
+        Ok(bytes) => match missing {
+            Some((_, e)) => return Err(e),
+            None => bytes,
+        },
+        Err(e) => {
+            let e = map_error(e);
+            // The analyser resolves a missing sequence where the name is.
+            if let Some((at, se)) = missing
+                && crate::seq_calls::error_offset(sql, &e.message).is_none_or(|o| at < o)
+            {
+                return Err(se);
+            }
+            let e = unsupported(cat, sequence_signature(cat, text, &params, e));
+            return Err(if cat.emulator_compat {
+                e
+            } else {
+                prod_analyzer_error(prod_proto_names(e))
+            });
         }
-    })?;
+    };
     googlesql_sys::with_stack_for(sql.len(), || {
         crate::limits::check(&bytes, cat.emulator_compat)
     })?;
@@ -115,22 +144,59 @@ fn has_location(message: &str) -> bool {
     })
 }
 
+/// `params` (the shim's JSON, `{"name": "TYPE"}`) with the marker parameters of `calls` declared
+/// as INT64.
+fn declare_markers(params: &str, calls: &[crate::seq_calls::Call]) -> String {
+    let mut map: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(params).unwrap_or_default();
+    for c in calls {
+        map.insert(
+            crate::seq_calls::marker(c.f, &c.name),
+            serde_json::Value::String("INT64".into()),
+        );
+    }
+    serde_json::Value::Object(map).to_string()
+}
+
+/// A sequence function called without a `SEQUENCE` argument (`GET_NEXT_SEQUENCE_VALUE('Seq')`),
+/// which the analyser reports as a missing function, gets the signature error Spanner gives.
+/// Production names the argument types: those the analyser lists for the same call of
+/// `GENERATE_UUID`, which takes none.
+fn sequence_signature(cat: &SqlCatalog, sql: &str, params: &str, e: Error) -> Error {
+    use crate::seq_calls::{SeqFn, argument_types, as_generate_uuid, error_offset, not_found};
+    let Some((f, at)) = not_found(&e.message) else {
+        return e;
+    };
+    let name = match f {
+        SeqFn::Next => "GET_NEXT_SEQUENCE_VALUE",
+        SeqFn::State => "GET_INTERNAL_SEQUENCE_STATE",
+    };
+    if cat.emulator_compat {
+        let lower = name.to_ascii_lowercase();
+        return Error::invalid_argument(format!(
+            "No matching signature for function {lower}. Supported signature is {lower}(SEQUENCE)"
+        ));
+    }
+    let types = error_offset(sql, &e.message)
+        .and_then(|o| as_generate_uuid(sql, o))
+        .and_then(|probe| match cat.gsql.analyze_raw(&probe, params) {
+            Err(pe) => argument_types(&map_error(pe).message),
+            Ok(_) => None,
+        });
+    let Some(types) = types.filter(|t| !t.is_empty()) else {
+        return e;
+    };
+    let first = types.split(", ").next().unwrap_or(&types);
+    Error::invalid_argument(format!(
+        "No matching signature for function SPANNER:{name}\n Argument types: {types}\n Signature: {name}(SEQUENCE)\n Argument 1: expected SEQUENCE, found {first}{at}"
+    ))
+}
+
 /// Spanner SQL the catalog doesn't register, so the analyser reports it as missing: UNIMPLEMENTED
 /// instead of the analyser's INVALID_ARGUMENT, because it is valid on Spanner.
 fn unsupported(cat: &SqlCatalog, e: Error) -> Error {
     if e.code != Code::InvalidArgument {
         return e;
-    }
-    // Sequences are stored, but their counters aren't modelled.
-    if let Some(rest) = e.message.strip_prefix("Function not found: ") {
-        let name: String = rest
-            .chars()
-            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-            .collect();
-        let name = name.to_ascii_uppercase();
-        if name == "GET_NEXT_SEQUENCE_VALUE" || name == "GET_INTERNAL_SEQUENCE_STATE" {
-            return crate::types::unimplemented(name);
-        }
     }
     // A change stream's READ_<stream> table-valued function.
     if let Some(rest) = e.message.strip_prefix("Table-valued function not found: ")
@@ -149,7 +215,11 @@ fn unsupported(cat: &SqlCatalog, e: Error) -> Error {
 }
 
 pub fn view(gsql: &googlesql_sys::Catalog, sql: &str) -> Result<ResolvedQueryStmtProto> {
-    let stmt = gsql.analyze(sql, "{}").map_err(map_error)?;
+    let stmt = match crate::seq_calls::rewrite(sql) {
+        Some(r) => gsql.analyze(&r.sql, &declare_markers("{}", &r.calls)),
+        None => gsql.analyze(sql, "{}"),
+    }
+    .map_err(map_error)?;
     match stmt.node {
         Some(StmtNode::ResolvedQueryStmtNode(q)) => Ok(q),
         _ => Err(Error::invalid_argument("View definition is not a query.")),

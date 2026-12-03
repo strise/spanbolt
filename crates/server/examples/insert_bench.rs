@@ -146,6 +146,7 @@ fn phases(db: &Database, ids: &mut Uuids, explicit: bool) -> Result<Phases, BoxE
                 spanbolt_storage::Timestamp::system_now(),
                 &|c| !columns.contains(&c),
                 &|_| true,
+                &spanbolt_storage::sequence::SeqCx::new(&state.schema, None),
             )?;
         }
     }
@@ -175,6 +176,7 @@ fn phases(db: &Database, ids: &mut Uuids, explicit: bool) -> Result<Phases, BoxE
         catalog: &state.catalog,
         mutations: &muts,
         dml_ops: 0,
+        drawn: &[],
     })?;
     p.commit = t.elapsed();
     Ok(p)

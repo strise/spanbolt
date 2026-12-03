@@ -1,0 +1,211 @@
+# PostgreSQL DEFAULT, CHECK and generated expressions (#230): spanner_pg translates them, then the
+# translation is analysed as GoogleSQL over the emulator's functions (`pg.*`, `abs` over numeric),
+# which checks it against the column type, and evaluated with them on write.
+dialect: postgresql
+tags: ddl
+
+case default_text_for_bigint
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, v bigint DEFAULT ('a' || 'b'))
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the default value of column `t`.`v`: Expected type INT64; found STRING [at 1:1]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error parsing default value expression \'CONCAT(\"a\", \"b\")\' from column \'v\' in table \'t\': Expected type INT64; found STRING [at 1:1]
+
+case default_reads_column
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, v bigint DEFAULT (id + 1))
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the default value of column `t`.`v`: Default value expression of column `v` has a reference to another column. Default expressions referencing other columns are not supported.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Default value expression of column `v` has a reference to another column. Default expressions referencing other columns are not supported.
+
+case check_not_boolean
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, v bigint, CHECK (v + 1))
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing expression 'v + 1' from check constraint '<unnamed>' in table 't': Expected type BOOL; found INT64 [at 1:1]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error parsing expression \'v + 1\' from check constraint \'<unnamed>\' in table \'t\': Expected type BOOL; found INT64 [at 1:1]
+
+case set_default_wrong_type
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, v bigint)
+ddl:
+  ALTER TABLE t ALTER COLUMN v SET DEFAULT 'x'::text
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the default value of column `t`.`v`: Expected type INT64; found STRING [at 1:1]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error parsing default value expression \'\"x\"\' from column \'v\' in table \'t\': Expected type INT64; found STRING [at 1:1]
+
+case pg_functions_accepted
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, n numeric DEFAULT abs(-1.5), s text, g text GENERATED ALWAYS AS (upper(regexp_replace(s, 'a+', 'b'))) STORED, CHECK (length(quote_ident(s)) < 100))
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  n numeric DEFAULT abs('-1.5'::numeric),\n  s character varying,\n  g character varying GENERATED ALWAYS AS (upper(regexp_replace(s, 'a+'::text, 'b'::text))) STORED,\n  PRIMARY KEY(id),\n  CHECK((length(quote_ident(s)) < '100'::bigint))\n)"
+expect@spanner:
+  same
+dml:
+  INSERT INTO t (id, s) VALUES (1, 'xaay')
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT id, n, s, g FROM t
+expect:
+  columns: id INT64, n PG_NUMERIC, s STRING, g STRING
+  ["1","1.5","xaay","XBY"]
+expect@spanner:
+  same
+
+case numeric_column_with_default
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, n numeric, j jsonb, s text DEFAULT 'x', m numeric GENERATED ALWAYS AS (n * 2) STORED)
+dml:
+  INSERT INTO t (id, n, j) VALUES (1, 1.25, '{"a": 1}')
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT id, n, s, m FROM t
+expect:
+  columns: id INT64, n PG_NUMERIC, s STRING, m PG_NUMERIC
+  ["1","1.25","x","2.50"]
+expect@spanner:
+  same
+
+case check_on_numeric_rejects_row
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, n numeric, CONSTRAINT positive CHECK (n > 0))
+dml:
+  INSERT INTO t (id, n) VALUES (1, -2.5)
+expect:
+  error: OUT_OF_RANGE
+  message: Check constraint `t`.`positive` is violated for key {Int64(1)}
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Check constraint `t`.`positive` is violated for key (1)
+
+case float_default_numeric_literal
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, a float8 DEFAULT 2.5)
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the default value of column `t`.`a`: Expected type FLOAT64; found PG.NUMERIC [at 1:1]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error parsing default value expression \'pg.cast_to_numeric(\'2.5\')\' from column \'a\' in table \'t\': Expected type FLOAT64; found PG.NUMERIC [at 1:1]
+
+case float_default_cast_literal
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, b float8 DEFAULT 2.5::float8, r real DEFAULT 1.5::real)
+dml:
+  INSERT INTO t (id) VALUES (1)
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT id, b, r FROM t
+expect:
+  columns: id INT64, b FLOAT64, r FLOAT32
+  ["1",2.5,1.5]
+expect@spanner:
+  same
+
+case float_check
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, score float8, CONSTRAINT nonneg CHECK (score >= 0))
+dml:
+  INSERT INTO t (id, score) VALUES (1, 3)
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT id, score FROM t
+expect:
+  columns: id INT64, score FLOAT64
+  ["1",3.0]
+expect@spanner:
+  same
+dml:
+  INSERT INTO t (id, score) VALUES (2, -1)
+expect:
+  error: OUT_OF_RANGE
+  message: Check constraint `t`.`nonneg` is violated for key {Int64(2)}
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Check constraint `t`.`nonneg` is violated for key (2)
+
+case jsonb_column_with_check
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, j jsonb, CHECK (id > 0))
+dml:
+  INSERT INTO t (id, j) VALUES (1, '{"a": 1}')
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT id, j FROM t
+expect:
+  columns: id INT64, j PG_JSONB
+  ["1","{\"a\": 1}"]
+expect@spanner:
+  same
+
+case generated_text_on_numeric_jsonb_table
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, n numeric, j jsonb, first_name text, last_name text, full_name text GENERATED ALWAYS AS (first_name || ' ' || last_name) STORED)
+dml:
+  INSERT INTO t (id, n, j, first_name, last_name) VALUES (1, 1.5, '{"a": 1}', 'Ann', 'Lee')
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT id, n, full_name FROM t
+expect:
+  columns: id INT64, n PG_NUMERIC, full_name STRING
+  ["1","1.5","Ann Lee"]
+expect@spanner:
+  same
+
+case add_column_default_on_numeric_jsonb_table
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, n numeric, j jsonb)
+dml:
+  INSERT INTO t (id, n, j) VALUES (1, 1.5, '{"a": 1}')
+expect:
+  count: 1
+expect@spanner:
+  same
+ddl:
+  ALTER TABLE t ADD COLUMN active boolean DEFAULT false
+dml:
+  INSERT INTO t (id, n) VALUES (2, 2.5)
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT id, n, active FROM t ORDER BY id
+expect:
+  columns: id INT64, n PG_NUMERIC, active BOOL
+  ["1","1.5",false]
+  ["2","2.5",false]
+expect@spanner:
+  same

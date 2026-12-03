@@ -1,0 +1,20 @@
+# Casts between oid and the other types (#230).
+dialect: postgresql
+
+case casts
+query:
+  SELECT 42::oid, '42'::oid, (42::oid)::bigint, (42::oid)::text, 4294967295::oid
+expect:
+  columns: oid PG_OID, oid PG_OID, int8 INT64, text STRING, oid PG_OID
+  ["42","42","42","42","4294967295"]
+expect@spanner:
+  same
+
+case out_of_range
+query:
+  SELECT (-1)::oid
+expect:
+  error: OUT_OF_RANGE
+  message: bigint out of range
+expect@spanner:
+  same

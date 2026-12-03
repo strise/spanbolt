@@ -1,0 +1,112 @@
+# PostgreSQL's date, timestamp and interval functions (#230): spanner_pg's evaluators, in the
+# database's default time zone.
+dialect: postgresql
+schema:
+  CREATE TABLE events (
+    id bigint NOT NULL,
+    at timestamptz,
+    day date,
+    PRIMARY KEY (id)
+  )
+insert events cols=id,at,day:
+  [1, "2024-03-10T09:30:15.123456Z", "2024-02-29"]
+  [2, "1999-12-31T23:59:59Z", "2000-01-01"]
+  [3, null, null]
+
+case extract
+query:
+  SELECT id, extract(year from at), extract(hour from at), extract(epoch from at), extract(dow from day), extract(doy from day), extract(microseconds from at) FROM events ORDER BY id
+expect:
+  columns: id INT64, extract PG_NUMERIC, extract PG_NUMERIC, extract PG_NUMERIC, extract PG_NUMERIC, extract PG_NUMERIC, extract PG_NUMERIC
+  ["1","2024","1","1710063015.123456","4","60","15123456"]
+  ["2","1999","15","946684799.000000","6","1","59000000"]
+  ["3",null,null,null,null,null,null]
+expect@spanner:
+  same
+
+case date_trunc
+query:
+  SELECT id, date_trunc('month', at), date_trunc('hour', at), date_trunc('week', at), date_trunc('day', at, 'UTC') FROM events ORDER BY id
+expect:
+  columns: id INT64, date_trunc TIMESTAMP, date_trunc TIMESTAMP, date_trunc TIMESTAMP, date_trunc TIMESTAMP
+  ["1","2024-03-01T08:00:00Z","2024-03-10T09:00:00Z","2024-03-04T08:00:00Z","2024-03-10T00:00:00Z"]
+  ["2","1999-12-01T08:00:00Z","1999-12-31T23:00:00Z","1999-12-27T08:00:00Z","1999-12-31T00:00:00Z"]
+  ["3",null,null,null,null]
+expect@spanner:
+  same
+
+case date_trunc_bad_unit
+query:
+  SELECT date_trunc('fortnight', at) FROM events WHERE id = 1
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] unit "fortnight" not recognized for type timestamp with time zone
+expect@spanner:
+  same
+
+case date_bin
+query:
+  SELECT spanner.date_bin('15 minutes', at, '2000-01-01T00:00:00Z'::timestamptz) FROM events WHERE id = 1
+expect:
+  columns: date_bin TIMESTAMP
+  ["2024-03-10T09:30:00Z"]
+expect@spanner:
+  same
+
+case timestamp_interval_arithmetic
+query:
+  SELECT id, at + interval '1 day 2 hours', at - interval '1 month', at - '2024-01-01T00:00:00Z'::timestamptz FROM events WHERE at IS NOT NULL ORDER BY id
+expect:
+  columns: id INT64, ?column? TIMESTAMP, ?column? TIMESTAMP, ?column? INTERVAL
+  ["1","2024-03-11T10:30:15.123456Z","2024-02-10T09:30:15.123456Z","PT1665H30M15.123456S"]
+  ["2","2000-01-02T01:59:59Z","1999-11-30T23:59:59Z","PT-210384H-1S"]
+expect@spanner:
+  same
+
+case date_arithmetic
+query:
+  SELECT id, day + 1, day - 1, day - '2024-01-01'::date FROM events WHERE day IS NOT NULL ORDER BY id
+expect:
+  columns: id INT64, ?column? DATE, ?column? DATE, ?column? INT64
+  ["1","2024-03-01","2024-02-28","59"]
+  ["2","2000-01-02","1999-12-31","-8766"]
+expect@spanner:
+  same
+
+case casts
+query:
+  SELECT '2024-03-10 01:02:03'::timestamptz, '2024-03-10'::date, '1 year 2 mons 3 days 04:05:06.789'::interval, '20240310'::date, 'P1Y2M3DT4H5M6S'::interval
+expect:
+  columns: timestamptz TIMESTAMP, date DATE, interval INTERVAL, date DATE, interval INTERVAL
+  ["2024-03-10T09:02:03Z","2024-03-10","P1Y2M3DT4H5M6.789S","2024-03-10","P1Y2M3DT4H5M6S"]
+expect@spanner:
+  same
+
+case cast_to_text
+query:
+  SELECT id, at::text, day::text FROM events ORDER BY id
+expect:
+  columns: id INT64, at STRING, day STRING
+  ["1","2024-03-10 01:30:15.123456-08","2024-02-29"]
+  ["2","1999-12-31 15:59:59-08","2000-01-01"]
+  ["3",null,null]
+expect@spanner:
+  same
+
+case bad_timestamp
+query:
+  SELECT 'not a time'::timestamptz
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid input syntax for type timestamp with time zone: "not a time"
+expect@spanner:
+  same
+
+case justify
+query:
+  SELECT justify_days(interval '35 days'), justify_hours(interval '27 hours'), justify_interval(interval '1 mon -1 hour')
+expect:
+  columns: justify_days INTERVAL, justify_hours INTERVAL, justify_interval INTERVAL
+  ["P1M5D","P1DT3H","P29DT23H"]
+expect@spanner:
+  same

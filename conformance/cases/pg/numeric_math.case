@@ -1,0 +1,194 @@
+# PostgreSQL numeric arithmetic and math functions (#230): spanner_pg's evaluators, which run
+# PostgreSQL's numeric code. Also real and double arithmetic, which PostgreSQL checks for overflow.
+dialect: postgresql
+schema:
+  CREATE TABLE nums (
+    id bigint NOT NULL,
+    n numeric,
+    d double precision,
+    r real,
+    PRIMARY KEY (id)
+  )
+insert nums cols=id,n,d,r:
+  [1, "1.50", 2.5, 0.5]
+  [2, "NaN", null, null]
+  [3, "-0.001", -1.25, 3.0]
+  [4, null, 0.0, 0.0]
+  [5, "99999999999999999999.5", 1e308, 3e38]
+
+case add_subtract_multiply
+query:
+  SELECT id, n + 1, n - 2.25, n * 3, -n FROM nums ORDER BY id
+expect:
+  columns: id INT64, ?column? PG_NUMERIC, ?column? PG_NUMERIC, ?column? PG_NUMERIC, ?column? PG_NUMERIC
+  ["1","2.50","-0.75","4.50","-1.50"]
+  ["2","NaN","NaN","NaN","NaN"]
+  ["3","0.999","-2.251","-0.003","0.001"]
+  ["4",null,null,null,null]
+  ["5","100000000000000000000.5","99999999999999999997.25","299999999999999999998.5","-99999999999999999999.5"]
+expect@spanner:
+  same
+
+case divide
+query:
+  SELECT id, n / 3, 10::numeric / 4, 1::numeric / 3 FROM nums ORDER BY id
+expect:
+  columns: id INT64, ?column? PG_NUMERIC, ?column? PG_NUMERIC, ?column? PG_NUMERIC
+  ["1","0.50000000000000000000","2.5000000000000000","0.33333333333333333333"]
+  ["2","NaN","2.5000000000000000","0.33333333333333333333"]
+  ["3","-0.00033333333333333333","2.5000000000000000","0.33333333333333333333"]
+  ["4",null,"2.5000000000000000","0.33333333333333333333"]
+  ["5","33333333333333333333.2","2.5000000000000000","0.33333333333333333333"]
+expect@spanner:
+  same
+
+case divide_by_zero
+query:
+  SELECT n / 0 FROM nums WHERE id = 1
+expect:
+  error: OUT_OF_RANGE
+  message: [ERROR] division by zero
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Attempting to divide by 0.
+
+case modulo_and_div
+query:
+  SELECT 7.5::numeric % 2, -7.5::numeric % 2, div(7.5::numeric, 2), div(-7.5::numeric, 2), mod(10::numeric, 3)
+expect:
+  columns: ?column? PG_NUMERIC, ?column? PG_NUMERIC, div PG_NUMERIC, div PG_NUMERIC, mod PG_NUMERIC
+  ["1.5","-1.5","3","-3","1"]
+expect@spanner:
+  same
+
+case modulo_by_zero
+query:
+  SELECT 7.5::numeric % 0
+expect:
+  error: OUT_OF_RANGE
+  message: [ERROR] division by zero
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Attempting to mod by 0.
+
+case abs_ceil_floor_trunc
+query:
+  SELECT id, abs(n), ceil(n), floor(n), trunc(n, 2), trunc(n, 0) FROM nums ORDER BY id
+expect:
+  columns: id INT64, abs PG_NUMERIC, ceil PG_NUMERIC, floor PG_NUMERIC, trunc PG_NUMERIC, trunc PG_NUMERIC
+  ["1","1.50","2","1","1.50","1"]
+  ["2","NaN","NaN","NaN","NaN","NaN"]
+  ["3","0.001","0","-1","0.00","0"]
+  ["4",null,null,null,null,null]
+  ["5","99999999999999999999.5","100000000000000000000","99999999999999999999","99999999999999999999.50","99999999999999999999"]
+expect@spanner:
+  same
+
+case round_unsupported
+query:
+  SELECT round(2.5::numeric)
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function round(numeric) is not supported
+expect@spanner:
+  same
+
+case nan_arithmetic
+query:
+  SELECT 'NaN'::numeric + 1, 'NaN'::numeric * 0, abs('NaN'::numeric), ceil('NaN'::numeric)
+expect:
+  columns: ?column? PG_NUMERIC, ?column? PG_NUMERIC, abs PG_NUMERIC, ceil PG_NUMERIC
+  ["NaN","NaN","NaN","NaN"]
+expect@spanner:
+  same
+
+case numeric_overflow
+query:
+  SELECT 1e131071::numeric * 10
+expect:
+  error: OUT_OF_RANGE
+  message: [ERROR] value overflows numeric format
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: value overflows numeric format
+
+case mixed_with_bigint
+query:
+  SELECT id, n + id, id * n, n / id FROM nums WHERE n IS NOT NULL AND n <> 'NaN' ORDER BY id
+expect:
+  columns: id INT64, ?column? PG_NUMERIC, ?column? PG_NUMERIC, ?column? PG_NUMERIC
+  ["1","2.50","1.50","1.50000000000000000000"]
+  ["3","2.999","-0.003","-0.00033333333333333333"]
+  ["5","100000000000000000004.5","499999999999999999997.5","19999999999999999999.9"]
+expect@spanner:
+  same
+
+case numeric_params
+query:
+  SELECT $1 * $2, $1 / $2, $1 - $2
+params:
+  @p1 PG_NUMERIC = "2.5"
+  @p2 PG_NUMERIC = "0.1"
+expect:
+  columns: ?column? PG_NUMERIC, ?column? PG_NUMERIC, ?column? PG_NUMERIC
+  ["0.25","25.0000000000000000","2.4"]
+expect@spanner:
+  same
+
+case double_arithmetic
+query:
+  SELECT id, d + 1, d - 1, d * 2, d / 2 FROM nums WHERE d IS NOT NULL AND id <> 5 ORDER BY id
+expect:
+  columns: id INT64, ?column? FLOAT64, ?column? FLOAT64, ?column? FLOAT64, ?column? FLOAT64
+  ["1",3.5,1.5,5.0,1.25]
+  ["3",-0.25,-2.25,-2.5,-0.625]
+  ["4",1.0,-1.0,0.0,0.0]
+expect@spanner:
+  same
+
+case double_overflow
+query:
+  SELECT d * 10 FROM nums WHERE id = 5
+expect:
+  error: OUT_OF_RANGE
+  message: double overflow: 1e+308 * 10
+expect@spanner:
+  same
+
+case double_divide_by_zero
+query:
+  SELECT d / 0 FROM nums WHERE id = 1
+expect:
+  error: OUT_OF_RANGE
+  message: division by zero: 2.5 / 0
+expect@spanner:
+  same
+
+case real_arithmetic
+query:
+  SELECT id, r + 1, r - 1, r * 2, r / 2 FROM nums WHERE r IS NOT NULL AND id <> 5 ORDER BY id
+expect:
+  columns: id INT64, ?column? FLOAT32, ?column? FLOAT32, ?column? FLOAT32, ?column? FLOAT32
+  ["1",1.5,-0.5,1.0,0.25]
+  ["3",4.0,2.0,6.0,1.5]
+  ["4",1.0,-1.0,0.0,0.0]
+expect@spanner:
+  same
+
+case real_overflow
+query:
+  SELECT r * 10 FROM nums WHERE id = 5
+expect:
+  error: OUT_OF_RANGE
+  message: float overflow: 3e+38 * 10
+expect@spanner:
+  same
+
+case sum_avg_numeric
+query:
+  SELECT sum(n), avg(n), min(n), max(n) FROM nums WHERE id <> 2
+expect:
+  columns: sum PG_NUMERIC, avg PG_NUMERIC, min PG_NUMERIC, max PG_NUMERIC
+  ["100000000000000000000.999","33333333333333333333.666","-0.001","99999999999999999999.5"]
+expect@spanner:
+  same

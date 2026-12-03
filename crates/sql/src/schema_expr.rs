@@ -17,12 +17,16 @@ use crate::expr_uses::Uses;
 use crate::prepared::Body;
 use crate::types;
 
+/// A schema expression catalog's key: the database's proto bundle, and whether it is a
+/// PostgreSQL database.
+type CatalogKey = (Option<Arc<ProtoBundle>>, bool);
+
 pub struct SchemaExprs {
     engine: Engine,
     state: DbState,
     cat: Arc<SqlCatalog>,
-    /// Catalogs of databases with a proto bundle, most recent last.
-    bundles: Mutex<Vec<(Arc<ProtoBundle>, Arc<SqlCatalog>)>>,
+    /// Catalogs of databases with a proto bundle or in the PostgreSQL dialect, most recent last.
+    bundles: Mutex<Vec<(CatalogKey, Arc<SqlCatalog>)>>,
 }
 
 impl SchemaExprs {
@@ -43,32 +47,45 @@ impl SchemaExprs {
         })
     }
 
-    /// The catalog for `table`'s expressions: with the database's proto bundle when it has one.
+    /// The catalog for `table`'s expressions: with the database's proto bundle when it has one,
+    /// and the emulator's functions in a PostgreSQL database.
     fn catalog(&self, table: &TableMeta) -> Result<Arc<SqlCatalog>> {
         const KEEP: usize = 8;
-        let Some(bundle) = &table.proto_bundle else {
+        let bundle = table.proto_bundle.as_ref();
+        if bundle.is_none() && !table.postgresql {
             return Ok(self.cat.clone());
-        };
-        let same = |b: &ProtoBundle| {
-            Arc::ptr_eq(&b.descriptors, &bundle.descriptors) && b.types == bundle.types
+        }
+        let same = |(b, pg): &CatalogKey| {
+            *pg == table.postgresql
+                && match (b, bundle) {
+                    (None, None) => true,
+                    (Some(b), Some(bundle)) => {
+                        Arc::ptr_eq(&b.descriptors, &bundle.descriptors) && b.types == bundle.types
+                    }
+                    _ => false,
+                }
         };
         let mut cache = self.bundles.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((_, cat)) = cache.iter().find(|(b, _)| same(b)) {
+        if let Some((_, cat)) = cache.iter().find(|(k, _)| same(k)) {
             return Ok(cat.clone());
         }
         let schema = spanbolt_ddl::Schema {
-            proto_bundle: Some((**bundle).clone()),
+            proto_bundle: bundle.map(|b| (**b).clone()),
             ..Default::default()
         };
         let state = DbState {
             schema: Arc::new(schema),
             ..DbState::default()
         };
-        let cat = self.engine.catalog(&state)?;
+        let cat = if table.postgresql {
+            self.engine.pg_expr_catalog(&state)?
+        } else {
+            self.engine.catalog(&state)?
+        };
         if cache.len() >= KEEP {
             cache.remove(0);
         }
-        cache.push((bundle.clone(), cat.clone()));
+        cache.push(((bundle.cloned(), table.postgresql), cat.clone()));
         Ok(cat)
     }
 }
@@ -454,43 +471,50 @@ impl ExprEvaluator for SchemaExprs {
             } => (Some(ty), PREFIX.len() + 1 + usize::from(*parenthesized)),
             ExprKind::Check { .. } => (None, PREFIX.len() + 1),
         };
+        use googlesql_sys::proto::any_resolved_statement_proto::Node as StmtNode;
+        let found = match &stmt.node {
+            Some(StmtNode::ResolvedQueryStmtNode(q)) => q
+                .output_column_list
+                .first()
+                .and_then(|o| o.column.as_ref())
+                .and_then(|c| c.r#type.as_ref())
+                .and_then(|t| types::from_proto(t).ok()),
+            _ => None,
+        };
+        if let ExprKind::Check { .. } = kind
+            && let Some(found) = &found
+            && *found != ColumnType::Bool
+        {
+            return Err(wrap(&format!(
+                "Expected type BOOL; found {} [at 1:{at}]",
+                types::spanner_name(found)
+            )));
+        }
         if let Some(ty) = ty
             && !expr.trim().eq_ignore_ascii_case("NULL")
+            && let Some(found) = found
+            && !assignable(&found, ty)
         {
-            use googlesql_sys::proto::any_resolved_statement_proto::Node as StmtNode;
-            let found = match &stmt.node {
-                Some(StmtNode::ResolvedQueryStmtNode(q)) => q
-                    .output_column_list
-                    .first()
-                    .and_then(|o| o.column.as_ref())
-                    .and_then(|c| c.r#type.as_ref())
-                    .and_then(|t| types::from_proto(t).ok()),
-                _ => None,
-            };
-            if let Some(found) = found
-                && !assignable(&found, ty)
-            {
-                if literal_coerces(expr, &found, ty) {
-                    // Evaluating the literal checks it: a bad one fails as GoogleSQL's literal
-                    // coercion does.
-                    let nulls = vec![Value::Null; table.columns.len()];
-                    let now = spanbolt_storage::Timestamp::system_now();
-                    let seq = spanbolt_storage::sequence::SeqCx::new(&self.state.schema, None);
-                    return match self.eval(expr, table, &nulls, ty, now, &seq) {
-                        Ok(_) => Ok(()),
-                        Err(_) => Err(wrap(&format!(
-                            "Could not cast literal {} to type {} [at 1:{at}]",
-                            literal_text(expr),
-                            types::spanner_name(ty)
-                        ))),
-                    };
-                }
-                return Err(wrap(&format!(
-                    "Expected type {}; found {} [at 1:{at}]",
-                    types::spanner_name(ty),
-                    types::spanner_name(&found)
-                )));
+            if literal_coerces(expr, &found, ty) {
+                // Evaluating the literal checks it: a bad one fails as GoogleSQL's literal
+                // coercion does.
+                let nulls = vec![Value::Null; table.columns.len()];
+                let now = spanbolt_storage::Timestamp::system_now();
+                let seq = spanbolt_storage::sequence::SeqCx::new(&self.state.schema, None);
+                return match self.eval(expr, table, &nulls, ty, now, &seq) {
+                    Ok(_) => Ok(()),
+                    Err(_) => Err(wrap(&format!(
+                        "Could not cast literal {} to type {} [at 1:{at}]",
+                        literal_text(expr),
+                        types::spanner_name(ty)
+                    ))),
+                };
             }
+            return Err(wrap(&format!(
+                "Expected type {}; found {} [at 1:{at}]",
+                types::spanner_name(ty),
+                types::spanner_name(&found)
+            )));
         }
         Ok(())
     }

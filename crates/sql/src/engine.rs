@@ -91,6 +91,17 @@ impl Engine {
         )
     }
 
+    /// The catalog for a PostgreSQL database's schema expressions over `state` (GoogleSQL, with
+    /// the emulator's functions: [`crate::Options::pg_expr_features`]).
+    pub fn pg_expr_catalog(&self, state: &DbState) -> Result<Arc<SqlCatalog>> {
+        self.cache.get(
+            &state.schema,
+            &state.catalog,
+            self.opts.pg_expr_features(),
+            self.opts.emulator_compat,
+        )
+    }
+
     /// Checks the property graph `name` of `schema` against its tables, as `CREATE PROPERTY GRAPH`
     /// does: the analyser's error is the statement's error. Returns the definition to keep:
     /// Cloud Spanner's printed form, with `ALL COLUMNS` expanded once, now.

@@ -1,0 +1,58 @@
+# PostgreSQL's jsonb operators and functions (#230): spanner_pg's evaluators, and the
+# jsonb_array_elements table function.
+dialect: postgresql
+schema:
+  CREATE TABLE docs (
+    id bigint NOT NULL,
+    j jsonb,
+    PRIMARY KEY (id)
+  )
+insert docs cols=id,j:
+  [1, "{\"a\": 1, \"b\": {\"c\": [1, 2, null]}, \"d\": null}"]
+  [2, "[10, \"x\", true, null, {\"k\": 2}]"]
+  [3, "\"text\""]
+  [4, null]
+
+case field_access
+query:
+  SELECT id, j -> 'a', j -> 'b' -> 'c', j -> 1, j ->> 'a', j ->> 1, j -> 'b' -> 'c' ->> 0 FROM docs ORDER BY id
+expect:
+  columns: id INT64, ?column? PG_JSONB, ?column? PG_JSONB, ?column? PG_JSONB, ?column? STRING, ?column? STRING, ?column? STRING
+  ["1","1","[1, 2, null]",null,"1",null,"1"]
+  ["2",null,null,"\"x\"",null,"x",null]
+  ["3",null,null,null,null,null,null]
+  ["4",null,null,null,null,null,null]
+expect@spanner:
+  same
+
+case containment_and_existence
+query:
+  SELECT id, j @> '{"a": 1}', '{"a": 1}' <@ j, j ? 'a', j ?| array['x', 'd'], j ?& array['a', 'b'] FROM docs ORDER BY id
+expect:
+  columns: id INT64, ?column? BOOL, ?column? BOOL, ?column? BOOL, ?column? BOOL, ?column? BOOL
+  ["1",true,true,true,true,true]
+  ["2",false,false,false,true,false]
+  ["3",false,false,false,false,false]
+  ["4",null,null,null,null,null]
+expect@spanner:
+  same
+
+case concat_and_delete
+query:
+  SELECT id, j || '{"z": 0}', j - 'a' FROM docs WHERE id IN (1, 2, 4) ORDER BY id
+expect:
+  columns: id INT64, ?column? PG_JSONB, ?column? PG_JSONB
+  ["1","{\"a\": 1, \"b\": {\"c\": [1, 2, null]}, \"d\": null, \"z\": 0}","{\"b\": {\"c\": [1, 2, null]}, \"d\": null}"]
+  ["2","[10, \"x\", true, null, {\"k\": 2}, {\"z\": 0}]","[10, \"x\", true, null, {\"k\": 2}]"]
+  ["4",null,null]
+expect@spanner:
+  same
+
+case delete_index
+query:
+  SELECT j - 0, j - -1, j - 10 FROM docs WHERE id = 2
+expect:
+  columns: ?column? PG_JSONB, ?column? PG_JSONB, ?column? PG_JSONB
+  ["[\"x\", true, null, {\"k\": 2}]","[10, \"x\", true, null]","[10, \"x\", true, null, {\"k\": 2}]"]
+expect@spanner:
+  same

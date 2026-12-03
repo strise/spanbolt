@@ -1,0 +1,69 @@
+# PostgreSQL's array functions and operators (#230), and least/greatest.
+dialect: postgresql
+schema:
+  CREATE TABLE lists (
+    id bigint NOT NULL,
+    xs bigint[],
+    ns numeric[],
+    PRIMARY KEY (id)
+  )
+insert lists cols=id,xs,ns:
+  [1, [1, 2, 3], ["1.5", "2"]]
+  [2, [], []]
+  [3, null, null]
+  [4, [2, null], [null]]
+
+case length_and_upper
+query:
+  SELECT id, array_length(xs, 1), array_upper(xs, 1), array_length(ns, 1) FROM lists ORDER BY id
+expect:
+  columns: id INT64, array_length INT64, array_upper INT64, array_length INT64
+  ["1","3","3","2"]
+  ["2",null,null,null]
+  ["3",null,null,null]
+  ["4","2","2","1"]
+expect@spanner:
+  same
+
+case overlap_contains_contained
+query:
+  SELECT id, xs && array[3, 9], xs @> array[1, 2], xs <@ array[1, 2, 3, 4] FROM lists ORDER BY id
+expect:
+  columns: id INT64, ?column? BOOL, ?column? BOOL, ?column? BOOL
+  ["1",true,true,true]
+  ["2",false,false,true]
+  ["3",null,null,null]
+  ["4",false,false,false]
+expect@spanner:
+  same
+
+case slice
+query:
+  SELECT id, xs[2:3], xs[:1], xs[2:] FROM lists ORDER BY id
+expect:
+  columns: id INT64, xs ARRAY<INT64>, xs ARRAY<INT64>, xs ARRAY<INT64>
+  ["1",["2","3"],["1"],["2","3"]]
+  ["2",[],[],null]
+  ["3",null,null,null]
+  ["4",[null],["2"],[null]]
+expect@spanner:
+  same
+
+case least_greatest
+query:
+  SELECT least(3, 1, 2), greatest(3, 1, 2), least('b', 'a'), greatest(1.5::float8, 'NaN'::float8), least(2::bigint, null, 1)
+expect:
+  columns: least INT64, greatest INT64, least STRING, greatest FLOAT64, least INT64
+  ["1","3","a","NaN","1"]
+expect@spanner:
+  same
+
+case least_greatest_numeric
+query:
+  SELECT greatest(1.5::numeric, 'NaN'::numeric, 2)
+expect:
+  error: INVALID_ARGUMENT
+  message: Unsupported type PG.NUMERIC when calling pg.greatest()
+expect@spanner:
+  columns: greatest PG_NUMERIC
+  ["NaN"]

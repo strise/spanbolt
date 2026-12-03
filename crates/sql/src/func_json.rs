@@ -75,6 +75,9 @@ fn num_text(n: Num) -> String {
 struct Parser<'a> {
     s: &'a [u8],
     pos: usize,
+    /// Where nlohmann's lexer last reset its token text: the start of the last string or number
+    /// token, else of the input. An invalid literal's `last read:` runs from here.
+    reset: usize,
 }
 
 type PResult<T> = std::result::Result<T, String>;
@@ -84,6 +87,7 @@ impl<'a> Parser<'a> {
         Parser {
             s: s.as_bytes(),
             pos: 0,
+            reset: 0,
         }
     }
 
@@ -146,15 +150,14 @@ impl<'a> Parser<'a> {
             Some(b'}' | b']' | b',' | b':') => {
                 Err(self.unexpected("value", "'[', '{', or a literal"))
             }
-            Some(_) => Err(self.invalid_literal(ctx, self.pos)),
+            Some(_) => Err(self.invalid_literal(ctx, self.reset)),
         }
     }
 
     fn word(&mut self, w: &str, v: J, ctx: &str) -> PResult<J> {
-        let start = self.pos;
         for &c in w.as_bytes() {
             if self.peek() != Some(c) {
-                return Err(self.invalid_literal(ctx, start));
+                return Err(self.invalid_literal(ctx, self.reset));
             }
             self.pos += 1;
         }
@@ -163,6 +166,7 @@ impl<'a> Parser<'a> {
 
     fn number(&mut self, ctx: &str) -> PResult<J> {
         let start = self.pos;
+        self.reset = start;
         let s = self.s;
         let mut k = self.pos;
         if s.get(k) == Some(&b'-') {
@@ -209,6 +213,7 @@ impl<'a> Parser<'a> {
 
     fn string(&mut self, ctx: &str) -> PResult<String> {
         let start = self.pos;
+        self.reset = start;
         self.pos += 1;
         let mut out: Vec<u8> = Vec::new();
         let last_read = |p: &Parser, end: usize| -> String {
@@ -370,10 +375,10 @@ impl<'a> Parser<'a> {
                 Err(self.unexpected("object key", "string literal"))
             }
             Some(_) => {
-                let start = self.pos.saturating_sub(1);
+                self.skip_partial_literal();
                 Err(format!(
                     "{}; expected string literal",
-                    self.invalid_literal("object key", start)
+                    self.invalid_literal("object key", self.reset)
                 ))
             }
         }
@@ -411,15 +416,51 @@ impl<'a> Parser<'a> {
     fn document(&mut self) -> PResult<J> {
         let v = self.value("value")?;
         self.ws();
-        if self.pos < self.s.len() {
-            return Err(self.unexpected("value", "end of input"));
+        match self.peek() {
+            None => Ok(v),
+            Some(b'{' | b'}' | b'[' | b']' | b',' | b':' | b'"' | b'-' | b'0'..=b'9') => {
+                Err(self.unexpected("value", "end of input"))
+            }
+            Some(_) if self.skip_partial_literal() || self.token_name() == "invalid literal" => {
+                Err(format!(
+                    "{}; expected end of input",
+                    self.invalid_literal("value", self.reset)
+                ))
+            }
+            Some(_) => Err(self.unexpected("value", "end of input")),
         }
-        Ok(v)
+    }
+
+    /// At a `t`, `f` or `n` that doesn't start its whole literal, moves to the first letter that
+    /// doesn't match, as far as nlohmann's lexer reads before it gives up; `true` if it moved.
+    fn skip_partial_literal(&mut self) -> bool {
+        let lit: &[u8] = match self.peek() {
+            Some(b't') => b"true",
+            Some(b'f') => b"false",
+            Some(b'n') => b"null",
+            _ => return false,
+        };
+        let matched = lit
+            .iter()
+            .zip(&self.s[self.pos..])
+            .take_while(|(a, b)| a == b)
+            .count();
+        if matched == lit.len() {
+            return false;
+        }
+        self.pos += matched;
+        true
     }
 }
 
 fn parse(s: &str) -> PResult<J> {
     Parser::new(s).document()
+}
+
+/// Why `s` is not a JSON document, in nlohmann's words (as Cloud Spanner reports a JSON value
+/// that doesn't parse); `None` when it parses.
+pub fn parse_error(s: &str) -> Option<String> {
+    parse(s).err().map(|e| e.to_string())
 }
 
 /// Parses a stored JSON value (always valid).
@@ -1844,6 +1885,21 @@ mod tests {
             canon("1 2"),
             "ERR syntax error while parsing value - unexpected number literal; expected end of input"
         );
+        // An object key that starts like a literal: nlohmann's token runs to the first letter
+        // that doesn't match (Cloud Spanner, mutations/dml_error_wording.case).
+        assert_eq!(
+            parse_error("{nope").as_deref(),
+            Some(
+                "syntax error while parsing object key - invalid literal; last read: '{no'; expected string literal"
+            )
+        );
+        assert_eq!(
+            parse_error("{bad").as_deref(),
+            Some(
+                "syntax error while parsing object key - invalid literal; last read: '{b'; expected string literal"
+            )
+        );
+        assert_eq!(parse_error("{}"), None);
     }
 
     #[test]

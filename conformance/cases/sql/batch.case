@@ -86,6 +86,10 @@ expect:
   counts: [1]
   error: ALREADY_EXISTS
   message: Failed to insert row with primary key ({pk#UserId:"u1"}) due to previously existing row
+expect@spanner:
+  counts: [1]
+  error: ALREADY_EXISTS
+  message: Row [u1] in table Users already exists
 
 case batch_first_statement_fails
 batch:

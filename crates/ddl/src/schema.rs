@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// The database's proto bundle.
@@ -506,6 +506,41 @@ pub struct Schema {
     /// The options the last `ALTER DATABASE` set: the emulator's GetDatabaseDdl for a PostgreSQL
     /// database prints only those.
     pub last_options: Vec<(String, String)>,
+    /// PostgreSQL databases: the oids `pg_catalog` shows for schema objects.
+    pub pg_oids: PgOids,
+}
+
+/// The oids of a PostgreSQL database's schema objects, assigned as DDL applies (by the SQL engine,
+/// `PgDdl::after_apply` and `after_batch`). Cloud Spanner and the emulator hand them out in
+/// different orders, so each has its own numbering; a server reads the one of its mode.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PgOids {
+    pub emulator: OidMap,
+    pub spanner: OidMap,
+    /// Cloud Spanner's column numbers (`attnum`, `ordinal_position`) by lowercased table name.
+    pub columns: BTreeMap<String, ColumnNumbers>,
+}
+
+/// Cloud Spanner numbers a table's columns from one counter that a table or index interleaved in
+/// the table also advances when it is created, so a column added later can skip numbers.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ColumnNumbers {
+    pub next: u32,
+    /// By lowercased column name.
+    pub columns: BTreeMap<String, u32>,
+    /// The interleaved tables (`t:<name>`) and indexes (`i:<name>`) already counted.
+    pub children: BTreeSet<String>,
+}
+
+/// Oids by object key (the SQL engine's encoding), and the next one to hand out.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OidMap {
+    /// The next oid; 0 means none handed out yet (the first is 100000).
+    pub next: u32,
+    pub oids: BTreeMap<String, u32>,
+    /// Keys of the objects the current DDL batch created, in creation order, waiting for the end
+    /// of the batch (Cloud Spanner numbers a batch's objects then).
+    pub pending: Vec<String>,
 }
 
 /// Roles every database has. They are not stored and GetDatabaseDdl leaves them out.

@@ -460,6 +460,43 @@ fn constraint_error_invalidates_transaction() {
 }
 
 #[test]
+fn production_serves_reads_after_a_failed_dml() {
+    let db = prod_db();
+    let a = ReadWriteTxn::new(db.clone());
+    a.apply_dml(vec![put(&db, 2, "two")])
+        .unwrap_or_else(|e| panic!("{e}"));
+    a.dml_failed(&spanbolt_storage::Error::constraint(
+        Code::AlreadyExists,
+        "duplicate",
+    ));
+    // Reads and queries still run; further DML and the commit fail.
+    let view = a
+        .read(|c| Ok((table_target(c)?, (key(2)).clone())))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(read_v(&view), vec![Value::String("two".into())]);
+    assert!(a.query_state().is_ok());
+    assert!(a.check_active().is_err());
+    assert!(a.current_state().is_err());
+    let err = commit(&a, &[]).err();
+    assert_eq!(err.map(|e| e.code), Some(Code::AlreadyExists));
+}
+
+#[test]
+fn emulator_fails_reads_after_a_failed_dml() {
+    let db = db();
+    let a = ReadWriteTxn::new(db.clone());
+    a.dml_failed(&spanbolt_storage::Error::constraint(
+        Code::AlreadyExists,
+        "duplicate",
+    ));
+    assert!(
+        a.read(|c| Ok((table_target(c)?, (key(2)).clone())))
+            .is_err()
+    );
+    assert!(a.query_state().is_err());
+}
+
+#[test]
 fn non_constraint_error_keeps_transaction_usable() {
     let db = db();
     let a = ReadWriteTxn::new(db.clone());

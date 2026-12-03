@@ -121,10 +121,15 @@ insert V cols=K,J:
 expect:
   error: FAILED_PRECONDITION
   message: Could not parse {a:1} as a JSON. See https://cloud.google.com/spanner/docs/data-types for more details
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Error parsing JSON: syntax error while parsing object key - invalid literal; last read: '{a'; expected string literal
 read V cols=K,J:
   [1]
 expect:
   columns: K INT64, J JSON
+expect@spanner:
+  same
 
 case trailing_garbage
 insert V cols=K,J:
@@ -132,8 +137,13 @@ insert V cols=K,J:
 expect:
   error: FAILED_PRECONDITION
   message: Could not parse {} x as a JSON. See https://cloud.google.com/spanner/docs/data-types for more details
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Error parsing JSON: syntax error while parsing value - invalid literal; last read: '{} x'; expected end of input
 read V cols=K,J:
   [1]
 expect:
   columns: K INT64, J JSON
+expect@spanner:
+  same
 

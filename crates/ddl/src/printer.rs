@@ -20,6 +20,10 @@ pub(crate) fn type_sql_in(ty: &ColumnType, production: bool) -> String {
         ColumnType::Interval => "INTERVAL".into(),
         ColumnType::Uuid => "UUID".into(),
         ColumnType::TokenList => "TOKENLIST".into(),
+        // PostgreSQL-dialect types: their schemas print through spanner_pg, never here.
+        ColumnType::PgNumeric => "PG.NUMERIC".into(),
+        ColumnType::PgJsonb => "PG.JSONB".into(),
+        ColumnType::PgOid => "PG.OID".into(),
         ColumnType::Proto(name) | ColumnType::Enum(name) if production => name.clone(),
         ColumnType::Proto(name) | ColumnType::Enum(name) => format!("`{name}`"),
         ColumnType::Array(t) => format!("ARRAY<{}>", type_sql(t)),

@@ -5,6 +5,8 @@ use base64::Engine as _;
 use prost_types::value::Kind;
 use spanbolt_ddl::ColumnType;
 
+pub use crate::pg_numeric::PgNumeric;
+
 /// The value `spanner.commit_timestamp()` that mutations use to request the commit timestamp.
 pub const COMMIT_TIMESTAMP_SENTINEL: &str = "spanner.commit_timestamp()";
 
@@ -27,6 +29,10 @@ pub enum Value {
     TokenList(Arc<[u8]>),
     Array(Arc<[Value]>),
     Struct(Arc<[Value]>),
+    /// PostgreSQL's `numeric`. PostgreSQL's `oid` is an `Int64`.
+    PgNumeric(PgNumeric),
+    /// PostgreSQL's `jsonb`: its normalised text (`pg_jsonb`).
+    PgJsonb(Arc<str>),
 }
 
 impl Value {
@@ -530,6 +536,9 @@ pub fn type_name(ty: &ColumnType) -> String {
         ColumnType::Uuid => "UUID".into(),
         ColumnType::TokenList => "TOKENLIST".into(),
         ColumnType::Proto(name) | ColumnType::Enum(name) => name.clone(),
+        ColumnType::PgNumeric => "PG.NUMERIC".into(),
+        ColumnType::PgJsonb => "PG.JSONB".into(),
+        ColumnType::PgOid => "PG.OID".into(),
         ColumnType::Array(t) => format!("ARRAY<{}>", type_name(t)),
         ColumnType::Struct(fields) => {
             let inner: Vec<String> = fields
@@ -558,7 +567,10 @@ impl Value {
             Value::Int64(i) => Kind::StringValue(i.to_string()),
             Value::Float32(f) => float_kind(*f as f64),
             Value::Float64(f) => float_kind(*f),
-            Value::String(s) | Value::Json(s) => Kind::StringValue(s.to_string()),
+            Value::String(s) | Value::Json(s) | Value::PgJsonb(s) => {
+                Kind::StringValue(s.to_string())
+            }
+            Value::PgNumeric(n) => Kind::StringValue(n.as_str().to_string()),
             Value::Bytes(b) | Value::TokenList(b) => Kind::StringValue(BASE64.encode(b)),
             Value::Array(items) | Value::Struct(items) => Kind::ListValue(prost_types::ListValue {
                 values: items.iter().map(Value::to_proto).collect(),
@@ -576,6 +588,7 @@ impl Value {
     fn format_scalar(&self, out: &mut String) {
         match self {
             Value::Numeric(n) => n.format(out),
+            Value::PgNumeric(n) => out.push_str(n.as_str()),
             Value::Date(d) => d.format(out),
             Value::Timestamp(t) => t.format(out),
             Value::Interval(i) => i.format(out),
@@ -607,6 +620,9 @@ impl Value {
             ColumnType::Struct(_) => "Struct",
             ColumnType::Proto(_) => "Proto",
             ColumnType::Enum(_) => "Enum",
+            ColumnType::PgNumeric => "PG.NUMERIC",
+            ColumnType::PgJsonb => "PG.JSONB",
+            ColumnType::PgOid => "PG.OID",
         };
         out.push_str(tn);
         out.push('(');
@@ -621,7 +637,7 @@ impl Value {
             Value::Float64(f) => {
                 let _ = write!(out, "{f}");
             }
-            Value::String(s) | Value::Json(s) => {
+            Value::String(s) | Value::Json(s) | Value::PgJsonb(s) => {
                 let _ = write!(out, "{:?}", &**s);
             }
             Value::Bytes(b) | Value::TokenList(b) => {

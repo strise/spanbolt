@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use spanbolt_storage::value::PgNumeric;
 use spanbolt_storage::{Error, Numeric, Result, Value};
 
 use crate::agg_variance::{self, Stat};
@@ -527,10 +528,11 @@ fn sum<'v>(vals: impl Iterator<Item = &'v Value>) -> Result<Value> {
 }
 
 /// One addition of the emulator's `pg.sum` / `pg.avg` evaluator (googlesql's checked `Add`).
-/// AVG adds reals in double.
+/// AVG adds reals in double; bigints add up as numerics.
 fn pg_sum_step(acc: Option<Value>, v: Value, avg: bool) -> Result<Value> {
     let v = match v {
         Value::Float32(x) if avg => Value::Float64(f64::from(x)),
+        Value::Int64(i) => Value::PgNumeric(PgNumeric::from_i128(i128::from(i))),
         v => v,
     };
     match acc {
@@ -543,6 +545,10 @@ fn pg_sum_step(acc: Option<Value>, v: Value, avg: bool) -> Result<Value> {
 fn pg_finish(acc: Option<Value>, n: i64, avg: bool) -> Result<Value> {
     Ok(match acc {
         Some(Value::Float64(s)) if avg => Value::Float64(s / n as f64),
+        Some(Value::PgNumeric(s)) if avg => match s.div(&PgNumeric::from_i128(i128::from(n))) {
+            Some(Ok(q)) => Value::PgNumeric(q),
+            _ => return Err(Error::internal("pg.avg of no rows")),
+        },
         Some(v) => v,
         None => Value::Null,
     })

@@ -29,7 +29,9 @@ constexpr char kCatalog[] = R"json({"tables":[
    "primary_key":[0,1]},
   {"name":"prices","columns":[{"name":"id","type":"INT64"},
                               {"name":"amount","type":"PG.NUMERIC"},
-                              {"name":"doc","type":"PG.JSONB"}],
+                              {"name":"doc","type":"PG.JSONB"},
+                              {"name":"amounts","type":"ARRAY<PG.NUMERIC>"},
+                              {"name":"docs","type":"ARRAY<PG.JSONB>"}],
    "primary_key":[0]}]})json";
 
 struct Result {
@@ -152,20 +154,39 @@ TEST(PgAnalyze, ErrorsComeBackAsStatus) {
   gsql_catalog_free(catalog);
 }
 
-// PostgreSQL's NUMERIC is a Spanner extended type (PG.NUMERIC). Columns of it
-// translate and serialize, but a PG.NUMERIC literal (`1.5` is NUMERIC in
-// PostgreSQL) can't be written into the resolved AST proto the shim returns:
-// GoogleSQL has no wire form for extended type values (#229).
-TEST(PgAnalyze, ExtendedTypeLiteralsDoNotSerializeYet) {
+// PostgreSQL's NUMERIC and JSONB are Spanner extended types (PG.NUMERIC,
+// PG.JSONB). GoogleSQL has no wire form for their values, so the patch writes
+// a literal's normalized text into ValueProto.string_value (`1.5` is NUMERIC
+// in PostgreSQL).
+TEST(PgAnalyze, ExtendedTypeLiteralsSerializeAsText) {
   gsql_catalog* catalog = NewCatalog();
   ASSERT_NE(catalog, nullptr);
-  Result column = PgAnalyze(catalog, "SELECT amount, doc FROM prices WHERE id = 1");
+  Result column = PgAnalyze(
+      catalog, "SELECT amount, doc, amounts, docs FROM prices WHERE id = 1");
   EXPECT_EQ(column.code, 0) << column.error;
-  Result literal =
-      PgAnalyze(catalog, "SELECT amount FROM prices WHERE amount > 1.5");
-  EXPECT_EQ(literal.code, 3) << literal.error;  // INVALID_ARGUMENT
-  EXPECT_EQ(literal.error,
-            "PG.NUMERIC does not support serializing value content.");
+  Result literal = PgAnalyze(
+      catalog, "SELECT amount FROM prices WHERE amount > 1.50");
+  ASSERT_EQ(literal.code, 0) << literal.error;
+  googlesql::AnyResolvedStatementProto stmt;
+  ASSERT_TRUE(stmt.ParseFromString(literal.proto));
+  EXPECT_NE(stmt.DebugString().find("string_value: \"1.50\""),
+            std::string::npos);
+  gsql_catalog_free(catalog);
+}
+
+// Parameters of the extended types (PG.OID only exists as one) and arrays of
+// them are declared by spanbolt's type names.
+TEST(PgAnalyze, ExtendedTypeParameters) {
+  gsql_catalog* catalog = NewCatalog();
+  ASSERT_NE(catalog, nullptr);
+  Result r = PgAnalyze(
+      catalog, "SELECT $1::numeric, $2::jsonb, $3::oid, $4::numeric[]",
+      R"({"p1":"PG.NUMERIC","p2":"PG.JSONB","p3":"PG.OID",)"
+      R"("p4":"ARRAY<PG.NUMERIC>"})");
+  EXPECT_EQ(r.code, 0) << r.error;
+  Result oids = PgAnalyze(catalog, "SELECT $1::oid[]",
+                          R"({"p1":"ARRAY<PG.OID>"})");
+  EXPECT_EQ(oids.code, 0) << oids.error;
   gsql_catalog_free(catalog);
 }
 

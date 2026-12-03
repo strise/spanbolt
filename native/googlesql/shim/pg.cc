@@ -20,6 +20,7 @@
 #include "nlohmann/json.hpp"
 #include "third_party/spanner_pg/datatypes/extended/pg_jsonb_type.h"
 #include "third_party/spanner_pg/datatypes/extended/pg_numeric_type.h"
+#include "third_party/spanner_pg/datatypes/extended/pg_oid_type.h"
 #include "third_party/spanner_pg/ddl/ddl_translator.h"
 #include "third_party/spanner_pg/ddl/pg_to_spanner_ddl_translator.h"
 #include "third_party/spanner_pg/ddl/spangres_direct_schema_printer_impl.h"
@@ -240,12 +241,15 @@ absl::StatusOr<std::string> Guarded(F f) {
 
 }  // namespace
 
-const googlesql::Type* NumericType() {
-  return postgres_translator::spangres::datatypes::GetPgNumericType();
-}
-
-const googlesql::Type* JsonbType() {
-  return postgres_translator::spangres::datatypes::GetPgJsonbType();
+const googlesql::Type* ExtendedType(const std::string& name) {
+  namespace dt = postgres_translator::spangres::datatypes;
+  if (name == "PG.NUMERIC") return dt::GetPgNumericType();
+  if (name == "PG.JSONB") return dt::GetPgJsonbType();
+  if (name == "PG.OID") return dt::GetPgOidType();
+  if (name == "ARRAY<PG.NUMERIC>") return dt::GetPgNumericArrayType();
+  if (name == "ARRAY<PG.JSONB>") return dt::GetPgJsonbArrayType();
+  if (name == "ARRAY<PG.OID>") return dt::GetPgOidArrayType();
+  return nullptr;
 }
 
 absl::StatusOr<std::string> Analyze(const std::string& sql,

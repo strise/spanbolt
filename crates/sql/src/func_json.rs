@@ -860,6 +860,9 @@ fn to_j(v: &Value, t: &Type, stringify: bool, ctx: &str) -> Result<J> {
             J::Str(s)
         }
         Value::Json(_) => load(v)?,
+        Value::PgNumeric(_) | Value::PgJsonb(_) => {
+            return Err(crate::types::unimplemented("TO_JSON of a PostgreSQL value"));
+        }
         Value::Array(xs) => {
             let et = match t {
                 Type::Array(e) => e.as_ref(),

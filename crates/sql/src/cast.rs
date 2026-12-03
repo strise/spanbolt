@@ -95,7 +95,8 @@ pub fn to_string(v: &Value) -> Result<Option<String>> {
         Value::Float64(f) => format_f64(*f),
         Value::Float32(f) => format_f32(*f),
         Value::Numeric(n) => numeric_string(*n),
-        Value::String(s) | Value::Json(s) => s.to_string(),
+        Value::String(s) | Value::Json(s) | Value::PgJsonb(s) => s.to_string(),
+        Value::PgNumeric(n) => n.as_str().to_string(),
         Value::Bytes(b) => match std::str::from_utf8(b) {
             Ok(s) => s.to_string(),
             Err(_) => return Err(out_of_range("Invalid UTF-8 in BYTES to STRING cast")),
@@ -197,6 +198,9 @@ pub fn cast(v: &Value, from: &Type, to: &Type) -> Result<Value> {
     }
     if types::same(from, to) && !matches!(to, Type::Struct(_) | Type::Array(_)) {
         return Ok(v.clone());
+    }
+    if let Some(r) = crate::func_pg::cast(v, from, to) {
+        return r;
     }
     Ok(match (v, to) {
         (Value::Array(xs), Type::Array(te)) => {

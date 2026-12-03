@@ -206,3 +206,73 @@ expect:
   message: [ERROR] syntax error at or near "PRIMARY"; failed to parse the DDL statements.
 expect@spanner:
   same
+
+case drop_schema_with_table
+ddl:
+  CREATE SCHEMA app;
+  CREATE TABLE app.items (id bigint PRIMARY KEY)
+ddl:
+  DROP SCHEMA app
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot drop schema app while it has dependencies. Dependent tables:app.items
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot drop schema app because there are still other schema objects defined within it.
+
+case table_in_unknown_schema
+ddl:
+  CREATE TABLE unknown_schema.items (id bigint PRIMARY KEY)
+expect:
+  error: NOT_FOUND
+  message: Schema not found: unknown_schema
+expect@spanner:
+  error: NOT_FOUND
+  message: Schema `unknown_schema` not found.
+
+case drop_unknown_schema
+ddl:
+  DROP SCHEMA unknown_schema
+expect:
+  error: NOT_FOUND
+  message: Schema not found: unknown_schema
+expect@spanner:
+  error: NOT_FOUND
+  message: Schema `unknown_schema` not found.
+
+case foreign_key_to_later_table
+ddl:
+  CREATE TABLE aaa (id bigint PRIMARY KEY);
+  CREATE TABLE parent (id bigint PRIMARY KEY, v bigint);
+  CREATE INDEX parent_by_v ON parent (v);
+  CREATE TABLE child (id bigint PRIMARY KEY, aid bigint, pid bigint, created timestamptz, CONSTRAINT fk_parent FOREIGN KEY (pid) REFERENCES parent (id) ON DELETE CASCADE, CONSTRAINT fk_aaa FOREIGN KEY (aid) REFERENCES aaa (id), CONSTRAINT ck CHECK (id > 0)) TTL INTERVAL '3 days' ON created
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE aaa (\n  id bigint NOT NULL,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE parent (\n  id bigint NOT NULL,\n  v bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE child (\n  id bigint NOT NULL,\n  aid bigint,\n  pid bigint,\n  created timestamp with time zone,\n  PRIMARY KEY(id),\n  CONSTRAINT fk_parent FOREIGN KEY (pid) REFERENCES parent(id) ON DELETE CASCADE,\n  CONSTRAINT fk_aaa FOREIGN KEY (aid) REFERENCES aaa(id),\n  CONSTRAINT ck CHECK((id > '0'::bigint))\n) TTL INTERVAL '3 DAYS' ON created"
+  "CREATE INDEX parent_by_v ON parent (v)"
+expect@spanner:
+  statements:
+  "CREATE TABLE aaa (\n  id bigint NOT NULL,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE child (\n  id bigint NOT NULL,\n  aid bigint,\n  pid bigint,\n  created timestamp with time zone,\n  PRIMARY KEY(id),\n  CONSTRAINT fk_aaa FOREIGN KEY (aid) REFERENCES aaa(id),\n  CONSTRAINT ck CHECK((id > '0'::bigint))\n) TTL INTERVAL '3 DAYS' ON created"
+  "CREATE TABLE parent (\n  id bigint NOT NULL,\n  v bigint,\n  PRIMARY KEY(id)\n)"
+  "ALTER TABLE child ADD CONSTRAINT fk_parent FOREIGN KEY (pid) REFERENCES parent(id) ON DELETE CASCADE"
+  "CREATE INDEX parent_by_v ON parent (v)"
+
+case foreign_key_added_to_later_table
+ddl:
+  CREATE TABLE parent (id bigint PRIMARY KEY);
+  CREATE TABLE child (id bigint PRIMARY KEY, pid bigint);
+  ALTER TABLE child ADD CONSTRAINT fk_parent FOREIGN KEY (pid) REFERENCES parent (id)
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE parent (\n  id bigint NOT NULL,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE child (\n  id bigint NOT NULL,\n  pid bigint,\n  PRIMARY KEY(id),\n  CONSTRAINT fk_parent FOREIGN KEY (pid) REFERENCES parent(id)\n)"
+expect@spanner:
+  statements:
+  "CREATE TABLE child (\n  id bigint NOT NULL,\n  pid bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE parent (\n  id bigint NOT NULL,\n  PRIMARY KEY(id)\n)"
+  "ALTER TABLE child ADD CONSTRAINT fk_parent FOREIGN KEY (pid) REFERENCES parent(id)"

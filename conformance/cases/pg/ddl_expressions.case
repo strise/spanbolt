@@ -166,3 +166,46 @@ expect:
   ["1","{\"a\": 1}"]
 expect@spanner:
   same
+
+case generated_text_on_numeric_jsonb_table
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, n numeric, j jsonb, first_name text, last_name text, full_name text GENERATED ALWAYS AS (first_name || ' ' || last_name) STORED)
+dml:
+  INSERT INTO t (id, n, j, first_name, last_name) VALUES (1, 1.5, '{"a": 1}', 'Ann', 'Lee')
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT id, n, full_name FROM t
+expect:
+  columns: id INT64, n PG_NUMERIC, full_name STRING
+  ["1","1.5","Ann Lee"]
+expect@spanner:
+  same
+
+case add_column_default_on_numeric_jsonb_table
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, n numeric, j jsonb)
+dml:
+  INSERT INTO t (id, n, j) VALUES (1, 1.5, '{"a": 1}')
+expect:
+  count: 1
+expect@spanner:
+  same
+ddl:
+  ALTER TABLE t ADD COLUMN active boolean DEFAULT false
+dml:
+  INSERT INTO t (id, n) VALUES (2, 2.5)
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT id, n, active FROM t ORDER BY id
+expect:
+  columns: id INT64, n PG_NUMERIC, active BOOL
+  ["1","1.5",false]
+  ["2","2.5",false]
+expect@spanner:
+  same

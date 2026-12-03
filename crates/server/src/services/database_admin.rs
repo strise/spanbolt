@@ -460,8 +460,21 @@ fn reject_ttl_over_no_action(schema: &Schema, stmt: &Statement) -> Result<(), St
     Ok(())
 }
 
-/// Cloud Spanner's wording for a PostgreSQL DROP of a sequence or view that doesn't exist.
+/// Cloud Spanner's code for dropping an indexed column of a PostgreSQL database, and its wording
+/// for a DROP of a sequence or view that doesn't exist.
 fn production_pg_error(stmt: &Statement, e: Status) -> Status {
+    if e.code() == tonic::Code::FailedPrecondition
+        && matches!(
+            stmt,
+            Statement::AlterTable {
+                action: AlterTable::DropColumn { .. },
+                ..
+            }
+        )
+        && e.message().contains("because it is used by index")
+    {
+        return Status::invalid_argument(e.message());
+    }
     if e.code() != tonic::Code::NotFound {
         return e;
     }

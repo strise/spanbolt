@@ -64,8 +64,31 @@ pub fn statement(schema: &Schema, sql: &str, emulator_compat: bool) -> Result<St
         .ok_or_else(|| Error::internal("the PostgreSQL translator returned no statement"))?;
     let mut stmt =
         map_statement(schema, s, production).map_err(|e| production_code(e, production))?;
+    // spanner_pg makes a view that doesn't ask for `security_invoker` an invoker's view, as the
+    // emulator keeps it; Cloud Spanner keeps it without.
+    if production
+        && let Statement::CreateView { view, .. } = &mut stmt
+        && !asks_security_invoker(sql)
+    {
+        view.sql_security_invoker = false;
+    }
     translate_expressions(schema, &mut stmt, production)?;
     Ok(stmt)
+}
+
+/// Whether a CREATE VIEW names `security_invoker` (`WITH (security_invoker)` or `SQL SECURITY
+/// INVOKER`) before its query.
+fn asks_security_invoker(sql: &str) -> bool {
+    let words: Vec<String> = sql
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|w| !w.is_empty())
+        .map(str::to_ascii_lowercase)
+        .take_while(|w| w != "as" && w != "select")
+        .collect();
+    words.iter().any(|w| w == "security_invoker")
+        || words
+            .windows(3)
+            .any(|w| w[0] == "sql" && w[1] == "security" && w[2] == "invoker")
 }
 
 /// What Cloud Spanner runs and spanner_pg's translator refuses as unsupported (`CREATE ROLE`,
@@ -1471,12 +1494,26 @@ pub fn get_ddl(schema: &Schema, emulator_compat: bool, database_id: &str) -> Res
             .filter_map(|o| dump_change_stream(&o.ddl))
             .map(Pb::CreateChangeStream),
     );
+    // spanner_pg's printer only prints invoker's views; Cloud Spanner prints one without
+    // `security_invoker` as the same text with the option left out.
+    let mut definer = Vec::new();
     for key in schema.production_order(ObjectKind::View) {
         if let Some(v) = schema.views.get(key) {
-            stmts.push(Pb::CreateFunction(dump_view(v)));
+            if !v.sql_security_invoker {
+                definer.push(stmts.len());
+            }
+            let mut f = dump_view(v);
+            f.set_sql_security(pb::function::SqlSecurity::Invoker);
+            stmts.push(Pb::CreateFunction(f));
         }
     }
-    let printed = print(stmts)?;
+    let count = stmts.len();
+    let mut printed = print(stmts)?;
+    if printed.len() == count {
+        for i in definer {
+            printed[i] = printed[i].replacen("WITH (security_invoker)", "", 1);
+        }
+    }
     out.extend(printed);
     Ok(out)
 }

@@ -1468,11 +1468,9 @@ impl Schema {
                     .collect();
                 users.sort();
                 if let Some(i) = users.first() {
-                    let msg = format!(
+                    return Err(pre(format!(
                         "Cannot drop column {cname} from table {tname} because it is used by index {i}."
-                    );
-                    // Cloud Spanner reports it as INVALID_ARGUMENT.
-                    return Err(if compat { pre(msg) } else { inv(msg) });
+                    )));
                 }
                 let fks: Vec<&str> = t
                     .foreign_keys

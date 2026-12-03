@@ -229,10 +229,9 @@ fn rejects_like_the_emulator() {
             "Cannot drop TABLE `F` on which there are dependent views: `v`.",
         ),
         ("DROP INDEX Nope", Nf, "Index not found: Nope"),
-        // `apply` follows Cloud Spanner, which reports this one as INVALID_ARGUMENT.
         (
             "ALTER TABLE P DROP COLUMN s",
-            Inv,
+            Pre,
             "Cannot drop column s from table P because it is used by index pi.",
         ),
         (

@@ -928,9 +928,11 @@ pub fn print_statement(stmt: &Statement) -> String {
             if_not_exists(*ine),
             crate::parser::quote_ident(name)
         ),
-        Statement::DropSchema { name } => {
-            format!("DROP SCHEMA {}", crate::parser::quote_ident(name))
-        }
+        Statement::DropSchema { name, if_exists } => format!(
+            "DROP SCHEMA {}{}",
+            if *if_exists { "IF EXISTS " } else { "" },
+            crate::parser::quote_ident(name)
+        ),
         Statement::CreateTable {
             table,
             if_not_exists: ine,
@@ -1055,8 +1057,13 @@ pub fn print_statement(stmt: &Statement) -> String {
                 s
             }
         }
-        Statement::AlterSequence { name, options } => format!(
-            "ALTER SEQUENCE {} SET {}",
+        Statement::AlterSequence {
+            name,
+            options,
+            if_exists,
+        } => format!(
+            "ALTER SEQUENCE {}{} SET {}",
+            if *if_exists { "IF EXISTS " } else { "" },
             quote_path(name),
             options_paren(options)
         ),

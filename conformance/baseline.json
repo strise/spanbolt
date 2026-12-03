@@ -315,9 +315,9 @@
     "pg": {
       "error": 0,
       "fail": 0,
-      "pass": 650,
+      "pass": 671,
       "skipped": 1,
-      "total": 651,
+      "total": 672,
       "unimplemented": 0
     },
     "pg-ddl": {
@@ -427,9 +427,9 @@
     "sql": {
       "error": 0,
       "fail": 23,
-      "pass": 4310,
+      "pass": 4331,
       "skipped": 3,
-      "total": 4345,
+      "total": 4366,
       "unimplemented": 9
     },
     "string": {
@@ -10649,6 +10649,22 @@
     },
     {
       "detail": null,
+      "name": "pg/information_schema_numeric_jsonb/columns",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/information_schema_numeric_jsonb/index_columns",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
       "name": "pg/jsonb/read_all",
       "status": "pass",
       "tags": [
@@ -12162,6 +12178,158 @@
     {
       "detail": null,
       "name": "pg/pg_catalog/oids_after_drop",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/plan_mode/select_where_param",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/plan_mode/select_untyped_param",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/plan_mode/select_cast_and_untyped",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/plan_mode/select_types",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/plan_mode/select_any_array",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/plan_mode/select_limit_offset",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/plan_mode/select_ten_params",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/plan_mode/select_no_params",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/plan_mode/select_declared_param",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/plan_mode/select_declared_and_undeclared",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/plan_mode/select_bad_sql",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/plan_mode/insert_plan_changes_nothing",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/plan_mode/insert_literal_plan_changes_nothing",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/plan_mode/update_returning_plan",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/plan_mode/delete_plan_in_transaction",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/plan_mode/normal_typed_params",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/plan_mode/normal_untyped_param",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/plan_mode/normal_typed_and_untyped",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/plan_mode/normal_dml_untyped",
       "status": "pass",
       "tags": [
         "pg"
@@ -14830,7 +14998,7 @@
       ]
     },
     {
-      "detail": "line 259:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-12-03T22:37:56.114248Z\"]",
+      "detail": "line 259:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-12-03T22:56:07.863703Z\"]",
       "name": "sql/commit_timestamp_columns/add_column_on_update",
       "status": "fail",
       "tags": [
@@ -15040,7 +15208,7 @@
       ]
     },
     {
-      "detail": "line 558:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-12-03T22:37:56.122084Z\"]",
+      "detail": "line 558:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-12-03T22:56:07.868725Z\"]",
       "name": "sql/commit_timestamp_columns/add_column_default_pending",
       "status": "fail",
       "tags": [
@@ -15060,7 +15228,7 @@
       ]
     },
     {
-      "detail": "line 12:\n  status: expected FAILED_PRECONDITION, got OK\nline 19:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-12-03T22:37:56.123254Z\"]",
+      "detail": "line 12:\n  status: expected FAILED_PRECONDITION, got OK\nline 19:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-12-03T22:56:07.869766Z\"]",
       "name": "sql/commit_timestamp_generated_key/mutation_insert",
       "status": "fail",
       "tags": [
@@ -15069,7 +15237,7 @@
       ]
     },
     {
-      "detail": "line 28:\n  status: expected FAILED_PRECONDITION, got OK\nline 35:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-12-03T22:37:56.123253Z\"]",
+      "detail": "line 28:\n  status: expected FAILED_PRECONDITION, got OK\nline 35:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-12-03T22:56:07.869767Z\"]",
       "name": "sql/commit_timestamp_generated_key/mutation_insert_or_update",
       "status": "fail",
       "tags": [
@@ -45037,6 +45205,174 @@
     },
     {
       "detail": null,
+      "name": "sql/plan_mode/select_where_param",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/select_untyped_param",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/select_arithmetic_and_untyped",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/select_types",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/select_in_unnest",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/select_array_function",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/select_struct_field_of_untyped",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/select_limit_offset",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/select_param_name_case",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/select_no_params",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/select_declared_param",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/select_declared_and_undeclared",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/select_bad_sql",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/insert_plan_changes_nothing",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/insert_literal_plan_changes_nothing",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/update_then_return_plan",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/delete_plan_in_transaction",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/normal_typed_params",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/normal_untyped_param",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/normal_typed_and_untyped",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/normal_dml_untyped",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
       "name": "sql/prod_fidelity/window_rank_dense_rank",
       "status": "pass",
       "tags": [
@@ -55936,13 +56272,13 @@
       ]
     }
   ],
-  "target": "127.0.0.1:63929",
+  "target": "127.0.0.1:49364",
   "totals": {
     "error": 0,
     "fail": 30,
-    "pass": 6078,
+    "pass": 6120,
     "skipped": 22,
-    "total": 6146,
+    "total": 6188,
     "unimplemented": 16
   },
   "unimplemented": "skip"

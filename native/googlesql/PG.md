@@ -51,6 +51,10 @@ evaluators included.
     only: their evaluators read the database's default time zone, which `gsql_pg_function_new`
     takes per function instead (`TimeZoneEvaluator` in `shim/pg.cc`).
   - `QueryableTable`: primary key names.
+  - `gsql_pg_analyze` translates over the catalog's tables plus this function catalog, as the
+    emulator's engine catalog carries both. spanner_pg resolves only UDFs through it, but the
+    functions it implements as a SQL rewrite (`&&`, `@>`, `<@`, array slices) are resolved over it
+    with GoogleSQL's builtins.
   - The UDF group names.
   - An opaque `Schema`.
 

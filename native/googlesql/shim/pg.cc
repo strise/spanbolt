@@ -26,8 +26,11 @@
 #include "third_party/spanner_pg/ddl/spangres_direct_schema_printer_impl.h"
 #include "third_party/spanner_pg/ddl/spangres_schema_printer.h"
 #include "absl/container/flat_hash_map.h"
+#include "absl/container/flat_hash_set.h"
+#include "googlesql/public/catalog.h"
 #include "absl/strings/cord.h"
 #include "absl/strings/str_cat.h"
+#include "absl/strings/str_join.h"
 #include "absl/strings/strip.h"
 #include "googlesql/public/function.h"
 #include "googlesql/public/function_signature.h"
@@ -524,10 +527,84 @@ const googlesql::Type* ExtendedType(const std::string& name) {
   return nullptr;
 }
 
+namespace {
+
+// The engine catalog a query is translated over: the database's tables, and
+// the functions of the emulator's function catalog, as the emulator's
+// backend/query/catalog.cc provides both. spanner_pg resolves only UDFs
+// through it (SpangresUserCatalog), but the functions it implements as a SQL
+// rewrite (pg.array_overlap, array slices, ...) are resolved over it with
+// GoogleSQL's builtins (`$or`, `$case_no_value`, ...).
+class TablesAndFunctions : public googlesql::EnumerableCatalog {
+ public:
+  explicit TablesAndFunctions(googlesql::EnumerableCatalog* tables)
+      : tables_(tables), functions_(SharedTypes()) {}
+
+  std::string FullName() const override { return tables_->FullName(); }
+
+  absl::Status FindTable(const absl::Span<const std::string>& path,
+                         const googlesql::Table** table,
+                         const FindOptions& options) override {
+    return tables_->FindTable(path, table, options);
+  }
+  absl::Status FindSequence(const absl::Span<const std::string>& path,
+                            const googlesql::Sequence** sequence,
+                            const FindOptions& options) override {
+    return tables_->FindSequence(path, sequence, options);
+  }
+  absl::Status FindType(const absl::Span<const std::string>& path,
+                        const googlesql::Type** type,
+                        const FindOptions& options) override {
+    return tables_->FindType(path, type, options);
+  }
+  absl::Status FindTableValuedFunction(
+      const absl::Span<const std::string>& path,
+      const googlesql::TableValuedFunction** function,
+      const FindOptions& options) override {
+    return tables_->FindTableValuedFunction(path, function, options);
+  }
+  absl::Status FindFunction(const absl::Span<const std::string>& path,
+                            const googlesql::Function** function,
+                            const FindOptions& options) override {
+    absl::Status status = tables_->FindFunction(path, function, options);
+    if (!absl::IsNotFound(status)) return status;
+    // By the full name, as the emulator's catalog keeps them (`pg.array_length`).
+    functions_.GetFunction(absl::StrJoin(path, "."), function);
+    if (*function != nullptr) return absl::OkStatus();
+    return status;
+  }
+
+  absl::Status GetCatalogs(
+      absl::flat_hash_set<const googlesql::Catalog*>* output) const override {
+    return tables_->GetCatalogs(output);
+  }
+  absl::Status GetTables(
+      absl::flat_hash_set<const googlesql::Table*>* output) const override {
+    return tables_->GetTables(output);
+  }
+  absl::Status GetTypes(
+      absl::flat_hash_set<const googlesql::Type*>* output) const override {
+    return tables_->GetTypes(output);
+  }
+  absl::Status GetFunctions(
+      absl::flat_hash_set<const googlesql::Function*>* output) const override {
+    GOOGLESQL_RETURN_IF_ERROR(tables_->GetFunctions(output));
+    functions_.GetFunctions(output);
+    return absl::OkStatus();
+  }
+
+ private:
+  googlesql::EnumerableCatalog* tables_;
+  FunctionCatalog functions_;
+};
+
+}  // namespace
+
 absl::StatusOr<std::string> Analyze(const std::string& sql,
                                     googlesql::EnumerableCatalog* tables,
                                     googlesql::AnalyzerOptions options) {
   return Guarded([&]() -> absl::StatusOr<std::string> {
+    TablesAndFunctions catalog(tables);
     // Per-call factory: the catalog's factory stays read-only so translations
     // run concurrently.
     googlesql::TypeFactory call_factory;
@@ -541,7 +618,7 @@ absl::StatusOr<std::string> Analyze(const std::string& sql,
         googlesql::FEATURE_NULLS_FIRST_LAST_IN_ORDER_BY);
     absl::StatusOr<std::unique_ptr<const googlesql::AnalyzerOutput>> output =
         postgres_translator::spangres::ParseAndAnalyzePostgreSQL(
-            sql, tables, options, &call_factory,
+            sql, &catalog, options, &call_factory,
             std::make_unique<FunctionCatalog>(SharedTypes()));
     if (!output.ok()) return MapQueryError(output.status());
 

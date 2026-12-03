@@ -68,7 +68,8 @@ pub fn order_cmp(a: &Value, b: &Value) -> Ordering {
         (V::Json(x), V::Json(y)) => x.cmp(y),
         // PostgreSQL's order: by value, NaN above every number.
         (V::PgNumeric(x), V::PgNumeric(y)) => x.cmp_value(y),
-        (V::PgJsonb(x), V::PgJsonb(y)) => x.cmp(y),
+        // PostgreSQL's jsonb_cmp, as Cloud Spanner orders and compares jsonb.
+        (V::PgJsonb(x), V::PgJsonb(y)) => spanbolt_storage::pg_jsonb::cmp(x, y),
         (V::Array(x), V::Array(y)) | (V::Struct(x), V::Struct(y)) => {
             for (p, q) in x.iter().zip(y.iter()) {
                 let o = order_cmp(p, q);
@@ -144,26 +145,27 @@ fn json_eq(a: &str, b: &str) -> bool {
 pub struct Key(pub Vec<Value>);
 
 impl Key {
-    /// A grouping key. With `numeric_text` (`--emulator-compat`) PostgreSQL numerics group by
-    /// their text, as the emulator hashes them in GROUP BY, DISTINCT, joins and set operations:
-    /// `1.5` and `1.50` stay apart. A key position holds one type, so the text can't meet a
-    /// STRING.
-    pub fn grouping(mut vals: Vec<Value>, numeric_text: bool) -> Key {
-        if numeric_text {
+    /// A grouping key. With `pg_text` (`--emulator-compat`) PostgreSQL numerics and jsonb group
+    /// by their text, as the emulator hashes them in GROUP BY, DISTINCT, joins and set
+    /// operations: `1.5` and `1.50` stay apart. A key position holds one type, so the text can't
+    /// meet a STRING.
+    pub fn grouping(mut vals: Vec<Value>, pg_text: bool) -> Key {
+        if pg_text {
             for v in &mut vals {
-                numeric_as_text(v);
+                pg_as_text(v);
             }
         }
         Key(vals)
     }
 }
 
-fn numeric_as_text(v: &mut Value) {
+fn pg_as_text(v: &mut Value) {
     match v {
         Value::PgNumeric(n) => *v = Value::string(n.as_str()),
-        Value::Array(xs) | Value::Struct(xs) if xs.iter().any(has_numeric) => {
+        Value::PgJsonb(j) => *v = Value::String(j.clone()),
+        Value::Array(xs) | Value::Struct(xs) if xs.iter().any(has_pg_text) => {
             let mut items = xs.to_vec();
-            items.iter_mut().for_each(numeric_as_text);
+            items.iter_mut().for_each(pg_as_text);
             *v = match v {
                 Value::Array(_) => Value::Array(items.into()),
                 _ => Value::Struct(items.into()),
@@ -173,10 +175,10 @@ fn numeric_as_text(v: &mut Value) {
     }
 }
 
-fn has_numeric(v: &Value) -> bool {
+fn has_pg_text(v: &Value) -> bool {
     match v {
-        Value::PgNumeric(_) => true,
-        Value::Array(xs) | Value::Struct(xs) => xs.iter().any(has_numeric),
+        Value::PgNumeric(_) | Value::PgJsonb(_) => true,
+        Value::Array(xs) | Value::Struct(xs) => xs.iter().any(has_pg_text),
         _ => false,
     }
 }
@@ -191,7 +193,8 @@ fn hash_value<H: Hasher>(v: &Value, h: &mut H) {
         V::Float64(f) => norm_f64(*f).hash(h),
         V::Float32(f) => norm_f64(*f as f64).hash(h),
         V::Numeric(n) => n.hash(h),
-        V::String(s) | V::Json(s) | V::PgJsonb(s) => s.hash(h),
+        V::String(s) | V::Json(s) => s.hash(h),
+        V::PgJsonb(s) => spanbolt_storage::pg_jsonb::hash_value(s, h),
         V::PgNumeric(n) => n.hash_value(h),
         V::Bytes(b) | V::TokenList(b) => b.hash(h),
         V::Date(d) => d.hash(h),

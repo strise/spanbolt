@@ -1318,6 +1318,20 @@ impl<'c> Planner<'c> {
                     Some(SetOperationType::ExceptDistinct) => SetKind::ExceptDistinct,
                     None => return Err(unimplemented("This set operation")),
                 };
+                // The emulator's analyser lets UNION DISTINCT over jsonb through, then its
+                // evaluator trips on the type's missing equality.
+                if self.opts.emulator_compat
+                    && kind == SetKind::UnionDistinct
+                    && let Some(b) = &so.parent
+                    && b.column_list
+                        .iter()
+                        .any(|c| col_type(c).ok() == Some(Type::PgJsonb))
+                {
+                    return Err(Error::internal(
+                        "GOOGLESQL_RET_CHECK failure (external/googlesql~/googlesql/reference_impl/\
+                         aggregate_op.cc:2187) arg->type()->SupportsEquality()",
+                    ));
+                }
                 let mut inputs = Vec::new();
                 for item in &so.input_item_list {
                     let sc = item
@@ -2485,14 +2499,20 @@ impl<'c> Planner<'c> {
         }
         crate::validate::function(full_fn_name(base))?;
         let first_arg = base.argument_list.first().and_then(|a| type_of(a).ok());
-        // Production has no count over a PostgreSQL numeric (count of numeric[] is fine).
-        if !self.opts.emulator_compat
+        // Production has no count over a PostgreSQL numeric or jsonb (count of numeric[] is
+        // fine).
+        let pg_type = match first_arg {
+            Some(Type::PgNumeric) => Some("numeric"),
+            Some(Type::PgJsonb) => Some("jsonb"),
+            _ => None,
+        };
+        if let Some(t) = pg_type
+            && !self.opts.emulator_compat
             && fn_name(base) == "count"
-            && first_arg == Some(Type::PgNumeric)
         {
             return Err(Error::new(
                 Code::Unimplemented,
-                "Postgres function count(numeric) is not supported",
+                format!("Postgres function count({t}) is not supported"),
             ));
         }
         let kind = match AggKind::parse(fn_name(base))? {

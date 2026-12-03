@@ -323,10 +323,10 @@
     "pg": {
       "error": 0,
       "fail": 14,
-      "pass": 733,
+      "pass": 760,
       "skipped": 0,
-      "total": 749,
-      "unimplemented": 2
+      "total": 774,
+      "unimplemented": 0
     },
     "pg-ddl": {
       "error": 0,
@@ -10492,7 +10492,7 @@
       ]
     },
     {
-      "detail": "line 208:\n  rows (unordered): expected 4, got 4\n    - [\"<any>\",\"public\",\"concerts\",\"IDX_concerts_singer_id_N_E69EF1394455F7E2\",\"INDEX\",\"\",\"NO\",\"YES\",\"READ_WRITE\",\"YES\"]\n    + [\"k8l9fcx1271\",\"public\",\"concerts\",\"IDX_concerts_singer_id_N_E92CCCE963BE681C\",\"INDEX\",\"\",\"NO\",\"YES\",\"READ_WRITE\",\"YES\"]",
+      "detail": "line 208:\n  rows (unordered): expected 4, got 4\n    - [\"<any>\",\"public\",\"concerts\",\"IDX_concerts_singer_id_N_E69EF1394455F7E2\",\"INDEX\",\"\",\"NO\",\"YES\",\"READ_WRITE\",\"YES\"]\n    + [\"k7f316x1271\",\"public\",\"concerts\",\"IDX_concerts_singer_id_N_E92CCCE963BE681C\",\"INDEX\",\"\",\"NO\",\"YES\",\"READ_WRITE\",\"YES\"]",
       "name": "pg/holdout_pg_catalog/pgadapter/psql_di_and_dn",
       "status": "fail",
       "tags": [
@@ -11645,17 +11645,17 @@
       ]
     },
     {
-      "detail": "line 182: UNIMPLEMENTED: Queries containing a ORDER BY clause on column with Type jsonb are not supported",
+      "detail": null,
       "name": "pg/jsonb/order_by_jsonb",
-      "status": "unimplemented",
+      "status": "pass",
       "tags": [
         "pg"
       ]
     },
     {
-      "detail": "line 196: UNIMPLEMENTED: Postgres function jsonb_eq(jsonb, jsonb) is not supported",
+      "detail": null,
       "name": "pg/jsonb/equality",
-      "status": "unimplemented",
+      "status": "pass",
       "tags": [
         "pg"
       ]
@@ -11727,6 +11727,206 @@
     {
       "detail": null,
       "name": "pg/jsonb/storing_in_index",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/order_by",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/order_by_desc",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/order_by_nulls_first",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/order_by_field",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/less_than",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/greater_than",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/less_or_equal",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/greater_or_equal",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/not_equal",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/equal_numbers_by_value",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/equal_nested_numbers",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/equal_objects",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/equal_parameter",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/between",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/is_distinct_from",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/is_not_distinct_from",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/in_list",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/in_subquery",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/join_on_equal",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/distinct",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/distinct_count",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/count_distinct",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/count_values",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/group_by",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/union",
       "status": "pass",
       "tags": [
         "pg"
@@ -56967,14 +57167,14 @@
       ]
     }
   ],
-  "target": "127.0.0.1:57236",
+  "target": "127.0.0.1:63919",
   "totals": {
     "error": 0,
     "fail": 81,
-    "pass": 6124,
+    "pass": 6151,
     "skipped": 24,
-    "total": 6262,
-    "unimplemented": 33
+    "total": 6287,
+    "unimplemented": 31
   },
   "unimplemented": "skip"
 }

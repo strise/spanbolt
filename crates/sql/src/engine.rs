@@ -836,6 +836,10 @@ impl Engine {
                 })?,
                 None => untyped(v, &param.ty)?,
             };
+            let val = match self.opts.emulator_compat {
+                true => wrap_pg_oid(val, &param.ty),
+                false => val,
+            };
             out.push(val);
         }
         Ok(out)
@@ -1295,6 +1299,18 @@ fn param_error(v: &prost_types::Value, ty: &Type, msg: String) -> Error {
             Error::failed_precondition(format!("Could not parse {s} as an integer"))
         }
         _ => Error::failed_precondition(msg),
+    }
+}
+
+/// The emulator keeps a PG.OID parameter as a uint32, so it wraps modulo 2^32 (`-1` is
+/// 4294967295). Production keeps the INT64 it was sent.
+fn wrap_pg_oid(v: Value, ty: &Type) -> Value {
+    match (v, ty) {
+        (Value::Int64(i), Type::PgOid) => Value::Int64(i64::from(i as u32)),
+        (Value::Array(items), Type::Array(t)) if **t == Type::PgOid => {
+            Value::Array(items.iter().map(|v| wrap_pg_oid(v.clone(), t)).collect())
+        }
+        (v, _) => v,
     }
 }
 

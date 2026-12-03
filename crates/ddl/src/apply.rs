@@ -2108,11 +2108,16 @@ impl Schema {
                 )));
             }
             if not_keyable(&c.ty) {
-                return Err(pre(format!(
+                let msg = format!(
                     "Cannot reference {} {} in the creation of index {n}.",
                     base_type(&c.ty),
                     c.name
-                )));
+                );
+                // Production rejects an array key of a PostgreSQL database as an argument error.
+                let pg_array = !compat
+                    && self.dialect == crate::schema::Dialect::PostgreSql
+                    && matches!(c.ty, ColumnType::Array(_));
+                return Err(if pg_array { inv(msg) } else { pre(msg) });
             }
             if !compat && matches!(c.ty, ColumnType::Proto(_)) {
                 return Err(pre(format!(

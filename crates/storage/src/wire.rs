@@ -13,10 +13,10 @@ use crate::value::{
 };
 
 /// Production Spanner's error for a PG.NUMERIC value, or array of them, its own parser rejects
-/// (`pg_numeric::prod_invalid_character`); `None` leaves the emulator's error.
+/// (`pg_numeric::prod_parse_error`); `None` leaves the emulator's error.
 pub fn prod_pg_numeric_error(v: &prost_types::Value) -> Option<Error> {
     let text = |v: &prost_types::Value| match &v.kind {
-        Some(Kind::StringValue(s)) => crate::pg_numeric::prod_invalid_character(s),
+        Some(Kind::StringValue(s)) => crate::pg_numeric::prod_parse_error(s),
         _ => None,
     };
     let m = match &v.kind {

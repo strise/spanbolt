@@ -1,18 +1,70 @@
-# spanner_pg in the shim (spike, #225)
+# The PostgreSQL dialect in the shim
 
-The Cloud Spanner emulator's PostgreSQL translator (`third_party/spanner_pg`, "Spangres") built into
-`libgooglesql_shim` against our googlesql. Throwaway: it measures the cost, it is not the design.
+`libgooglesql_shim` links the Cloud Spanner emulator's PostgreSQL translator
+(`third_party/spanner_pg`, "Spangres", Apache-2.0, with PostgreSQL's parser and catalog under the
+PostgreSQL License). It is always compiled in. The shim exposes it through three C entry points
+(`shim/googlesql_shim.h`, implemented in `shim/pg.cc`):
 
-- `MODULE.bazel` fetches emulator 1.5.59 as the repository `spanner_emulator` and applies
-  `patches/spanner_pg.patch`. googlesql gets `patches/googlesql_pg.patch` (visibility of its
-  internal libraries, `googlesql_base::NoDestructor`).
-- `emulator_backend/` stands in for the four `//backend` targets spanner_pg depends on: the function
-  catalog (a port of the emulator's signatures, without evaluators), `QueryableTable` (primary key
-  names), the UDF group names and an opaque `Schema`. Everything else in `//backend` stays out.
-- `gsql_pg_analyze` (shim/googlesql_shim.h) translates one PostgreSQL statement to the same
-  `AnyResolvedStatementProto` that `gsql_analyze` returns. `//:pg_analyze_test` runs one SELECT,
-  errors, and concurrent translations.
+| Entry point | What it does | The emulator's counterpart |
+|---|---|---|
+| `gsql_pg_analyze` | One PostgreSQL query or DML statement over a catalog, to the same `AnyResolvedStatementProto` that `gsql_analyze` returns. `$1` is the parameter `p1` | `AnalyzePostgreSQL`, `MapSpangresQueryErrorToSpannerError` (`backend/query/query_engine_util.cc`) |
+| `gsql_pg_translate_ddl` | One PostgreSQL DDL statement to a serialized `google.spanner.emulator.backend.ddl.DDLStatement` | `ParseDDLByDialect` (`backend/schema/updater/schema_updater.cc`) |
+| `gsql_pg_print_ddl` | A serialized `DDLStatementList` to PostgreSQL DDL, a JSON array of statements | `PrintDDLStatements` (`backend/schema/printer/print_ddl.cc`) |
 
-Changing the patch: unpack the emulator release next to a copy, edit the copy, then
-`diff -ruN a/ b/ > patches/spanner_pg.patch` from a directory where `a` is the release and `b` the
-copy. During development `--override_repository=spanner_emulator=<copy>` skips the patch step.
+Errors carry the emulator's status codes and messages. The DDL proto is the emulator's
+`backend/schema/ddl/operations.proto`; the build writes its descriptor set to
+`bazel-bin/ddl_operations.fds`, the archives carry it as `bin/ddl_operations.fds`, and
+`googlesql-sys` generates Rust types from it. `//:pg_test` covers the three entry points through
+the C ABI.
+
+## Where things live
+
+- `MODULE.bazel` fetches the emulator release as the repository `spanner_emulator`, pinned next to
+  googlesql, and applies `patches/spanner_pg.patch`. googlesql gets `patches/googlesql_pg.patch`.
+- `patches/spanner_pg.patch`:
+  - Facade targets in `third_party/spanner_pg/BUILD` between `# SPANBOLT BEGIN`/`END`:
+    - `:spanbolt`: what the shim links.
+    - `:spanbolt_backend_deps`: what `emulator_backend` needs from the translator.
+    - `:spanbolt_ddl_descriptors`: the DDL proto.
+
+    They are public, so the targets inside keep the emulator's visibility.
+  - Points spanner_pg's `//backend` dependencies at `emulator_backend`.
+  - Path fixes for running the codegen from another repository.
+  - macOS support for PostgreSQL's port headers (`pg_config.h`, `strlcpy`, no `-lrt`).
+- `patches/googlesql_pg.patch`:
+  - Opens googlesql's `googlesql_implementation` package group, which spanner_pg's internal
+    dependencies need.
+  - Adds `googlesql_base::NoDestructor`, which spanner_pg still uses and googlesql dropped. It is a
+    subclass rather than an alias template, because clang 18 can't deduce through an alias
+    template.
+- `emulator_backend/` stands in for the four `//backend` targets spanner_pg depends on:
+  - The function catalog: the emulator's signatures, without evaluators. One instance is shared
+    by the whole process.
+  - `QueryableTable`: primary key names.
+  - The UDF group names.
+  - An opaque `Schema`.
+
+  Nothing else from the emulator's `//backend` is linked.
+- `net_zstd.BUILD` and `requirements.txt` repeat what the emulator's `MODULE.bazel` declares
+  (zstd, and Jinja for the bootstrap catalog codegen). Its `MODULE.bazel` is not evaluated.
+
+## Known gaps
+
+- Literals of extended types do not serialize into the resolved AST proto. GoogleSQL has no wire
+  form for extended type values, so `SELECT ... WHERE amount > 1.5` fails with INVALID_ARGUMENT
+  "PG.NUMERIC does not support serializing value content.". Columns and parameters of PG.NUMERIC
+  and PG.JSONB work. #229 picks the wire form.
+- The first translation in a process builds PostgreSQL's bootstrap catalog, which takes ~0.4 s.
+  Translations run concurrently. In the spike's measurements, 8 threads were slower than 4
+  (shared state inside spanner_pg).
+
+## Changing the patch
+
+1. Unpack the emulator release twice, as `a/` (pristine) and `b/` (with the current patch applied:
+   `patch -p1 -d b < patches/spanner_pg.patch`).
+2. Edit `b/`. While iterating, `--override_repository=spanner_emulator=$PWD/b` skips the
+   fetch-and-patch step.
+3. From the directory holding `a` and `b`, regenerate the patch without timestamps:
+   `diff -ruN a b | perl -pe 's/^(---|\+\+\+) (\S+)\t.*$/$1 $2/' > patches/spanner_pg.patch`.
+
+Bumping the emulator release: `docs/building.md`.

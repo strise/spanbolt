@@ -19,8 +19,8 @@ typedef struct {
 } gsql_buf;
 
 // Result of an analyse call. `code` is an absl::StatusCode (0 = OK).
-// On OK, `proto` holds a serialized googlesql.AnyResolvedStatementProto.
-// Otherwise `error` holds a UTF-8 message.
+// On OK, `proto` holds a serialized googlesql.AnyResolvedStatementProto (or
+// what the call says). Otherwise `error` holds a UTF-8 message.
 typedef struct {
   int32_t code;
   gsql_buf proto;
@@ -110,11 +110,30 @@ gsql_result gsql_analyze_view(const gsql_catalog* catalog, const char* sql,
                               size_t sql_len, const char* exact_json,
                               size_t exact_len);
 
-// Spike #225: translates one PostgreSQL-dialect statement to a GoogleSQL
-// resolved AST with the Cloud Spanner emulator's translator (spanner_pg).
-// Same result as gsql_analyze. No parameters yet.
+// The PostgreSQL dialect, through the Cloud Spanner emulator's translator
+// (spanner_pg). Errors carry the emulator's status code and message. The first
+// call in a process builds PostgreSQL's system catalog (~0.4 s).
+//
+// Translates one PostgreSQL query or DML statement over the catalog's tables
+// to the GoogleSQL resolved AST that gsql_analyze returns. params_json as for
+// gsql_analyze; PostgreSQL's `$1` is the parameter `p1`, and the type of an
+// undeclared one is inferred. Literals of extended types (PG.NUMERIC: `1.5`)
+// have no wire form in the resolved AST proto yet and fail with
+// INVALID_ARGUMENT "PG.NUMERIC does not support serializing value content.".
 gsql_result gsql_pg_analyze(const gsql_catalog* catalog, const char* sql,
-                            size_t sql_len);
+                            size_t sql_len, const char* params_json,
+                            size_t params_len);
+
+// Translates one PostgreSQL DDL statement. On OK, `proto` holds a serialized
+// google.spanner.emulator.backend.ddl.DDLStatement (the emulator's
+// backend/schema/ddl/operations.proto).
+gsql_result gsql_pg_translate_ddl(const char* sql, size_t sql_len);
+
+// Prints a schema as PostgreSQL DDL, as the emulator's GetDatabaseDdl does.
+// `statements` is a serialized google.spanner.emulator.backend.ddl.
+// DDLStatementList. On OK, `proto` holds a UTF-8 JSON array of strings, one
+// per printed statement.
+gsql_result gsql_pg_print_ddl(const uint8_t* statements, size_t len);
 
 void gsql_buf_free(gsql_buf buf);
 

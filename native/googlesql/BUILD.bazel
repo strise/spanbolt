@@ -16,6 +16,8 @@ cc_library(
     name = "shim",
     srcs = [
         "shim/googlesql_shim.cc",
+        "shim/pg.cc",
+        "shim/pg.h",
         "shim/spanner_functions.cc",
         ":icu_data",
         "shim/spanner_functions.h",
@@ -43,15 +45,25 @@ cc_library(
         "@com_google_protobuf//:protobuf",
         "@com_googlesource_code_re2//:re2",
         "@json",
-        # Spike #225: the emulator's PostgreSQL translator, always compiled in.
+        "@com_google_googlesql//googlesql/base:ret_check",
+        "@com_google_googlesql//googlesql/base:status",
+        # The PostgreSQL dialect: the Cloud Spanner emulator's translator (spanner_pg), always
+        # compiled in, with our stand-ins for the emulator's //backend (pg/README.md).
         "//pg/emulator_backend:function_catalog",
         "//pg/emulator_backend:queryable_table",
-        "@spanner_emulator//third_party/spanner_pg/datatypes/extended:pg_jsonb_type",
-        "@spanner_emulator//third_party/spanner_pg/datatypes/extended:pg_numeric_type",
-        "@spanner_emulator//third_party/spanner_pg/interface:emulator_parser",
-        "@spanner_emulator//third_party/spanner_pg/shims:memory_context_pg_arena",
+        "@spanner_emulator//third_party/spanner_pg:spanbolt",
     ],
     alwayslink = True,
+)
+
+# The descriptor set of the emulator's DDL proto (backend/schema/ddl/operations.proto), which
+# gsql_pg_translate_ddl and gsql_pg_print_ddl speak. googlesql-sys generates Rust types from it;
+# built with the shim (a data dependency) so that bazel-bin always has it.
+genrule(
+    name = "ddl_operations_fds",
+    srcs = ["@spanner_emulator//third_party/spanner_pg:spanbolt_ddl_descriptors"],
+    outs = ["ddl_operations.fds"],
+    cmd = "cp $< $@",
 )
 
 # Shared library exposing only the gsql_* C ABI.
@@ -69,17 +81,21 @@ cc_binary(
         ],
     }),
     additional_linker_inputs = ["shim/exports.lds"],
+    data = [":ddl_operations_fds"],
     linkshared = True,
     deps = [":shim"],
 )
 
-# Spike #225: one PostgreSQL SELECT through spanner_pg, and concurrent translations.
+# The PostgreSQL entry points (gsql_pg_*) through the C ABI: translations, the emulator's errors,
+# and concurrent translations against the one-thread results.
 cc_test(
-    name = "pg_analyze_test",
-    srcs = ["shim/pg_analyze_test.cc"],
+    name = "pg_test",
+    srcs = ["shim/pg_test.cc"],
     deps = [
         ":shim",
         "@com_google_googlesql//googlesql/resolved_ast:resolved_ast_cc_proto",
         "@com_google_googletest//:gtest_main",
+        "@json",
+        "@spanner_emulator//third_party/spanner_pg:spanbolt",
     ],
 )

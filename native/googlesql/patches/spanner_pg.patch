@@ -1,6 +1,61 @@
+diff -ruN -x _ a/third_party/spanner_pg/BUILD b/third_party/spanner_pg/BUILD
+--- a/third_party/spanner_pg/BUILD
++++ b/third_party/spanner_pg/BUILD
+@@ -1,3 +1,5 @@
++load("@rules_cc//cc:defs.bzl", "cc_library")  # SPANBOLT
++
+ default_visibility = [
+     "//:__subpackages__",
+ ]
+@@ -9,3 +11,45 @@
+ licenses(["notice"])
+ 
+ exports_files(["LICENSE"])
++
++# SPANBOLT BEGIN
++# What spanbolt's GoogleSQL shim (libgooglesql_shim) takes from spanner_pg, public so that the
++# shim's repository can depend on it without widening the visibility of each target.
++
++# For spanbolt's stand-ins of the emulator's //backend (pg/emulator_backend), which the translator
++# itself depends on: no edge back into the translator.
++cc_library(
++    name = "spanbolt_backend_deps",
++    visibility = ["//visibility:public"],
++    deps = [
++        "//third_party/spanner_pg/catalog:emulator_functions",
++        "//third_party/spanner_pg/datatypes/extended:pg_jsonb_type",
++        "//third_party/spanner_pg/datatypes/extended:pg_numeric_type",
++    ],
++)
++
++# The query translator, the DDL translator and the schema printer.
++cc_library(
++    name = "spanbolt",
++    visibility = ["//visibility:public"],
++    deps = [
++        ":spanbolt_backend_deps",
++        "//backend/schema/ddl:operations_cc_proto",
++        "//third_party/spanner_pg/ddl:ddl_translator",
++        "//third_party/spanner_pg/ddl:pg_to_spanner_ddl_translator",
++        "//third_party/spanner_pg/ddl:spangres_direct_schema_printer_impl",
++        "//third_party/spanner_pg/ddl:spangres_schema_printer",
++        "//third_party/spanner_pg/interface:emulator_parser",
++        "//third_party/spanner_pg/interface:parser_interface",
++        "//third_party/spanner_pg/shims:error_shim",
++        "//third_party/spanner_pg/shims:memory_context_pg_arena",
++    ],
++)
++
++# The DDL proto's descriptor set, which googlesql-sys generates Rust types from.
++filegroup(
++    name = "spanbolt_ddl_descriptors",
++    srcs = ["//backend/schema/ddl:operations_proto"],
++    visibility = ["//visibility:public"],
++)
++# SPANBOLT END
 diff -ruN -x _ a/third_party/spanner_pg/bootstrap_catalog/BUILD b/third_party/spanner_pg/bootstrap_catalog/BUILD
---- a/third_party/spanner_pg/bootstrap_catalog/BUILD	2026-10-14 06:11:25
-+++ b/third_party/spanner_pg/bootstrap_catalog/BUILD	2026-12-03 14:18:01
+--- a/third_party/spanner_pg/bootstrap_catalog/BUILD
++++ b/third_party/spanner_pg/bootstrap_catalog/BUILD
 @@ -167,18 +167,16 @@
      # B back to A.
      cmd = """\
@@ -38,8 +93,8 @@ diff -ruN -x _ a/third_party/spanner_pg/bootstrap_catalog/BUILD b/third_party/sp
          mv /tmp/bootstrap_catalog_info.h $(location bootstrap_catalog_info.h)
          mv /tmp/bootstrap_catalog_info.c $(location bootstrap_catalog_info.c)
 diff -ruN -x _ a/third_party/spanner_pg/catalog/BUILD b/third_party/spanner_pg/catalog/BUILD
---- a/third_party/spanner_pg/catalog/BUILD	2026-10-14 06:11:25
-+++ b/third_party/spanner_pg/catalog/BUILD	2026-12-03 14:00:40
+--- a/third_party/spanner_pg/catalog/BUILD
++++ b/third_party/spanner_pg/catalog/BUILD
 @@ -610,9 +610,8 @@
      hdrs = ["spangres_user_catalog.h"],
      deps = [
@@ -52,21 +107,9 @@ diff -ruN -x _ a/third_party/spanner_pg/catalog/BUILD b/third_party/spanner_pg/c
          "@com_google_absl//absl/container:flat_hash_set",
          "@com_google_absl//absl/status",
          "@com_google_absl//absl/strings",
-@@ -716,10 +715,7 @@
-     name = "emulator_functions",
-     srcs = ["emulator_functions.cc"],
-     hdrs = ["emulator_functions.h"],
--    visibility = [
--        "//:__subpackages__",
--        "//backend/query:__subpackages__",
--    ],
-+    visibility = ["//visibility:public"],
-     deps = [
-         ":emulator_function_evaluators",
-         ":jsonb_array_elements_table_valued_function",
 diff -ruN -x _ a/third_party/spanner_pg/codegen/gen_default_values_embed.py b/third_party/spanner_pg/codegen/gen_default_values_embed.py
---- a/third_party/spanner_pg/codegen/gen_default_values_embed.py	2026-10-14 06:11:25
-+++ b/third_party/spanner_pg/codegen/gen_default_values_embed.py	2026-12-03 14:05:37
+--- a/third_party/spanner_pg/codegen/gen_default_values_embed.py
++++ b/third_party/spanner_pg/codegen/gen_default_values_embed.py
 @@ -63,7 +63,7 @@
    """
    # Open textproto file
@@ -77,8 +120,8 @@ diff -ruN -x _ a/third_party/spanner_pg/codegen/gen_default_values_embed.py b/th
  
    default_values = []
 diff -ruN -x _ a/third_party/spanner_pg/codegen/gen_pg_aggregate.py b/third_party/spanner_pg/codegen/gen_pg_aggregate.py
---- a/third_party/spanner_pg/codegen/gen_pg_aggregate.py	2026-10-14 06:11:25
-+++ b/third_party/spanner_pg/codegen/gen_pg_aggregate.py	2026-12-03 14:05:37
+--- a/third_party/spanner_pg/codegen/gen_pg_aggregate.py
++++ b/third_party/spanner_pg/codegen/gen_pg_aggregate.py
 @@ -95,7 +95,7 @@
    """
    # Open textproto file
@@ -89,8 +132,8 @@ diff -ruN -x _ a/third_party/spanner_pg/codegen/gen_pg_aggregate.py b/third_part
  
    pg_aggregate_entries = []
 diff -ruN -x _ a/third_party/spanner_pg/codegen/gen_pg_proc.py b/third_party/spanner_pg/codegen/gen_pg_proc.py
---- a/third_party/spanner_pg/codegen/gen_pg_proc.py	2026-10-14 06:11:25
-+++ b/third_party/spanner_pg/codegen/gen_pg_proc.py	2026-12-03 14:05:37
+--- a/third_party/spanner_pg/codegen/gen_pg_proc.py
++++ b/third_party/spanner_pg/codegen/gen_pg_proc.py
 @@ -112,7 +112,7 @@
    """
    # Open textproto file
@@ -100,21 +143,9 @@ diff -ruN -x _ a/third_party/spanner_pg/codegen/gen_pg_proc.py b/third_party/spa
    text_format.Parse(file_content, catalog_proto)
  
    pg_proc_entries = []
-diff -ruN -x _ a/third_party/spanner_pg/datatypes/extended/BUILD b/third_party/spanner_pg/datatypes/extended/BUILD
---- a/third_party/spanner_pg/datatypes/extended/BUILD	2026-10-14 06:11:25
-+++ b/third_party/spanner_pg/datatypes/extended/BUILD	2026-12-03 14:14:37
-@@ -35,7 +35,7 @@
- # Libraries used for dealing with extended types that are spanner-specific and not part
- # of the GoogleSQL standard.
- package(
--    default_visibility = ["//:__subpackages__"],
-+    default_visibility = ["//visibility:public"],  # spanbolt: the shim uses the PG types
- )
- 
- licenses(["notice"])
 diff -ruN -x _ a/third_party/spanner_pg/errors/error_generator.bzl b/third_party/spanner_pg/errors/error_generator.bzl
---- a/third_party/spanner_pg/errors/error_generator.bzl	2026-10-14 06:11:25
-+++ b/third_party/spanner_pg/errors/error_generator.bzl	2026-12-03 14:05:37
+--- a/third_party/spanner_pg/errors/error_generator.bzl
++++ b/third_party/spanner_pg/errors/error_generator.bzl
 @@ -73,7 +73,7 @@
          outs = [h_file, cc_file],
          cmd = (
@@ -125,8 +156,8 @@ diff -ruN -x _ a/third_party/spanner_pg/errors/error_generator.bzl b/third_party
              " --namespace=" + namespace +
              " --file_basename=" + name +
 diff -ruN -x _ a/third_party/spanner_pg/interface/BUILD b/third_party/spanner_pg/interface/BUILD
---- a/third_party/spanner_pg/interface/BUILD	2026-10-14 06:11:25
-+++ b/third_party/spanner_pg/interface/BUILD	2026-12-03 14:00:25
+--- a/third_party/spanner_pg/interface/BUILD
++++ b/third_party/spanner_pg/interface/BUILD
 @@ -490,7 +490,7 @@
          "engine_builtin_function_catalog.h",
      ],
@@ -136,13 +167,7 @@ diff -ruN -x _ a/third_party/spanner_pg/interface/BUILD b/third_party/spanner_pg
          "@com_google_absl//absl/status",
          "@com_google_absl//absl/status:statusor",
          "@com_google_googlesql//googlesql/public:function",
-@@ -503,12 +503,13 @@
-     name = "emulator_parser",
-     srcs = ["emulator_parser.cc"],
-     hdrs = ["emulator_parser.h"],
-+    visibility = ["//visibility:public"],
-     deps = [
-         ":emulator_builtin_function_catalog",
+@@ -508,7 +508,7 @@
          ":implementations_without_parser",
          ":interfaces_with_stub_implementations",
          ":parser_interface",
@@ -152,8 +177,8 @@ diff -ruN -x _ a/third_party/spanner_pg/interface/BUILD b/third_party/spanner_pg
          "//third_party/spanner_pg/shims:error_shim",
          "//third_party/spanner_pg/src/backend:backend_with_shims",
 diff -ruN -x _ a/third_party/spanner_pg/postgres_includes/BUILD b/third_party/spanner_pg/postgres_includes/BUILD
---- a/third_party/spanner_pg/postgres_includes/BUILD	2026-10-14 06:11:25
-+++ b/third_party/spanner_pg/postgres_includes/BUILD	2026-12-03 14:05:37
+--- a/third_party/spanner_pg/postgres_includes/BUILD
++++ b/third_party/spanner_pg/postgres_includes/BUILD
 @@ -117,7 +117,7 @@
          "nodes.inc",
      ],
@@ -163,21 +188,9 @@ diff -ruN -x _ a/third_party/spanner_pg/postgres_includes/BUILD b/third_party/sp
              < $(location //third_party/spanner_pg/src/backend/nodes:nodetags.h) \
              | sort > $(location nodes.inc)
      """,
-diff -ruN -x _ a/third_party/spanner_pg/shims/BUILD b/third_party/spanner_pg/shims/BUILD
---- a/third_party/spanner_pg/shims/BUILD	2026-10-14 06:11:25
-+++ b/third_party/spanner_pg/shims/BUILD	2026-12-03 14:00:33
-@@ -263,7 +263,7 @@
-         # TSAN OOMs).
-         "-fexceptions",
-     ],
--    visibility = ["//:__subpackages__"],
-+    visibility = ["//visibility:public"],
-     deps = [
-         ":memory_context_manager",
-         ":memory_reservation_holder",
 diff -ruN -x _ a/third_party/spanner_pg/src/backend/BUILD b/third_party/spanner_pg/src/backend/BUILD
---- a/third_party/spanner_pg/src/backend/BUILD	2026-10-14 06:11:25
-+++ b/third_party/spanner_pg/src/backend/BUILD	2026-12-03 14:11:44
+--- a/third_party/spanner_pg/src/backend/BUILD
++++ b/third_party/spanner_pg/src/backend/BUILD
 @@ -85,8 +85,11 @@
      linkopts = [
          "-ldl",
@@ -193,8 +206,8 @@ diff -ruN -x _ a/third_party/spanner_pg/src/backend/BUILD b/third_party/spanner_
          "//third_party/spanner_pg/src/backend/access/brin",
          "//third_party/spanner_pg/src/backend/access/common",
 diff -ruN -x _ a/third_party/spanner_pg/src/backend/catalog/BUILD b/third_party/spanner_pg/src/backend/catalog/BUILD
---- a/third_party/spanner_pg/src/backend/catalog/BUILD	2026-10-14 06:11:25
-+++ b/third_party/spanner_pg/src/backend/catalog/BUILD	2026-12-03 14:17:39
+--- a/third_party/spanner_pg/src/backend/catalog/BUILD
++++ b/third_party/spanner_pg/src/backend/catalog/BUILD
 @@ -203,7 +203,8 @@
      # included first.  Otherwise genbki.pl will not link
      # B back to A.
@@ -215,8 +228,8 @@ diff -ruN -x _ a/third_party/spanner_pg/src/backend/catalog/BUILD b/third_party/
      tools = [
          "genbki.pl",
 diff -ruN -x _ a/third_party/spanner_pg/src/include/pg_config.h b/third_party/spanner_pg/src/include/pg_config.h
---- a/third_party/spanner_pg/src/include/pg_config.h	2026-10-14 06:11:25
-+++ b/third_party/spanner_pg/src/include/pg_config.h	2026-12-03 14:08:26
+--- a/third_party/spanner_pg/src/include/pg_config.h
++++ b/third_party/spanner_pg/src/include/pg_config.h
 @@ -1056,3 +1056,31 @@
  /* Define to the type of an unsigned integer type wide enough to hold a
     pointer, if such a type exists, and if the system does not define it. */
@@ -250,8 +263,8 @@ diff -ruN -x _ a/third_party/spanner_pg/src/include/pg_config.h b/third_party/sp
 +#endif
 +/* SPANBOLT END */
 diff -ruN -x _ a/third_party/spanner_pg/src/include/pg_config_os.h b/third_party/spanner_pg/src/include/pg_config_os.h
---- a/third_party/spanner_pg/src/include/pg_config_os.h	2026-10-14 06:11:25
-+++ b/third_party/spanner_pg/src/include/pg_config_os.h	2026-12-03 14:08:26
+--- a/third_party/spanner_pg/src/include/pg_config_os.h
++++ b/third_party/spanner_pg/src/include/pg_config_os.h
 @@ -1,3 +1,8 @@
 +/* SPANBOLT BEGIN */
 +#ifdef __APPLE__
@@ -269,8 +282,8 @@ diff -ruN -x _ a/third_party/spanner_pg/src/include/pg_config_os.h b/third_party
 +#endif
 +/* SPANBOLT END */
 diff -ruN -x _ a/third_party/spanner_pg/src/port/strlcat.c b/third_party/spanner_pg/src/port/strlcat.c
---- a/third_party/spanner_pg/src/port/strlcat.c	2026-10-14 06:11:25
-+++ b/third_party/spanner_pg/src/port/strlcat.c	2026-12-03 14:09:55
+--- a/third_party/spanner_pg/src/port/strlcat.c
++++ b/third_party/spanner_pg/src/port/strlcat.c
 @@ -21,7 +21,10 @@
  
  #include "c.h"
@@ -289,8 +302,8 @@ diff -ruN -x _ a/third_party/spanner_pg/src/port/strlcat.c b/third_party/spanner
 +
 +#endif /* HAVE_STRLCAT */
 diff -ruN -x _ a/third_party/spanner_pg/src/port/strlcpy.c b/third_party/spanner_pg/src/port/strlcpy.c
---- a/third_party/spanner_pg/src/port/strlcpy.c	2026-10-14 06:11:25
-+++ b/third_party/spanner_pg/src/port/strlcpy.c	2026-12-03 14:09:55
+--- a/third_party/spanner_pg/src/port/strlcpy.c
++++ b/third_party/spanner_pg/src/port/strlcpy.c
 @@ -34,7 +34,10 @@
  
  #include "c.h"

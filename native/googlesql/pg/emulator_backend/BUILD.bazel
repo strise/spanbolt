@@ -51,8 +51,6 @@ cc_library(
         "@com_google_googlesql//googlesql/public:language_options",
         "@com_google_googlesql//googlesql/public:simple_catalog",
         "@com_google_googlesql//googlesql/public:type",
-        "@spanner_emulator//third_party/spanner_pg/catalog:emulator_functions",
-        "@spanner_emulator//third_party/spanner_pg/datatypes/extended:pg_jsonb_type",
-        "@spanner_emulator//third_party/spanner_pg/datatypes/extended:pg_numeric_type",
+        "@spanner_emulator//third_party/spanner_pg:spanbolt_backend_deps",
     ],
 )

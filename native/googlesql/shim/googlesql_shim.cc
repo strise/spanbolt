@@ -37,13 +37,8 @@
 #include "googlesql/resolved_ast/resolved_node_kind.pb.h"
 #include "nlohmann/json.hpp"
 #include "re2/re2.h"
-// Spike #225: spanner_pg.
-#include "backend/query/function_catalog.h"
 #include "backend/query/queryable_table.h"
-#include "third_party/spanner_pg/datatypes/extended/pg_jsonb_type.h"
-#include "third_party/spanner_pg/datatypes/extended/pg_numeric_type.h"
-#include "third_party/spanner_pg/interface/emulator_parser.h"
-#include "third_party/spanner_pg/shims/memory_context_pg_arena.h"
+#include "shim/pg.h"
 #include "shim/spanner_functions.h"
 
 // One table definition. Catalogs refer to tables without owning them, so a
@@ -303,11 +298,11 @@ absl::StatusOr<const googlesql::Type*> ColumnType(const std::string& name) {
     if (auto it = types->find(name); it != types->end()) return it->second;
   }
   const googlesql::Type* type = nullptr;
-  // Spike #225: the PostgreSQL dialect's extended types.
+  // The PostgreSQL dialect's extended types.
   if (name == "PG.NUMERIC") {
-    type = postgres_translator::spangres::datatypes::GetPgNumericType();
+    type = spanbolt::pg::NumericType();
   } else if (name == "PG.JSONB") {
-    type = postgres_translator::spangres::datatypes::GetPgJsonbType();
+    type = spanbolt::pg::JsonbType();
   } else if (name == kFileDescriptorSetType) {
     // INFORMATION_SCHEMA.SCHEMATA.PROTO_BUNDLE, the one PROTO column. Made
     // directly: Spanner's language options name no proto types, so the
@@ -367,7 +362,7 @@ absl::StatusOr<std::unique_ptr<gsql_table>> BuildTable(
   }
   auto out = std::make_unique<gsql_table>();
   out->full_name = table_name;
-  // A QueryableTable so spanner_pg can read the primary key (spike #225).
+  // A QueryableTable so the PostgreSQL translator can read the primary key.
   auto queryable =
       std::make_unique<google::spanner::emulator::backend::QueryableTable>(
           local_name);
@@ -463,6 +458,32 @@ absl::StatusOr<std::unique_ptr<gsql_catalog>> BuildCatalog(
   return out;
 }
 
+// Declares the parameters of `params_text` ({"name":"TYPE"}, null for an
+// untyped one) in `options`, with types made in `factory`.
+absl::Status AddParameters(const gsql_catalog& cat,
+                           const std::string& params_text,
+                           googlesql::TypeFactory* factory,
+                           googlesql::AnalyzerOptions& options) {
+  if (params_text.empty()) return absl::OkStatus();
+  json params = json::parse(params_text, nullptr, false);
+  if (params.is_discarded() || !params.is_object()) {
+    return absl::InvalidArgumentError("params JSON is not an object");
+  }
+  for (const auto& [name, type_name] : params.items()) {
+    // null = untyped parameter; the analyser infers its type.
+    if (type_name.is_null()) {
+      options.set_allow_undeclared_parameters(true);
+      continue;
+    }
+    auto type = ParseType(type_name.get<std::string>(), cat.options,
+                          cat.catalog.get(), factory);
+    if (!type.ok()) return type.status();
+    absl::Status s = options.AddQueryParameter(name, *type);
+    if (!s.ok()) return s;
+  }
+  return absl::OkStatus();
+}
+
 absl::StatusOr<std::string> Analyze(const gsql_catalog& cat,
                                     const std::string& sql,
                                     const std::string& params_text,
@@ -481,24 +502,8 @@ absl::StatusOr<std::string> Analyze(const gsql_catalog& cat,
     options.mutable_language()->set_name_resolution_mode(
         googlesql::NAME_RESOLUTION_STRICT);
   }
-  if (!params_text.empty()) {
-    json params = json::parse(params_text, nullptr, false);
-    if (params.is_discarded() || !params.is_object()) {
-      return absl::InvalidArgumentError("params JSON is not an object");
-    }
-    for (const auto& [name, type_name] : params.items()) {
-      // null = untyped parameter; the analyser infers its type.
-      if (type_name.is_null()) {
-        options.set_allow_undeclared_parameters(true);
-        continue;
-      }
-      auto type = ParseType(type_name.get<std::string>(), cat.options,
-                            cat.catalog.get(), &call_factory);
-      if (!type.ok()) return type.status();
-      absl::Status s = options.AddQueryParameter(name, *type);
-      if (!s.ok()) return s;
-    }
-  }
+  absl::Status params = AddParameters(cat, params_text, &call_factory, options);
+  if (!params.ok()) return params;
   std::unique_ptr<const googlesql::AnalyzerOutput> output;
   absl::Status status = googlesql::AnalyzeStatement(
       sql, options,
@@ -513,30 +518,18 @@ absl::StatusOr<std::string> Analyze(const gsql_catalog& cat,
   return proto.SerializeAsString();
 }
 
-// Spike #225: what the emulator's AnalyzePostgreSQL does
-// (backend/query/query_engine_util.cc), over this catalog's tables.
+// A PostgreSQL statement over the catalog's tables. Parameter types are made
+// in a factory that outlives the translation's own (spanner_pg's call factory
+// is internal to it).
 absl::StatusOr<std::string> AnalyzePg(const gsql_catalog& cat,
-                                      const std::string& sql) {
-  googlesql::TypeFactory call_factory;
+                                      const std::string& sql,
+                                      const std::string& params_text) {
+  googlesql::TypeFactory param_factory;
   googlesql::AnalyzerOptions options = cat.options;
-  options.CreateDefaultArenasIfNotSet();
-  auto arena = postgres_translator::spangres::MemoryContextPGArena::Init(nullptr);
-  if (!arena.ok()) return arena.status();
-  // PG needs ASC NULLS LAST and DESC NULLS FIRST for functions implemented as
-  // a SQL rewrite.
-  options.mutable_language()->EnableLanguageFeature(
-      googlesql::FEATURE_NULLS_FIRST_LAST_IN_ORDER_BY);
-  auto output = postgres_translator::spangres::ParseAndAnalyzePostgreSQL(
-      sql, cat.tables.get(), options, &call_factory,
-      std::make_unique<google::spanner::emulator::backend::FunctionCatalog>(
-          GlobalTypes()));
-  if (!output.ok()) return output.status();
-
-  googlesql::AnyResolvedStatementProto proto;
-  googlesql::Type::FileDescriptorSetMap fdsets;
-  absl::Status status = (*output)->resolved_statement()->SaveTo(&fdsets, &proto);
-  if (!status.ok()) return status;
-  return proto.SerializeAsString();
+  absl::Status params =
+      AddParameters(cat, params_text, &param_factory, options);
+  if (!params.ok()) return params;
+  return spanbolt::pg::Analyze(sql, cat.tables.get(), std::move(options));
 }
 
 // The tables of a catalog, where the ones named in `exact` (by full name) are
@@ -942,9 +935,33 @@ gsql_result gsql_analyze(const gsql_catalog* catalog, const char* sql,
 }
 
 gsql_result gsql_pg_analyze(const gsql_catalog* catalog, const char* sql,
-                            size_t sql_len) {
+                            size_t sql_len, const char* params_json,
+                            size_t params_len) {
+  absl::StatusOr<std::string> result;
+  try {
+    result = AnalyzePg(*catalog, std::string(sql, sql_len),
+                       params_json == nullptr
+                           ? std::string()
+                           : std::string(params_json, params_len));
+  } catch (const std::exception& e) {
+    result = absl::InvalidArgumentError(absl::StrCat("params JSON: ", e.what()));
+  }
+  if (!result.ok()) return Error(result.status());
+  return gsql_result{0, CopyBytes(*result), gsql_buf{nullptr, 0}};
+}
+
+gsql_result gsql_pg_translate_ddl(const char* sql, size_t sql_len) {
   absl::StatusOr<std::string> result =
-      AnalyzePg(*catalog, std::string(sql, sql_len));
+      spanbolt::pg::TranslateDdl(std::string(sql, sql_len));
+  if (!result.ok()) return Error(result.status());
+  return gsql_result{0, CopyBytes(*result), gsql_buf{nullptr, 0}};
+}
+
+gsql_result gsql_pg_print_ddl(const uint8_t* statements, size_t len) {
+  absl::StatusOr<std::string> result = spanbolt::pg::PrintDdl(
+      statements == nullptr
+          ? std::string()
+          : std::string(reinterpret_cast<const char*>(statements), len));
   if (!result.ok()) return Error(result.status());
   return gsql_result{0, CopyBytes(*result), gsql_buf{nullptr, 0}};
 }

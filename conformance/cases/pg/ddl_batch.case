@@ -1,0 +1,128 @@
+# A DDL request whose statements fail part way (#231 follow-up). Cloud Spanner applies statements in
+# order and keeps the ones before the failing statement: the operation fails with those statements'
+# commit timestamps. The emulator rejects the whole request and applies none. A statement that
+# doesn't parse fails the request before anything applies, in both.
+dialect: postgresql
+tags: ddl
+schema:
+  CREATE TABLE ledgers (ledger_id bigint PRIMARY KEY, memo varchar(30), body jsonb)
+
+case missing_table
+ddl op=b:
+  ALTER TABLE ledgers ADD COLUMN balance numeric;
+  CREATE INDEX ledgers_nope ON no_such_ledgers (memo)
+expect:
+  error: NOT_FOUND
+  message: Table not found: no_such_ledgers
+expect@spanner:
+  same
+get_operation op=b meta
+expect:
+  counts: [-1]
+expect@spanner:
+  counts: [1,1,2,1]
+query:
+  SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'ledgers' ORDER BY ordinal_position
+expect:
+  columns: column_name STRING
+  ["ledger_id"]
+  ["memo"]
+  ["body"]
+expect@spanner:
+  columns: column_name STRING
+  ["ledger_id"]
+  ["memo"]
+  ["body"]
+  ["balance"]
+ddl:
+  ALTER TABLE ledgers DROP COLUMN balance
+expect:
+  error: NOT_FOUND
+  message: Column not found in table ledgers: balance
+expect@spanner:
+  ok
+
+case duplicate_column_third
+ddl op=b:
+  ALTER TABLE ledgers ADD COLUMN balance numeric;
+  CREATE TABLE ledger_lines (line_id bigint PRIMARY KEY, amount numeric);
+  ALTER TABLE ledgers ADD COLUMN balance bigint;
+  CREATE TABLE ledger_tags (tag_id bigint PRIMARY KEY)
+expect:
+  error: FAILED_PRECONDITION
+  message: Duplicate column name ledgers.balance.
+expect@spanner:
+  same
+get_operation op=b meta
+expect:
+  counts: [-1]
+expect@spanner:
+  counts: [1,1,4,2]
+query:
+  SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name IN ('ledgers', 'ledger_lines', 'ledger_tags') ORDER BY table_name, ordinal_position
+expect:
+  columns: table_name STRING, column_name STRING
+  ["ledgers","ledger_id"]
+  ["ledgers","memo"]
+  ["ledgers","body"]
+expect@spanner:
+  columns: table_name STRING, column_name STRING
+  ["ledger_lines","line_id"]
+  ["ledger_lines","amount"]
+  ["ledgers","ledger_id"]
+  ["ledgers","memo"]
+  ["ledgers","body"]
+  ["ledgers","balance"]
+
+case index_on_jsonb
+ddl op=b:
+  ALTER TABLE ledgers ADD COLUMN balance numeric;
+  CREATE INDEX ledgers_by_body ON ledgers (body)
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot reference PG.JSONB body in the creation of index ledgers_by_body.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Index ledgers_by_body is defined on a column of unsupported type PG.JSONB.
+get_operation op=b meta
+expect:
+  counts: [-1]
+expect@spanner:
+  counts: [1,1,2,1]
+query:
+  SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'ledgers' ORDER BY ordinal_position
+expect:
+  columns: column_name STRING
+  ["ledger_id"]
+  ["memo"]
+  ["body"]
+expect@spanner:
+  columns: column_name STRING
+  ["ledger_id"]
+  ["memo"]
+  ["body"]
+  ["balance"]
+
+case syntax_error
+ddl op=b:
+  ALTER TABLE ledgers ADD COLUMN balance numeric;
+  ALTER TABLE ledgers ADD COLUMNN broken bigint
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] syntax error at or near "bigint"; failed to parse the DDL statements.
+expect@spanner:
+  same
+get_operation op=b meta
+expect:
+  counts: [-1]
+expect@spanner:
+  same
+query:
+  SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'ledgers' ORDER BY ordinal_position
+expect:
+  columns: column_name STRING
+  ["ledger_id"]
+  ["memo"]
+  ["body"]
+expect@spanner:
+  same

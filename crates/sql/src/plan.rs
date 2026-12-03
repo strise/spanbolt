@@ -3084,6 +3084,38 @@ impl<'c> Planner<'c> {
             "pending_commit_timestamp" => {
                 return Err(Error::invalid_argument(PENDING_COMMIT_TIMESTAMP_USE));
             }
+            // PostgreSQL's `nextval('seq')` and `spanner.get_internal_sequence_state('seq')`: the
+            // translator calls them with the sequence's name as a STRING (GoogleSQL calls are
+            // marker parameters, `crate::seq_calls`).
+            "get_next_sequence_value" | "get_internal_sequence_state" if args.len() == 1 => {
+                let next = name == "get_next_sequence_value";
+                if next {
+                    self.draws_sequence = true;
+                }
+                let a0 = args.remove(0);
+                let production = !self.opts.emulator_compat;
+                Arc::new(move |cx: &Cx, env: &Env| {
+                    let seq = match a0(cx, env)? {
+                        Value::String(s) => s,
+                        Value::Null => return Ok(Value::Null),
+                        _ => return Err(Error::internal("sequence name is not a STRING")),
+                    };
+                    let v = if next {
+                        cx.seq.next(&seq).map(Value::Int64)
+                    } else {
+                        cx.seq
+                            .state(&seq)
+                            .map(|s| s.map_or(Value::Null, Value::Int64))
+                    };
+                    v.map_err(|e| {
+                        if e.code == Code::NotFound {
+                            Error::not_found(crate::seq_calls::not_found_message(&seq, production))
+                        } else {
+                            e
+                        }
+                    })
+                })
+            }
             _ => {
                 let sig = Sig {
                     name: &name,

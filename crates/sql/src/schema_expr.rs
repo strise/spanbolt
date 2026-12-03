@@ -420,6 +420,13 @@ impl ExprEvaluator for SchemaExprs {
                 },
             )
         };
+        // A PostgreSQL database's `nextval('nope')`: the error is the DDL's own, unescaped.
+        if schema.dialect == spanbolt_ddl::Dialect::PostgreSql
+            && let Some(r) = crate::seq_calls::rewrite(expr, true)
+            && let Some((_, e)) = crate::seq_calls::missing(expr, &r.calls, schema, !compat)
+        {
+            return Err(Error::invalid_argument(prefixed(&e.message)));
+        }
         let cat = self.catalog(table)?;
         let stmt = match crate::analyze::statement(&cat, &sql, &row_param(table), Some(schema)) {
             Ok(s) => s,

@@ -30,6 +30,8 @@ pub(crate) struct Call {
     pub name: String,
     /// Byte offset of the name in the original text.
     pub at: usize,
+    /// Named with a string literal (a PostgreSQL database's `nextval('seq')`).
+    pub string: bool,
 }
 
 pub(crate) struct Rewritten {
@@ -112,18 +114,32 @@ fn mentions(sql: &str) -> bool {
 }
 
 /// `sql` with its sequence calls replaced by marker parameters, or `None` when it has none (or
-/// doesn't lex).
-pub(crate) fn rewrite(sql: &str) -> Option<Rewritten> {
-    replace_calls(sql, |c| format!("@{}", marker(c.f, &c.name)))
+/// doesn't lex). With `strings`, a call may also name its sequence with a string literal
+/// (`GET_NEXT_SEQUENCE_VALUE("seq")`): how a PostgreSQL database's translated `nextval('seq')`
+/// reads.
+pub(crate) fn rewrite(sql: &str, strings: bool) -> Option<Rewritten> {
+    replace_calls(sql, strings, |c| format!("@{}", marker(c.f, &c.name)))
 }
 
 /// `sql` with its sequence calls replaced by `CAST(NULL AS INT64)`: what a view body is checked
 /// as, since the analyser takes no parameters there.
-pub(crate) fn as_null_ints(sql: &str) -> Option<Rewritten> {
-    replace_calls(sql, |_| "CAST(NULL AS INT64)".to_string())
+pub(crate) fn as_null_ints(sql: &str, strings: bool) -> Option<Rewritten> {
+    replace_calls(sql, strings, |_| "CAST(NULL AS INT64)".to_string())
 }
 
-fn replace_calls(sql: &str, replacement: impl Fn(&Call) -> String) -> Option<Rewritten> {
+/// The text of the plain string literal (no escapes) `rest` starts with.
+fn string_literal(rest: &str) -> Option<&str> {
+    let q = rest.chars().next().filter(|&c| c == '\'' || c == '"')?;
+    let end = rest[1..].find(q)?;
+    let body = &rest[1..1 + end];
+    (!body.contains('\\')).then_some(body)
+}
+
+fn replace_calls(
+    sql: &str,
+    strings: bool,
+    replacement: impl Fn(&Call) -> String,
+) -> Option<Rewritten> {
     if !mentions(sql) {
         return None;
     }
@@ -145,6 +161,25 @@ fn replace_calls(sql: &str, replacement: impl Fn(&Call) -> String) -> Option<Rew
             }
             if !sym(i + 1, "(") {
                 return None;
+            }
+            if strings
+                && let Some((SqlToken::Literal, lit)) = toks.get(i + 2)
+                && let Some(name) = string_literal(&sql[*lit..])
+                && let Some((SqlToken::Sym(")"), close)) = toks.get(i + 3)
+            {
+                return Some((
+                    i + 3,
+                    (
+                        start,
+                        close + 1,
+                        Call {
+                            f,
+                            name: name.to_string(),
+                            at: lit + 1,
+                            string: true,
+                        },
+                    ),
+                ));
             }
             let (kw, kw_quoted, _) = ident(i + 2)?;
             if kw_quoted || !kw.eq_ignore_ascii_case("SEQUENCE") {
@@ -175,6 +210,7 @@ fn replace_calls(sql: &str, replacement: impl Fn(&Call) -> String) -> Option<Rew
                         f,
                         name: parts.join("."),
                         at,
+                        string: false,
                     },
                 ),
             ))
@@ -225,8 +261,14 @@ pub(crate) fn location(sql: &str, at: usize) -> (usize, usize) {
     (line, col)
 }
 
-/// The first call naming a sequence `schema` lacks, with the error the analyser gives for it.
-pub(crate) fn missing(sql: &str, calls: &[Call], schema: &Schema) -> Option<(usize, Error)> {
+/// The first call naming a sequence `schema` lacks, with the error the analyser gives for it
+/// (`production`: Cloud Spanner's wording for a PostgreSQL database's string form).
+pub(crate) fn missing(
+    sql: &str,
+    calls: &[Call],
+    schema: &Schema,
+    production: bool,
+) -> Option<(usize, Error)> {
     calls.iter().find_map(|c| {
         if schema
             .sequences
@@ -234,12 +276,29 @@ pub(crate) fn missing(sql: &str, calls: &[Call], schema: &Schema) -> Option<(usi
         {
             return None;
         }
+        // PostgreSQL's DDL names no position.
+        if c.string {
+            return Some((
+                c.at,
+                Error::invalid_argument(not_found_message(&c.name, production)),
+            ));
+        }
         let (line, col) = location(sql, c.at);
         Some((
             c.at,
             Error::invalid_argument(format!("Sequence not found: {} [at {line}:{col}]", c.name)),
         ))
     })
+}
+
+/// A PostgreSQL database's error for a sequence name that names none: the emulator's, or Cloud
+/// Spanner's with `production`.
+pub(crate) fn not_found_message(name: &str, production: bool) -> String {
+    if production {
+        format!("Sequence {name} does not exist")
+    } else {
+        format!("Sequence not found: {name}")
+    }
 }
 
 /// The byte offset in `sql` of an analyser error's `[at line:column]`.
@@ -318,7 +377,7 @@ mod tests {
     #[test]
     fn rewrite_keeps_positions() {
         let sql = "SELECT GET_NEXT_SEQUENCE_VALUE(SEQUENCE Seq) AS v, Nope";
-        let r = rewrite(sql).expect("rewritten");
+        let r = rewrite(sql, false).expect("rewritten");
         assert_eq!(r.sql.len(), sql.len());
         assert!(r.sql.starts_with("SELECT @__sbseqn_seq "));
         assert_eq!(r.sql.find("Nope"), sql.find("Nope"));
@@ -327,7 +386,8 @@ mod tests {
             [Call {
                 f: SeqFn::Next,
                 name: "Seq".into(),
-                at: 40
+                at: 40,
+                string: false,
             }]
         );
         assert_eq!(location(sql, 40), (1, 41));
@@ -336,7 +396,7 @@ mod tests {
     #[test]
     fn rewrite_paths_comments_and_lines() {
         let sql = "SELECT GET_NEXT_SEQUENCE_VALUE( /* c */ SEQUENCE\n  sch . `S` ) AS v,\n get_internal_sequence_state(SEQUENCE T), 'GET_NEXT_SEQUENCE_VALUE(SEQUENCE Seq)'";
-        let r = rewrite(sql).expect("rewritten");
+        let r = rewrite(sql, false).expect("rewritten");
         let names: Vec<_> = r.calls.iter().map(|c| (c.f, c.name.as_str())).collect();
         assert_eq!(names, [(SeqFn::Next, "sch.S"), (SeqFn::State, "T")]);
         assert_eq!(r.sql.matches('\n').count(), 2);
@@ -347,9 +407,25 @@ mod tests {
 
     #[test]
     fn string_arguments_and_other_functions_stay() {
-        assert!(rewrite("SELECT GET_NEXT_SEQUENCE_VALUE('Seq')").is_none());
-        assert!(rewrite("SELECT x.GET_NEXT_SEQUENCE_VALUE(SEQUENCE s)").is_none());
-        assert!(rewrite("SELECT 1").is_none());
+        assert!(rewrite("SELECT GET_NEXT_SEQUENCE_VALUE('Seq')", false).is_none());
+        assert!(rewrite("SELECT x.GET_NEXT_SEQUENCE_VALUE(SEQUENCE s)", false).is_none());
+        assert!(rewrite("SELECT 1", false).is_none());
+    }
+
+    #[test]
+    fn string_arguments_with_strings() {
+        let r = rewrite("GET_NEXT_SEQUENCE_VALUE(\"seq\") + 1", true).expect("rewritten");
+        assert!(r.sql.starts_with("@__sbseqn_seq"));
+        assert_eq!(
+            r.calls,
+            [Call {
+                f: SeqFn::Next,
+                name: "seq".into(),
+                at: 25,
+                string: true,
+            }]
+        );
+        assert!(rewrite("GET_NEXT_SEQUENCE_VALUE(CONCAT('a', 'b'))", true).is_none());
     }
 
     #[test]

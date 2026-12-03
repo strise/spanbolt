@@ -331,7 +331,7 @@ impl<'a> SeqCx<'a> {
             .schema
             .sequences
             .get(&key)
-            .ok_or_else(|| Error::invalid_argument(format!("Sequence not found: {name}")))?;
+            .ok_or_else(|| Error::not_found(format!("Sequence not found: {name}")))?;
         Ok((seq, key))
     }
 

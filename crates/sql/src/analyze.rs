@@ -39,7 +39,9 @@ pub(crate) fn map_error(e: googlesql_sys::AnalyzeError) -> Error {
 
 /// Analyses one statement and checks it against Spanner's query size limits. Its sequence calls
 /// become marker parameters (`crate::seq_calls`) and must name sequences of `sequences` (`None`:
-/// not checked, for a schema expression, whose catalog lacks them; DDL checked them).
+/// not checked, for a schema expression, whose catalog lacks them; DDL checked them). A schema
+/// expression of a PostgreSQL database (`sequences` of that dialect, or `None`: DDL accepted it)
+/// may name its sequence with a string, as the translated `nextval('seq')` does.
 pub fn statement(
     cat: &SqlCatalog,
     sql: &str,
@@ -50,13 +52,16 @@ pub fn statement(
     if cat.schema.dialect == spanbolt_ddl::Dialect::PostgreSql {
         return crate::pg_query::statement(cat, sql, params);
     }
-    let rewritten = crate::seq_calls::rewrite(sql);
+    let strings = sequences.is_none_or(|s| s.dialect == spanbolt_ddl::Dialect::PostgreSql);
+    let rewritten = crate::seq_calls::rewrite(sql, strings);
     let (text, params) = match &rewritten {
         Some(r) => (r.sql.as_str(), declare_markers(params, &r.calls)),
         None => (sql, params.to_string()),
     };
     let missing = match (&rewritten, sequences) {
-        (Some(r), Some(schema)) => crate::seq_calls::missing(sql, &r.calls, schema),
+        (Some(r), Some(schema)) => {
+            crate::seq_calls::missing(sql, &r.calls, schema, !cat.emulator_compat)
+        }
         _ => None,
     };
     let bytes = match cat.gsql.analyze_raw(text, &params) {
@@ -217,8 +222,10 @@ fn unsupported(cat: &SqlCatalog, e: Error) -> Error {
     e
 }
 
+/// Analyses a stored view's query. Its sequence calls may name the sequence with a string (a
+/// PostgreSQL view's translation; CREATE VIEW rejected that form in a GoogleSQL one).
 pub fn view(gsql: &googlesql_sys::Catalog, sql: &str) -> Result<ResolvedQueryStmtProto> {
-    let stmt = match crate::seq_calls::rewrite(sql) {
+    let stmt = match crate::seq_calls::rewrite(sql, true) {
         Some(r) => gsql.analyze(&r.sql, &declare_markers("{}", &r.calls)),
         None => gsql.analyze(sql, "{}"),
     }

@@ -616,6 +616,12 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
             Value::Bytes(b) => Ok(Value::Int64(b.iter().map(|x| x.count_ones() as i64).sum())),
             _ => Err(Error::internal("bad BIT_COUNT operand")),
         }),
+        "bit_reverse" => strict(|a| match (&a[0], &a[1]) {
+            (Value::Int64(x), Value::Bool(keep_sign)) => {
+                Ok(Value::Int64(bit_reverse(*x, *keep_sign)))
+            }
+            _ => Err(Error::internal("bad BIT_REVERSE operands")),
+        }),
         "$bitwise_and" => bytes_bitwise("&"),
         "$bitwise_or" => bytes_bitwise("|"),
         "$bitwise_xor" => bytes_bitwise("^"),
@@ -634,8 +640,31 @@ fn ln(x: f64) -> f64 {
     if x <= 0.0 { f64::NAN } else { x.ln() }
 }
 
+/// BIT_REVERSE: the 64 bits in reverse order, or with `keep_sign` the sign bit kept and the other
+/// 63 reversed.
+fn bit_reverse(x: i64, keep_sign: bool) -> i64 {
+    if keep_sign {
+        (x & i64::MIN) | (((x & i64::MAX) as u64).reverse_bits() >> 1) as i64
+    } else {
+        x.reverse_bits()
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bit_reverse_matches_the_emulator() {
+        use super::bit_reverse;
+        assert_eq!(bit_reverse(1, true), 1 << 62);
+        assert_eq!(bit_reverse(1, false), i64::MIN);
+        assert_eq!(bit_reverse(-6, true), -5764607523034234881);
+        assert_eq!(bit_reverse(-6, false), 6917529027641081855);
+        assert_eq!(bit_reverse(i64::MAX, false), -2);
+        assert_eq!(bit_reverse(i64::MIN, true), i64::MIN);
+        assert_eq!(bit_reverse(i64::MIN, false), 1);
+        assert_eq!(bit_reverse(12345, true), 5622181184818642944);
+    }
+
     use super::*;
 
     #[test]

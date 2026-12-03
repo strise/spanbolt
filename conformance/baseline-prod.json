@@ -91,9 +91,9 @@
     "ddl": {
       "error": 0,
       "fail": 12,
-      "pass": 746,
+      "pass": 750,
       "skipped": 1,
-      "total": 766,
+      "total": 770,
       "unimplemented": 7
     },
     "diverges-from-emulator": {
@@ -194,10 +194,10 @@
     },
     "information_schema": {
       "error": 0,
-      "fail": 11,
-      "pass": 38,
+      "fail": 16,
+      "pass": 47,
       "skipped": 0,
-      "total": 49,
+      "total": 63,
       "unimplemented": 0
     },
     "int64": {
@@ -314,11 +314,19 @@
     },
     "pg": {
       "error": 0,
-      "fail": 2,
-      "pass": 599,
+      "fail": 7,
+      "pass": 612,
       "skipped": 0,
-      "total": 603,
+      "total": 621,
       "unimplemented": 2
+    },
+    "pg_catalog": {
+      "error": 0,
+      "fail": 5,
+      "pass": 4,
+      "skipped": 0,
+      "total": 9,
+      "unimplemented": 0
     },
     "pg_dml": {
       "error": 0,
@@ -7897,6 +7905,46 @@
     },
     {
       "detail": null,
+      "name": "pg/catalog_numeric_jsonb/columns",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "information_schema",
+        "pg_catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/catalog_numeric_jsonb/columns_added_later",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "information_schema",
+        "pg_catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/catalog_numeric_jsonb/index_columns",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "information_schema",
+        "pg_catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/catalog_numeric_jsonb/attributes",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "information_schema",
+        "pg_catalog"
+      ]
+    },
+    {
+      "detail": null,
       "name": "pg/datetime/extract",
       "status": "pass",
       "tags": [
@@ -8122,6 +8170,42 @@
       "status": "pass",
       "tags": [
         "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_batch/missing_table",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_batch/duplicate_column_third",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_batch/index_on_jsonb",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_batch/syntax_error",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
       ]
     },
     {
@@ -9651,6 +9735,56 @@
       "status": "pass",
       "tags": [
         "pg"
+      ]
+    },
+    {
+      "detail": "line 22:\n  rows (ordered): expected 9, got 9\n    - [\"crew\",\"roadies\",\"IDX_roadies_band_id_8148C81699398C20\",\"INDEX\",\"NO\",\"NO\",\"YES\"]\n    + [\"crew\",\"roadies\",\"IDX_roadies_band_id_9EE739230029A036\",\"INDEX\",\"NO\",\"NO\",\"YES\"]\n    - [\"crew\",\"roadies\",\"IDX_roadies_band_name_0FA5C883F5AE00B8\",\"INDEX\",\"NO\",\"NO\",\"YES\"]\n    + [\"crew\",\"roadies\",\"IDX_roadies_band_name_4A0B6EECD9DE9F28\",\"INDEX\",\"NO\",\"NO\",\"YES\"]\n    - [\"crew\",\"tours\",\"IDX_tours_band_id_N_FC451B64116BF856\",\"INDEX\",\"NO\",\"YES\",\"YES\"]\n    + [\"crew\",\"tours\",\"IDX_tours_band_id_N_03DD59D7E75AB543\",\"INDEX\",\"NO\",\"YES\",\"YES\"]\n    - [\"public\",\"bands\",\"IDX_bands_band_name_U_866E1F4567AA71A0\",\"INDEX\",\"YES\",\"NO\",\"YES\"]\n    + [\"public\",\"bands\",\"IDX_bands_band_name_U_AEC0F79B53900688\",\"INDEX\",\"YES\",\"NO\",\"YES\"]\n    - [\"public\",\"bands\",\"IDX_bands_tag_U_E5279DD591320C70\",\"INDEX\",\"YES\",\"YES\",\"YES\"]\n    + [\"public\",\"bands\",\"IDX_bands_tag_U_80EBEBF5FB914EE6\",\"INDEX\",\"YES\",\"YES\",\"YES\"]\n    - [\"public\",\"followers\",\"IDX_followers_band_tag_N_DEE453E63B465BF6\",\"INDEX\",\"NO\",\"YES\",\"YES\"]\n    + [\"public\",\"followers\",\"IDX_followers_band_tag_N_08C9F87A692E45B0\",\"INDEX\",\"NO\",\"YES\",\"YES\"]\n    - [\"public\",\"grid\",\"IDX_grid_px_py_N_99BDB043C09EAE9F\",\"INDEX\",\"NO\",\"YES\",\"YES\"]\n    + [\"public\",\"grid\",\"IDX_grid_px_py_N_BB29C7C22C37B4F4\",\"INDEX\",\"NO\",\"YES\",\"YES\"]\n    - [\"public\",\"stops\",\"IDX_stops_tour_id_56F6A51823893882\",\"INDEX\",\"NO\",\"NO\",\"YES\"]\n    + [\"public\",\"stops\",\"IDX_stops_tour_id_5E9AB2B2072E39BA\",\"INDEX\",\"NO\",\"NO\",\"YES\"]\n    - [\"public\",\"tours\",\"IDX_tours_band_id_N_EEE52F35D2DD0803\",\"INDEX\",\"NO\",\"YES\",\"YES\"]\n    + [\"public\",\"tours\",\"IDX_tours_band_id_N_0D1EA8A593441C12\",\"INDEX\",\"NO\",\"YES\",\"YES\"]",
+      "name": "pg/generated_names/managed_indexes",
+      "status": "fail",
+      "tags": [
+        "pg",
+        "information_schema",
+        "pg_catalog"
+      ]
+    },
+    {
+      "detail": "line 48:\n  rows (ordered): expected 9, got 9\n    - [\"crew\",\"roadies\",\"IDX_roadies_band_id_8148C81699398C20\"]\n    + [\"crew\",\"roadies\",\"IDX_roadies_band_id_9EE739230029A036\"]\n    - [\"crew\",\"roadies\",\"IDX_roadies_band_name_0FA5C883F5AE00B8\"]\n    + [\"crew\",\"roadies\",\"IDX_roadies_band_name_4A0B6EECD9DE9F28\"]\n    - [\"crew\",\"tours\",\"IDX_tours_band_id_N_FC451B64116BF856\"]\n    + [\"crew\",\"tours\",\"IDX_tours_band_id_N_03DD59D7E75AB543\"]\n    - [\"public\",\"bands\",\"IDX_bands_band_name_U_866E1F4567AA71A0\"]\n    + [\"public\",\"bands\",\"IDX_bands_band_name_U_AEC0F79B53900688\"]\n    - [\"public\",\"bands\",\"IDX_bands_tag_U_E5279DD591320C70\"]\n    + [\"public\",\"bands\",\"IDX_bands_tag_U_80EBEBF5FB914EE6\"]\n    - [\"public\",\"followers\",\"IDX_followers_band_tag_N_DEE453E63B465BF6\"]\n    + [\"public\",\"followers\",\"IDX_followers_band_tag_N_08C9F87A692E45B0\"]\n    - [\"public\",\"grid\",\"IDX_grid_px_py_N_99BDB043C09EAE9F\"]\n    + [\"public\",\"grid\",\"IDX_grid_px_py_N_BB29C7C22C37B4F4\"]\n    - [\"public\",\"stops\",\"IDX_stops_tour_id_56F6A51823893882\"]\n    + [\"public\",\"stops\",\"IDX_stops_tour_id_5E9AB2B2072E39BA\"]\n    - [\"public\",\"tours\",\"IDX_tours_band_id_N_EEE52F35D2DD0803\"]\n    + [\"public\",\"tours\",\"IDX_tours_band_id_N_0D1EA8A593441C12\"]",
+      "name": "pg/generated_names/pg_indexes",
+      "status": "fail",
+      "tags": [
+        "pg",
+        "information_schema",
+        "pg_catalog"
+      ]
+    },
+    {
+      "detail": "line 74:\n  rows (ordered): expected 11, got 11\n    - [\"crew\",\"roadies\",\"FK_roadies_bands_B41AB25692BC1CF6_1\",\"FOREIGN KEY\"]\n    + [\"crew\",\"roadies\",\"FK_roadies_bands_6CD3122A103970E4_1\",\"FOREIGN KEY\"]\n    - [\"crew\",\"roadies\",\"FK_roadies_bands_B41AB25692BC1CF6_2\",\"FOREIGN KEY\"]\n    + [\"crew\",\"roadies\",\"FK_roadies_bands_6CD3122A103970E4_2\",\"FOREIGN KEY\"]\n    - [\"crew\",\"tours\",\"FK_tours_bands_3ACF4F4A9CE3F132_1\",\"FOREIGN KEY\"]\n    + [\"crew\",\"tours\",\"FK_tours_bands_C96EA4C852C5CB94_1\",\"FOREIGN KEY\"]\n    - [\"public\",\"bands\",\"IDX_bands_band_name_U_866E1F4567AA71A0\",\"UNIQUE\"]\n    + [\"public\",\"bands\",\"IDX_bands_band_name_U_AEC0F79B53900688\",\"UNIQUE\"]\n    - [\"public\",\"bands\",\"IDX_bands_tag_U_E5279DD591320C70\",\"UNIQUE\"]\n    + [\"public\",\"bands\",\"IDX_bands_tag_U_80EBEBF5FB914EE6\",\"UNIQUE\"]\n    - [\"public\",\"followers\",\"FK_followers_bands_59BD30C378A31E0D_1\",\"FOREIGN KEY\"]\n    + [\"public\",\"followers\",\"FK_followers_bands_4FCE68B224DFB15B_1\",\"FOREIGN KEY\"]\n    - [\"public\",\"grid\",\"FK_grid_grid_9C8AD1BFF776AC94_1\",\"FOREIGN KEY\"]\n    + [\"public\",\"grid\",\"FK_grid_grid_8B095D757F09C878_1\",\"FOREIGN KEY\"]\n    - [\"public\",\"stops\",\"CK_stops_AD8CFD7E052A355F_1\",\"CHECK\"]\n    + [\"public\",\"stops\",\"CK_stops_2C799BA2AF1D20D8_1\",\"CHECK\"]\n    - [\"public\",\"stops\",\"CK_stops_AD8CFD7E052A355F_2\",\"CHECK\"]\n    + [\"public\",\"stops\",\"CK_stops_2C799BA2AF1D20D8_2\",\"CHECK\"]\n    - [\"public\",\"stops\",\"FK_stops_tours_56CC8787A181DAB0_1\",\"FOREIGN KEY\"]\n    + [\"public\",\"stops\",\"FK_stops_tours_67845757022A8FC8_1\",\"FOREIGN KEY\"]\n      [\"public\",\"tours\",\"fk_tour_band\",\"FOREIGN KEY\"]",
+      "name": "pg/generated_names/constraints",
+      "status": "fail",
+      "tags": [
+        "pg",
+        "information_schema",
+        "pg_catalog"
+      ]
+    },
+    {
+      "detail": "line 104:\n  rows (ordered): expected 7, got 7\n    - [\"crew\",\"FK_roadies_bands_B41AB25692BC1CF6_1\",\"public\",\"PK_bands\"]\n    + [\"crew\",\"FK_roadies_bands_6CD3122A103970E4_1\",\"public\",\"PK_bands\"]\n    - [\"crew\",\"FK_roadies_bands_B41AB25692BC1CF6_2\",\"public\",\"IDX_bands_band_name_U_866E1F4567AA71A0\"]\n    + [\"crew\",\"FK_roadies_bands_6CD3122A103970E4_2\",\"public\",\"IDX_bands_band_name_U_AEC0F79B53900688\"]\n    - [\"crew\",\"FK_tours_bands_3ACF4F4A9CE3F132_1\",\"public\",\"PK_bands\"]\n    + [\"crew\",\"FK_tours_bands_C96EA4C852C5CB94_1\",\"public\",\"PK_bands\"]\n    - [\"public\",\"FK_followers_bands_59BD30C378A31E0D_1\",\"public\",\"IDX_bands_tag_U_E5279DD591320C70\"]\n    + [\"public\",\"FK_followers_bands_4FCE68B224DFB15B_1\",\"public\",\"IDX_bands_tag_U_80EBEBF5FB914EE6\"]\n    - [\"public\",\"FK_grid_grid_9C8AD1BFF776AC94_1\",\"public\",\"PK_grid\"]\n    + [\"public\",\"FK_grid_grid_8B095D757F09C878_1\",\"public\",\"PK_grid\"]\n    - [\"public\",\"FK_stops_tours_56CC8787A181DAB0_1\",\"public\",\"PK_tours\"]\n    + [\"public\",\"FK_stops_tours_67845757022A8FC8_1\",\"public\",\"PK_tours\"]\n      [\"public\",\"fk_tour_band\",\"public\",\"PK_bands\"]",
+      "name": "pg/generated_names/referential_constraints",
+      "status": "fail",
+      "tags": [
+        "pg",
+        "information_schema",
+        "pg_catalog"
+      ]
+    },
+    {
+      "detail": "line 130:\n  rows (ordered): expected 2, got 2\n    - [\"followers\",\"IDX_followers_band_tag_N_DEE453E63B465BF6\"]\n    + [\"followers\",\"IDX_followers_band_tag_N_08C9F87A692E45B0\"]\n    - [\"followers\",\"IDX_followers_tour_id_N_01D96850C84DEC3C\"]\n    + [\"followers\",\"IDX_followers_tour_id_N_06E8DE054C1512D3\"]\nline 140:\n  rows (ordered): expected 3, got 3\n    - [\"CK_followers_C317BAB12126B4C4_1\",\"CHECK\"]\n    + [\"CK_followers_8738C9F8E977C88E_1\",\"CHECK\"]\n    - [\"FK_followers_bands_59BD30C378A31E0D_1\",\"FOREIGN KEY\"]\n    + [\"FK_followers_bands_4FCE68B224DFB15B_1\",\"FOREIGN KEY\"]\n    - [\"FK_followers_tours_00A7AD4D9F3EF12E_1\",\"FOREIGN KEY\"]\n    + [\"FK_followers_tours_8B99D6F71D067872_1\",\"FOREIGN KEY\"]",
+      "name": "pg/generated_names/added_by_alter",
+      "status": "fail",
+      "tags": [
+        "pg",
+        "information_schema",
+        "pg_catalog"
       ]
     },
     {
@@ -12919,6 +13053,51 @@
       "tags": [
         "pg",
         "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/spanner_sys/tables",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "information_schema"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/spanner_sys/tables_not_in_pg_class",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "information_schema"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/spanner_sys/column_counts",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "information_schema"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/spanner_sys/columns",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "information_schema"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/spanner_sys/columns_of_one_view",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "information_schema"
       ]
     },
     {
@@ -55479,13 +55658,13 @@
       ]
     }
   ],
-  "target": "127.0.0.1:51157",
+  "target": "127.0.0.1:55410",
   "totals": {
     "error": 0,
-    "fail": 69,
-    "pass": 5972,
+    "fail": 74,
+    "pass": 5985,
     "skipped": 24,
-    "total": 6098,
+    "total": 6116,
     "unimplemented": 33
   },
   "unimplemented": "skip"

@@ -100,7 +100,8 @@ run_conformance() { # <label> <baseline> <server flags> -- <check flags>
   fi
 }
 # Baselines live in conformance/baselines/<mode>/, one file per case file (crates/conformance/README.md).
-for old in conformance/baseline.json conformance/baseline-prod.json; do
+# The old single-file baselines (conformance/baseline*.json) must not come back through a merge.
+for old in conformance/baseline*.json; do
   if [ -e "$old" ]; then
     echo "FAILED: $old is the old baseline layout; regenerate conformance/baselines with GATE_UPDATE_BASELINES=1 and delete it"
     fail=1

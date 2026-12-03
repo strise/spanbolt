@@ -2429,15 +2429,20 @@ impl<'c> Planner<'c> {
             ));
         }
         let kind = match AggKind::parse(fn_name(base))? {
-            // Production averages reals in double with a running mean; bigints and numerics
-            // are a numeric sum divided by the count in both modes.
+            // Production averages floating point (and GoogleSQL's INT64) with a running mean in
+            // double. PostgreSQL's bigints and numerics, and NUMERIC, are a sum divided by the
+            // count in both modes; the emulator divides a sum for every type.
             AggKind::PgAvg
                 if !self.opts.emulator_compat
-                    && !first_arg
-                        .as_ref()
-                        .is_some_and(|t| matches!(t, Type::Int64 | Type::PgNumeric)) =>
+                    && matches!(first_arg, Some(Type::Float32 | Type::Float64)) =>
             {
-                AggKind::PgMean
+                AggKind::Mean
+            }
+            AggKind::Avg
+                if !self.opts.emulator_compat
+                    && matches!(first_arg, Some(Type::Float32 | Type::Float64 | Type::Int64)) =>
+            {
+                AggKind::Mean
             }
             kind => kind,
         };

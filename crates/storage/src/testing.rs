@@ -62,6 +62,7 @@ pub fn interleave(mut t: Table, parent: &str, on_delete: OnDelete) -> Table {
     t.interleave = Some(Interleave {
         parent: parent.into(),
         on_delete,
+        on_delete_explicit: true,
         in_parent: true,
     });
     t

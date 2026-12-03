@@ -794,6 +794,7 @@ impl<'a> Parser<'a> {
                 }
                 table.interleave = Some(Interleave {
                     parent,
+                    on_delete_explicit: on_delete.is_some(),
                     on_delete: on_delete.unwrap_or(OnDelete::NoAction),
                     in_parent,
                 });
@@ -1554,11 +1555,17 @@ impl<'a> Parser<'a> {
             self.expect_kw("ON")?;
             self.expect_kw("DELETE")?;
             if self.eat_kw("CASCADE") {
-                return Ok(AlterTable::SetOnDelete(OnDelete::Cascade));
+                return Ok(AlterTable::SetOnDelete {
+                    on_delete: OnDelete::Cascade,
+                    explicit: true,
+                });
             }
             self.expect_kw("NO")?;
             self.expect_kw("ACTION")?;
-            return Ok(AlterTable::SetOnDelete(OnDelete::NoAction));
+            return Ok(AlterTable::SetOnDelete {
+                on_delete: OnDelete::NoAction,
+                explicit: true,
+            });
         }
         if self.eat_kw("RENAME") {
             self.expect_kw("TO")?;

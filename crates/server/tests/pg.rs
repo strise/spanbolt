@@ -226,15 +226,16 @@ async fn invalid_statements_fail_with_the_translator_error() {
         .err()
         .map(|e| e.code());
     assert_eq!(e, Some(Code::InvalidArgument));
+    // A type Spanner lacks: the translator's FAILED_PRECONDITION is INVALID_ARGUMENT in production.
     let e = env
-        .ddl(
-            "pgdb",
-            &["CREATE TABLE n (id bigint PRIMARY KEY, v numeric)"],
-        )
+        .ddl("pgdb", &["CREATE TABLE n (id bigint PRIMARY KEY, v oid)"])
         .await
         .err()
-        .map(|e| e.code());
-    assert_eq!(e, Some(Code::Unimplemented));
+        .map(|e| (e.code(), e.message().to_string()));
+    assert_eq!(
+        e,
+        Some((Code::InvalidArgument, "Type <oid> is not supported.".into()))
+    );
 }
 
 #[tokio::test]
@@ -315,6 +316,12 @@ fn text(v: &prost_types::Value) -> String {
         Some(Kind::StringValue(s)) => s.clone(),
         Some(Kind::NumberValue(n)) => n.to_string(),
         Some(Kind::BoolValue(b)) => b.to_string(),
+        Some(Kind::ListValue(l)) => {
+            format!(
+                "{{{}}}",
+                l.values.iter().map(text).collect::<Vec<_>>().join(",")
+            )
+        }
         _ => "NULL".into(),
     }
 }
@@ -597,4 +604,96 @@ async fn parallel_ddl_on_two_databases_stays_apart() {
         assert!(ok.is_ok(), "{ok:?}");
         assert_eq!(wrong, Some(Code::InvalidArgument));
     }
+}
+
+/// numeric and jsonb values survive a snapshot: NaN, scales and normalised jsonb text, in scalar
+/// and array columns, and an index that stores a numeric column.
+#[tokio::test]
+async fn snapshot_keeps_numeric_and_jsonb_values() {
+    let env = env(false).await;
+    env.create("pgdb", &[])
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    env.ddl(
+        "pgdb",
+        &[
+            "CREATE TABLE vals (id bigint PRIMARY KEY, n numeric, ns numeric[], j jsonb, \
+             js jsonb[])",
+            "CREATE INDEX vals_by_id ON vals (id) INCLUDE (n)",
+        ],
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    let session = env.session("pgdb").await;
+    let mut sp = SpannerClient::new(env.channel.clone());
+    let rs = sp
+        .execute_sql(pb::ExecuteSqlRequest {
+            session: session.clone(),
+            transaction: begin_rw(),
+            sql: "INSERT INTO vals (id, n, ns, j, js) VALUES \
+                  (1, 1.50, ARRAY[-0.000100, 'NaN'::numeric, NULL], \
+                   '{\"b\": 1, \"a\": [2.50]}', ARRAY['[]'::jsonb, NULL]), \
+                  (2, 'NaN', NULL, 'null', NULL), (3, NULL, ARRAY[]::numeric[], NULL, NULL)"
+                .into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .into_inner();
+    let txn = rs.metadata.and_then(|m| m.transaction).map(|t| t.id);
+    sp.commit(pb::CommitRequest {
+        session: session.clone(),
+        transaction: txn.map(pb::commit_request::Transaction::TransactionId),
+        ..Default::default()
+    })
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let sql = "SELECT id, n, ns, j, js FROM vals ORDER BY n, id";
+    let query = |mut sp: SpannerClient<Channel>, session: String| async move {
+        let rs = sp
+            .execute_sql(pb::ExecuteSqlRequest {
+                session,
+                sql: sql.into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .into_inner();
+        rows(&rs.rows)
+    };
+    let before = query(sp.clone(), session).await;
+    assert_eq!(
+        before,
+        [
+            "1|1.50|{-0.000100,NaN,NULL}|{\"a\": [2.50], \"b\": 1}|{[],NULL}",
+            "2|NaN|NULL|null|NULL",
+            "3|NULL|{}|NULL|NULL",
+        ]
+    );
+
+    let mut ctl = ControlClient::new(env.channel.clone());
+    let file = std::env::temp_dir().join(format!("spanbolt-pg-vals-{}.snap", std::process::id()));
+    let path = file.to_string_lossy().to_string();
+    ctl.save_snapshot(ctl::SaveSnapshotRequest { path: path.clone() })
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let loaded = ctl
+        .load_snapshot(ctl::LoadSnapshotRequest { path })
+        .await
+        .map(|r| r.into_inner().databases);
+    let _ = std::fs::remove_file(&file);
+    assert_eq!(loaded.ok(), Some(1));
+    let session = env.session("pgdb").await;
+    assert_eq!(query(sp.clone(), session.clone()).await, before);
+    let rs = sp
+        .execute_sql(pb::ExecuteSqlRequest {
+            session,
+            sql: "SELECT n FROM vals /*@ FORCE_INDEX=vals_by_id */ WHERE id = 1".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .into_inner();
+    assert_eq!(rows(&rs.rows), ["1.50"]);
 }

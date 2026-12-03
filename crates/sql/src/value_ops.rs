@@ -27,7 +27,8 @@ pub fn make_array(items: Vec<Value>, emulator_limit: bool) -> Result<Value, Erro
 /// element contents.
 fn value_bytes(v: &Value) -> usize {
     16 + match v {
-        Value::String(s) | Value::Json(s) => s.len(),
+        Value::String(s) | Value::Json(s) | Value::PgJsonb(s) => s.len(),
+        Value::PgNumeric(n) => n.as_str().len(),
         Value::Bytes(b) => b.len(),
         Value::Array(items) => items.iter().map(value_bytes).sum(),
         _ => 0,
@@ -65,6 +66,9 @@ pub fn order_cmp(a: &Value, b: &Value) -> Ordering {
         (V::Uuid(x), V::Uuid(y)) => x.cmp(y),
         (V::Interval(x), V::Interval(y)) => interval_key(x).cmp(&interval_key(y)),
         (V::Json(x), V::Json(y)) => x.cmp(y),
+        // PostgreSQL's order: by value, NaN above every number.
+        (V::PgNumeric(x), V::PgNumeric(y)) => x.cmp_value(y),
+        (V::PgJsonb(x), V::PgJsonb(y)) => x.cmp(y),
         (V::Array(x), V::Array(y)) | (V::Struct(x), V::Struct(y)) => {
             for (p, q) in x.iter().zip(y.iter()) {
                 let o = order_cmp(p, q);
@@ -139,6 +143,44 @@ fn json_eq(a: &str, b: &str) -> bool {
 #[derive(Debug, Clone)]
 pub struct Key(pub Vec<Value>);
 
+impl Key {
+    /// A grouping key. With `numeric_text` (`--emulator-compat`) PostgreSQL numerics group by
+    /// their text, as the emulator hashes them in GROUP BY, DISTINCT, joins and set operations:
+    /// `1.5` and `1.50` stay apart. A key position holds one type, so the text can't meet a
+    /// STRING.
+    pub fn grouping(mut vals: Vec<Value>, numeric_text: bool) -> Key {
+        if numeric_text {
+            for v in &mut vals {
+                numeric_as_text(v);
+            }
+        }
+        Key(vals)
+    }
+}
+
+fn numeric_as_text(v: &mut Value) {
+    match v {
+        Value::PgNumeric(n) => *v = Value::string(n.as_str()),
+        Value::Array(xs) | Value::Struct(xs) if xs.iter().any(has_numeric) => {
+            let mut items = xs.to_vec();
+            items.iter_mut().for_each(numeric_as_text);
+            *v = match v {
+                Value::Array(_) => Value::Array(items.into()),
+                _ => Value::Struct(items.into()),
+            };
+        }
+        _ => {}
+    }
+}
+
+fn has_numeric(v: &Value) -> bool {
+    match v {
+        Value::PgNumeric(_) => true,
+        Value::Array(xs) | Value::Struct(xs) => xs.iter().any(has_numeric),
+        _ => false,
+    }
+}
+
 fn hash_value<H: Hasher>(v: &Value, h: &mut H) {
     use Value as V;
     std::mem::discriminant(v).hash(h);
@@ -149,7 +191,8 @@ fn hash_value<H: Hasher>(v: &Value, h: &mut H) {
         V::Float64(f) => norm_f64(*f).hash(h),
         V::Float32(f) => norm_f64(*f as f64).hash(h),
         V::Numeric(n) => n.hash(h),
-        V::String(s) | V::Json(s) => s.hash(h),
+        V::String(s) | V::Json(s) | V::PgJsonb(s) => s.hash(h),
+        V::PgNumeric(n) => n.hash_value(h),
         V::Bytes(b) | V::TokenList(b) => b.hash(h),
         V::Date(d) => d.hash(h),
         V::Timestamp(t) => t.as_nanos().hash(h),

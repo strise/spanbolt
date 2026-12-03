@@ -465,8 +465,8 @@ fn column_type(c: &pb::ColumnDefinition) -> Result<ColumnType> {
                 .ok_or_else(|| Error::internal("ARRAY column without an element type"))?;
             ColumnType::Array(Box::new(column_type(sub)?))
         }
-        T::PgNumeric => return Err(unimplemented("The PostgreSQL numeric type")),
-        T::PgJsonb => return Err(unimplemented("The PostgreSQL jsonb type")),
+        T::PgNumeric => ColumnType::PgNumeric,
+        T::PgJsonb => ColumnType::PgJsonb,
         other => {
             return Err(unimplemented(format!(
                 "The column type {}",
@@ -1061,7 +1061,9 @@ fn type_definition(ty: &ColumnType, c: &mut pb::ColumnDefinition) {
             T::Array
         }
         ColumnType::Struct(_) => T::Struct,
-        ColumnType::Proto(_) | ColumnType::Enum(_) => T::None,
+        ColumnType::PgNumeric => T::PgNumeric,
+        ColumnType::PgJsonb => T::PgJsonb,
+        ColumnType::Proto(_) | ColumnType::Enum(_) | ColumnType::PgOid => T::None,
     };
     c.set_type(t);
 }

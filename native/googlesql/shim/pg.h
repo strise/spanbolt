@@ -13,9 +13,10 @@
 
 namespace spanbolt::pg {
 
-// PG.NUMERIC and PG.JSONB, the extended types of PostgreSQL-dialect columns.
-const googlesql::Type* NumericType();
-const googlesql::Type* JsonbType();
+// The PostgreSQL dialect's extended types by the names spanbolt's catalog and
+// parameters use: PG.NUMERIC, PG.JSONB, PG.OID and ARRAY<> of each, as
+// spanner_pg's own type instances. nullptr for any other name.
+const googlesql::Type* ExtendedType(const std::string& name);
 
 // Translates one PostgreSQL query or DML statement over `tables` to a GoogleSQL
 // resolved AST, as the emulator's AnalyzePostgreSQL does

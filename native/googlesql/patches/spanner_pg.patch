@@ -7,7 +7,7 @@ diff -ruN -x _ a/third_party/spanner_pg/BUILD b/third_party/spanner_pg/BUILD
  default_visibility = [
      "//:__subpackages__",
  ]
-@@ -9,3 +11,45 @@
+@@ -9,3 +11,46 @@
  licenses(["notice"])
  
  exports_files(["LICENSE"])
@@ -25,6 +25,7 @@ diff -ruN -x _ a/third_party/spanner_pg/BUILD b/third_party/spanner_pg/BUILD
 +        "//third_party/spanner_pg/catalog:emulator_functions",
 +        "//third_party/spanner_pg/datatypes/extended:pg_jsonb_type",
 +        "//third_party/spanner_pg/datatypes/extended:pg_numeric_type",
++        "//third_party/spanner_pg/datatypes/extended:pg_oid_type",
 +    ],
 +)
 +

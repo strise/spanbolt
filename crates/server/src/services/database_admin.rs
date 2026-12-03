@@ -406,7 +406,7 @@ fn apply_pg_schema(
     let pg = spanbolt_storage::pg::pg_ddl().map_err(to_status)?;
     let stmt = pg
         .statement(schema, sql, emulator_compat)
-        .map_err(to_status)?;
+        .map_err(|e| to_status(prod_pg_type_error(e, emulator_compat)))?;
     let checks = schema.data_checks(&stmt);
     reject_not_null_without_default(&stmt, &checks)?;
     if emulator_compat {
@@ -425,6 +425,22 @@ fn apply_pg_schema(
     }
     check_index_determinism(schema, &stmt)?;
     Ok(checks)
+}
+
+/// spanner_pg refuses a type Spanner lacks (`oid`) or a type modifier (`numeric(10,2)`) with
+/// FAILED_PRECONDITION; production with INVALID_ARGUMENT and the same words.
+fn prod_pg_type_error(
+    e: spanbolt_storage::Error,
+    emulator_compat: bool,
+) -> spanbolt_storage::Error {
+    use spanbolt_storage::Code;
+    let m = &e.message;
+    let unsupported = (m.starts_with("Type <") && m.ends_with("> is not supported."))
+        || m.starts_with("Type modifier is not supported for type <");
+    if !emulator_compat && e.code == Code::FailedPrecondition && unsupported {
+        return spanbolt_storage::Error::invalid_argument(e.message);
+    }
+    e
 }
 
 /// Cloud Spanner refuses a TTL on a table with an interleaved descendant that doesn't cascade
@@ -759,7 +775,7 @@ impl DatabaseAdmin for DatabaseAdminService {
                 if postgresql {
                     spanbolt_storage::pg::pg_ddl()
                         .and_then(|pg| pg.check_syntax(sql))
-                        .map_err(to_status)?;
+                        .map_err(|e| to_status(prod_pg_type_error(e, false)))?;
                 } else {
                     spanbolt_ddl::parse_statement(sql).map_err(|e| to_status(e.into()))?;
                 }

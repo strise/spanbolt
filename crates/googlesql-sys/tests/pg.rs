@@ -10,7 +10,8 @@ const CATALOG: &str = r#"{"tables":[
    "primary_key":[0]},
   {"name":"prices","columns":[{"name":"id","type":"INT64"},
                               {"name":"amount","type":"PG.NUMERIC"},
-                              {"name":"doc","type":"PG.JSONB"}],
+                              {"name":"doc","type":"PG.JSONB"},
+                              {"name":"amounts","type":"ARRAY<PG.NUMERIC>"}],
    "primary_key":[0]}]}"#;
 
 fn catalog() -> Catalog {
@@ -63,12 +64,13 @@ fn query_errors_are_the_emulators_status() {
     assert!(missing.message.contains("nope"), "{missing}");
 }
 
-/// The patched spanner_pg serializes a PG.NUMERIC or PG.JSONB value as its normalized text.
+/// Literals of the extended types serialize as their normalized text; parameters of them (and of
+/// PG.OID, which only exists as one) are declared by spanbolt's type names.
 #[test]
-fn pg_numeric_literals_serialize_as_text() {
+fn pg_extended_types_translate() {
     let catalog = catalog();
     catalog
-        .analyze_pg("SELECT amount, doc FROM prices", "")
+        .analyze_pg("SELECT amount, doc, amounts FROM prices", "")
         .expect("columns of extended types");
     let stmt = catalog
         .analyze_pg("SELECT amount FROM prices WHERE amount > 1.50", "")
@@ -79,6 +81,12 @@ fn pg_numeric_literals_serialize_as_text() {
         text.contains("extended_type_name: Some(\"PG.NUMERIC\")"),
         "{text}"
     );
+    catalog
+        .analyze_pg(
+            "SELECT $1::numeric, $2::jsonb, $3::oid, $4::jsonb[]",
+            r#"{"p1":"PG.NUMERIC","p2":"PG.JSONB","p3":"PG.OID","p4":"ARRAY<PG.JSONB>"}"#,
+        )
+        .expect("parameters of extended types");
 }
 
 #[test]

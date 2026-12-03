@@ -808,9 +808,21 @@ impl Engine {
                     .map(|(_, t)| t)
             });
             let val = match declared {
-                Some(_) => {
-                    Value::from_proto(v, &param.ty).map_err(|m| param_error(v, &param.ty, m))?
+                Some(_) if !self.opts.emulator_compat && pg_numeric_type(&param.ty) => {
+                    if let Some(e) = spanbolt_storage::wire::prod_pg_numeric_error(v) {
+                        return Err(e);
+                    }
+                    Value::from_proto(v, &param.ty).map_err(|m| {
+                        prod_param_error(v, &param.ty, &param.name, param_error(v, &param.ty, m))
+                    })?
                 }
+                Some(_) => Value::from_proto(v, &param.ty).map_err(|m| {
+                    let e = param_error(v, &param.ty, m);
+                    match self.opts.emulator_compat {
+                        true => e,
+                        false => prod_param_error(v, &param.ty, &param.name, e),
+                    }
+                })?,
                 None => untyped(v, &param.ty)?,
             };
             out.push(val);
@@ -1255,6 +1267,30 @@ fn param_error(v: &prost_types::Value, ty: &Type, msg: String) -> Error {
             Error::failed_precondition(format!("Could not parse {s} as an integer"))
         }
         _ => Error::failed_precondition(msg),
+    }
+}
+
+fn pg_numeric_type(ty: &Type) -> bool {
+    match ty {
+        Type::Array(t) => **t == Type::PgNumeric,
+        t => *t == Type::PgNumeric,
+    }
+}
+
+/// Production Spanner's error for a parameter of a PostgreSQL type that doesn't decode (`e` is the
+/// emulator's).
+fn prod_param_error(v: &prost_types::Value, ty: &Type, name: &str, e: Error) -> Error {
+    let elem = match ty {
+        Type::Array(t) => t,
+        t => t,
+    };
+    match elem {
+        Type::PgNumeric => spanbolt_storage::wire::prod_pg_numeric_error(v).unwrap_or(e),
+        Type::PgJsonb => Error::invalid_argument("Request contains an invalid argument."),
+        Type::PgOid => Error::invalid_argument(format!(
+            "Invalid value for bind parameter {name}: Expected PG_OID."
+        )),
+        _ => e,
     }
 }
 

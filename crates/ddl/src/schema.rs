@@ -48,6 +48,12 @@ pub enum ColumnType {
     Proto(String),
     /// An ENUM of the proto bundle, by its full name.
     Enum(String),
+    /// PostgreSQL's `numeric`: arbitrary precision with `NaN` (PostgreSQL-dialect databases).
+    PgNumeric,
+    /// PostgreSQL's `jsonb`.
+    PgJsonb,
+    /// PostgreSQL's `oid`: only a query and parameter type, never a column's.
+    PgOid,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

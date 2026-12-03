@@ -19,12 +19,13 @@ use spanbolt_ddl::{Dialect, ProtoBundle, Schema, Statement};
 use crate::error::{Error, Result};
 use crate::key::encode_key;
 use crate::state::{DbState, Row, RowMap};
-use crate::value::{Date, Interval, Numeric, Timestamp, Value};
+use crate::value::{Date, Interval, Numeric, PgNumeric, Timestamp, Value};
 
 const MAGIC: &[u8; 8] = b"SPANBOLT";
-/// Version 2 added the proto bundle, version 3 the database dialect, version 4 sequence counters;
-/// older files still load (as GoogleSQL databases without counters).
-const FORMAT_VERSION: u32 = 4;
+/// Version 2 added the proto bundle, version 3 the database dialect, version 4 sequence counters,
+/// version 5 PostgreSQL's numeric and jsonb values (tags 16 and 17); older files still load (as
+/// GoogleSQL databases before version 3, without counters before version 4).
+const FORMAT_VERSION: u32 = 5;
 
 #[derive(Debug, Clone, Default)]
 pub struct InstanceImage {
@@ -354,6 +355,14 @@ impl Enc {
                 self.buf.push(13);
                 self.bytes(b);
             }
+            Value::PgNumeric(n) => {
+                self.buf.push(16);
+                self.str(n.as_str());
+            }
+            Value::PgJsonb(s) => {
+                self.buf.push(17);
+                self.str(s);
+            }
             Value::Array(items) | Value::Struct(items) => {
                 self.buf
                     .push(if matches!(v, Value::Array(_)) { 14 } else { 15 });
@@ -499,6 +508,12 @@ impl Dec<'_> {
                     Value::Struct(Arc::from(items))
                 }
             }
+            16 => Value::PgNumeric(PgNumeric::from_normalized(Arc::from(
+                std::str::from_utf8(self.bytes()?).map_err(|_| corrupt())?,
+            ))),
+            17 => Value::PgJsonb(Arc::from(
+                std::str::from_utf8(self.bytes()?).map_err(|_| corrupt())?,
+            )),
             _ => return Err(corrupt()),
         })
     }

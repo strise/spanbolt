@@ -509,11 +509,13 @@ fn snapshot_round_trip() {
     assert!(snapshot::read_from(&b"SPANBOLTgarbage"[..]).is_err());
 }
 
-/// A format 3 file (before sequence counters) loads, its databases without counters. Version 4
-/// only appends the counters to each database, so a version 4 file without any, with its version
-/// set back to 3 and its one database's empty counter list cut off, is a version 3 file.
+/// Format 3 and 4 files still load. Version 5 only adds value tags (PostgreSQL numeric and jsonb)
+/// that these rows don't use, so a version 5 file with its version set to 4 is a version 4 file.
+/// Version 4 only appends the counters to each database, so with its version set to 3 and its one
+/// database's empty counter list cut off it is a version 3 file, whose databases load without
+/// counters.
 #[test]
-fn snapshot_version_3_loads_without_counters() {
+fn snapshot_versions_3_and_4_load() {
     let st = seeded();
     let img = snapshot::InstanceImage {
         name: "projects/p/instances/i".into(),
@@ -528,16 +530,20 @@ fn snapshot_version_3_loads_without_counters() {
     let mut buf = Vec::new();
     snapshot::write_to(&mut buf, std::slice::from_ref(&img)).unwrap_or_else(|e| panic!("{e}"));
     let mut data = zstd::decode_all(&buf[8..]).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!((data[0], data.last().copied()), (4, Some(0)));
-    data[0] = 3;
-    data.pop();
-    let mut v3 = b"SPANBOLT".to_vec();
-    v3.extend(zstd::encode_all(&data[..], 3).unwrap_or_else(|e| panic!("{e}")));
-    let loaded = snapshot::read_from(&v3[..]).unwrap_or_else(|e| panic!("{e}"));
-    let db = &loaded[0].databases[0];
-    assert!(db.sequences.is_empty());
-    for t in 0..st.catalog.tables.len() {
-        assert_eq!(st.rows(t), db.state.rows(t));
+    assert_eq!((data[0], data.last().copied()), (5, Some(0)));
+    for version in [4, 3] {
+        data[0] = version;
+        if version == 3 {
+            data.pop();
+        }
+        let mut old = b"SPANBOLT".to_vec();
+        old.extend(zstd::encode_all(&data[..], 3).unwrap_or_else(|e| panic!("{e}")));
+        let loaded = snapshot::read_from(&old[..]).unwrap_or_else(|e| panic!("{e}"));
+        let db = &loaded[0].databases[0];
+        assert!(db.sequences.is_empty());
+        for t in 0..st.catalog.tables.len() {
+            assert_eq!(st.rows(t), db.state.rows(t));
+        }
     }
 }
 

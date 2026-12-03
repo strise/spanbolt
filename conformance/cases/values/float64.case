@@ -112,10 +112,15 @@ insert V cols=K,F:
 expect:
   error: FAILED_PRECONDITION
   message: Could not parse 1 as a FLOAT64. Only the following string values are supported for FLOAT64: 'Infinity', 'NaN', and '-Infinity'. See https://cloud.google.com/spanner/docs/data-types#floating-point-type for more details
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Invalid value for column F in table V: Expected FLOAT64.
 read V cols=K,F:
   [1]
 expect:
   columns: K INT64, F FLOAT64
+expect@spanner:
+  same
 
 case bad_string
 insert V cols=K,F:
@@ -123,8 +128,13 @@ insert V cols=K,F:
 expect:
   error: FAILED_PRECONDITION
   message: Could not parse abc as a FLOAT64. Only the following string values are supported for FLOAT64: 'Infinity', 'NaN', and '-Infinity'. See https://cloud.google.com/spanner/docs/data-types#floating-point-type for more details
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Invalid value for column F in table V: Expected FLOAT64.
 read V cols=K,F:
   [1]
 expect:
   columns: K INT64, F FLOAT64
+expect@spanner:
+  same
 

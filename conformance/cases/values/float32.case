@@ -67,10 +67,15 @@ insert V cols=K,F32:
 expect:
   error: FAILED_PRECONDITION
   message: Could not parse number_value: 1e+39 as FLOAT
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Invalid value for column F32 in table V: Expected FLOAT32.
 read V cols=K,F32:
   [1]
 expect:
   columns: K INT64, F32 FLOAT32
+expect@spanner:
+  same
 
 case neg_inf
 insert V cols=K,F32:

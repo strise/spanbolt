@@ -1,0 +1,30 @@
+# Bad NUMERIC and JSONB values in mutations on a PostgreSQL database (#241). Apart from
+# pg/error_wording.case because spanbolt doesn't support these column types yet (#229).
+tags: dml errors
+dialect: postgresql
+schema:
+  CREATE TABLE b (
+    id bigint PRIMARY KEY,
+    num numeric,
+    j jsonb
+  )
+
+case mutation_numeric_bad
+insert b cols=id,num:
+  [1, "abc"]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse abc as a PG.NUMERIC. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: invalidCharacter a found in abc
+
+case mutation_json_bad
+insert b cols=id,j:
+  [1, "{nope"]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse {nope as a JSONB. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Request contains an invalid argument.

@@ -58,8 +58,13 @@ insert V cols=K,B:
 expect:
   error: FAILED_PRECONDITION
   message: Could not parse string_value: "true" as BOOL
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Invalid value for column B in table V: Expected BOOL.
 read V cols=K,B:
   [1]
 expect:
   columns: K INT64, B BOOL
+expect@spanner:
+  same
 

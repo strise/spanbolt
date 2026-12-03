@@ -94,10 +94,15 @@ insert V cols=K,N:
 expect:
   error: FAILED_PRECONDITION
   message: Could not parse 1.0000000001 as a NUMERIC. The NUMERIC type supports 38 digits of precision and 9 digits of scale. See https://cloud.google.com/spanner/docs/data-types for more details
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: fractional component of NUMERIC 1.0000000001 too large
 read V cols=K,N:
   [1]
 expect:
   columns: K INT64, N NUMERIC
+expect@spanner:
+  same
 
 case overflow
 insert V cols=K,N:
@@ -105,10 +110,15 @@ insert V cols=K,N:
 expect:
   error: FAILED_PRECONDITION
   message: Could not parse 100000000000000000000000000000 as a NUMERIC. The NUMERIC type supports 38 digits of precision and 9 digits of scale. See https://cloud.google.com/spanner/docs/data-types for more details
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: whole component of NUMERIC 100000000000000000000000000000 too large
 read V cols=K,N:
   [1]
 expect:
   columns: K INT64, N NUMERIC
+expect@spanner:
+  same
 
 case garbage
 insert V cols=K,N:
@@ -116,10 +126,15 @@ insert V cols=K,N:
 expect:
   error: FAILED_PRECONDITION
   message: Could not parse 1.2.3 as a NUMERIC. The NUMERIC type supports 38 digits of precision and 9 digits of scale. See https://cloud.google.com/spanner/docs/data-types for more details
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: 1.2.3 has more than one decimal point
 read V cols=K,N:
   [1]
 expect:
   columns: K INT64, N NUMERIC
+expect@spanner:
+  same
 
 case negative_small
 insert V cols=K,N:

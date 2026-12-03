@@ -46,8 +46,217 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
                 None => Err(Error::internal("bad pg.cast_to_* input")),
             }))
         }
+        // Cloud Spanner takes numerics here; the emulator's evaluator refuses them.
+        "pg.greatest" | "pg.least"
+            if !sig.emulator_compat && sig.args.iter().all(|t| *t == Type::PgNumeric) =>
+        {
+            let greatest = sig.name == "pg.greatest";
+            Some(crate::func::f(move |_, a| Ok(numeric_extreme(a, greatest))))
+        }
+        // Cloud Spanner quotes only where PostgreSQL must; the emulator always quotes.
+        "pg.quote_ident" if !sig.emulator_compat && matches!(sig.args, [Type::String(_)]) => {
+            Some(strict(|a| match &a[0] {
+                Value::String(s) => Ok(Value::String(quote_identifier(s).into())),
+                _ => Err(Error::internal("bad pg.quote_ident input")),
+            }))
+        }
         name if name.starts_with("pg.") => evaluator(sig),
         _ => None,
+    }
+}
+
+/// PostgreSQL's GREATEST/LEAST over numerics: NULLs are skipped, NaN is above every number.
+fn numeric_extreme(a: &[Value], greatest: bool) -> Value {
+    let mut best: Option<&PgNumeric> = None;
+    for v in a {
+        let Value::PgNumeric(n) = v else { continue };
+        let better = best.is_none_or(|b| {
+            let ord = n.cmp_value(b);
+            if greatest { ord.is_gt() } else { ord.is_lt() }
+        });
+        if better {
+            best = Some(n);
+        }
+    }
+    best.map_or(Value::Null, |n| Value::PgNumeric(n.clone()))
+}
+
+/// PostgreSQL's keywords that are not UNRESERVED_KEYWORD (spanner_pg's `parser/kwlist.h`), which
+/// `quote_identifier` must quote.
+const QUOTED_KEYWORDS: &[&str] = &[
+    "all",
+    "analyse",
+    "analyze",
+    "and",
+    "any",
+    "array",
+    "as",
+    "asc",
+    "asymmetric",
+    "authorization",
+    "between",
+    "bigint",
+    "binary",
+    "bit",
+    "boolean",
+    "both",
+    "case",
+    "cast",
+    "char",
+    "character",
+    "check",
+    "coalesce",
+    "collate",
+    "collation",
+    "column",
+    "concurrently",
+    "constraint",
+    "create",
+    "cross",
+    "current_catalog",
+    "current_date",
+    "current_role",
+    "current_schema",
+    "current_time",
+    "current_timestamp",
+    "current_user",
+    "dec",
+    "decimal",
+    "default",
+    "deferrable",
+    "desc",
+    "distinct",
+    "do",
+    "else",
+    "end",
+    "except",
+    "exists",
+    "extract",
+    "false",
+    "fetch",
+    "float",
+    "for",
+    "foreign",
+    "freeze",
+    "from",
+    "full",
+    "grant",
+    "greatest",
+    "group",
+    "grouping",
+    "having",
+    "ilike",
+    "in",
+    "initially",
+    "inner",
+    "inout",
+    "int",
+    "integer",
+    "intersect",
+    "interval",
+    "into",
+    "is",
+    "isnull",
+    "join",
+    "json_array",
+    "json_arrayagg",
+    "json_object",
+    "json_objectagg",
+    "lateral",
+    "leading",
+    "least",
+    "left",
+    "like",
+    "limit",
+    "localtime",
+    "localtimestamp",
+    "national",
+    "natural",
+    "nchar",
+    "none",
+    "normalize",
+    "not",
+    "notnull",
+    "null",
+    "nullif",
+    "numeric",
+    "offset",
+    "on",
+    "only",
+    "or",
+    "order",
+    "out",
+    "outer",
+    "overlaps",
+    "overlay",
+    "placing",
+    "position",
+    "precision",
+    "primary",
+    "real",
+    "references",
+    "returning",
+    "right",
+    "row",
+    "select",
+    "session_user",
+    "setof",
+    "similar",
+    "smallint",
+    "some",
+    "ssd_to_hdd_spill_timespan",
+    "substring",
+    "symmetric",
+    "system_user",
+    "table",
+    "tablesample",
+    "then",
+    "time",
+    "timestamp",
+    "to",
+    "trailing",
+    "treat",
+    "trim",
+    "true",
+    "union",
+    "unique",
+    "user",
+    "using",
+    "values",
+    "varchar",
+    "variadic",
+    "verbose",
+    "when",
+    "where",
+    "window",
+    "with",
+    "xmlattributes",
+    "xmlconcat",
+    "xmlelement",
+    "xmlexists",
+    "xmlforest",
+    "xmlnamespaces",
+    "xmlparse",
+    "xmlpi",
+    "xmlroot",
+    "xmlserialize",
+    "xmltable",
+];
+
+/// PostgreSQL's `quote_identifier` (`utils/adt/ruleutils.c`): unchanged when it is a lower-case
+/// identifier and no keyword that needs quoting, else in double quotes with `"` doubled.
+fn quote_identifier(s: &str) -> String {
+    let safe = s
+        .bytes()
+        .next()
+        .is_some_and(|b| b.is_ascii_lowercase() || b == b'_')
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        && !QUOTED_KEYWORDS.contains(&s);
+    if safe {
+        s.to_string()
+    } else {
+        format!("\"{}\"", s.replace('"', "\"\""))
     }
 }
 
@@ -123,8 +332,15 @@ fn shim_error(e: googlesql_sys::AnalyzeError) -> Error {
 fn evaluator(sig: &Sig) -> Option<ScalarFn> {
     let args: Vec<String> = sig.args.iter().map(gsql_name).collect();
     let ret = sig.ret.clone();
+    // The emulator's to_timestamp reads America/Los_Angeles whatever the database's time zone;
+    // Cloud Spanner reads the database's.
+    let time_zone = if sig.emulator_compat && sig.name == "pg.to_timestamp" {
+        crate::time::DEFAULT_TZ.name()
+    } else {
+        sig.time_zone
+    };
     let function =
-        match googlesql_sys::pg::Function::new(sig.name, &args, &gsql_name(&ret), sig.time_zone) {
+        match googlesql_sys::pg::Function::new(sig.name, &args, &gsql_name(&ret), time_zone) {
             Ok(f) => f,
             Err(e) if e.code == 12 => return None,
             Err(e) => {
@@ -132,14 +348,57 @@ fn evaluator(sig: &Sig) -> Option<ScalarFn> {
                 return Some(crate::func::f(move |_, _| Err(e.clone())));
             }
         };
+    let name = sig.name.to_string();
+    let compat = sig.emulator_compat;
     Some(crate::func::f(move |_, a| {
         let args = a
             .iter()
             .map(crate::literal::to_proto)
             .collect::<Result<Vec<_>>>()?;
-        let out = function.call(args).map_err(shim_error)?;
+        let out = function.call(args).map_err(|mut e| {
+            if !compat {
+                e.message = production_message(&name, &e.message);
+            }
+            shim_error(e)
+        })?;
         crate::literal::value(Some(&out), &ret)
     }))
+}
+
+/// Cloud Spanner's wording of a PostgreSQL error where it differs from the emulator's: numeric
+/// arithmetic reports its own errors, and an ereport with a detail comes back C-escaped with the
+/// detail on its own line.
+fn production_message(name: &str, message: &str) -> String {
+    let arithmetic = matches!(
+        name,
+        "$add" | "$subtract" | "$multiply" | "$divide" | "$unary_minus" | "mod"
+    );
+    match message {
+        "[ERROR] division by zero" if name == "mod" => "Attempting to mod by 0.".to_string(),
+        "[ERROR] division by zero" if arithmetic => "Attempting to divide by 0.".to_string(),
+        m if arithmetic && m.starts_with("[ERROR] ") => m["[ERROR] ".len()..].to_string(),
+        m => production_ereport(m),
+    }
+}
+
+/// Cloud Spanner's form of a PostgreSQL error the emulator flattens to one line: when it has a
+/// detail or context, the text after `[ERROR] ` is C-escaped with each part on its own line.
+pub fn production_ereport(message: &str) -> String {
+    let Some(text) = message.strip_prefix("[ERROR] ") else {
+        return message.to_string();
+    };
+    // The shim's message has the parts on their own lines already; the emulator's front end
+    // joins them with spaces.
+    let text = text
+        .replace(" Detail: ", "\nDetail: ")
+        .replace(" Context Message: ", "\nContext Message: ");
+    if !text.contains("\nDetail: ") && !text.contains("\nContext Message: ") {
+        return message.to_string();
+    }
+    format!(
+        "[ERROR] {}",
+        spanbolt_storage::wire::c_escape_bytes(text.as_bytes())
+    )
 }
 
 /// `pg.cast_to_numeric(value [, precision [, scale]])`, the emulator's `EvalCastToNumeric`.
@@ -539,5 +798,38 @@ mod tests {
         }
         assert_eq!(map_double_to_int(-0.0), map_double_to_int(0.0));
         assert_eq!(map_double_to_int(f64::NAN), map_double_to_int(-f64::NAN));
+    }
+}
+
+#[cfg(test)]
+mod production_tests {
+    use super::{production_ereport, quote_identifier};
+
+    #[test]
+    fn ereport_with_detail_is_escaped() {
+        assert_eq!(
+            production_ereport(
+                "[ERROR] invalid value \"not \" for \"YYYY\" Detail: Value must be an integer."
+            ),
+            "[ERROR] invalid value \\\"not \\\" for \\\"YYYY\\\"\\nDetail: Value must be an integer."
+        );
+        assert_eq!(
+            production_ereport("[ERROR] invalid value \"x\"\nDetail: Must be an integer."),
+            "[ERROR] invalid value \\\"x\\\"\\nDetail: Must be an integer."
+        );
+        assert_eq!(
+            production_ereport("[ERROR] division by zero"),
+            "[ERROR] division by zero"
+        );
+    }
+
+    #[test]
+    fn quote_identifier_follows_postgresql() {
+        assert_eq!(quote_identifier("simple"), "simple");
+        assert_eq!(quote_identifier("Mixed Case"), "\"Mixed Case\"");
+        assert_eq!(quote_identifier("with\"quote"), "\"with\"\"quote\"");
+        assert_eq!(quote_identifier("select"), "\"select\"");
+        assert_eq!(quote_identifier("abort"), "abort");
+        assert_eq!(quote_identifier(""), "\"\"");
     }
 }

@@ -39,10 +39,12 @@ fn system_relation(e: Error) -> Error {
 
 /// Translates one PostgreSQL statement to a resolved AST.
 pub fn statement(cat: &SqlCatalog, sql: &str, params: &str) -> Result<AnyResolvedStatementProto> {
-    let bytes = cat
-        .gsql
-        .analyze_pg_raw(sql, params)
-        .map_err(|e| system_relation(map_error(e)))?;
+    let bytes = cat.gsql.analyze_pg_raw(sql, params).map_err(|mut e| {
+        if !cat.emulator_compat {
+            e.message = crate::func_pg::production_ereport(&e.message);
+        }
+        system_relation(map_error(e))
+    })?;
     googlesql_sys::with_stack_for(sql.len(), || {
         crate::limits::check(&bytes, cat.emulator_compat)
     })?;

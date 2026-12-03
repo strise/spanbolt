@@ -56,6 +56,9 @@ enum Kind {
     Update {
         scan: BoxOp,
         sets: Vec<(usize, Val)>,
+        /// `--emulator-compat`: the statement sets a key column, which the emulator rejects only
+        /// once a row matches (Cloud Spanner rejects the statement).
+        sets_key: bool,
     },
     Delete {
         scan: BoxOp,
@@ -466,6 +469,7 @@ fn update(p: &mut Planner, up: &ResolvedUpdateStmtProto) -> Result<(DmlPlan, Fie
         up: Some(&Scope::TOP),
     };
     let mut sets = Vec::new();
+    let mut sets_key = false;
     for item in &up.update_item_list {
         if !item.update_item_element_list.is_empty()
             || !item.delete_list.is_empty()
@@ -502,9 +506,14 @@ fn update(p: &mut Planner, up: &ResolvedUpdateStmtProto) -> Result<(DmlPlan, Fie
             .position(|&l| l == id)
             .ok_or_else(|| Error::internal("update target not in table"))?;
         if tm.is_key_column(col) {
-            return Err(Error::invalid_argument(
-                "Cannot modify a primary key column with UPDATE",
-            ));
+            if !p.opts.emulator_compat {
+                return Err(Error::invalid_argument(format!(
+                    "Key column {} cannot be updated.",
+                    tm.columns[col].name
+                )));
+            }
+            sets_key = true;
+            continue;
         }
         if matches!(val, Val::Default) && has_default(p, table, col) {
             return Err(unimplemented("DEFAULT values in DML"));
@@ -523,7 +532,11 @@ fn update(p: &mut Planner, up: &ResolvedUpdateStmtProto) -> Result<(DmlPlan, Fie
     Ok((
         DmlPlan {
             table,
-            kind: Kind::Update { scan, sets },
+            kind: Kind::Update {
+                scan,
+                sets,
+                sets_key,
+            },
             returning: ret,
             has_subquery: false,
         },
@@ -638,6 +651,38 @@ fn eval_vals(
         }
     }
     Ok(())
+}
+
+/// An INSERT of a key that exists. `repeated`: an earlier row of the same statement wrote it.
+/// Cloud Spanner (`prod`) rejects that as INVALID_ARGUMENT, and a key that existed before the
+/// statement (also one this transaction wrote) as ALREADY_EXISTS, both with the key as
+/// `[1,x]`; the emulator words both with `{pk#id:1}`.
+fn duplicate_key(tm: &TableMeta, key: &[Value], repeated: bool, prod: bool) -> Error {
+    if !prod {
+        return Error::constraint(
+            Code::AlreadyExists,
+            format!(
+                "Failed to insert row with primary key {} due to previously {} row",
+                pk_debug(tm, key),
+                if repeated { "inserted" } else { "existing" }
+            ),
+        );
+    }
+    let key = spanbolt_storage::state::prod_key(key);
+    if repeated {
+        Error::constraint(
+            Code::InvalidArgument,
+            format!(
+                "Row {key} in {} was already inserted in this transaction.",
+                tm.name
+            ),
+        )
+    } else {
+        Error::constraint(
+            Code::AlreadyExists,
+            format!("Row {key} in table {} already exists", tm.name),
+        )
+    }
 }
 
 fn pk_debug(tm: &TableMeta, key: &[Value]) -> String {
@@ -885,14 +930,7 @@ pub fn execute(
                     if ignore.key {
                         continue;
                     }
-                    return Err(Error::constraint(
-                        Code::AlreadyExists,
-                        format!(
-                            "Failed to insert row with primary key {} due to previously {} row",
-                            pk_debug(&tm, &key),
-                            if repeated { "inserted" } else { "existing" }
-                        ),
-                    ));
+                    return Err(duplicate_key(&tm, &key, repeated, state.prod_messages));
                 }
                 if let Some(pfs) = index_keys.get(r)
                     && pfs.iter().any(|(ix, pf)| {
@@ -964,11 +1002,20 @@ pub fn execute(
                 rw.apply_dml_checked(muts, &check, !partitioned)?;
             }
         }
-        Kind::Update { scan, sets } => {
+        Kind::Update {
+            scan,
+            sets,
+            sets_key,
+        } => {
             if state.prod_messages {
                 check_index_rewrite(&state.catalog, &tm, d.table, sets, &rw.pending_commit_ts())?;
             }
             let olds: Vec<Row> = scan.open(&cx, &top)?.collect::<Result<_>>()?;
+            if *sets_key && !olds.is_empty() {
+                return Err(Error::invalid_argument(
+                    "Cannot modify a primary key column with UPDATE",
+                ));
+            }
             let mut columns: Vec<usize> = tm.pk.clone();
             columns.extend(sets.iter().map(|(c, _)| *c));
             let vals: Vec<(usize, &Val)> = sets.iter().map(|(c, v)| (*c, v)).collect();

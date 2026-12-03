@@ -131,6 +131,9 @@ update Parent cols=P,Name:
 expect:
   error: NOT_FOUND
   message: Table Parent: Row {Int64(99)} not found.
+expect@spanner:
+  error: NOT_FOUND
+  message: Row [99] in table Parent is missing. Row cannot be updated.
 
 case delete_missing_row_is_ok
 delete Parent:
@@ -186,6 +189,9 @@ insert Child cols=P,C:
 expect:
   error: NOT_FOUND
   message: Insert failed because key was not found in parent table: Parent Table: Parent Child Table: Child Key: {Int64(42)}
+expect@spanner:
+  error: NOT_FOUND
+  message: Parent row for row [42,1] in table Child is missing. Row cannot be written.
 
 case missing_grandparent
 insert GrandChild cols=P,C,G:
@@ -193,6 +199,9 @@ insert GrandChild cols=P,C,G:
 expect:
   error: NOT_FOUND
   message: Insert failed because key was not found in parent table: Parent Table: Child Child Table: GrandChild Key: {Int64(1), Int64(9)}
+expect@spanner:
+  error: NOT_FOUND
+  message: Parent row for row [1,9,1] in table GrandChild is missing. Row cannot be written.
 
 case parent_and_child_same_commit
 begin txn=t
@@ -219,10 +228,15 @@ commit txn=t
 expect:
   error: NOT_FOUND
   message: Insert failed because key was not found in parent table: Parent Table: Parent Child Table: Child Key: {Int64(8)}
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Inserting row [8] to table Parent requires that the row not already exist, but other mutations in the transaction require that row to exist. For example: Update(row); Insert(row) or Update(child_of_row); Insert(row).
 read Child cols=P,C:
   range [8] .. [8]
 expect:
   columns: P INT64, C INT64
+expect@spanner:
+  same
 
 case cascade_delete
 delete Parent:

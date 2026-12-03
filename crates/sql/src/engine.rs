@@ -902,9 +902,12 @@ impl Engine {
                 )
             }
             Txn::ReadWrite(rw) => {
-                let state = rw.current_state()?;
+                let state = rw.query_state()?;
                 let cat = self.catalog(&state)?;
                 let p = self.prepare(&cat, &st)?;
+                if matches!(p.body, Body::Dml(_)) {
+                    rw.check_active()?;
+                }
                 p.check_read_write(self.opts.emulator_compat)?;
                 p.check_pending_reads(rw, &state.catalog, self.opts.emulator_compat)?;
                 let params = self.bind(&p, &st)?;

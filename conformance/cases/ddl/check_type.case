@@ -7,6 +7,9 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: Error parsing expression 'V + 1' from check constraint '<unnamed>' in table 'T': Expected type BOOL; found INT64 [at 1:1]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error parsing expression \'V + 1\' from check constraint \'<unnamed>\' in table \'T\': Expected type BOOL; found INT64 [at 1:1]
 
 case named
 ddl:
@@ -14,6 +17,9 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: Error parsing expression 'V' from check constraint 'C1' in table 'T': Expected type BOOL; found INT64 [at 1:1]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error parsing expression \'V\' from check constraint \'C1\' in table \'T\': Expected type BOOL; found INT64 [at 1:1]
 
 case add_check
 ddl:
@@ -23,3 +29,6 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: Error parsing expression 'CONCAT(V, 'x')' from check constraint 'C2' in table 'T': Expected type BOOL; found STRING [at 1:1]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error parsing expression \'CONCAT(V, \'x\')\' from check constraint \'C2\' in table \'T\': Expected type BOOL; found STRING [at 1:1]

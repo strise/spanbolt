@@ -10,6 +10,9 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: Error parsing the default value of column `t`.`v`: Expected type INT64; found STRING [at 1:1]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error parsing default value expression \'CONCAT(\"a\", \"b\")\' from column \'v\' in table \'t\': Expected type INT64; found STRING [at 1:1]
 
 case default_reads_column
 ddl:
@@ -17,6 +20,9 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: Error parsing the default value of column `t`.`v`: Default value expression of column `v` has a reference to another column. Default expressions referencing other columns are not supported.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Default value expression of column `v` has a reference to another column. Default expressions referencing other columns are not supported.
 
 case check_not_boolean
 ddl:
@@ -24,6 +30,9 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: Error parsing expression 'v + 1' from check constraint '<unnamed>' in table 't': Expected type BOOL; found INT64 [at 1:1]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error parsing expression \'v + 1\' from check constraint \'<unnamed>\' in table \'t\': Expected type BOOL; found INT64 [at 1:1]
 
 case set_default_wrong_type
 ddl:
@@ -33,6 +42,9 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: Error parsing the default value of column `t`.`v`: Expected type INT64; found STRING [at 1:1]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error parsing default value expression \'\"x\"\' from column \'v\' in table \'t\': Expected type INT64; found STRING [at 1:1]
 
 case pg_functions_accepted
 ddl:
@@ -41,15 +53,21 @@ get_ddl
 expect:
   statements:
   "CREATE TABLE t (\n  id bigint NOT NULL,\n  n numeric DEFAULT abs('-1.5'::numeric),\n  s character varying,\n  g character varying GENERATED ALWAYS AS (upper(regexp_replace(s, 'a+'::text, 'b'::text))) STORED,\n  PRIMARY KEY(id),\n  CHECK((length(quote_ident(s)) < '100'::bigint))\n)"
+expect@spanner:
+  same
 dml:
   INSERT INTO t (id, s) VALUES (1, 'xaay')
 expect:
   count: 1
+expect@spanner:
+  same
 query:
   SELECT id, n, s, g FROM t
 expect:
   columns: id INT64, n PG_NUMERIC, s STRING, g STRING
   ["1","1.5","xaay","XBY"]
+expect@spanner:
+  same
 
 case numeric_column_with_default
 ddl:
@@ -58,11 +76,15 @@ dml:
   INSERT INTO t (id, n, j) VALUES (1, 1.25, '{"a": 1}')
 expect:
   count: 1
+expect@spanner:
+  same
 query:
   SELECT id, n, s, m FROM t
 expect:
   columns: id INT64, n PG_NUMERIC, s STRING, m PG_NUMERIC
   ["1","1.25","x","2.50"]
+expect@spanner:
+  same
 
 case check_on_numeric_rejects_row
 ddl:
@@ -72,3 +94,6 @@ dml:
 expect:
   error: OUT_OF_RANGE
   message: Check constraint `t`.`positive` is violated for key {Int64(1)}
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Check constraint `t`.`positive` is violated for key (1)

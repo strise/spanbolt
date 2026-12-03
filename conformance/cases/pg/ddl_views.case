@@ -57,6 +57,15 @@ expect@spanner:
 case without_security_invoker
 ddl:
   CREATE VIEW v AS SELECT id FROM singers
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying(100),\n  score bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE VIEW v WITH (security_invoker) AS SELECT id FROM singers"
+expect@spanner:
+  statements:
+  "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying(100),\n  score bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE VIEW v  AS SELECT id FROM singers"
 
 case duplicate_view
 ddl:

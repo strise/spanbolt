@@ -262,9 +262,16 @@ impl DbState {
                 let Some(ck) = tm.checks.iter().find(|c| c.name.eq_ignore_ascii_case(name)) else {
                     return Ok(());
                 };
+                let seq = crate::sequence::SeqCx::new(&self.schema, None);
                 for r in m.values() {
-                    if ev.eval(&ck.expr, tm, r, &ColumnType::Bool, Timestamp::system_now())?
-                        == Value::Bool(false)
+                    if ev.eval(
+                        &ck.expr,
+                        tm,
+                        r,
+                        &ColumnType::Bool,
+                        Timestamp::system_now(),
+                        &seq,
+                    )? == Value::Bool(false)
                     {
                         if self.prod_messages {
                             return Err(Error::failed_precondition(format!(
@@ -420,6 +427,17 @@ impl DbState {
 
     /// `with_schema`, with `now` as `CURRENT_TIMESTAMP()` for the DEFAULT values it backfills.
     pub fn with_schema_at(&self, schema: Schema, now: Timestamp) -> Result<DbState> {
+        self.with_schema_drawing(schema, now, None)
+    }
+
+    /// `with_schema_at`, drawing the sequence values of backfilled DEFAULTs and identity columns
+    /// from `draws`.
+    pub fn with_schema_drawing(
+        &self,
+        schema: Schema,
+        now: Timestamp,
+        draws: Option<&crate::sequence::Draws>,
+    ) -> Result<DbState> {
         let catalog = Catalog::build(&schema)?;
         let backfill_ts = Timestamp::from_micros(now.as_micros());
         let mut tables = Vector::new();
@@ -478,7 +496,8 @@ impl DbState {
                     })?;
                 }
                 if fill {
-                    crate::expr::compute_row(tm, &mut new_row, now, &added, &added)?;
+                    let seq = crate::sequence::SeqCx::new(&schema, draws);
+                    crate::expr::compute_row(tm, &mut new_row, now, &added, &added, &seq)?;
                     // Spanner backfills a new `DEFAULT (PENDING_COMMIT_TIMESTAMP())` column with
                     // the schema change's time (the emulator writes 9999-12-31, a bug).
                     for (c, cm) in tm.columns.iter().enumerate() {
@@ -991,6 +1010,8 @@ pub struct Writer {
     pending: Vec<(TableId, usize)>,
     /// Writes from DML: the emulator checks their NULLs in the table's column order.
     dml: bool,
+    /// Where DEFAULTs and identity columns draw sequence values from.
+    draws: Option<crate::sequence::Draws>,
 }
 
 impl Writer {
@@ -1006,7 +1027,23 @@ impl Writer {
             mutations: 0,
             dml: false,
             pending: Vec::new(),
+            draws: None,
         }
+    }
+
+    /// Draws sequence values (DEFAULTs, identity columns) from `draws`.
+    pub fn with_draws(mut self, draws: crate::sequence::Draws) -> Writer {
+        self.draws = Some(draws);
+        self
+    }
+
+    /// Switches where the next writes draw sequence values from.
+    pub fn set_draws(&mut self, draws: Option<crate::sequence::Draws>) {
+        self.draws = draws;
+    }
+
+    fn seq_parts(&self) -> (Arc<Schema>, Option<crate::sequence::Draws>) {
+        (self.state.schema.clone(), self.draws.clone())
     }
 
     /// The `(table, column)`s written with the commit timestamp so far: explicitly, or by a
@@ -1308,9 +1345,16 @@ impl Writer {
             for (v, &c) in values.iter().zip(columns) {
                 row[c] = v.clone();
             }
-            crate::expr::compute_row(tm, &mut row, self.now, &|c| !columns.contains(&c), &|_| {
-                true
-            })?;
+            let (schema, draws) = self.seq_parts();
+            let seq = crate::sequence::SeqCx::new(&schema, draws.as_ref());
+            crate::expr::compute_row(
+                tm,
+                &mut row,
+                self.now,
+                &|c| !columns.contains(&c),
+                &|_| true,
+                &seq,
+            )?;
             self.fill_commit_ts(tm, t, columns, &mut row, false);
             computed_row = Some(row);
         }
@@ -1369,11 +1413,18 @@ impl Writer {
                             .generated_order
                             .iter()
                             .any(|&g| tm.inputs[g].iter().any(|c| columns.contains(c)));
-                    crate::expr::compute_row(tm, &mut new_row, self.now, &|_| false, &|_| {
-                        regenerate
-                    })?;
+                    let (schema, draws) = self.seq_parts();
+                    let seq = crate::sequence::SeqCx::new(&schema, draws.as_ref());
+                    crate::expr::compute_row(
+                        tm,
+                        &mut new_row,
+                        self.now,
+                        &|_| false,
+                        &|_| regenerate,
+                        &seq,
+                    )?;
                     let prod = self.state.prod_messages;
-                    crate::expr::check_row(tm, &new_row, self.now, &|| {
+                    crate::expr::check_row(tm, &new_row, self.now, &seq, &|| {
                         check_key_debug(prod, tm, &new_row)
                     })?;
                 }
@@ -1433,8 +1484,17 @@ impl Writer {
                 });
                 if tm.computed {
                     let missing = |c: usize| !columns.contains(&c);
+                    let (schema, draws) = self.seq_parts();
+                    let seq = crate::sequence::SeqCx::new(&schema, draws.as_ref());
                     if !precomputed {
-                        crate::expr::compute_row(tm, &mut new_row, self.now, &missing, &|_| true)?;
+                        crate::expr::compute_row(
+                            tm,
+                            &mut new_row,
+                            self.now,
+                            &missing,
+                            &|_| true,
+                            &seq,
+                        )?;
                         self.fill_commit_ts(tm, t, columns, &mut new_row, false);
                     }
                     for (c, cm) in tm.columns.iter().enumerate() {
@@ -1443,7 +1503,7 @@ impl Writer {
                         }
                     }
                     let prod = self.state.prod_messages;
-                    crate::expr::check_row(tm, &new_row, self.now, &|| {
+                    crate::expr::check_row(tm, &new_row, self.now, &seq, &|| {
                         check_key_debug(prod, tm, &new_row)
                     })?;
                 }

@@ -37,12 +37,16 @@ expect:
   columns: id INT64, name STRING, score FLOAT64, rating FLOAT32, active BOOL, born DATE, updated TIMESTAMP, data BYTES
   ["1","Marc",4.5,1.5,true,"1980-01-02","2024-01-01T00:00:00Z","AQI="]
   ["2","Catalina","NaN","-Infinity",false,null,null,null]
+expect@spanner:
+  same
 
 case read_missing_key
 read singers cols=id,name:
   [9]
 expect:
   columns: id INT64, name STRING
+expect@spanner:
+  same
 
 case read_all
 read singers cols=id,name:
@@ -52,6 +56,8 @@ expect:
   ["1","Marc"]
   ["2","Catalina"]
   ["3",null]
+expect@spanner:
+  same
 
 case read_range
 read albums cols=id,album_id,title:
@@ -60,6 +66,8 @@ expect:
   columns: id INT64, album_id INT64, title STRING
   ["1","2","Two"]
   ["2","1","Uno"]
+expect@spanner:
+  same
 
 case read_range_open
 read singers cols=id:
@@ -67,6 +75,8 @@ read singers cols=id:
 expect:
   columns: id INT64
   ["2"]
+expect@spanner:
+  same
 
 case read_limit
 read albums cols=title limit=2:
@@ -75,6 +85,8 @@ expect:
   columns: title STRING
   ["One"]
   ["Two"]
+expect@spanner:
+  same
 
 case read_index
 read singers cols=name,id,score index=singers_by_name:
@@ -84,6 +96,8 @@ expect:
   ["Catalina","2","NaN"]
   ["Marc","1",4.5]
   [null,"3",null]
+expect@spanner:
+  same
 
 case read_index_key
 read singers cols=id,name index=singers_by_name:
@@ -91,6 +105,8 @@ read singers cols=id,name index=singers_by_name:
 expect:
   columns: id INT64, name STRING
   ["1","Marc"]
+expect@spanner:
+  same
 
 case read_unknown_column
 read singers cols=nope:
@@ -98,6 +114,8 @@ read singers cols=nope:
 expect:
   error: NOT_FOUND
   message: Column not found in table singers: nope
+expect@spanner:
+  same
 
 case insert_or_update_and_read
 insert_or_update singers cols=id,name,score:
@@ -110,6 +128,8 @@ expect:
   columns: id INT64, name STRING, score FLOAT64, active BOOL
   ["3","Three",3.0,null]
   ["4","Four","Infinity",null]
+expect@spanner:
+  same
 
 case update_mutation
 update singers cols=id,active:
@@ -119,6 +139,8 @@ query:
 expect:
   columns: id INT64, name STRING, active BOOL
   ["2","Catalina",true]
+expect@spanner:
+  same
 
 case update_missing_row
 update singers cols=id,name:
@@ -126,6 +148,9 @@ update singers cols=id,name:
 expect:
   error: NOT_FOUND
   message: Table singers: Row {Int64(99)} not found.
+expect@spanner:
+  error: NOT_FOUND
+  message: Index updates failed because no existing data was found for singers[99]
 
 case replace_mutation
 replace singers cols=id,name:
@@ -135,6 +160,8 @@ read singers cols=id,name,score:
 expect:
   columns: id INT64, name STRING, score FLOAT64
   ["1","Marc2",null]
+expect@spanner:
+  same
 
 case delete_mutation_cascades
 delete singers:
@@ -144,6 +171,8 @@ read albums cols=id,album_id:
 expect:
   columns: id INT64, album_id INT64
   ["2","1"]
+expect@spanner:
+  same
 
 case delete_range
 delete albums:
@@ -153,6 +182,8 @@ read albums cols=id,album_id:
 expect:
   columns: id INT64, album_id INT64
   ["2","1"]
+expect@spanner:
+  same
 
 case insert_duplicate
 insert singers cols=id,name:
@@ -160,6 +191,9 @@ insert singers cols=id,name:
 expect:
   error: ALREADY_EXISTS
   message: Table singers: Row {Int64(1)} already exists.
+expect@spanner:
+  error: ALREADY_EXISTS
+  message: Row [1] in table singers already exists
 
 case insert_missing_parent
 insert albums cols=id,album_id:
@@ -167,6 +201,9 @@ insert albums cols=id,album_id:
 expect:
   error: NOT_FOUND
   message: Insert failed because key was not found in parent table: Parent Table: singers Child Table: albums Key: {Int64(42)}
+expect@spanner:
+  error: NOT_FOUND
+  message: Parent row for row [42,1] in table albums is missing. Row cannot be written.
 
 case insert_string_too_long
 insert singers cols=id,name:
@@ -174,6 +211,9 @@ insert singers cols=id,name:
 expect:
   error: FAILED_PRECONDITION
   message: New value exceeds the maximum size limit for this column: singers.name, size: 26, limit: 20.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: New value exceeds the maximum size limit for this column in this database: singers.name, size: 26, limit: 20.
 
 case insert_wrong_type
 insert singers cols=id,active:
@@ -181,6 +221,9 @@ insert singers cols=id,active:
 expect:
   error: FAILED_PRECONDITION
   message: Could not parse string_value: "yes" as BOOL
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Invalid value for column active in table singers: Expected BOOL.
 
 case insert_unknown_column
 insert singers cols=id,nope:
@@ -188,6 +231,8 @@ insert singers cols=id,nope:
 expect:
   error: NOT_FOUND
   message: Column not found in table singers: nope
+expect@spanner:
+  same
 
 case mutation_then_query_in_transaction
 begin txn=t
@@ -199,3 +244,5 @@ query:
 expect:
   columns: id INT64, name STRING
   ["40","forty"]
+expect@spanner:
+  same

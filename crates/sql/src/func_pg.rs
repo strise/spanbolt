@@ -48,10 +48,12 @@ fn numeric_literal(e: &AnyResolvedExprProto) -> std::result::Result<Option<&str>
 /// A cast of a PG.NUMERIC literal to a plain type, as the emulator evaluates it: in PostgreSQL
 /// `1.5` is NUMERIC, so `double_column > 1.5` and `VALUES (1.5)` into a double column cast one.
 /// The value (or the cast's error) is computed when the statement is planned. Other uses of
-/// NUMERIC values wait for the type (#229).
+/// NUMERIC values wait for the type (#229). An integer that doesn't fit is worded as production
+/// words it, or as the emulator does when `emulator`.
 pub fn numeric_literal_cast(
     name: &str,
     b: &ResolvedFunctionCallBaseProto,
+    emulator: bool,
 ) -> Option<Result<Value>> {
     let [arg] = b.argument_list.as_slice() else {
         return None;
@@ -81,7 +83,16 @@ pub fn numeric_literal_cast(
                 format!("Cannot cast to float from {text}"),
             )),
         },
-        "pg.cast_to_int64" => numeric_to_int8(text).map(Value::Int64),
+        "pg.cast_to_int64" => numeric_to_int8(text).map(Value::Int64).map_err(|e| {
+            if emulator || e.code != Code::OutOfRange {
+                e
+            } else {
+                Error::new(
+                    Code::OutOfRange,
+                    format!("Cannot cast to INT64 from {text}"),
+                )
+            }
+        }),
         _ => Ok(Value::string(text)),
     })
 }

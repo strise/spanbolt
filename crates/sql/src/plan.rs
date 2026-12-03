@@ -946,6 +946,7 @@ fn scan_base(s: &AnyResolvedScanProto) -> Option<&ResolvedScanProto> {
         S::ResolvedProjectScanNode(x) => x.parent.as_ref(),
         S::ResolvedJoinScanNode(x) => x.parent.as_ref(),
         S::ResolvedArrayScanNode(x) => x.parent.as_ref(),
+        S::ResolvedTvfscanNode(x) => x.parent.as_ref(),
         S::ResolvedSingleRowScanNode(x) => x.parent.as_ref(),
         S::ResolvedOrderByScanNode(x) => x.parent.as_ref(),
         S::ResolvedLimitOffsetScanNode(x) => x.parent.as_ref(),
@@ -1248,6 +1249,7 @@ impl<'c> Planner<'c> {
             }
             S::ResolvedJoinScanNode(j) => self.join(j, outer, sc.conj),
             S::ResolvedArrayScanNode(a) => self.array_scan(a, outer),
+            S::ResolvedTvfscanNode(t) => self.tvf_scan(t, outer),
             S::ResolvedAggregateScanBaseNode(a) => match a.node.as_ref() {
                 Some(AggNode::ResolvedAggregateScanNode(x)) => {
                     let base = x
@@ -2337,6 +2339,71 @@ impl<'c> Planner<'c> {
                 cond,
             }),
             layout,
+        })
+    }
+
+    /// A table-valued function. spanner_pg has one, `jsonb_array_elements`: an UNNEST of the
+    /// jsonb array's elements, each a jsonb.
+    fn tvf_scan(&mut self, t: &ResolvedTvfScanProto, outer: &Scope) -> Result<Planned> {
+        let name = t.tvf.as_ref().and_then(|f| f.name.as_deref()).unwrap_or("");
+        let arg = match t.argument_list.as_slice() {
+            [arg] if name == "pg.jsonb_array_elements" => arg.expr.as_ref(),
+            _ => None,
+        }
+        .ok_or_else(|| unimplemented(format!("Table-valued function {name}")))?;
+        let input = self.expr(
+            arg,
+            &Scope {
+                cols: &[],
+                up: Some(outer),
+            },
+        )?;
+        let columns = t.parent.as_ref().map_or(&[][..], |p| &p.column_list[..]);
+        let element = columns.first().and_then(|c| c.column_id).unwrap_or(-1);
+        // The emulator's evaluator insists on its one output column, which a query that reads
+        // none of it (`count(*)`) has pruned.
+        let pruned = self.opts.emulator_compat && columns.is_empty();
+        let compat = self.opts.emulator_compat;
+        let array: Eval = Arc::new(move |cx: &Cx, env: &Env| {
+            if pruned {
+                return Err(Error::internal(
+                    "GOOGLESQL_RET_CHECK failure (third_party/spanner_pg/catalog/\
+                     jsonb_array_elements_table_valued_function.cc:123) output_columns.size() == \
+                     1 (0 vs. 1)",
+                ));
+            }
+            let j = match input(cx, env)? {
+                Value::PgJsonb(j) => j,
+                Value::Null => return Ok(Value::Null),
+                v => return Err(Error::internal(format!("jsonb_array_elements of {v:?}"))),
+            };
+            use spanbolt_storage::pg_jsonb::{NotAnArray, array_elements};
+            match array_elements(&j) {
+                Ok(items) => Ok(Value::Array(
+                    items
+                        .into_iter()
+                        .map(|e| Value::PgJsonb(e.into()))
+                        .collect::<Vec<_>>()
+                        .into(),
+                )),
+                Err(e) => Err(Error::invalid_argument(match e {
+                    _ if compat => "GetSerializedArrayElements can only be called on a JSONB array",
+                    NotAnArray::Object => "Cannot extract elements from an object.",
+                    NotAnArray::Scalar | NotAnArray::Invalid => {
+                        "Cannot extract elements from a scalar."
+                    }
+                })),
+            }
+        });
+        Ok(Planned {
+            op: Box::new(Unnest {
+                input: None,
+                array,
+                with_offset: false,
+                outer: false,
+                cond: None,
+            }),
+            layout: vec![element],
         })
     }
 

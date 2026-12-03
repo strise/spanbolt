@@ -27,6 +27,13 @@ pub enum ParseError {
 
 /// The normalised text of a jsonb document.
 pub fn normalize(s: &str) -> Result<String, ParseError> {
+    let v = parse(s)?;
+    let mut out = String::with_capacity(s.len());
+    v.print(&mut out);
+    Ok(out)
+}
+
+fn parse(s: &str) -> Result<Node, ParseError> {
     let mut p = Parser {
         b: s.as_bytes(),
         i: 0,
@@ -37,9 +44,44 @@ pub fn normalize(s: &str) -> Result<String, ParseError> {
     if p.i != p.b.len() {
         return Err(ParseError::Syntax);
     }
-    let mut out = String::with_capacity(s.len());
-    v.print(&mut out);
-    Ok(out)
+    Ok(v)
+}
+
+/// What a jsonb that `jsonb_array_elements` can't unpack holds instead of an array.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotAnArray {
+    Object,
+    Scalar,
+    /// Not jsonb text at all.
+    Invalid,
+}
+
+/// The elements of a jsonb array, each as normalised text.
+pub fn array_elements(s: &str) -> Result<Vec<String>, NotAnArray> {
+    match parse(s) {
+        Ok(Node::Array(items)) => Ok(items.iter().map(Node::text).collect()),
+        Ok(Node::Object(_)) => Err(NotAnArray::Object),
+        Ok(_) => Err(NotAnArray::Scalar),
+        Err(_) => Err(NotAnArray::Invalid),
+    }
+}
+
+/// PostgreSQL's `jsonb || jsonb`: two objects merge, the right one's value winning a shared key;
+/// anything else is the elements of both, left first, an object or a scalar counting as a
+/// one-element array.
+pub fn concat(left: &str, right: &str) -> Result<String, ParseError> {
+    let node = match (parse(left)?, parse(right)?) {
+        (Node::Object(mut l), Node::Object(r)) => {
+            l.extend(r);
+            Node::Object(l)
+        }
+        (l, r) => {
+            let mut items = l.into_items();
+            items.extend(r.into_items());
+            Node::Array(items)
+        }
+    };
+    Ok(node.text())
 }
 
 enum Node {
@@ -72,6 +114,19 @@ impl PartialOrd for Key {
 }
 
 impl Node {
+    fn text(&self) -> String {
+        let mut out = String::new();
+        self.print(&mut out);
+        out
+    }
+
+    fn into_items(self) -> Vec<Node> {
+        match self {
+            Node::Array(items) => items,
+            other => vec![other],
+        }
+    }
+
     fn print(&self, out: &mut String) {
         match self {
             Node::Null => out.push_str("null"),
@@ -354,6 +409,45 @@ impl Parser<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Recorded from production (`conformance/cases/pg/function_fidelity.case`).
+    #[test]
+    fn concatenates_left_operand_first() {
+        for (l, r, want) in [
+            ("[5, 6]", "7", "[5, 6, 7]"),
+            (r#"{"q": 1}"#, "[2]", r#"[{"q": 1}, 2]"#),
+            (r#""t""#, "8", r#"["t", 8]"#),
+            ("[1]", r#"{"w": 0}"#, r#"[1, {"w": 0}]"#),
+            ("3", "[4]", "[3, 4]"),
+            ("0", r#"[7, "eight"]"#, r#"[0, 7, "eight"]"#),
+            (
+                r#"{"a": 1, "b": 2}"#,
+                r#"{"b": 3, "c": 4}"#,
+                r#"{"a": 1, "b": 3, "c": 4}"#,
+            ),
+            ("{}", "{}", "{}"),
+            ("[]", "[]", "[]"),
+        ] {
+            assert_eq!(concat(l, r).as_deref(), Ok(want), "{l} || {r}");
+        }
+    }
+
+    #[test]
+    fn unpacks_arrays_only() {
+        assert_eq!(
+            array_elements(r#"[1, "two", null, {"n": [1]}]"#),
+            Ok(vec![
+                "1".into(),
+                r#""two""#.into(),
+                "null".into(),
+                r#"{"n": [1]}"#.into()
+            ])
+        );
+        assert_eq!(array_elements("[]"), Ok(vec![]));
+        assert_eq!(array_elements(r#"{"a": 1}"#), Err(NotAnArray::Object));
+        assert_eq!(array_elements("5"), Err(NotAnArray::Scalar));
+        assert_eq!(array_elements("null"), Err(NotAnArray::Scalar));
+    }
 
     #[test]
     fn normalizes_like_the_emulator() {

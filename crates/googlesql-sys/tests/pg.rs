@@ -238,3 +238,121 @@ fn views_translate_as_the_emulator_keeps_them() {
     );
     assert!(t.googlesql.contains("users"), "{t:?}");
 }
+
+fn text(s: &str) -> googlesql_sys::proto::ValueProto {
+    googlesql_sys::proto::ValueProto {
+        value: Some(googlesql_sys::proto::value_proto::Value::StringValue(
+            s.to_string(),
+        )),
+    }
+}
+
+fn int(i: i64) -> googlesql_sys::proto::ValueProto {
+    googlesql_sys::proto::ValueProto {
+        value: Some(googlesql_sys::proto::value_proto::Value::Int64Value(i)),
+    }
+}
+
+fn string_of(v: &googlesql_sys::proto::ValueProto) -> Option<&str> {
+    match &v.value {
+        Some(googlesql_sys::proto::value_proto::Value::StringValue(s)) => Some(s),
+        _ => None,
+    }
+}
+
+fn function(name: &str, args: &[&str], ret: &str) -> pg::Function {
+    let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+    pg::Function::new(name, &args, ret, "America/Los_Angeles").expect(name)
+}
+
+#[test]
+fn functions_evaluate_with_the_emulators_evaluators() {
+    // PostgreSQL's numeric.c: arbitrary precision.
+    let add = function("$add", &["PG.NUMERIC", "PG.NUMERIC"], "PG.NUMERIC");
+    let r = add
+        .call(vec![text("99999999999999999999.5"), text("0.25")])
+        .expect("add");
+    assert_eq!(string_of(&r), Some("99999999999999999999.75"));
+
+    // PostgreSQL's formatting.c.
+    let to_char = function("pg.to_char", &["INT64", "STRING"], "STRING");
+    let r = to_char
+        .call(vec![int(1234), text("9,999")])
+        .expect("to_char");
+    assert_eq!(string_of(&r), Some(" 1,234"));
+
+    // NULL in, NULL out.
+    let r = add
+        .call(vec![googlesql_sys::proto::ValueProto::default(), text("1")])
+        .expect("null");
+    assert_eq!(r.value, None);
+
+    // An ereport comes back as the emulator's status, and the next call on the thread works.
+    let to_number = function("pg.to_number", &["STRING", "STRING"], "PG.NUMERIC");
+    let err = to_number
+        .call(vec![text("12"), text("9.9.9")])
+        .expect_err("bad format");
+    assert_ne!(err.code, 0, "{err:?}");
+    let r = to_number
+        .call(vec![text("12.5"), text("99.9")])
+        .expect("to_number");
+    assert_eq!(string_of(&r), Some("12.5"));
+}
+
+#[test]
+fn time_zone_functions_take_the_databases_time_zone() {
+    let ts = googlesql_sys::proto::ValueProto {
+        value: Some(googlesql_sys::proto::value_proto::Value::TimestampValue(
+            prost_types::Timestamp {
+                seconds: 0,
+                nanos: 0,
+            },
+        )),
+    };
+    let args = vec!["TIMESTAMP".to_string(), "STRING".to_string()];
+    for (tz, want) in [
+        ("America/Los_Angeles", "1969-12-31 16"),
+        ("Asia/Tokyo", "1970-01-01 09"),
+    ] {
+        let f = pg::Function::new("pg.to_char", &args, "STRING", tz).expect("to_char");
+        let r = f
+            .call(vec![ts.clone(), text("YYYY-MM-DD HH24")])
+            .expect("call");
+        assert_eq!(string_of(&r), Some(want), "{tz}");
+    }
+}
+
+#[test]
+fn functions_without_an_evaluator_are_unimplemented() {
+    let err = pg::Function::new("pg.nope", &[], "INT64", "UTC")
+        .err()
+        .expect("no such function");
+    assert_eq!(err.code, 12, "{err:?}");
+}
+
+#[test]
+fn functions_evaluate_concurrently() {
+    let f = std::sync::Arc::new(function(
+        "$multiply",
+        &["PG.NUMERIC", "PG.NUMERIC"],
+        "PG.NUMERIC",
+    ));
+    let threads: Vec<_> = (0..8)
+        .map(|t| {
+            let f = f.clone();
+            std::thread::spawn(move || {
+                for i in 0..500i64 {
+                    let r = f
+                        .call(vec![text(&format!("{t}.5")), text(&i.to_string())])
+                        .expect("multiply");
+                    let want = format!("{}", (t as f64 + 0.5) * i as f64);
+                    let got: f64 = string_of(&r).unwrap().parse().unwrap();
+                    assert_eq!(got.to_string(), want);
+                }
+            })
+        })
+        .collect();
+    for t in threads {
+        t.join().unwrap();
+    }
+}

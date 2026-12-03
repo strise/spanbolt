@@ -987,6 +987,39 @@ gsql_result gsql_pg_translate_view(const gsql_catalog* catalog,
   return gsql_result{0, CopyBytes(*result), gsql_buf{nullptr, 0}};
 }
 
+struct gsql_pg_function {
+  std::unique_ptr<spanbolt::pg::Function, void (*)(spanbolt::pg::Function*)>
+      function{nullptr, spanbolt::pg::DeleteFunction};
+};
+
+gsql_pg_function* gsql_pg_function_new(const char* json_text, size_t json_len,
+                                       int32_t* code, gsql_buf* error) {
+  absl::StatusOr<spanbolt::pg::Function*> f =
+      spanbolt::pg::NewFunction(std::string(json_text, json_len));
+  if (!f.ok()) {
+    *code = static_cast<int32_t>(f.status().code());
+    *error = CopyBytes(std::string(f.status().message()));
+    return nullptr;
+  }
+  auto* out = new gsql_pg_function();
+  out->function.reset(*f);
+  *code = 0;
+  return out;
+}
+
+gsql_result gsql_pg_function_call(const gsql_pg_function* function,
+                                  const uint8_t* args, size_t args_len) {
+  absl::StatusOr<std::string> result = spanbolt::pg::CallFunction(
+      *function->function,
+      args == nullptr
+          ? std::string()
+          : std::string(reinterpret_cast<const char*>(args), args_len));
+  if (!result.ok()) return Error(result.status());
+  return gsql_result{0, CopyBytes(*result), gsql_buf{nullptr, 0}};
+}
+
+void gsql_pg_function_free(gsql_pg_function* function) { delete function; }
+
 int32_t gsql_catalog_add_property_graph(gsql_catalog* catalog,
                                         const char* json_text, size_t json_len,
                                         gsql_buf* error) {

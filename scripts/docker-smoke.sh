@@ -10,8 +10,9 @@
 #   SMOKE_GO=0 scripts/docker-smoke.sh          # skip the Go client (needs `go` on PATH otherwise)
 #   SMOKE_PGADAPTER=0 scripts/docker-smoke.sh   # skip PGAdapter (needs Docker and `psql` on PATH otherwise)
 #
-# psql's scenarios (scripts/pgadapter-psql.sh) run against a second container of the image with
-# --emulator-compat; with SMOKE_GRPC, set SMOKE_GRPC_COMPAT to such a server (or the emulator).
+# psql's scenarios (scripts/pgadapter-psql.sh) run against the image and against a second container
+# of it with --emulator-compat; with SMOKE_GRPC, set SMOKE_GRPC_COMPAT to such a server (or the
+# emulator), or the compat run is skipped, and SMOKE_GRPC_MODE=compat when SMOKE_GRPC is one too.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -241,31 +242,36 @@ tags|character varying[]' "information_schema"
   pg -c "SHOW DATABASE DDL" | grep -q 'CREATE INDEX singers_by_name ON singers' || fail "SHOW DATABASE DDL"
   echo "SHOW DATABASE DDL: ok"
 
-  # The seven psql scenarios of #231 (scripts/pgadapter-psql.sh) expect the emulator's catalog, so
-  # they run against the image with --emulator-compat, through a PGAdapter of their own.
+  # The seven psql scenarios of #231 (scripts/pgadapter-psql.sh), in both server modes: the image
+  # as it runs by default, then a second container with --emulator-compat. Each gets a PGAdapter of
+  # its own on instance test-instance, so the scenarios' database starts out missing.
+  psql_scenarios() { # <production|compat> <spanbolt HOST:PORT as PGAdapter reaches it> <docker run args>
+    local mode=$1 target=$2 pga="$PGA-$1"
+    shift 2
+    CONTAINERS=("$pga" "${CONTAINERS[@]}")
+    docker run -d --name "$pga" "$@" -p "127.0.0.1::5432" "$PGADAPTER_IMAGE" \
+      -p "$PROJECT" -i test-instance -r autoConfigEmulator=true -x -e "$target" >/dev/null
+    wait_log "$pga" 'Server started on port' "PGAdapter ($mode) did not start"
+    scripts/pgadapter-psql.sh "127.0.0.1:$(docker port "$pga" 5432/tcp | head -1 | cut -d: -f2)" "$mode"
+  }
+  if [ -n "${CONTAINER_STARTED:-}" ]; then
+    step "psql scenarios through PGAdapter (production mode)"
+    psql_scenarios production "$CONTAINER:9010" --network "$NET"
+  else
+    step "psql scenarios through PGAdapter (SMOKE_GRPC, ${SMOKE_GRPC_MODE:-production} mode)"
+    psql_scenarios "${SMOKE_GRPC_MODE:-production}" "host.docker.internal:${SMOKE_GRPC##*:}" --add-host=host.docker.internal:host-gateway
+  fi
   step "psql scenarios through PGAdapter (--emulator-compat)"
-  PGA_COMPAT="$PGA-compat"
-  pga_compat_args=(-p "$PROJECT" -i test-instance -r autoConfigEmulator=true -x)
   if [ -n "${CONTAINER_STARTED:-}" ]; then
     COMPAT="$CONTAINER-compat"
-    CONTAINERS=("$PGA_COMPAT" "$COMPAT" "${CONTAINERS[@]}")
+    CONTAINERS=("$COMPAT" "${CONTAINERS[@]}")
     docker run -d --name "$COMPAT" --network "$NET" "$IMAGE" --host-port 0.0.0.0:9010 --emulator-compat >/dev/null
     wait_log "$COMPAT" 'Cloud Spanner emulator running\.' "no ready line with --emulator-compat"
-    pga_compat_target="$COMPAT:9010"
-    pga_compat_net=(--network "$NET")
+    psql_scenarios compat "$COMPAT:9010" --network "$NET"
   elif [ -n "${SMOKE_GRPC_COMPAT:-}" ]; then
-    CONTAINERS+=("$PGA_COMPAT")
-    pga_compat_target="host.docker.internal:${SMOKE_GRPC_COMPAT##*:}"
-    pga_compat_net=(--add-host=host.docker.internal:host-gateway)
+    psql_scenarios compat "host.docker.internal:${SMOKE_GRPC_COMPAT##*:}" --add-host=host.docker.internal:host-gateway
   else
-    pga_compat_target=""
     echo "skipped: set SMOKE_GRPC_COMPAT to a server with --emulator-compat (or the emulator)"
-  fi
-  if [ -n "$pga_compat_target" ]; then
-    docker run -d --name "$PGA_COMPAT" "${pga_compat_net[@]}" -p "127.0.0.1::5432" "$PGADAPTER_IMAGE" \
-      "${pga_compat_args[@]}" -e "$pga_compat_target" >/dev/null
-    wait_log "$PGA_COMPAT" 'Server started on port' "PGAdapter (--emulator-compat) did not start"
-    scripts/pgadapter-psql.sh "127.0.0.1:$(docker port "$PGA_COMPAT" 5432/tcp | head -1 | cut -d: -f2)"
   fi
 fi
 

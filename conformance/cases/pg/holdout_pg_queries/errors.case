@@ -1,0 +1,124 @@
+# #228: errors for PostgreSQL queries and DML on plain types.
+dialect: postgresql
+tags: pg pg_queries pg_errors
+schema:
+  CREATE TABLE items (
+    item_id bigint NOT NULL,
+    name text NOT NULL,
+    qty bigint,
+    seen date,
+    PRIMARY KEY (item_id)
+  )
+insert items cols=item_id,name,qty,seen:
+  [1, "one", 1, "2024-01-01"]
+  [2, "two", null, null]
+
+case unknown_columns
+query:
+  SELECT nosuch FROM items
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] column "nosuch" does not exist
+expect@spanner:
+  same
+query:
+  SELECT "Item_Id" FROM items
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] column "Item_Id" does not exist Hint: Perhaps you meant to reference the column "items.item_id".
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: [ERROR] column \"Item_Id\" does not exist\nHint: Perhaps you meant to reference the column \"items.item_id\".
+
+case type_mismatches
+query:
+  SELECT item_id FROM items WHERE name = 1
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] operator does not exist: text = bigint Hint: No operator matches the given name and argument types. You might need to add explicit type casts.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: [ERROR] operator does not exist: text = bigint\nHint: No operator matches the given name and argument types. You might need to add explicit type casts.
+query:
+  SELECT item_id FROM items WHERE seen = $1
+params:
+  @p1 INT64 = 3
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] operator does not exist: date = bigint Hint: No operator matches the given name and argument types. You might need to add explicit type casts.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: [ERROR] operator does not exist: date = bigint\nHint: No operator matches the given name and argument types. You might need to add explicit type casts.
+
+case insert_constraint_errors
+dml:
+  INSERT INTO items (item_id, name) VALUES (1, 'again')
+expect:
+  error: ALREADY_EXISTS
+  message: Failed to insert row with primary key ({pk#item_id:1}) due to previously existing row
+expect@spanner:
+  error: ALREADY_EXISTS
+  message: Row [1] in table items already exists
+query:
+  SELECT name FROM items WHERE item_id = 1
+expect:
+  columns: name STRING
+  ["one"]
+expect@spanner:
+  same
+dml:
+  INSERT INTO items (item_id, name) VALUES (3, NULL) RETURNING item_id
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot specify a null value for column: items.name in table: items
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: name must not be NULL in table items.
+
+case dml_statement_errors
+dml:
+  UPDATE items SET item_id = 5 WHERE item_id = 1
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot modify a primary key column with UPDATE
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Key column item_id cannot be updated.
+dml:
+  DELETE FROM items WHERE item_id = 1 RETURNING nosuch
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] column "nosuch" does not exist
+expect@spanner:
+  same
+read items cols=item_id:
+  all
+expect:
+  columns: item_id INT64
+  ["1"]
+  ["2"]
+expect@spanner:
+  same
+
+case partitioned_dml_returning
+pdml:
+  UPDATE items SET qty = 0 WHERE qty IS NULL RETURNING item_id
+expect:
+  count: 1
+  columns: item_id INT64
+  ["2"]
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: THEN RETURN is not supported in Partitioned DML.
+
+case negative_limit
+query:
+  SELECT item_id FROM items ORDER BY item_id LIMIT $1
+params:
+  @p1 INT64 = -1
+expect:
+  error: OUT_OF_RANGE
+  message: Limit requires non-negative count and offset
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: LIMIT value may not be negative.

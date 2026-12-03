@@ -370,7 +370,10 @@ impl ExprEvaluator for SchemaExprs {
     fn validate(&self, expr: &str, table: &TableMeta, kind: &ExprKind) -> Result<()> {
         // Generated columns are analysed with their parentheses, as the emulator reports them.
         let text = match kind {
-            ExprKind::Generated { .. } => format!("({expr})"),
+            ExprKind::Generated {
+                parenthesized: true,
+                ..
+            } => format!("({expr})"),
             _ => expr.to_string(),
         };
         const PREFIX: &str = "SELECT ";
@@ -427,7 +430,9 @@ impl ExprEvaluator for SchemaExprs {
         // Where the expression starts in the text the analyser saw (`wrap` shifts it back).
         let (ty, at) = match kind {
             ExprKind::Default { ty, .. } => (Some(ty), PREFIX.len() + 1),
-            ExprKind::Generated { ty, .. } => (Some(ty), PREFIX.len() + 2),
+            ExprKind::Generated {
+                ty, parenthesized, ..
+            } => (Some(ty), PREFIX.len() + 1 + usize::from(*parenthesized)),
             ExprKind::Check { .. } => (None, PREFIX.len() + 1),
         };
         if let Some(ty) = ty

@@ -11,11 +11,12 @@ use crate::error::{Code, Error, Result};
 pub trait PgDdl: Send + Sync {
     /// The database id a PostgreSQL `CREATE DATABASE` names (empty for any other statement).
     fn database_id(&self, create_statement: &str) -> Result<String>;
-    /// Whether one PostgreSQL DDL statement translates, independent of any schema (Cloud Spanner
-    /// rejects the request for a statement that doesn't).
+    /// Whether one PostgreSQL DDL statement translates, independent of any schema, with Cloud
+    /// Spanner's rules and errors (it rejects the request for a statement that doesn't).
     fn check_syntax(&self, sql: &str) -> Result<()>;
-    /// One PostgreSQL DDL statement as a statement of the schema model, against `schema`.
-    fn statement(&self, schema: &Schema, sql: &str) -> Result<Statement>;
+    /// One PostgreSQL DDL statement as a statement of the schema model, against `schema`, with
+    /// the emulator's rules and errors when `emulator_compat`, else Cloud Spanner's.
+    fn statement(&self, schema: &Schema, sql: &str, emulator_compat: bool) -> Result<Statement>;
     /// After `stmt` applied to `schema`: hands out the oids of the objects it created.
     fn after_apply(&self, _schema: &mut Schema, _stmt: &Statement) {}
     /// GetDatabaseDdl: the emulator's form with `emulator_compat`, else production's.

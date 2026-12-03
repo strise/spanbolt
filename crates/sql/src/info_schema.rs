@@ -939,7 +939,7 @@ fn index_col_row(
         s(col),
         key.map_or(Value::Null, |(p, _)| i(p)),
         key.map_or(Value::Null, |(_, o)| {
-            s(if *o == SortOrder::Desc { "DESC" } else { "ASC" })
+            s(if o.is_desc() { "DESC" } else { "ASC" })
         }),
         s(if nullable { "YES" } else { "NO" }),
         s(ty),

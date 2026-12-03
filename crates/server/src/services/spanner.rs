@@ -233,7 +233,7 @@ impl SpannerService {
     }
 
     fn execute_read(&self, req: &pb::ReadRequest) -> Result<pb::ResultSet, Status> {
-        let session = self.emu.session(&req.session)?;
+        let session = self.data_session(&req.session)?;
         let resolved = self.resolve(&session, req.transaction.as_ref())?;
         let compat = self.emu.emulator_compat;
         let view = read_view(&resolved.reader, req, compat)?;
@@ -589,12 +589,24 @@ fn mutations_label(ms: &[pb::Mutation]) -> String {
 }
 
 impl SpannerService {
+    /// The session `name`, for a query, read or write. A PostgreSQL database takes DDL only
+    /// until its queries and mutations land (#228).
+    fn data_session(&self, name: &str) -> Result<Arc<Session>, Status> {
+        let session = self.emu.session(name)?;
+        if session.db.latest().state.schema.dialect == spanbolt_ddl::Dialect::PostgreSql {
+            return Err(unimplemented(
+                "Querying, reading or writing a PostgreSQL-dialect database",
+            ));
+        }
+        Ok(session)
+    }
+
     /// ExecuteStreamingSql, with each PartialResultSet already encoded (see [`crate::wire`]).
     pub(crate) async fn execute_streaming_sql_encoded(
         &self,
         req: pb::ExecuteSqlRequest,
     ) -> Result<ResultStream<Bytes>, Status> {
-        let session = self.emu.session(&req.session)?;
+        let session = self.data_session(&req.session)?;
         let resume = ResumeToken::decode(&req.resume_token)?;
         let resolved = self.resolve_resumed(&session, req.transaction.as_ref(), resume)?;
         let emu = self.emu.clone();
@@ -615,7 +627,7 @@ impl SpannerService {
         &self,
         req: pb::ReadRequest,
     ) -> Result<ResultStream<Bytes>, Status> {
-        let session = self.emu.session(&req.session)?;
+        let session = self.data_session(&req.session)?;
         let resume = ResumeToken::decode(&req.resume_token)?;
         let resolved = self.resolve_resumed(&session, req.transaction.as_ref(), resume)?;
         // Errors in the table, index, columns or key set fail the RPC before it streams.
@@ -710,7 +722,7 @@ impl Spanner for SpannerService {
     ) -> Result<Response<pb::ResultSet>, Status> {
         timing::note(req.extensions(), || req.get_ref().sql.clone(), None);
         let req = req.into_inner();
-        let session = self.emu.session(&req.session)?;
+        let session = self.data_session(&req.session)?;
         let resolved = self.resolve(&session, req.transaction.as_ref())?;
         let mut rs = self
             .emu
@@ -749,7 +761,7 @@ impl Spanner for SpannerService {
             Some(req.get_ref().statements.len() as u64),
         );
         let req = req.into_inner();
-        let session = self.emu.session(&req.session)?;
+        let session = self.data_session(&req.session)?;
         let resolved = self.resolve(&session, req.transaction.as_ref())?;
         let Reader::ReadWrite(txn) = &resolved.reader else {
             return Err(Status::failed_precondition(
@@ -804,7 +816,11 @@ impl Spanner for SpannerService {
             Some(req.get_ref().mutations.len() as u64),
         );
         let req = req.into_inner();
-        let session = self.emu.session(&req.session)?;
+        let session = if req.mutations.is_empty() {
+            self.emu.session(&req.session)?
+        } else {
+            self.data_session(&req.session)?
+        };
         let (txn, id) = self.rw_for_commit(&session, req.transaction.as_ref())?;
         let result = self.commit_mutations(&txn, &req.mutations);
         if let Some(id) = &id {
@@ -841,7 +857,7 @@ impl Spanner for SpannerService {
         req: Request<pb::PartitionQueryRequest>,
     ) -> Result<Response<pb::PartitionResponse>, Status> {
         let req = req.into_inner();
-        let session = self.emu.session(&req.session)?;
+        let session = self.data_session(&req.session)?;
         let partitions = self.emu.sql.partition_query(&session.db, &req)?;
         let resolved = self.resolve(&session, req.transaction.as_ref())?;
         Ok(Response::new(pb::PartitionResponse {
@@ -855,7 +871,7 @@ impl Spanner for SpannerService {
         req: Request<pb::PartitionReadRequest>,
     ) -> Result<Response<pb::PartitionResponse>, Status> {
         let req = req.into_inner();
-        let session = self.emu.session(&req.session)?;
+        let session = self.data_session(&req.session)?;
         let resolved = self.resolve(&session, req.transaction.as_ref())?;
         let Reader::ReadOnly(txn) = &resolved.reader else {
             return Err(Status::invalid_argument(
@@ -881,7 +897,7 @@ impl Spanner for SpannerService {
         req: Request<pb::BatchWriteRequest>,
     ) -> Result<Response<Self::BatchWriteStream>, Status> {
         let req = req.into_inner();
-        let session = self.emu.session(&req.session)?;
+        let session = self.data_session(&req.session)?;
         let mut out = Vec::with_capacity(req.mutation_groups.len());
         for (i, group) in req.mutation_groups.iter().enumerate() {
             let txn = ReadWriteTxn::new(session.db.clone());

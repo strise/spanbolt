@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use spanbolt_ddl::{ColumnType, Generated, OnDelete, Schema, SortOrder};
+use spanbolt_ddl::{ColumnType, Generated, OnDelete, Schema};
 
 use crate::error::{Error, Result};
 use crate::state::Target;
@@ -333,7 +333,7 @@ impl Catalog {
                         ))
                     })?;
                 pk.push(col);
-                pk_desc.push(kp.order == SortOrder::Desc);
+                pk_desc.push(kp.order.is_desc());
             }
             let checks: Vec<CheckMeta> = t
                 .checks
@@ -406,7 +406,7 @@ impl Catalog {
             let mut key_desc = Vec::with_capacity(ix.key.len());
             for kp in &ix.key {
                 key.push(col(&kp.column)?);
-                key_desc.push(kp.order == SortOrder::Desc);
+                key_desc.push(kp.order.is_desc());
             }
             let mut null_filter: Vec<usize> = Vec::new();
             if ix.null_filtered {

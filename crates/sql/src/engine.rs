@@ -1118,6 +1118,7 @@ pub fn rpc_status(e: &Error) -> spanbolt_proto::google::rpc::Status {
         Code::Internal => 13,
         Code::DeadlineExceeded => 4,
         Code::ResourceExhausted => 8,
+        Code::Unavailable => 14,
     };
     spanbolt_proto::google::rpc::Status {
         code,

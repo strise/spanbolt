@@ -11,6 +11,7 @@ pub enum Code {
     Internal,
     DeadlineExceeded,
     ResourceExhausted,
+    Unavailable,
 }
 
 /// An error with a gRPC status code and a Spanner-style message.

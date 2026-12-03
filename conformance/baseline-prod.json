@@ -91,9 +91,9 @@
     "ddl": {
       "error": 0,
       "fail": 12,
-      "pass": 702,
+      "pass": 725,
       "skipped": 1,
-      "total": 727,
+      "total": 750,
       "unimplemented": 12
     },
     "diverges-from-emulator": {
@@ -307,9 +307,9 @@
     "pg": {
       "error": 0,
       "fail": 9,
-      "pass": 354,
+      "pass": 375,
       "skipped": 0,
-      "total": 366,
+      "total": 387,
       "unimplemented": 3
     },
     "pipe": {
@@ -4231,6 +4231,22 @@
     },
     {
       "detail": null,
+      "name": "ddl/sequence_options/skip_range_reversed",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/sequence_options/alter_skip_range_reversed",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
       "name": "ddl/string_bytes_conversion/string_to_bytes",
       "status": "pass",
       "tags": [
@@ -7593,6 +7609,42 @@
     },
     {
       "detail": null,
+      "name": "pg/ddl_database/retention_below_range",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_database/optimizer_options",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_database/reset_retention",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_database/reset_time_zone",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
       "name": "pg/ddl_indexes/plain_index",
       "status": "pass",
       "tags": [
@@ -7720,6 +7772,51 @@
     {
       "detail": null,
       "name": "pg/ddl_sequences/drop_unknown_sequence",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_sequences/drop_sequence_used_by_default",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_sequences/drop_sequence_used_by_two_defaults",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_sequences/drop_sequence_after_default_dropped",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_sequences/skip_range_reversed",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_sequences/alter_skip_range_reversed",
       "status": "pass",
       "tags": [
         "pg",
@@ -7890,6 +7987,96 @@
     },
     {
       "detail": null,
+      "name": "pg/ddl_tables/drop_schema_with_table",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_tables/table_in_unknown_schema",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_tables/drop_unknown_schema",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_tables/foreign_key_to_later_table",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_tables/foreign_key_added_to_later_table",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_tables/foreign_key_inline_parent_created_first",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_tables/foreign_key_inline_cascade_parent_created_first",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_tables/foreign_key_added_parent_created_first",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_tables/foreign_key_added_cascade_parent_created_first",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_tables/foreign_key_added_to_table_created_later_sorting_first",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
       "name": "pg/ddl_views/create_and_replace",
       "status": "pass",
       "tags": [
@@ -7945,6 +8132,24 @@
     {
       "detail": null,
       "name": "pg/ddl_views/drop_unknown_view",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_views/drop_table_with_two_views",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_views/drop_table_with_two_views_created_out_of_order",
       "status": "pass",
       "tags": [
         "pg",
@@ -52460,13 +52665,13 @@
       ]
     }
   ],
-  "target": "127.0.0.1:57863",
+  "target": "127.0.0.1:65331",
   "totals": {
     "error": 0,
     "fail": 76,
-    "pass": 5628,
+    "pass": 5651,
     "skipped": 24,
-    "total": 5767,
+    "total": 5790,
     "unimplemented": 39
   },
   "unimplemented": "skip"

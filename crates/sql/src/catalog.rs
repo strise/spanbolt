@@ -575,7 +575,7 @@ pub fn build(
                 let hidden = st
                     .and_then(|t| t.column(&c.name))
                     .is_some_and(|sc| sc.hidden);
-                (c.name.as_str(), &c.ty, hidden, !c.generated)
+                (c.name.as_str(), &c.ty, hidden, c.expr.is_none())
             })
             .collect();
         b.add(&tm.name, &cols, &tm.pk, Relation::Table(id))?;

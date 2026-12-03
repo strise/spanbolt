@@ -13,12 +13,12 @@ const DDL: &str = "CREATE TABLE T (
     G3 INT64 AS (A + 1),
 ) PRIMARY KEY (K)";
 
-fn catalog() -> Catalog {
+fn schema() -> Schema {
     let mut schema = Schema::default();
     schema
         .apply(&parse_statement(DDL).expect("parse"))
         .expect("apply");
-    Catalog::build(&schema).expect("catalog")
+    schema
 }
 
 fn exprs(emulator_compat: bool) -> SchemaExprs {
@@ -26,9 +26,10 @@ fn exprs(emulator_compat: bool) -> SchemaExprs {
 }
 
 fn message(ev: &SchemaExprs, expr: &str, kind: ExprKind) -> Option<String> {
-    let cat = catalog();
+    let schema = schema();
+    let cat = Catalog::build(&schema).expect("catalog");
     let t = cat.table(cat.table_id("T").expect("T"));
-    ev.validate(expr, t, &kind).err().map(|e| {
+    ev.validate(expr, t, &kind, &schema).err().map(|e| {
         assert_eq!(e.code, Code::InvalidArgument, "{}", e.message);
         e.message
     })
@@ -110,7 +111,7 @@ fn stored_values_reject_non_deterministic_generated_columns_they_read() {
         None
     );
 
-    let cat = catalog();
+    let cat = Catalog::build(&schema()).expect("catalog");
     let t = cat.table(cat.table_id("T").expect("T"));
     assert!(prod.non_deterministic("TIMESTAMP_ADD(G1, INTERVAL 1 DAY)", t));
     assert!(!prod.non_deterministic("A + 1", t));

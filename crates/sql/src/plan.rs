@@ -227,6 +227,8 @@ pub struct Planner<'c> {
     optimizer_version_hint: bool,
     /// A table scan has `FOR UPDATE`.
     pub for_update: bool,
+    /// The statement calls `GET_NEXT_SEQUENCE_VALUE` (read-write transactions only).
+    pub draws_sequence: bool,
 }
 
 /// What Cloud Spanner checks about where search functions appear in a statement.
@@ -542,7 +544,8 @@ fn column_ref(e: &AnyResolvedExprProto) -> Option<i64> {
 /// columns outside `ids`, and casts/calls over those.
 fn is_const(e: &AnyResolvedExprProto, ids: &[i64]) -> bool {
     match e.node.as_ref() {
-        Some(E::ResolvedLiteralNode(_)) | Some(E::ResolvedParameterNode(_)) => true,
+        Some(E::ResolvedParameterNode(p)) => !is_sequence_call(p),
+        Some(E::ResolvedLiteralNode(_)) => true,
         Some(E::ResolvedColumnRefNode(c)) => !ids.contains(&nid(&c.column)),
         Some(E::ResolvedCastNode(c)) => c.expr.as_deref().is_some_and(|x| is_const(x, ids)),
         Some(E::ResolvedFunctionCallBaseNode(_)) => call_base(e).is_some_and(|b| {
@@ -557,7 +560,8 @@ fn is_const(e: &AnyResolvedExprProto, ids: &[i64]) -> bool {
 /// True when every column `e` references is in `ids` (and `e` is a simple expression).
 fn refs_only(e: &AnyResolvedExprProto, ids: &[i64]) -> bool {
     match e.node.as_ref() {
-        Some(E::ResolvedLiteralNode(_)) | Some(E::ResolvedParameterNode(_)) => true,
+        Some(E::ResolvedParameterNode(p)) => !is_sequence_call(p),
+        Some(E::ResolvedLiteralNode(_)) => true,
         Some(E::ResolvedColumnRefNode(c)) => ids.contains(&nid(&c.column)),
         Some(E::ResolvedCastNode(c)) => c.expr.as_deref().is_some_and(|x| refs_only(x, ids)),
         Some(E::ResolvedGetStructFieldNode(g)) => {
@@ -568,6 +572,14 @@ fn refs_only(e: &AnyResolvedExprProto, ids: &[i64]) -> bool {
         }),
         _ => false,
     }
+}
+
+/// A parameter standing for a sequence function call (`crate::seq_calls`): evaluated per row, so
+/// never a constant to push down or fold.
+fn is_sequence_call(p: &googlesql_sys::proto::ResolvedParameterProto) -> bool {
+    p.name
+        .as_deref()
+        .is_some_and(|n| crate::seq_calls::parse_marker(n).is_some())
 }
 
 /// PENDING_COMMIT_TIMESTAMP() anywhere but as a DML value (also a THEN RETURN of its column).
@@ -988,6 +1000,7 @@ impl<'c> Planner<'c> {
             relation_scans: 0,
             optimizer_version_hint: false,
             for_update: false,
+            draws_sequence: false,
         }
     }
 
@@ -2490,6 +2503,21 @@ impl<'c> Planner<'c> {
                 let val = crate::literal::value(v.value.as_ref(), &ty)?;
                 Arc::new(move |_: &Cx, _: &Env| Ok(val.clone()))
             }
+            E::ResolvedParameterNode(p) if is_sequence_call(p) => {
+                let Some((f, seq)) = p.name.as_deref().and_then(crate::seq_calls::parse_marker)
+                else {
+                    return Err(Error::internal("sequence call without a sequence"));
+                };
+                match f {
+                    crate::seq_calls::SeqFn::Next => {
+                        self.draws_sequence = true;
+                        Arc::new(move |cx: &Cx, _: &Env| Ok(Value::Int64(cx.seq.next(&seq)?)))
+                    }
+                    crate::seq_calls::SeqFn::State => Arc::new(move |cx: &Cx, _: &Env| {
+                        Ok(cx.seq.state(&seq)?.map_or(Value::Null, Value::Int64))
+                    }),
+                }
+            }
             E::ResolvedParameterNode(p) => {
                 let name = p.name.clone().unwrap_or_default();
                 let i = self.param_index(&name, type_of(e)?);
@@ -3073,6 +3101,38 @@ impl<'c> Planner<'c> {
             }),
             "pending_commit_timestamp" => {
                 return Err(Error::invalid_argument(PENDING_COMMIT_TIMESTAMP_USE));
+            }
+            // PostgreSQL's `nextval('seq')` and `spanner.get_internal_sequence_state('seq')`: the
+            // translator calls them with the sequence's name as a STRING (GoogleSQL calls are
+            // marker parameters, `crate::seq_calls`).
+            "get_next_sequence_value" | "get_internal_sequence_state" if args.len() == 1 => {
+                let next = name == "get_next_sequence_value";
+                if next {
+                    self.draws_sequence = true;
+                }
+                let a0 = args.remove(0);
+                let production = !self.opts.emulator_compat;
+                Arc::new(move |cx: &Cx, env: &Env| {
+                    let seq = match a0(cx, env)? {
+                        Value::String(s) => s,
+                        Value::Null => return Ok(Value::Null),
+                        _ => return Err(Error::internal("sequence name is not a STRING")),
+                    };
+                    let v = if next {
+                        cx.seq.next(&seq).map(Value::Int64)
+                    } else {
+                        cx.seq
+                            .state(&seq)
+                            .map(|s| s.map_or(Value::Null, Value::Int64))
+                    };
+                    v.map_err(|e| {
+                        if e.code == Code::NotFound {
+                            Error::not_found(crate::seq_calls::not_found_message(&seq, production))
+                        } else {
+                            e
+                        }
+                    })
+                })
             }
             _ => {
                 let sig = Sig {

@@ -1,6 +1,9 @@
-//! The `pg.*` functions the PostgreSQL translator emits for plain-type comparisons, ordering and
-//! casts, and the casts between PostgreSQL's own types (numeric, jsonb, oid) and the plain ones.
-//! The rest (#230) stay UNIMPLEMENTED.
+//! The `pg.*` functions the PostgreSQL translator emits. Comparisons, ordering and the simple
+//! casts between PostgreSQL's own types (numeric, jsonb, oid) and the plain ones are here in Rust.
+//! Everything else runs the emulator's own evaluator in the shim (`googlesql_sys::pg::Function`):
+//! numeric arithmetic, to_char and friends, regular expressions, jsonb and date/time functions,
+//! which spanner_pg evaluates with PostgreSQL's C code. The handle is made when the call is
+//! planned, so a query that calls no such function never crosses the FFI.
 
 use googlesql_sys::proto::TypeKind;
 use googlesql_sys::proto::any_resolved_expr_proto::Node as E;
@@ -12,7 +15,7 @@ use spanbolt_storage::value::PgNumeric;
 use spanbolt_storage::{Code, Error, Result, Value};
 
 use crate::func::{ScalarFn, Sig, strict};
-use crate::types::Type;
+use crate::types::{Type, gsql_name};
 
 pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
     match sig.name {
@@ -43,8 +46,100 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
                 None => Err(Error::internal("bad pg.cast_to_* input")),
             }))
         }
+        name if name.starts_with("pg.") => evaluator(sig),
         _ => None,
     }
+}
+
+/// GoogleSQL functions the translator calls over PostgreSQL's types, with spanner_pg's
+/// evaluators in the emulator.
+const OVER_PG_TYPES: &[&str] = &[
+    "$add",
+    "$subtract",
+    "$multiply",
+    "$divide",
+    "$unary_minus",
+    "abs",
+    "ceil",
+    "floor",
+    "trunc",
+    "mod",
+    "div",
+    "$subscript",
+    "json_query_array",
+    "json_type",
+    "bool_array",
+    "float32_array",
+    "float64_array",
+    "int64_array",
+    "string_array",
+    "span_jsonb_set",
+];
+
+fn is_pg_type(t: &Type) -> bool {
+    match t {
+        Type::PgNumeric | Type::PgJsonb | Type::PgOid => true,
+        Type::Array(e) => is_pg_type(e),
+        _ => false,
+    }
+}
+
+/// A GoogleSQL function called over PostgreSQL's types (`$add` of two numerics, `$subscript`
+/// of a jsonb), which spanner_pg evaluates.
+pub fn over_pg_types(sig: &Sig) -> Option<ScalarFn> {
+    (OVER_PG_TYPES.contains(&sig.name) && sig.args.iter().any(is_pg_type))
+        .then(|| evaluator(sig))
+        .flatten()
+}
+
+/// absl status codes share gRPC's numbering.
+fn status_code(code: i32) -> Code {
+    match code {
+        4 => Code::DeadlineExceeded,
+        5 => Code::NotFound,
+        6 => Code::AlreadyExists,
+        8 => Code::ResourceExhausted,
+        9 => Code::FailedPrecondition,
+        10 => Code::Aborted,
+        11 => Code::OutOfRange,
+        12 => Code::Unimplemented,
+        13 => Code::Internal,
+        14 => Code::Unavailable,
+        _ => Code::InvalidArgument,
+    }
+}
+
+fn shim_error(e: googlesql_sys::AnalyzeError) -> Error {
+    // RET_CHECK messages name the source file; ours sits in Bazel's external repository.
+    let message = e
+        .message
+        .replace("external/+http_archive+spanner_emulator/", "");
+    Error::new(status_code(e.code), message)
+}
+
+/// The emulator's evaluator for this call, in the shim. None when spanner_pg has none (the
+/// planner reports the function as unsupported); an error from making it (a signature its
+/// evaluator factory refuses) comes back from every call, as the emulator fails the query.
+fn evaluator(sig: &Sig) -> Option<ScalarFn> {
+    let args: Vec<String> = sig.args.iter().map(gsql_name).collect();
+    let ret = sig.ret.clone();
+    let function =
+        match googlesql_sys::pg::Function::new(sig.name, &args, &gsql_name(&ret), sig.time_zone) {
+            Ok(f) => f,
+            Err(e) if e.code == 12 => return None,
+            Err(e) => {
+                let e = shim_error(e);
+                return Some(crate::func::f(move |_, _| Err(e.clone())));
+            }
+        };
+    Some(crate::func::f(move |_, a| {
+        let args = a
+            .iter()
+            .map(crate::literal::to_proto)
+            .collect::<Result<Vec<_>>>()?;
+        let out = function.call(args).map_err(shim_error)?;
+        crate::literal::value(Some(&out), &ret)
+    }))
 }
 
 /// `pg.cast_to_numeric(value [, precision [, scale]])`, the emulator's `EvalCastToNumeric`.

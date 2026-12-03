@@ -21,6 +21,9 @@ pub struct Sig<'a> {
     /// `--emulator-compat`: functions that differ between the emulator and Cloud Spanner behave
     /// like the emulator.
     pub emulator_compat: bool,
+    /// The database's `default_time_zone` (IANA name), which PostgreSQL's time-zone dependent
+    /// functions read.
+    pub time_zone: &'a str,
 }
 
 pub fn f(g: impl Fn(&Cx, &[Value]) -> Result<Value> + Send + Sync + 'static) -> ScalarFn {
@@ -46,15 +49,12 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
             Type::Int64 | Type::Float64 | Type::Float32 | Type::Numeric
         )
     };
-    // Arithmetic on PostgreSQL's numeric is #230's: until then it is UNIMPLEMENTED (no match).
-    let arithmetic = matches!(
-        sig.name,
-        "$add" | "$subtract" | "$multiply" | "$divide" | "$unary_minus"
-    );
-    let pg_numeric = arithmetic && sig.args.iter().any(|t| matches!(t, Type::PgNumeric));
-    let core_ok = !pg_numeric
-        && (!matches!(sig.name, "$add" | "$subtract" | "$unary_minus")
-            || sig.args.iter().all(numeric));
+    // Arithmetic and the other GoogleSQL functions over PostgreSQL's types are spanner_pg's.
+    if let Some(f) = crate::func_pg::over_pg_types(sig) {
+        return Some(f);
+    }
+    let core_ok =
+        !matches!(sig.name, "$add" | "$subtract" | "$unary_minus") || sig.args.iter().all(numeric);
     core_ok
         .then(|| core(sig))
         .flatten()

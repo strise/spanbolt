@@ -3059,6 +3059,7 @@ impl<'c> Planner<'c> {
                     args: &arg_types,
                     ret: &ret,
                     emulator_compat: self.opts.emulator_compat,
+                    time_zone: &crate::time::default_time_zone(&self.cat.schema),
                 };
                 let f = func::lookup(&sig).ok_or_else(|| match name.as_str() {
                     // The emulator's own wording for calls it filters out.

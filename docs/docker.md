@@ -349,9 +349,12 @@ then runs:
 - PGAdapter (`gcr.io/cloud-spanner-pg-adapter/pgadapter`, `PGADAPTER_IMAGE` to override) in
   emulator mode with `psql`: PostgreSQL DDL, inserts, a prepared insert and select (`\bind`),
   commit and rollback, `RETURNING`, an aggregate over `numeric`, `information_schema` column types,
-  `\d` and `SHOW DATABASE DDL`. Needs `psql` on `PATH`; `SMOKE_PGADAPTER=0` skips it
+  `\d` and `SHOW DATABASE DDL`. Then `scripts/pgadapter-psql.sh` against a second container started
+  with `--emulator-compat`: connect, `\dt`, `\d`, `\di`/`\d`/`\dn`, insert and query, describe after
+  DDL, and drop, with the emulator's answers. Needs `psql` on `PATH`; `SMOKE_PGADAPTER=0` skips it
 - `spanbolt-conformance check --tag select`
 
-`SMOKE_GRPC=host:port SMOKE_REST=host:port` points it at a running server instead of Docker. The
+`SMOKE_GRPC=host:port SMOKE_REST=host:port` points it at a running server instead of Docker
+(`SMOKE_GRPC_COMPAT=host:port` adds one with `--emulator-compat` for the psql scenarios). The
 script also passes against `gcr.io/cloud-spanner-emulator/emulator:1.5.59`. The Go module runs on
 its own too: `cd scripts/go-smoke && SPANNER_EMULATOR_HOST=localhost:9010 go run .`.

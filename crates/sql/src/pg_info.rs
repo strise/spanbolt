@@ -606,7 +606,7 @@ fn type_names(t: &ColumnType) -> (String, String) {
 fn columns(cat: &SqlCatalog, out: &mut Vec<Named>) {
     let schema = &cat.schema;
     for t in schema.tables.values() {
-        table_columns(t, out);
+        table_columns(cat, t, out);
     }
     for rel in cat.relations() {
         let crate::catalog::Relation::View(v) = rel else {
@@ -663,9 +663,11 @@ fn columns(cat: &SqlCatalog, out: &mut Vec<Named>) {
     }
 }
 
-fn table_columns(t: &Table, out: &mut Vec<Named>) {
+fn table_columns(cat: &SqlCatalog, t: &Table, out: &mut Vec<Named>) {
     let (sch, name) = split(&t.name);
     for (pos, c) in t.columns.iter().enumerate() {
+        let num = crate::pg_oids::column_number(&cat.schema, cat.emulator_compat, t, &c.name);
+        let pos = num.map_or(pos, |n| n as usize - 1);
         let mut r = column_base(sch, name, &c.name, pos);
         let identity = matches!(c.generated, Some(spanbolt_ddl::Generated::Identity { .. }));
         if c.default.is_some() && !identity {

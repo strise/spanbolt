@@ -19,6 +19,9 @@ pub trait PgDdl: Send + Sync {
     fn statement(&self, schema: &Schema, sql: &str, emulator_compat: bool) -> Result<Statement>;
     /// After `stmt` applied to `schema`: hands out the oids of the objects it created.
     fn after_apply(&self, _schema: &mut Schema, _stmt: &Statement) {}
+    /// After the last statement of a DDL batch applied: hands out the oids Cloud Spanner gives a
+    /// batch's objects only once the batch is done.
+    fn after_batch(&self, _schema: &mut Schema) {}
     /// GetDatabaseDdl: the emulator's form with `emulator_compat`, else production's.
     fn get_ddl(
         &self,

@@ -167,16 +167,15 @@ fn indexes<'t>(schema: &'t Schema, t: &'t Table) -> Vec<Ix<'t>> {
     out
 }
 
-/// A column's 1-based position in its table.
-fn attnum(t: &Table, col: &str) -> Option<i64> {
-    t.columns
-        .iter()
-        .position(|c| c.name.eq_ignore_ascii_case(col))
-        .map(|p| p as i64 + 1)
-}
+impl Oids<'_> {
+    /// A column's number in its table (`attnum`).
+    fn attnum(&self, t: &Table, col: &str) -> Option<i64> {
+        oids::column_number(self.schema, self.emulator, t, col)
+    }
 
-fn attnums<'a>(t: &Table, cols: impl IntoIterator<Item = &'a str>) -> Value {
-    ints(cols.into_iter().filter_map(|c| attnum(t, c)))
+    fn attnums<'a>(&self, t: &Table, cols: impl IntoIterator<Item = &'a str>) -> Value {
+        ints(cols.into_iter().filter_map(|c| self.attnum(t, c)))
+    }
 }
 
 /// A type's oid as `pg_attribute` shows it (`text` as `varchar`), and whether it is an array.
@@ -275,7 +274,7 @@ fn attrdef(o: &Oids, out: &mut Vec<Named>) {
             out.push(row([
                 ("oid", int(oid)),
                 ("adrelid", int(rel)),
-                ("adnum", int(i as i64 + 1)),
+                ("adnum", int(o.attnum(t, &c.name).unwrap_or(i as i64 + 1))),
                 ("adbin", s(origin)),
             ]));
         }
@@ -319,7 +318,7 @@ fn attribute(cat: &SqlCatalog, o: &Oids, out: &mut Vec<Named>) {
                 rel,
                 &c.name,
                 Some(&c.ty),
-                i as i64 + 1,
+                o.attnum(t, &c.name).unwrap_or(i as i64 + 1),
                 Facts::of(c, true),
             ));
         }
@@ -515,7 +514,7 @@ fn constraint(o: &Oids, out: &mut Vec<Named>) {
             if let Some(oid) = o.get(&oids::check_key(&t.name, &ck.name)) {
                 let mut r = con(oid, &ck.name, "c", 0, " ", " ");
                 let cols = info_schema::check_columns(t, &ck.expr);
-                r.push(("conkey".into(), attnums(t, cols)));
+                r.push(("conkey".into(), o.attnums(t, cols)));
                 out.push(r);
             }
         }
@@ -535,12 +534,12 @@ fn constraint(o: &Oids, out: &mut Vec<Named>) {
             let mut r = con(oid, &fk.name, "f", frel, upd, del);
             r.push((
                 "conkey".into(),
-                attnums(t, fk.columns.iter().map(String::as_str)),
+                o.attnums(t, fk.columns.iter().map(String::as_str)),
             ));
             if let Some(rt) = schema.table(&fk.ref_table) {
                 r.push((
                     "confkey".into(),
-                    attnums(rt, fk.ref_columns.iter().map(String::as_str)),
+                    o.attnums(rt, fk.ref_columns.iter().map(String::as_str)),
                 ));
             }
             out.push(r);
@@ -549,7 +548,7 @@ fn constraint(o: &Oids, out: &mut Vec<Named>) {
             let mut r = con(oid, &format!("PK_{}", split(&t.name).1), "p", 0, " ", " ");
             r.push((
                 "conkey".into(),
-                attnums(t, t.primary_key.iter().map(|k| k.column.as_str())),
+                o.attnums(t, t.primary_key.iter().map(|k| k.column.as_str())),
             ));
             out.push(r);
         }
@@ -589,13 +588,13 @@ fn index(o: &Oids, out: &mut Vec<Named>) {
                     ix.key.len(),
                     ix.unique,
                     false,
-                    attnums(t, cols),
+                    o.attnums(t, cols),
                 ));
             }
         }
         if let Some(oid) = o.get(&oids::pk_index_key(&t.name)) {
             let n = t.primary_key.len();
-            let key = attnums(t, t.primary_key.iter().map(|k| k.column.as_str()));
+            let key = o.attnums(t, t.primary_key.iter().map(|k| k.column.as_str()));
             out.push(ind(oid, n, n, true, true, key));
         }
     }

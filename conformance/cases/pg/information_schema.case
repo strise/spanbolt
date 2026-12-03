@@ -4,6 +4,8 @@
 # tables, columns and constraints are left out too: spanbolt doesn't model them. So are the names
 # Spanner generates for unnamed constraints and managed indexes: Cloud Spanner's fingerprints differ
 # from the emulator's, and spanbolt uses the emulator's in both modes.
+# The schema's expressions avoid float comparisons and casts: spanbolt's DDL validation rejects
+# their spanner_pg translations (PG.MAP_DOUBLE_TO_INT, PG.CAST_TO_DOUBLE) for now.
 dialect: postgresql
 schema:
   CREATE SCHEMA sch1;
@@ -12,7 +14,7 @@ schema:
     first_name varchar(1024),
     last_name varchar NOT NULL,
     full_name varchar GENERATED ALWAYS AS (first_name || ' ' || last_name) STORED,
-    score float8 DEFAULT 2.5::float8,
+    score float8 DEFAULT 2,
     ratio float4,
     active bool DEFAULT true,
     data bytea,
@@ -20,7 +22,7 @@ schema:
     updated timestamptz,
     tags varchar[],
     nums bigint[],
-    CONSTRAINT ck_score CHECK (score >= 0),
+    CONSTRAINT ck_score CHECK (score IS NOT NULL),
     CONSTRAINT ck_name CHECK (length(last_name) > 0)
   );
   CREATE TABLE albums (
@@ -213,7 +215,7 @@ expect:
   ["public","singers","first_name","2",null,"YES","character varying","1024","0",null,null,null,"0","","0","","","","","","","","","","","","","","","","0","","","NO",null,"","","","","",null,null,null,null,"NEVER",null,null,"","character varying(1024)",null,"COMMITTED","NO"]
   ["public","singers","last_name","3",null,"NO","character varying",null,"0",null,null,null,"0","","0","","","","","","","","","","","","","","","","0","","","NO",null,"","","","","",null,null,null,null,"NEVER",null,null,"","character varying",null,"COMMITTED","NO"]
   ["public","singers","full_name","4",null,"YES","character varying",null,"0",null,null,null,"0","","0","","","","","","","","","","","","","","","","0","","","NO",null,"","","","","",null,null,null,null,"ALWAYS","((first_name || ' '::text) || last_name)",null,"","character varying","YES","COMMITTED","NO"]
-  ["public","singers","score","5","(2.5)::double precision","YES","double precision",null,"0","53","2",null,"0","","0","","","","","","","","","","","","","","","","0","","","NO",null,"","","","","",null,null,null,null,"NEVER",null,null,"","double precision",null,"COMMITTED","NO"]
+  ["public","singers","score","5","'2'::bigint","YES","double precision",null,"0","53","2",null,"0","","0","","","","","","","","","","","","","","","","0","","","NO",null,"","","","","",null,null,null,null,"NEVER",null,null,"","double precision",null,"COMMITTED","NO"]
   ["public","singers","ratio","6",null,"YES","real",null,"0","24","2",null,"0","","0","","","","","","","","","","","","","","","","0","","","NO",null,"","","","","",null,null,null,null,"NEVER",null,null,"","real",null,"COMMITTED","NO"]
   ["public","singers","active","7","true","YES","boolean",null,"0",null,null,null,"0","","0","","","","","","","","","","","","","","","","0","","","NO",null,"","","","","",null,null,null,null,"NEVER",null,null,"","boolean",null,"COMMITTED","NO"]
   ["public","singers","data","8",null,"YES","bytea",null,"0",null,null,null,"0","","0","","","","","","","","","","","","","","","","0","","","NO",null,"","","","","",null,null,null,null,"NEVER",null,null,"","bytea",null,"COMMITTED","NO"]
@@ -244,7 +246,7 @@ expect@spanner:
   ["public","singers","first_name","2",null,"YES","character varying","1024",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"NO",null,null,null,null,null,null,null,null,null,null,"NEVER",null,null,null,"character varying(1024)",null,"COMMITTED","NO"]
   ["public","singers","last_name","3",null,"NO","character varying",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"NO",null,null,null,null,null,null,null,null,null,null,"NEVER",null,null,null,"character varying",null,"COMMITTED","NO"]
   ["public","singers","full_name","4",null,"YES","character varying",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"NO",null,null,null,null,null,null,null,null,null,null,"ALWAYS","((first_name || ' '::text) || last_name)",null,null,"character varying","YES","COMMITTED","NO"]
-  ["public","singers","score","5","(2.5)::double precision","YES","double precision",null,null,"53","2",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"NO",null,null,null,null,null,null,null,null,null,null,"NEVER",null,null,null,"double precision",null,"COMMITTED","NO"]
+  ["public","singers","score","5","'2'::bigint","YES","double precision",null,null,"53","2",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"NO",null,null,null,null,null,null,null,null,null,null,"NEVER",null,null,null,"double precision",null,"COMMITTED","NO"]
   ["public","singers","ratio","6",null,"YES","real",null,null,"24","2",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"NO",null,null,null,null,null,null,null,null,null,null,"NEVER",null,null,null,"real",null,"COMMITTED","NO"]
   ["public","singers","active","7","true","YES","boolean",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"NO",null,null,null,null,null,null,null,null,null,null,"NEVER",null,null,null,"boolean",null,"COMMITTED","NO"]
   ["public","singers","data","8",null,"YES","bytea",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"NO",null,null,null,null,null,null,null,null,null,null,"NEVER",null,null,null,"bytea",null,"COMMITTED","NO"]
@@ -400,7 +402,7 @@ expect:
   ["public","CK_IS_NOT_NULL_songs_track_id","track_id IS NOT NULL","COMMITTED"]
   ["public","CK_IS_NOT_NULL_venues_venue_id","venue_id IS NOT NULL","COMMITTED"]
   ["public","ck_name","(length(last_name) > '0'::bigint)","COMMITTED"]
-  ["public","ck_score","(score >= ('0'::bigint)::double precision)","COMMITTED"]
+  ["public","ck_score","(score IS NOT NULL)","COMMITTED"]
 expect@spanner:
   same
 

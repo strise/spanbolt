@@ -10,17 +10,26 @@
 //! key, then the managed index on the referenced columns and the one on the referencing columns
 //! when it creates them; `INTERLEAVE IN PARENT`; the checks. Cloud Spanner's, read off its
 //! catalog: the table; `INTERLEAVE IN PARENT`; the primary key index; the checks and foreign keys
-//! by name; the primary key parts; the columns with a default or expression; the managed indexes
-//! on referenced columns, then those on referencing columns. Indexes, views, sequences, named
-//! schemas and change streams (the stream, then its `read_json_` function) take one each in both.
+//! by name; the primary key parts; the columns with a default or expression. Indexes, views,
+//! sequences, named schemas and change streams (the stream, then its `read_json_` function) take
+//! one each in both.
+//!
+//! The emulator numbers each statement of a batch as it applies. Cloud Spanner numbers a batch's
+//! new objects once the batch is done, walking its schema: the tables in creation order with the
+//! objects above; the change streams `FOR ALL`; the indexes, managed ones included, by table and
+//! then in creation order; the sequences; the views; the named schemas; the other change streams.
+//! So an object a batch replaces (`CREATE OR REPLACE VIEW`, a dropped and re-created index, a
+//! column whose default it sets) takes a new oid in its place in that walk.
 //!
 //! Oids nothing shows (later primary key parts, `INTERLEAVE IN PARENT`, change streams, search
 //! indexes) are kept as keys too, so dropping and creating objects numbers like the originals.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
-use spanbolt_ddl::{AlterTable, Column, Dialect, Generated, OidMap, Schema, Statement, Table};
+use spanbolt_ddl::{
+    AlterTable, Column, ColumnNumbers, Dialect, Generated, OidMap, Schema, Statement, Table,
+};
 
 use crate::info_schema;
 
@@ -81,12 +90,14 @@ pub(crate) fn get(schema: &Schema, emulator: bool, key: &str) -> Option<u32> {
     map.oids.get(key).copied()
 }
 
-/// After `stmt` applied: hands out oids to the objects that have none, in each mode's order, and
-/// forgets those of dropped objects.
+/// After `stmt` applied: forgets the oids of dropped objects and, in the emulator's numbering,
+/// hands out oids to the objects that have none, in its order. Cloud Spanner's numbering queues
+/// them for [`finish_batch`].
 pub(crate) fn assign(schema: &mut Schema, stmt: &Statement) {
     if schema.dialect != Dialect::PostgreSql {
         return;
     }
+    number_columns(schema, stmt);
     for emulator in [true, false] {
         let slots = slots(schema, emulator);
         let map = if emulator {
@@ -97,26 +108,208 @@ pub(crate) fn assign(schema: &mut Schema, stmt: &Statement) {
         if map.next == 0 {
             map.next = FIRST;
         }
-        before(map, stmt);
+        before(map, stmt, emulator);
         let live: HashSet<&str> = slots.iter().map(String::as_str).collect();
         map.oids.retain(|k, _| live.contains(k.as_str()));
+        map.pending.retain(|k| live.contains(k.as_str()));
+        let mut queued: HashSet<String> = map.pending.iter().cloned().collect();
         for k in slots {
-            if !map.oids.contains_key(&k) {
+            if map.oids.contains_key(&k) || queued.contains(&k) {
+                continue;
+            }
+            if emulator {
                 map.oids.insert(k, map.next);
                 map.next += 1;
+            } else {
+                queued.insert(k.clone());
+                map.pending.push(k);
             }
         }
     }
 }
 
-/// What a statement does to existing oids: `CREATE OR REPLACE` of an existing view takes one it
-/// doesn't keep, a rename moves the table's.
-fn before(map: &mut OidMap, stmt: &Statement) {
+/// After the last statement of a batch: hands out Cloud Spanner's oids to the objects the batch
+/// created, in the order its walk of the schema meets them.
+pub(crate) fn finish_batch(schema: &mut Schema) {
+    if schema.dialect != Dialect::PostgreSql || schema.pg_oids.spanner.pending.is_empty() {
+        return;
+    }
+    let order = batch_order(schema);
+    let map = &mut schema.pg_oids.spanner;
+    let mut pending: Vec<((u8, usize), usize, String)> = std::mem::take(&mut map.pending)
+        .into_iter()
+        .enumerate()
+        .map(|(i, k)| (order.get(&k).copied().unwrap_or((u8::MAX, 0)), i, k))
+        .collect();
+    pending.sort();
+    if map.next == 0 {
+        map.next = FIRST;
+    }
+    for (_, _, k) in pending {
+        if !map.oids.contains_key(&k) {
+            map.oids.insert(k, map.next);
+            map.next += 1;
+        }
+    }
+}
+
+/// A column's number in the given mode: its position in the emulator, Cloud Spanner's counter
+/// otherwise.
+pub(crate) fn column_number(schema: &Schema, emulator: bool, t: &Table, col: &str) -> Option<i64> {
+    let pos = t
+        .columns
+        .iter()
+        .position(|c| c.name.eq_ignore_ascii_case(col))?;
+    let counted = (!emulator)
+        .then(|| schema.pg_oids.columns.get(&lower(&t.name)))
+        .flatten()
+        .and_then(|n| n.columns.get(&lower(col)));
+    Some(counted.map_or(pos as i64 + 1, |&n| i64::from(n)))
+}
+
+/// After a statement: numbers new columns from their table's counter, and advances a table's
+/// counter for each table or index newly interleaved in it.
+fn number_columns(schema: &mut Schema, stmt: &Statement) {
+    let mut nums = std::mem::take(&mut schema.pg_oids.columns);
+    let renames: Vec<(&str, &str)> = match stmt {
+        Statement::AlterTable {
+            table,
+            action: AlterTable::Rename { to } | AlterTable::RenameWithSynonym { to, .. },
+            ..
+        } => vec![(table.as_str(), to.as_str())],
+        Statement::RenameTables { renames } => renames
+            .iter()
+            .map(|(f, t)| (f.as_str(), t.as_str()))
+            .collect(),
+        _ => Vec::new(),
+    };
+    let moved: Vec<(String, ColumnNumbers)> = renames
+        .iter()
+        .filter_map(|(from, to)| nums.remove(&lower(from)).map(|n| (lower(to), n)))
+        .collect();
+    nums.extend(moved);
+    for n in nums.values_mut() {
+        let children = std::mem::take(&mut n.children);
+        n.children = children
+            .into_iter()
+            .map(|k| {
+                renames
+                    .iter()
+                    .find(|(from, _)| k == format!("t:{}", lower(from)))
+                    .map_or(k, |(_, to)| format!("t:{}", lower(to)))
+            })
+            .collect();
+    }
+    nums.retain(|t, _| schema.table(t).is_some());
+    for t in tables_in_creation_order(schema) {
+        let n = nums.entry(lower(&t.name)).or_insert_with(|| ColumnNumbers {
+            next: 1,
+            ..ColumnNumbers::default()
+        });
+        n.columns.retain(|c, _| t.column(c).is_some());
+        for c in &t.columns {
+            if !n.columns.contains_key(&lower(&c.name)) {
+                n.columns.insert(lower(&c.name), n.next);
+                n.next += 1;
+            }
+        }
+    }
+    let children: Vec<(String, String)> = schema
+        .tables
+        .values()
+        .filter_map(|t| {
+            let il = t.interleave.as_ref()?;
+            Some((lower(&il.parent), format!("t:{}", lower(&t.name))))
+        })
+        .chain(schema.indexes.values().filter_map(|ix| {
+            let parent = ix.interleave_in.as_ref()?;
+            Some((lower(parent), format!("i:{}", lower(&ix.name))))
+        }))
+        .collect();
+    for n in nums.values_mut() {
+        n.children.retain(|k| children.iter().any(|(_, c)| c == k));
+    }
+    for (parent, child) in children {
+        if let Some(n) = nums.get_mut(&parent)
+            && n.children.insert(child)
+        {
+            n.next += 1;
+        }
+    }
+    schema.pg_oids.columns = nums;
+}
+
+/// Where Cloud Spanner's walk of the schema meets each key: (section, table), ties broken by
+/// creation order.
+fn batch_order(schema: &Schema) -> HashMap<String, (u8, usize)> {
+    let tables = tables_in_creation_order(schema);
+    let position: HashMap<String, usize> = tables
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (lower(&t.name), i))
+        .collect();
+    let at = |table: &str| position.get(&lower(table)).copied().unwrap_or(usize::MAX);
+    let mut out = HashMap::new();
+    for (i, t) in tables.iter().enumerate() {
+        let mut keys = Vec::new();
+        table_slots(schema, t, false, &mut keys);
+        for k in keys {
+            out.insert(k, (0, i));
+        }
+        for fk in &t.foreign_keys {
+            let (referenced, referencing) = info_schema::fk_managed_index_names(schema, t, fk);
+            if let Some(n) = referenced {
+                out.insert(index_key(&n), (2, at(&fk.ref_table)));
+            }
+            if let Some(n) = referencing {
+                out.insert(index_key(&n), (2, i));
+            }
+        }
+    }
+    for ix in schema.indexes.values() {
+        out.insert(index_key(&ix.name), (2, at(&ix.table)));
+    }
+    for si in schema.search_indexes.values() {
+        out.insert(format!("x:{}", lower(&si.name)), (2, at(&si.table)));
+    }
+    for s in schema.sequences.values() {
+        out.insert(sequence_key(&s.name), (3, 0));
+    }
+    for v in schema.views.values() {
+        out.insert(view_key(&v.name), (4, 0));
+    }
+    for name in schema.schemas.keys() {
+        out.insert(schema_key(name), (5, 0));
+    }
+    for o in &schema.opaque {
+        if o.kind.eq_ignore_ascii_case("CHANGE STREAM") {
+            let section = if o.ddl.to_ascii_uppercase().contains(" FOR ALL") {
+                1
+            } else {
+                6
+            };
+            out.insert(format!("cs:{}", lower(&o.name)), (section, 0));
+            out.insert(change_stream_fn_key(&o.name), (section, 0));
+        }
+    }
+    out
+}
+
+/// What a statement does to existing oids: `CREATE OR REPLACE` of an existing view takes one in
+/// the emulator, which the view doesn't keep, and a new one in Cloud Spanner; a rename moves the
+/// table's.
+fn before(map: &mut OidMap, stmt: &Statement, emulator: bool) {
     match stmt {
         Statement::CreateView {
             view,
             or_replace: true,
-        } if map.oids.contains_key(&view_key(&view.name)) => map.next += 1,
+        } if map.oids.contains_key(&view_key(&view.name)) => {
+            if emulator {
+                map.next += 1;
+            } else {
+                map.oids.remove(&view_key(&view.name));
+            }
+        }
         Statement::AlterTable {
             table,
             action: AlterTable::Rename { to } | AlterTable::RenameWithSynonym { to, .. },
@@ -136,6 +329,7 @@ fn rename(map: &mut OidMap, from: &str, to: &str) {
     let moved: Vec<(String, String)> = map
         .oids
         .keys()
+        .chain(map.pending.iter())
         .filter_map(|k| {
             let (kind, rest) = k.split_once(':')?;
             let (table, sub) = match rest.split_once('/') {
@@ -159,7 +353,10 @@ fn rename(map: &mut OidMap, from: &str, to: &str) {
         .collect();
     for (old, new) in moved {
         if let Some(v) = map.oids.remove(&old) {
-            map.oids.insert(new, v);
+            map.oids.insert(new.clone(), v);
+        }
+        for k in map.pending.iter_mut().filter(|k| **k == old) {
+            *k = new.clone();
         }
     }
 }

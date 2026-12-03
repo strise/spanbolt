@@ -1,0 +1,523 @@
+# PostgreSQL's numeric (#229): mutations, reads, queries, DML and parameters, normalisation,
+# PostgreSQL's order with NaN, casts, sum/avg/min/max, and numeric in keys and indexes.
+dialect: postgresql
+schema:
+  CREATE TABLE nums (
+    id bigint NOT NULL,
+    n numeric,
+    ns numeric[],
+    PRIMARY KEY (id)
+  );
+  CREATE INDEX nums_by_id ON nums (id) INCLUDE (n)
+insert nums cols=id,n,ns:
+  [1, "1.50", ["1", "NaN", null, "-2.5"]]
+  [2, "NaN", null]
+  [3, "-0.001", []]
+  [4, null, null]
+  [5, "100", ["1e3"]]
+  [6, "1.5", null]
+
+case read_all
+read nums cols=id,n,ns:
+  all
+expect:
+  columns: id INT64, n PG_NUMERIC, ns ARRAY<PG_NUMERIC>
+  ["1","1.50",["1","NaN",null,"-2.5"]]
+  ["2","NaN",null]
+  ["3","-0.001",[]]
+  ["4",null,null]
+  ["5","100",["1000"]]
+  ["6","1.5",null]
+expect@spanner:
+  same
+
+case read_index_storing
+read nums cols=id,n index=nums_by_id:
+  all
+expect:
+  columns: id INT64, n PG_NUMERIC
+  ["1","1.50"]
+  ["2","NaN"]
+  ["3","-0.001"]
+  ["4",null]
+  ["5","100"]
+  ["6","1.5"]
+expect@spanner:
+  same
+
+case select_all
+query:
+  SELECT id, n, ns FROM nums ORDER BY id
+expect:
+  columns: id INT64, n PG_NUMERIC, ns ARRAY<PG_NUMERIC>
+  ["1","1.50",["1","NaN",null,"-2.5"]]
+  ["2","NaN",null]
+  ["3","-0.001",[]]
+  ["4",null,null]
+  ["5","100",["1000"]]
+  ["6","1.5",null]
+expect@spanner:
+  same
+
+case order_by_numeric
+query:
+  SELECT id, n FROM nums ORDER BY n, id
+expect:
+  columns: id INT64, n PG_NUMERIC
+  ["3","-0.001"]
+  ["1","1.50"]
+  ["6","1.5"]
+  ["5","100"]
+  ["2","NaN"]
+  ["4",null]
+expect@spanner:
+  same
+
+case order_by_numeric_desc
+query:
+  SELECT id, n FROM nums ORDER BY n DESC, id
+expect:
+  columns: id INT64, n PG_NUMERIC
+  ["4",null]
+  ["2","NaN"]
+  ["5","100"]
+  ["1","1.50"]
+  ["6","1.5"]
+  ["3","-0.001"]
+expect@spanner:
+  same
+
+case equality_by_value
+query:
+  SELECT id FROM nums WHERE n = 1.5 ORDER BY id
+expect:
+  columns: id INT64
+  ["1"]
+  ["6"]
+expect@spanner:
+  same
+
+case nan_equals_nan
+query:
+  SELECT id FROM nums WHERE n = 'NaN'::numeric ORDER BY id
+expect:
+  columns: id INT64
+  ["2"]
+expect@spanner:
+  same
+
+case nan_above_numbers
+query:
+  SELECT id FROM nums WHERE n > 1000 ORDER BY id
+expect:
+  columns: id INT64
+  ["2"]
+expect@spanner:
+  same
+
+case group_by_value
+query:
+  SELECT count(*) AS c FROM nums GROUP BY n ORDER BY c DESC, min(id)
+expect:
+  columns: c INT64
+  ["1"]
+  ["1"]
+  ["1"]
+  ["1"]
+  ["1"]
+  ["1"]
+expect@spanner:
+  columns: c INT64
+  ["2"]
+  ["1"]
+  ["1"]
+  ["1"]
+  ["1"]
+
+case param_round_trip
+query:
+  SELECT $1::numeric AS a, $2::numeric[] AS b
+params:
+  @p1 PG_NUMERIC = "  0012.3400 "
+  @p2 ARRAY<PG_NUMERIC> = ["NaN", null, "-1e-3"]
+expect:
+  columns: a PG_NUMERIC, b ARRAY<PG_NUMERIC>
+  ["12.3400",["NaN",null,"-0.001"]]
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: invalidCharacter found in 0012.3400
+
+case param_filter
+query:
+  SELECT id FROM nums WHERE n = $1 ORDER BY id
+params:
+  @p1 PG_NUMERIC = "1.500"
+expect:
+  columns: id INT64
+  ["1"]
+  ["6"]
+expect@spanner:
+  same
+
+case param_null
+query:
+  SELECT $1::numeric IS NULL AS x
+params:
+  @p1 PG_NUMERIC = null
+expect:
+  columns: x BOOL
+  [true]
+expect@spanner:
+  same
+
+case param_invalid
+query:
+  SELECT $1::numeric
+params:
+  @p1 PG_NUMERIC = "abc"
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse abc as a PG.NUMERIC. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: invalidCharacter a found in abc
+
+case literal_normalisation
+query:
+  SELECT 1.50 AS a, '  -0.0 '::numeric AS b, 'nan'::numeric AS c, '1e3'::numeric AS d, '1.5e-3'::numeric AS e, 0.000 AS f
+expect:
+  columns: a PG_NUMERIC, b PG_NUMERIC, c PG_NUMERIC, d PG_NUMERIC, e PG_NUMERIC, f PG_NUMERIC
+  ["1.50","0.0","NaN","1000","0.0015","0.000"]
+expect@spanner:
+  same
+
+case literal_invalid
+query:
+  SELECT 'abc'::numeric
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid input syntax for type numeric: "abc"
+expect@spanner:
+  same
+
+case literal_infinity
+query:
+  SELECT 'Infinity'::numeric
+expect:
+  error: INVALID_ARGUMENT
+  message: GOOGLESQL_RET_CHECK failure (third_party/spanner_pg/datatypes/common/pg_numeric_parse.cc:80) pg_normalized != kInfString && pg_normalized != kNegInfString Invalid NUMERIC value: Infinity.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid NUMERIC value: invalidCharacter I found in Infinity
+
+case casts_from_numeric
+query:
+  SELECT n::float8 AS d, n::real AS r, n::text AS t FROM nums WHERE id = 1
+expect:
+  columns: d FLOAT64, r FLOAT32, t STRING
+  [1.5,1.5,"1.50"]
+expect@spanner:
+  same
+
+case cast_to_bigint
+query:
+  SELECT n::bigint AS i FROM nums WHERE id IN (1, 3, 5) ORDER BY id
+expect:
+  columns: i INT64
+  ["2"]
+  ["0"]
+  ["100"]
+expect@spanner:
+  same
+
+case cast_nan_to_bigint
+query:
+  SELECT n::bigint FROM nums WHERE id = 2
+expect:
+  error: OUT_OF_RANGE
+  message: [ERROR] cannot convert NaN to bigint
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Cannot cast from NaN
+
+case cast_nan_to_double
+query:
+  SELECT n::float8 AS d FROM nums WHERE id = 2
+expect:
+  columns: d FLOAT64
+  ["NaN"]
+expect@spanner:
+  same
+
+case casts_to_numeric
+query:
+  SELECT 7::numeric AS a, 0.1::float8::numeric AS b, '0.33333333333333331'::float8::numeric AS c, 0.1::real::numeric AS d, 1e20::float8::numeric AS e, 'NaN'::float8::numeric AS f, '12.50'::text::numeric AS g
+expect:
+  columns: a PG_NUMERIC, b PG_NUMERIC, c PG_NUMERIC, d PG_NUMERIC, e PG_NUMERIC, f PG_NUMERIC, g PG_NUMERIC
+  ["7","0.1","0.333333333333333","0.1","100000000000000000000","NaN","12.50"]
+expect@spanner:
+  same
+
+case cast_infinity_to_numeric
+query:
+  SELECT 'Infinity'::float8::numeric
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot cast infinity to PG.NUMERIC
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Cannot cast infinity to PG.NUMERIC
+
+case cast_with_typmod
+query:
+  SELECT 1.005::numeric(5,2) AS a, 1.5::numeric(4) AS c, 'NaN'::numeric(3,1) AS d, 0.001::numeric(2,3) AS e
+expect:
+  columns: a PG_NUMERIC, c PG_NUMERIC, d PG_NUMERIC, e PG_NUMERIC
+  ["1.01","2","NaN","0.001"]
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: NUMERIC scale 3 must be between 0 and precision 2
+
+case cast_with_negative_scale
+query:
+  SELECT 15::numeric(3,-1) AS b
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] NUMERIC scale 2047 must be between -1000 and 1000
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: NUMERIC scale 2047 must be between 0 and precision 3
+
+case cast_typmod_invalid_precision
+query:
+  SELECT 1::numeric(0,0)
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] NUMERIC precision 0 must be between 1 and 1000
+expect@spanner:
+  same
+
+case cast_typmod_overflow
+query:
+  SELECT 999.995::numeric(5,2)
+expect:
+  error: OUT_OF_RANGE
+  message: [ERROR] numeric field overflow Detail: A field with precision 5, scale 2 must round to an absolute value less than 10^3.
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: A field with precision 5, scale 2 must round to an absolute value less than 10^3
+
+case sum_avg_bigint
+query:
+  SELECT sum(id) AS s, avg(id) AS a FROM nums
+expect:
+  columns: s PG_NUMERIC, a PG_NUMERIC
+  ["21","3.5000000000000000"]
+expect@spanner:
+  same
+
+case sum_avg_numeric
+query:
+  SELECT sum(n) AS s, avg(n) AS a FROM nums WHERE id <> 2
+expect:
+  columns: s PG_NUMERIC, a PG_NUMERIC
+  ["102.999","25.7497500000000000"]
+expect@spanner:
+  same
+
+case sum_with_nan
+query:
+  SELECT sum(n) AS s FROM nums
+expect:
+  columns: s PG_NUMERIC
+  ["NaN"]
+expect@spanner:
+  same
+
+case sum_empty
+query:
+  SELECT sum(n) AS s, sum(id) AS t, avg(n) AS a FROM nums WHERE id > 100
+expect:
+  columns: s PG_NUMERIC, t PG_NUMERIC, a PG_NUMERIC
+  [null,null,null]
+expect@spanner:
+  same
+
+case min_max
+query:
+  SELECT min(n) AS lo, max(n) AS hi FROM nums
+expect:
+  columns: lo PG_NUMERIC, hi PG_NUMERIC
+  ["-0.001","NaN"]
+expect@spanner:
+  same
+
+case insert_values
+dml:
+  INSERT INTO nums (id, n, ns) VALUES (10, 12.340, ARRAY[1.0, NULL]), (11, '-7'::numeric, NULL)
+expect:
+  count: 2
+expect@spanner:
+  same
+query:
+  SELECT id, n, ns FROM nums WHERE id >= 10 ORDER BY id
+expect:
+  columns: id INT64, n PG_NUMERIC, ns ARRAY<PG_NUMERIC>
+  ["10","12.340",["1.0",null]]
+  ["11","-7",null]
+expect@spanner:
+  same
+
+case insert_params
+dml:
+  INSERT INTO nums (id, n, ns) VALUES ($1, $2, $3)
+params:
+  @p1 INT64 = 12
+  @p2 PG_NUMERIC = "+000.10"
+  @p3 ARRAY<PG_NUMERIC> = ["2", "NaN"]
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT id, n, ns FROM nums WHERE id = 12
+expect:
+  columns: id INT64, n PG_NUMERIC, ns ARRAY<PG_NUMERIC>
+  ["12","0.10",["2","NaN"]]
+expect@spanner:
+  same
+
+case insert_from_bigint_and_double
+dml:
+  INSERT INTO nums (id, n) VALUES (13, 13), (14, 2.5::float8)
+expect:
+  count: 2
+expect@spanner:
+  same
+query:
+  SELECT id, n FROM nums WHERE id IN (13, 14) ORDER BY id
+expect:
+  columns: id INT64, n PG_NUMERIC
+  ["13","13"]
+  ["14","2.5"]
+expect@spanner:
+  same
+
+case update_set_param
+dml:
+  UPDATE nums SET n = $1 WHERE id = 4
+params:
+  @p1 PG_NUMERIC = "NaN"
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT id, n FROM nums WHERE id = 4
+expect:
+  columns: id INT64, n PG_NUMERIC
+  ["4","NaN"]
+expect@spanner:
+  same
+
+case dml_returning
+dml:
+  UPDATE nums SET n = 2.50 WHERE id = 6 RETURNING id, n
+expect:
+  count: 1
+  columns: id INT64, n PG_NUMERIC
+  ["6","2.50"]
+expect@spanner:
+  same
+
+case mutation_normalises
+insert nums cols=id,n:
+  [20, " 1.2300 "]
+  [21, "-0"]
+  [22, "nan"]
+  [23, "1_000.5"]
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: invalidCharacter found in 1.2300
+read nums cols=id,n:
+  range [20] .. [23]
+expect:
+  columns: id INT64, n PG_NUMERIC
+  ["20","1.2300"]
+  ["21","0"]
+  ["22","NaN"]
+  ["23","1000.5"]
+expect@spanner:
+  columns: id INT64, n PG_NUMERIC
+
+case mutation_invalid
+insert nums cols=id,n:
+  [30, "abc"]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse abc as a PG.NUMERIC. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: invalidCharacter a found in abc
+
+case mutation_infinity
+insert nums cols=id,n:
+  [31, "Infinity"]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse Infinity as a PG.NUMERIC. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: invalidCharacter I found in Infinity
+
+case mutation_array_invalid
+insert nums cols=id,ns:
+  [32, ["1", "x"]]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse x as a PG.NUMERIC. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details; When parsing array element #1: { string_value: "x" } in list_value { values { string_value: "1" } values { string_value: "x" } }
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: invalidCharacter x found in x
+
+case primary_key_rejected
+ddl:
+  CREATE TABLE numkey (k numeric NOT NULL, PRIMARY KEY (k))
+expect:
+  error: INVALID_ARGUMENT
+  message: Column numkey.k has type PG.NUMERIC, but is part of the primary key.
+expect@spanner:
+  same
+
+case index_key_rejected
+ddl:
+  CREATE INDEX nums_by_n ON nums (n)
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot reference PG.NUMERIC n in the creation of index nums_by_n.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Index nums_by_n is defined on a column of unsupported type PG.NUMERIC.
+
+case typmod_column_rejected
+ddl:
+  CREATE TABLE numtyp (id bigint NOT NULL, n numeric(10,2), PRIMARY KEY (id))
+expect:
+  error: FAILED_PRECONDITION
+  message: Type modifier is not supported for type <numeric>.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Type modifier is not supported for type <numeric>.
+
+case add_column
+ddl:
+  ALTER TABLE nums ADD COLUMN m numeric
+insert nums cols=id,m:
+  [40, "4.0"]
+query:
+  SELECT id, m FROM nums WHERE id = 40
+expect:
+  columns: id INT64, m PG_NUMERIC
+  ["40","4.0"]
+expect@spanner:
+  same

@@ -50,9 +50,10 @@ pub enum ColumnType {
     Enum(String),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum SortOrder {
     /// Ascending, NULLs first (GoogleSQL's only ascending order).
+    #[default]
     Asc,
     /// Descending, NULLs last.
     Desc,
@@ -65,6 +66,11 @@ pub enum SortOrder {
 impl SortOrder {
     pub fn is_desc(&self) -> bool {
         matches!(self, SortOrder::Desc | SortOrder::DescNullsFirst)
+    }
+
+    /// NULLs sort after every value in this order.
+    pub fn nulls_last(&self) -> bool {
+        matches!(self, SortOrder::Desc | SortOrder::AscNullsLast)
     }
 }
 

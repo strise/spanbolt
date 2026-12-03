@@ -172,7 +172,7 @@ fn lookup(
     }
     let tm = cx.state.catalog.table(table);
     if tm.pk == cols {
-        let Ok(key) = encode_key(&vals, &tm.pk_desc) else {
+        let Ok(key) = encode_key(&vals, &tm.pk_order) else {
             return Ok(());
         };
         let key: Arc<[u8]> = Arc::from(key);
@@ -233,11 +233,11 @@ impl ViewRows {
             return Ok(d.clone());
         }
         let mut rows = Vec::new();
-        let desc = vec![false; key.len()];
+        let order = vec![spanbolt_storage::key::SortOrder::Asc; key.len()];
         for r in query.open(cx, &Env::EMPTY)? {
             let r = r?;
             let vals: Vec<Value> = key.iter().map(|&k| r[k].clone()).collect();
-            let k: Arc<[u8]> = Arc::from(encode_key(&vals, &desc)?);
+            let k: Arc<[u8]> = Arc::from(encode_key(&vals, &order)?);
             rows.push((k, StoredRow::from(r)));
         }
         let d = Arc::new(ViewData {

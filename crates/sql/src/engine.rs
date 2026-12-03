@@ -563,15 +563,16 @@ impl Engine {
 
     /// Analysis-cache hits and misses across every catalog this engine built.
     pub fn prepare(&self, cat: &SqlCatalog, st: &Stmt) -> Result<Arc<Prepared>> {
+        let pg = cat.schema.dialect == spanbolt_ddl::Dialect::PostgreSql;
         let mut decl: BTreeMap<String, serde_json::Value> = BTreeMap::new();
         if let Some(p) = st.params {
             for name in p.fields.keys() {
-                decl.insert(name.clone(), serde_json::Value::Null);
+                decl.insert(param_name(name, pg).into_owned(), serde_json::Value::Null);
             }
         }
         for (name, t) in st.param_types {
             decl.insert(
-                name.clone(),
+                param_name(name, pg).into_owned(),
                 serde_json::Value::String(types::gsql_name(&types::from_spanner(t)?)),
             );
         }
@@ -720,6 +721,7 @@ impl Engine {
                     reads_info_schema: planner.reads_info_schema,
                     needs_optimizer_version,
                     for_update: planner.for_update,
+                    pg: cat.schema.dialect == spanbolt_ddl::Dialect::PostgreSql,
                 })
             }
             Some(node) => {
@@ -737,6 +739,7 @@ impl Engine {
                     reads_info_schema: planner.reads_info_schema,
                     needs_optimizer_version,
                     for_update: planner.for_update,
+                    pg: cat.schema.dialect == spanbolt_ddl::Dialect::PostgreSql,
                 })
             }
             None => Err(Error::internal("empty statement")),
@@ -747,24 +750,26 @@ impl Engine {
     pub fn bind(&self, p: &Prepared, st: &Stmt) -> Result<Vec<Value>> {
         let mut out = Vec::with_capacity(p.params.len());
         for param in &p.params {
+            let named = |k: &String| param_name(k, p.pg).eq_ignore_ascii_case(&param.name);
             let v = st.params.and_then(|s| {
-                s.fields.get(&param.name).or_else(|| {
-                    s.fields
-                        .iter()
-                        .find(|(k, _)| k.eq_ignore_ascii_case(&param.name))
-                        .map(|(_, v)| v)
-                })
+                s.fields
+                    .get(&param.name)
+                    .or_else(|| s.fields.iter().find(|(k, _)| named(k)).map(|(_, v)| v))
             });
             let Some(v) = v else {
-                return Err(Error::invalid_argument(format!(
-                    "No parameter found for binding: {}",
-                    param.name
-                )));
+                // The PostgreSQL translator types a parameter the request leaves out; the
+                // emulator's evaluator then reports it missing.
+                let what = if p.pg {
+                    "Incomplete query parameters"
+                } else {
+                    "No parameter found for binding:"
+                };
+                return Err(Error::invalid_argument(format!("{what} {}", param.name)));
             };
             let declared = st.param_types.get(&param.name).or_else(|| {
                 st.param_types
                     .iter()
-                    .find(|(k, _)| k.eq_ignore_ascii_case(&param.name))
+                    .find(|(k, _)| named(k))
                     .map(|(_, t)| t)
             });
             let val = match declared {
@@ -1184,6 +1189,16 @@ fn looks_like_dml(sql: &str) -> bool {
         .collect::<String>()
         .to_ascii_uppercase();
     matches!(word.as_str(), "INSERT" | "UPDATE" | "DELETE")
+}
+
+/// A request's parameter name as the statement sees it. In PostgreSQL an all-digit name `1`
+/// names `$1`, which the translator calls `p1` (the emulator's `NormalizeParameterNames`).
+fn param_name(name: &str, pg: bool) -> std::borrow::Cow<'_, str> {
+    if pg && !name.is_empty() && name.bytes().all(|c| c.is_ascii_digit()) {
+        format!("p{name}").into()
+    } else {
+        name.into()
+    }
 }
 
 /// Parameter decode errors; INT64 is worded differently from mutations.

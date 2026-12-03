@@ -127,6 +127,8 @@ pub fn from_proto(t: &TypeProto) -> Result<Type> {
         Some(TypeKind::TypeGraphElement) => {
             Type::Struct(vec![(Some("$graph_element".into()), Type::Int64)])
         }
+        // PostgreSQL's NUMERIC, JSONB and OID (#229).
+        Some(TypeKind::TypeExtended) => return Err(extended_type(t)),
         other => {
             return Err(unimplemented(format!(
                 "Type {}",
@@ -134,6 +136,16 @@ pub fn from_proto(t: &TypeProto) -> Result<Type> {
             )));
         }
     })
+}
+
+/// UNIMPLEMENTED for a value of a PostgreSQL-only type.
+pub fn extended_type(t: &TypeProto) -> Error {
+    let name = t.extended_type_name.as_deref().unwrap_or("");
+    let pg = match name.strip_prefix("PG.") {
+        Some(n) => n.to_ascii_lowercase(),
+        None => return unimplemented(format!("Type {name}")),
+    };
+    unimplemented(format!("The PostgreSQL {pg} type"))
 }
 
 /// Whether a value of type `t` holds graph elements or paths.

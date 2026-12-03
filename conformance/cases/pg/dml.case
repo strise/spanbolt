@@ -1,0 +1,292 @@
+# PostgreSQL-dialect DML on the plain types (#228): INSERT, UPDATE and DELETE with RETURNING,
+# batch and partitioned DML, and their errors.
+dialect: postgresql
+schema:
+  CREATE TABLE singers (
+    id bigint NOT NULL,
+    name character varying(20),
+    score double precision,
+    active boolean,
+    born date,
+    PRIMARY KEY (id)
+  );
+  CREATE TABLE albums (
+    id bigint NOT NULL,
+    album_id bigint NOT NULL,
+    title text,
+    PRIMARY KEY (id, album_id)
+  ) INTERLEAVE IN PARENT singers ON DELETE CASCADE;
+  CREATE UNIQUE INDEX singers_by_name ON singers (name)
+insert singers cols=id,name,score,active,born:
+  [1, "Marc", 4.5, true, "1980-01-02"]
+  [2, "Catalina", 3.25, false, null]
+insert albums cols=id,album_id,title:
+  [1, 1, "One"]
+  [1, 2, "Two"]
+
+case insert_values
+dml:
+  INSERT INTO singers (id, name, score) VALUES (3, 'Zed', 1.5), (4, NULL, NULL)
+expect:
+  count: 2
+query:
+  SELECT id, name, score, active FROM singers WHERE id > 2 ORDER BY id
+expect:
+  columns: id INT64, name STRING, score FLOAT64, active BOOL
+  ["3","Zed",1.5,null]
+  ["4",null,null,null]
+
+case insert_params
+dml:
+  INSERT INTO singers (id, name, score, born) VALUES ($1, $2, $3, $4)
+params:
+  @p1 INT64 = 7
+  @p2 STRING = "Seven"
+  @p3 FLOAT64 = 7.25
+  @p4 DATE = "2001-02-03"
+expect:
+  count: 1
+query:
+  SELECT id, name, score, born FROM singers WHERE id = 7
+expect:
+  columns: id INT64, name STRING, score FLOAT64, born DATE
+  ["7","Seven",7.25,"2001-02-03"]
+
+case insert_digit_params
+dml:
+  INSERT INTO singers (id, name) VALUES ($1, $2)
+params:
+  @1 INT64 = 8
+  @2 STRING = "Eight"
+expect:
+  count: 1
+query:
+  SELECT id, name FROM singers WHERE id = 8
+expect:
+  columns: id INT64, name STRING
+  ["8","Eight"]
+
+case insert_returning
+dml:
+  INSERT INTO singers (id, name, score) VALUES (5, 'Five', 2.5) RETURNING id, name, score * 2 AS doubled
+expect:
+  count: 1
+  columns: id INT64, name STRING, doubled FLOAT64
+  ["5","Five",5.0]
+
+case insert_returning_star
+dml:
+  INSERT INTO albums (id, album_id, title) VALUES (2, 1, 'Uno') RETURNING *
+expect:
+  count: 1
+  columns: id INT64, album_id INT64, title STRING
+  ["2","1","Uno"]
+
+case insert_select
+dml:
+  INSERT INTO albums (id, album_id, title) SELECT id, 9, name FROM singers WHERE id = 2
+expect:
+  count: 1
+query:
+  SELECT id, album_id, title FROM albums WHERE album_id = 9
+expect:
+  columns: id INT64, album_id INT64, title STRING
+  ["2","9","Catalina"]
+
+case insert_default_null_columns
+dml:
+  INSERT INTO singers (id) VALUES (6) RETURNING name, score, active, born
+expect:
+  count: 1
+  columns: name STRING, score FLOAT64, active BOOL, born DATE
+  [null,null,null,null]
+
+case update_returning
+dml:
+  UPDATE singers SET score = score + 1, active = NOT active WHERE id = 1 RETURNING id, score, active
+expect:
+  count: 1
+  columns: id INT64, score FLOAT64, active BOOL
+  ["1",5.5,false]
+
+case update_where_param
+dml:
+  UPDATE singers SET name = $1 WHERE id = $2
+params:
+  @p1 STRING = "Cat"
+  @p2 INT64 = 2
+expect:
+  count: 1
+query:
+  SELECT name FROM singers WHERE id = 2
+expect:
+  columns: name STRING
+  ["Cat"]
+
+case update_no_rows
+dml:
+  UPDATE singers SET name = 'x' WHERE id = 100
+expect:
+  count: 0
+
+case update_from_subquery
+dml:
+  UPDATE singers SET score = (SELECT count(*) FROM albums a WHERE a.id = singers.id) WHERE id IN (1, 2)
+expect:
+  count: 2
+query:
+  SELECT id, score FROM singers ORDER BY id
+expect:
+  columns: id INT64, score FLOAT64
+  ["1",2.0]
+  ["2",0.0]
+
+case delete_returning
+dml:
+  DELETE FROM albums WHERE id = 1 AND album_id = 2 RETURNING title
+expect:
+  count: 1
+  columns: title STRING
+  ["Two"]
+
+case delete_cascade
+dml:
+  DELETE FROM singers WHERE id = 1
+expect:
+  count: 1
+query:
+  SELECT count(*) FROM albums
+expect:
+  columns: count INT64
+  ["0"]
+
+case delete_all
+dml:
+  DELETE FROM albums WHERE true
+expect:
+  count: 2
+
+case insert_duplicate_key
+dml:
+  INSERT INTO singers (id, name) VALUES (1, 'Again')
+expect:
+  error: ALREADY_EXISTS
+  message: Failed to insert row with primary key ({pk#id:1}) due to previously existing row
+
+case insert_unique_index_violation
+dml:
+  INSERT INTO singers (id, name) VALUES (9, 'Marc')
+expect:
+  error: ALREADY_EXISTS
+  message: UNIQUE violation on index singers_by_name, duplicate key: {String("Marc")} in this transaction.
+
+case insert_null_primary_key
+dml:
+  INSERT INTO singers (id, name) VALUES (NULL, 'x')
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot specify a null value for column: singers.id in table: singers
+
+case insert_missing_parent
+dml:
+  INSERT INTO albums (id, album_id) VALUES (42, 1)
+expect:
+  error: NOT_FOUND
+  message: Insert failed because key was not found in parent table: Parent Table: singers Child Table: albums Key: {Int64(42)}
+
+case insert_string_too_long
+dml:
+  INSERT INTO singers (id, name) VALUES (10, 'abcdefghijklmnopqrstuvwxyz')
+expect:
+  error: FAILED_PRECONDITION
+  message: New value exceeds the maximum size limit for this column: singers.name, size: 26, limit: 20.
+
+case insert_wrong_type
+dml:
+  INSERT INTO singers (id, active) VALUES (11, 'maybe')
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid input syntax for type boolean: "maybe"
+
+case insert_unknown_column
+dml:
+  INSERT INTO singers (id, nope) VALUES (12, 1)
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] column "nope" of relation "singers" does not exist
+
+case update_primary_key
+dml:
+  UPDATE singers SET id = 3 WHERE id = 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot modify a primary key column with UPDATE
+
+case batch
+batch:
+  INSERT INTO singers (id, name) VALUES (20, 'a');
+  UPDATE singers SET name = 'b' WHERE id >= 20;
+  DELETE FROM singers WHERE id = 2
+expect:
+  counts: [1,1,1]
+query:
+  SELECT id, name FROM singers ORDER BY id
+expect:
+  columns: id INT64, name STRING
+  ["1","Marc"]
+  ["20","b"]
+
+case batch_error_stops
+batch:
+  INSERT INTO singers (id, name) VALUES (21, 'c');
+  INSERT INTO singers (id, name) VALUES (21, 'd');
+  INSERT INTO singers (id, name) VALUES (22, 'e')
+expect:
+  counts: [1]
+  error: ALREADY_EXISTS
+  message: Failed to insert row with primary key ({pk#id:21}) due to previously existing row
+query:
+  SELECT id FROM singers WHERE id > 20 ORDER BY id
+expect:
+  columns: id INT64
+
+case partitioned_dml
+pdml:
+  UPDATE singers SET active = true WHERE active IS NOT NULL
+expect:
+  count: 2
+query:
+  SELECT id, active FROM singers ORDER BY id
+expect:
+  columns: id INT64, active BOOL
+  ["1",true]
+  ["2",true]
+
+case partitioned_dml_delete
+pdml:
+  DELETE FROM albums WHERE album_id > 1
+expect:
+  count: 1
+query:
+  SELECT id, album_id FROM albums
+expect:
+  columns: id INT64, album_id INT64
+  ["1","1"]
+
+case dml_in_transaction_sees_own_writes
+begin txn=t
+dml txn=t:
+  INSERT INTO singers (id, name) VALUES (30, 'thirty')
+expect:
+  count: 1
+query txn=t:
+  SELECT name FROM singers WHERE id = 30
+expect:
+  columns: name STRING
+  ["thirty"]
+commit txn=t
+query:
+  SELECT name FROM singers WHERE id = 30
+expect:
+  columns: name STRING
+  ["thirty"]

@@ -30,6 +30,8 @@ pub struct Prepared {
     pub needs_optimizer_version: Option<spanbolt_storage::Error>,
     /// `SELECT ... FOR UPDATE`.
     pub for_update: bool,
+    /// A PostgreSQL statement (parameter names follow `engine::param_name`).
+    pub pg: bool,
 }
 
 /// A FOR UPDATE error: Cloud Spanner puts a `prefix` before the emulator's message.

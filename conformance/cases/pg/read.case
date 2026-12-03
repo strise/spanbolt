@@ -1,0 +1,201 @@
+# Mutations and Read API calls on PostgreSQL-dialect tables (#228): key reads, ranges, index
+# reads and the mutation errors.
+dialect: postgresql
+schema:
+  CREATE TABLE singers (
+    id bigint NOT NULL,
+    name character varying(20),
+    score double precision,
+    rating real,
+    active boolean,
+    born date,
+    updated timestamptz,
+    data bytea,
+    PRIMARY KEY (id)
+  );
+  CREATE TABLE albums (
+    id bigint NOT NULL,
+    album_id bigint NOT NULL,
+    title text,
+    PRIMARY KEY (id, album_id)
+  ) INTERLEAVE IN PARENT singers ON DELETE CASCADE;
+  CREATE INDEX singers_by_name ON singers (name) INCLUDE (score)
+insert singers cols=id,name,score,rating,active,born,updated,data:
+  [1, "Marc", 4.5, 1.5, true, "1980-01-02", "2024-01-01T00:00:00Z", "AQI="]
+  [2, "Catalina", "NaN", "-Infinity", false, null, null, null]
+  [3, null, null, null, null, null, null, null]
+insert albums cols=id,album_id,title:
+  [1, 1, "One"]
+  [1, 2, "Two"]
+  [2, 1, "Uno"]
+
+case read_by_key
+read singers cols=id,name,score,rating,active,born,updated,data:
+  [1]
+  [2]
+expect:
+  columns: id INT64, name STRING, score FLOAT64, rating FLOAT32, active BOOL, born DATE, updated TIMESTAMP, data BYTES
+  ["1","Marc",4.5,1.5,true,"1980-01-02","2024-01-01T00:00:00Z","AQI="]
+  ["2","Catalina","NaN","-Infinity",false,null,null,null]
+
+case read_missing_key
+read singers cols=id,name:
+  [9]
+expect:
+  columns: id INT64, name STRING
+
+case read_all
+read singers cols=id,name:
+  all
+expect:
+  columns: id INT64, name STRING
+  ["1","Marc"]
+  ["2","Catalina"]
+  ["3",null]
+
+case read_range
+read albums cols=id,album_id,title:
+  range [1, 2] .. [2]
+expect:
+  columns: id INT64, album_id INT64, title STRING
+  ["1","2","Two"]
+  ["2","1","Uno"]
+
+case read_range_open
+read singers cols=id:
+  range [1] <..< [3]
+expect:
+  columns: id INT64
+  ["2"]
+
+case read_limit
+read albums cols=title limit=2:
+  all
+expect:
+  columns: title STRING
+  ["One"]
+  ["Two"]
+
+case read_index
+read singers cols=name,id,score index=singers_by_name:
+  all
+expect:
+  columns: name STRING, id INT64, score FLOAT64
+  ["Catalina","2","NaN"]
+  ["Marc","1",4.5]
+  [null,"3",null]
+
+case read_index_key
+read singers cols=id,name index=singers_by_name:
+  ["Marc"]
+expect:
+  columns: id INT64, name STRING
+  ["1","Marc"]
+
+case read_unknown_column
+read singers cols=nope:
+  all
+expect:
+  error: NOT_FOUND
+  message: Column not found in table singers: nope
+
+case insert_or_update_and_read
+insert_or_update singers cols=id,name,score:
+  [3, "Three", 3.0]
+  [4, "Four", "Infinity"]
+read singers cols=id,name,score,active:
+  [3]
+  [4]
+expect:
+  columns: id INT64, name STRING, score FLOAT64, active BOOL
+  ["3","Three",3.0,null]
+  ["4","Four","Infinity",null]
+
+case update_mutation
+update singers cols=id,active:
+  [2, true]
+query:
+  SELECT id, name, active FROM singers WHERE id = 2
+expect:
+  columns: id INT64, name STRING, active BOOL
+  ["2","Catalina",true]
+
+case update_missing_row
+update singers cols=id,name:
+  [99, "x"]
+expect:
+  error: NOT_FOUND
+  message: Table singers: Row {Int64(99)} not found.
+
+case replace_mutation
+replace singers cols=id,name:
+  [1, "Marc2"]
+read singers cols=id,name,score:
+  [1]
+expect:
+  columns: id INT64, name STRING, score FLOAT64
+  ["1","Marc2",null]
+
+case delete_mutation_cascades
+delete singers:
+  [1]
+read albums cols=id,album_id:
+  all
+expect:
+  columns: id INT64, album_id INT64
+  ["2","1"]
+
+case delete_range
+delete albums:
+  range [1, 1] .. [1, 2]
+read albums cols=id,album_id:
+  all
+expect:
+  columns: id INT64, album_id INT64
+  ["2","1"]
+
+case insert_duplicate
+insert singers cols=id,name:
+  [1, "Dup"]
+expect:
+  error: ALREADY_EXISTS
+  message: Table singers: Row {Int64(1)} already exists.
+
+case insert_missing_parent
+insert albums cols=id,album_id:
+  [42, 1]
+expect:
+  error: NOT_FOUND
+  message: Insert failed because key was not found in parent table: Parent Table: singers Child Table: albums Key: {Int64(42)}
+
+case insert_string_too_long
+insert singers cols=id,name:
+  [10, "abcdefghijklmnopqrstuvwxyz"]
+expect:
+  error: FAILED_PRECONDITION
+  message: New value exceeds the maximum size limit for this column: singers.name, size: 26, limit: 20.
+
+case insert_wrong_type
+insert singers cols=id,active:
+  [11, "yes"]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse string_value: "yes" as BOOL
+
+case insert_unknown_column
+insert singers cols=id,nope:
+  [12, 1]
+expect:
+  error: NOT_FOUND
+  message: Column not found in table singers: nope
+
+case mutation_then_query_in_transaction
+begin txn=t
+insert singers cols=id,name txn=t:
+  [40, "forty"]
+commit txn=t
+query:
+  SELECT id, name FROM singers WHERE id = 40
+expect:
+  columns: id INT64, name STRING
+  ["40","forty"]

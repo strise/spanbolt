@@ -1,0 +1,190 @@
+# PostgreSQL DDL (#227): ALTER TABLE.
+dialect: postgresql
+tags: ddl
+schema:
+  CREATE TABLE p (id bigint PRIMARY KEY, name varchar(10), score bigint, t timestamptz);
+  CREATE TABLE c (id bigint, cid bigint, PRIMARY KEY (id, cid)) INTERLEAVE IN PARENT p ON DELETE CASCADE
+
+case add_and_drop_columns
+ddl:
+  ALTER TABLE p ADD COLUMN extra bigint DEFAULT 5 + 1;
+  ALTER TABLE p ADD COLUMN IF NOT EXISTS extra bigint;
+  ALTER TABLE p ADD COLUMN gen bigint GENERATED ALWAYS AS (score * 2) STORED;
+  ALTER TABLE p DROP COLUMN name
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE p (\n  id bigint NOT NULL,\n  score bigint,\n  t timestamp with time zone,\n  extra bigint DEFAULT ('5'::bigint + '1'::bigint),\n  gen bigint GENERATED ALWAYS AS ((score * '2'::bigint)) STORED,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE c (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE CASCADE"
+expect@spanner:
+  same
+
+case alter_column
+ddl:
+  ALTER TABLE p ALTER COLUMN name TYPE varchar(20);
+  ALTER TABLE p ALTER COLUMN score SET NOT NULL;
+  ALTER TABLE p ALTER COLUMN score SET DEFAULT 7;
+  ALTER TABLE p ALTER COLUMN t SET DEFAULT CURRENT_TIMESTAMP
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE p (\n  id bigint NOT NULL,\n  name character varying(20),\n  score bigint DEFAULT '7'::bigint NOT NULL,\n  t timestamp with time zone DEFAULT CURRENT_TIMESTAMP,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE c (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE CASCADE"
+expect@spanner:
+  same
+ddl:
+  ALTER TABLE p ALTER COLUMN score DROP DEFAULT;
+  ALTER TABLE p ALTER COLUMN score DROP NOT NULL
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE p (\n  id bigint NOT NULL,\n  name character varying(20),\n  score bigint,\n  t timestamp with time zone DEFAULT CURRENT_TIMESTAMP,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE c (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE CASCADE"
+expect@spanner:
+  same
+
+case constraints
+ddl:
+  ALTER TABLE p ADD CONSTRAINT score_positive CHECK (score > 0);
+  ALTER TABLE p ADD CHECK (length(name) > 1);
+  CREATE TABLE r (id bigint PRIMARY KEY, pid bigint);
+  ALTER TABLE r ADD CONSTRAINT fk_p FOREIGN KEY (pid) REFERENCES p (id)
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE p (\n  id bigint NOT NULL,\n  name character varying(10),\n  score bigint,\n  t timestamp with time zone,\n  PRIMARY KEY(id),\n  CHECK((length(name) > '1'::bigint)),\n  CONSTRAINT score_positive CHECK((score > '0'::bigint))\n)"
+  "CREATE TABLE c (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE CASCADE"
+  "CREATE TABLE r (\n  id bigint NOT NULL,\n  pid bigint,\n  PRIMARY KEY(id),\n  CONSTRAINT fk_p FOREIGN KEY (pid) REFERENCES p(id)\n)"
+expect@spanner:
+  same
+ddl:
+  ALTER TABLE p DROP CONSTRAINT score_positive;
+  ALTER TABLE r DROP CONSTRAINT fk_p
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE p (\n  id bigint NOT NULL,\n  name character varying(10),\n  score bigint,\n  t timestamp with time zone,\n  PRIMARY KEY(id),\n  CHECK((length(name) > '1'::bigint))\n)"
+  "CREATE TABLE c (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE CASCADE"
+  "CREATE TABLE r (\n  id bigint NOT NULL,\n  pid bigint,\n  PRIMARY KEY(id)\n)"
+expect@spanner:
+  same
+
+case ttl
+ddl:
+  ALTER TABLE p ADD TTL INTERVAL '5 days' ON t;
+  ALTER TABLE p ALTER TTL INTERVAL '10 days' ON t
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE p (\n  id bigint NOT NULL,\n  name character varying(10),\n  score bigint,\n  t timestamp with time zone,\n  PRIMARY KEY(id)\n) TTL INTERVAL '1 WEEKS 3 DAYS' ON t"
+  "CREATE TABLE c (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE CASCADE"
+expect@spanner:
+  same
+ddl:
+  ALTER TABLE p DROP TTL
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE p (\n  id bigint NOT NULL,\n  name character varying(10),\n  score bigint,\n  t timestamp with time zone,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE c (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE CASCADE"
+expect@spanner:
+  same
+
+case interleave_on_delete
+ddl:
+  ALTER TABLE c SET INTERLEAVE IN PARENT p ON DELETE NO ACTION
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE p (\n  id bigint NOT NULL,\n  name character varying(10),\n  score bigint,\n  t timestamp with time zone,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE c (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE NO ACTION"
+expect@spanner:
+  same
+
+case rename_and_synonym
+ddl:
+  ALTER TABLE c RENAME TO c2;
+  ALTER TABLE p ADD SYNONYM p_old
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE p (\n  id bigint NOT NULL,\n  name character varying(10),\n  score bigint,\n  t timestamp with time zone,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE c2 (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE CASCADE"
+expect@spanner:
+  statements:
+  "CREATE TABLE p (\n  id bigint NOT NULL,\n  name character varying(10),\n  score bigint,\n  t timestamp with time zone,\n  PRIMARY KEY(id),\n  SYNONYM(p_old)\n)"
+  "CREATE TABLE c2 (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE CASCADE"
+ddl:
+  ALTER TABLE p DROP SYNONYM p_old
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE p (\n  id bigint NOT NULL,\n  name character varying(10),\n  score bigint,\n  t timestamp with time zone,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE c2 (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE CASCADE"
+expect@spanner:
+  same
+
+case drop_parent_with_child
+ddl:
+  DROP TABLE p
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot drop table p with interleaved tables: c.
+expect@spanner:
+  same
+
+case drop_key_column
+ddl:
+  ALTER TABLE p DROP COLUMN id
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot drop key column id from table p.
+expect@spanner:
+  same
+
+case add_not_null_column_without_default
+ddl:
+  ALTER TABLE p ADD COLUMN req bigint NOT NULL
+expect:
+  error: UNIMPLEMENTED
+  message: Cannot add NOT NULL column p.req to existing table p.
+expect@spanner:
+  same
+
+case alter_unknown_column
+ddl:
+  ALTER TABLE p ALTER COLUMN nope SET NOT NULL
+expect:
+  error: NOT_FOUND
+  message: Column not found in table p: nope
+expect@spanner:
+  same
+
+case alter_unknown_table
+ddl:
+  ALTER TABLE nope ADD COLUMN x bigint
+expect:
+  error: NOT_FOUND
+  message: Table not found: nope
+expect@spanner:
+  same
+
+case check_on_unknown_column
+ddl:
+  ALTER TABLE p ADD CHECK (nope > 0)
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] column "nope" does not exist Hint: Perhaps you meant to reference the column "p.name".
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error parsing expression \'\' from check constraint \'<unnamed>\' in table \'p\': [ERROR] column \"nope\" does not exist\nHint: Perhaps you meant to reference the column \"p.name\".
+
+case column_check_in_add_column
+ddl:
+  ALTER TABLE p ADD COLUMN v bigint CHECK (v > 0)
+expect:
+  error: FAILED_PRECONDITION
+  message: Check constraint creation is not supported in <ALTER TABLE ADD COLUMN> statement
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Check constraint creation is not supported in <ALTER TABLE ADD COLUMN> statement

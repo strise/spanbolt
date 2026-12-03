@@ -81,7 +81,7 @@ pub enum SpannerExpect {
     /// `same`: Spanner matched the emulator expectation (or, without one, succeeded silently).
     Same,
     /// Spanner returned something else.
-    Differs(Observation),
+    Differs(Box<Observation>),
 }
 
 /// The SQL dialect of a case's database (`dialect:`). GoogleSQL unless a case says otherwise.
@@ -117,7 +117,7 @@ impl Step {
     /// The expectation for `oracle`.
     pub fn expectation(&self, oracle: Oracle) -> Option<&Observation> {
         match (oracle, &self.expect_spanner) {
-            (Oracle::Spanner, Some(SpannerExpect::Differs(o))) => Some(o),
+            (Oracle::Spanner, Some(SpannerExpect::Differs(o))) => Some(o.as_ref()),
             _ => self.expect.as_ref(),
         }
     }
@@ -482,7 +482,7 @@ pub fn parse(text: &str, rel: &str, file: usize) -> Result<Vec<Case>, String> {
             step.expect_spanner = Some(if body == ["same"] {
                 SpannerExpect::Same
             } else {
-                SpannerExpect::Differs(parse_expect(&b.body).map_err(at)?)
+                SpannerExpect::Differs(Box::new(parse_expect(&b.body).map_err(at)?))
             });
             step.expect_spanner_span = Some((b.line, b.end));
             continue;

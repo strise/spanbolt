@@ -29,19 +29,39 @@ impl Env {
         DatabaseAdminClient::new(self.channel.clone())
     }
 
-    async fn create(&self, id: &str, extra: &[&str]) -> Result<da::Database, tonic::Status> {
+    /// CreateDatabase with `extra_statements` (Cloud Spanner rejects them for PostgreSQL).
+    async fn create_with(
+        &self,
+        create_statement: &str,
+        extra: &[&str],
+    ) -> Result<da::Database, tonic::Status> {
         let op = self
             .admin()
             .create_database(da::CreateDatabaseRequest {
                 parent: INST.into(),
-                create_statement: format!("CREATE DATABASE \"{id}\""),
+                create_statement: create_statement.into(),
                 extra_statements: extra.iter().map(|s| s.to_string()).collect(),
                 database_dialect: da::DatabaseDialect::Postgresql as i32,
                 ..Default::default()
             })
             .await?
             .into_inner();
-        assert!(matches!(op.result, Some(operation::Result::Response(_))));
+        match op.result {
+            Some(operation::Result::Response(r)) => {
+                use prost::Message;
+                Ok(da::Database::decode(r.value.as_slice()).unwrap_or_else(|e| panic!("{e}")))
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Creates the database `id`, then applies `schema` as Cloud Spanner requires.
+    async fn create(&self, id: &str, schema: &[&str]) -> Result<da::Database, tonic::Status> {
+        self.create_with(&format!("CREATE DATABASE \"{id}\""), &[])
+            .await?;
+        if !schema.is_empty() {
+            self.ddl(id, schema).await?;
+        }
         self.get(id).await
     }
 
@@ -156,6 +176,41 @@ async fn create_ddl_and_get_ddl() {
         gdb.database_dialect,
         da::DatabaseDialect::GoogleStandardSql as i32
     );
+}
+
+#[tokio::test]
+async fn create_statement_and_extra_statements_follow_the_mode() {
+    let prod = env(false).await;
+    let e = prod
+        .create_with("CREATE DATABASE \"pgdb\"", &[SINGERS])
+        .await
+        .err();
+    assert_eq!(
+        e.as_ref().map(|e| (e.code(), e.message())),
+        Some((
+            Code::InvalidArgument,
+            "DDL statements other than <CREATE DATABASE> are not allowed in database creation request for PostgreSQL-enabled databases."
+        ))
+    );
+    for bad in [
+        "CREATE DATABASE \"Bad Id\"",
+        "CREATE TABLE t (id bigint PRIMARY KEY)",
+    ] {
+        let e = prod.create_with(bad, &[]).await.err();
+        assert!(
+            e.as_ref().is_some_and(|e| e.code() == Code::InvalidArgument
+                && e.message().starts_with("Invalid create statement.")),
+            "{bad}: {e:?}"
+        );
+    }
+    // The emulator applies extra statements.
+    let emu = env(true).await;
+    let db = emu
+        .create_with("CREATE DATABASE \"pgdb\"", &[SINGERS])
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(db.database_dialect, da::DatabaseDialect::Postgresql as i32);
+    assert_eq!(emu.get_ddl("pgdb").await.len(), 1);
 }
 
 #[tokio::test]

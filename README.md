@@ -56,10 +56,12 @@ suite and the conformance cases exercise.
   `WHERE`/`FILTER`, `RETURN`, `NEXT`, `FOR`, `OPTIONAL MATCH`, bounded quantified paths and
   `LABELS`. Path variables, `ANY`/`SHORTEST` search, `SIMPLE` paths and graph elements in results
   or `TO_JSON` are not supported.
-- PostgreSQL-dialect databases ([#215](https://github.com/strise/spanbolt/issues/215)): DDL,
-  mutations, the Read API, and queries and DML over `bigint`, `double precision`, `real`,
+- PostgreSQL-dialect databases: `CreateDatabase` with `database_dialect = POSTGRESQL`, and their
+  DDL (tables, indexes, views, sequences, change streams, schemas, `ALTER DATABASE ... SET
+  spanner.*`) through the emulator's PostgreSQL translator, with `GetDatabaseDdl` in PostgreSQL
+  form; mutations, the Read API, and queries and DML over `bigint`, `double precision`, `real`,
   `boolean`, `text`/`varchar`, `bytea`, `date` and `timestamptz`. Not yet supported, and so
-  `UNIMPLEMENTED`: `numeric`, `jsonb` and `oid` values, most PostgreSQL functions (`ILIKE`,
+  `UNIMPLEMENTED`: `numeric` and `jsonb` columns and values, most PostgreSQL functions (`ILIKE`,
   `EXTRACT`, `to_char`, ...), and `information_schema` / `pg_catalog`.
 - Not supported: `APPROX_*` distance functions with `options`, backups, IAM policies, the
   emulator's own command-line flags (see below for what to use instead), change stream reads (`READ_<stream>`), sequence values

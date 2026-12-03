@@ -649,7 +649,10 @@ fn parse_param(line: &str) -> Result<Param, String> {
         .trim()
         .split_once(char::is_whitespace)
         .ok_or_else(|| format!("param needs a type: `{line}`"))?;
-    crate::value::parse_type(type_text.trim())?;
+    // `?`: an untyped parameter, sent without a `param_types` entry.
+    if type_text.trim() != "?" {
+        crate::value::parse_type(type_text.trim())?;
+    }
     let value = deep_json(value.trim()).map_err(|e| format!("param value `{value}`: {e}"))?;
     Ok(Param {
         name: name.to_string(),
@@ -704,6 +707,8 @@ fn parse_expect(body: &[String]) -> Result<Observation, String> {
             });
         } else if let Some(v) = line.strip_prefix("columns:") {
             obs.columns = Some(v.trim().to_string());
+        } else if let Some(v) = line.strip_prefix("undeclared:") {
+            obs.undeclared = Some(v.trim().to_string());
         } else if let Some(v) = line.strip_prefix("counts:") {
             let c: Vec<i64> = serde_json::from_str(v.trim()).map_err(|e| format!("counts: {e}"))?;
             obs.counts = Some(c);

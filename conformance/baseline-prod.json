@@ -315,10 +315,34 @@
     "pg": {
       "error": 0,
       "fail": 2,
-      "pass": 462,
+      "pass": 492,
       "skipped": 0,
-      "total": 467,
+      "total": 497,
       "unimplemented": 3
+    },
+    "pg_dml": {
+      "error": 0,
+      "fail": 0,
+      "pass": 10,
+      "skipped": 0,
+      "total": 10,
+      "unimplemented": 0
+    },
+    "pg_errors": {
+      "error": 0,
+      "fail": 0,
+      "pass": 6,
+      "skipped": 0,
+      "total": 6,
+      "unimplemented": 0
+    },
+    "pg_queries": {
+      "error": 0,
+      "fail": 0,
+      "pass": 30,
+      "skipped": 0,
+      "total": 30,
+      "unimplemented": 0
     },
     "pipe": {
       "error": 0,
@@ -9254,6 +9278,292 @@
         "pg",
         "dml",
         "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/aggregates/group_by_aggregates",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/aggregates/having_distinct_and_bool_aggregates",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/aggregates/aggregate_over_left_join",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/aggregates/subqueries",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/aggregates/derived_tables_and_ctes",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/aggregates/distinct_case_coalesce",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/dml/insert_returning_all_types",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_dml"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/dml/insert_multi_row_and_select",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_dml"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/dml/update_returning",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_dml"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/dml/delete_returning",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_dml"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/dml/dml_without_returning",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_dml"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/dml/dml_in_transaction",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_dml"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/dml/batch_dml_all_ok",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_dml"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/dml/batch_dml_stops_at_error",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_dml"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/dml/partitioned_dml",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_dml"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/dml/mutations_then_sql",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_dml"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/errors/unknown_columns",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/errors/type_mismatches",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/errors/insert_constraint_errors",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/errors/dml_statement_errors",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/errors/partitioned_dml_returning",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/errors/negative_limit",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/select/all_plain_types",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/select/identifiers_and_expressions",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/select/joins",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/select/order_by_nulls",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/select/order_by_text_and_bytea",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/select/limit_offset",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/select/params_of_each_plain_type",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/select/key_and_index_lookups",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
       ]
     },
     {
@@ -54284,13 +54594,13 @@
       ]
     }
   ],
-  "target": "127.0.0.1:60551",
+  "target": "127.0.0.1:50406",
   "totals": {
     "error": 0,
     "fail": 69,
-    "pass": 5832,
+    "pass": 5862,
     "skipped": 24,
-    "total": 5959,
+    "total": 5989,
     "unimplemented": 34
   },
   "unimplemented": "skip"

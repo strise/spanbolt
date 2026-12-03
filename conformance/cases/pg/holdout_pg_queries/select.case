@@ -1,0 +1,267 @@
+# #228: SELECT on PostgreSQL tables with plain column types.
+dialect: postgresql
+tags: pg pg_queries
+schema:
+  CREATE TABLE singers (
+    singer_id bigint NOT NULL,
+    first_name text,
+    last_name character varying(64) NOT NULL,
+    PRIMARY KEY (singer_id)
+  );
+  CREATE TABLE albums (
+    album_id bigint NOT NULL,
+    singer_id bigint NOT NULL,
+    title text NOT NULL,
+    released date,
+    price double precision,
+    score real,
+    is_live boolean,
+    cover bytea,
+    updated_at timestamptz,
+    PRIMARY KEY (album_id)
+  );
+  CREATE INDEX albums_by_singer ON albums (singer_id)
+insert singers cols=singer_id,first_name,last_name:
+  [1, "Marc", "Richards"]
+  [2, "Catalina", "Smith"]
+  [3, null, "Alice"]
+insert albums cols=album_id,singer_id,title,released,price,score,is_live,cover,updated_at:
+  [1, 1, "Total Junk", "2014-03-02", 9.99, 4.5, false, "AQID", "2024-01-01T10:00:00Z"]
+  [2, 1, "go go go", "2016-07-15", 12.5, 3.25, true, null, "2024-02-01T10:00:00.123456Z"]
+  [3, 2, "Green", null, null, null, null, "/w==", null]
+  [4, 2, "Terrified", "2014-03-02", 0.5, 1.0, true, "", "2023-12-31T23:59:59Z"]
+  [5, 2, "apple", "2020-01-01", -1.5, 2.0, false, "AA==", "2024-06-15T00:00:00Z"]
+
+case all_plain_types
+query:
+  SELECT album_id, singer_id, title, released, price, score, is_live, cover, updated_at
+  FROM albums ORDER BY album_id
+expect:
+  columns: album_id INT64, singer_id INT64, title STRING, released DATE, price FLOAT64, score FLOAT32, is_live BOOL, cover BYTES, updated_at TIMESTAMP
+  ["1","1","Total Junk","2014-03-02",9.99,4.5,false,"AQID","2024-01-01T10:00:00Z"]
+  ["2","1","go go go","2016-07-15",12.5,3.25,true,null,"2024-02-01T10:00:00.123456Z"]
+  ["3","2","Green",null,null,null,null,"/w==",null]
+  ["4","2","Terrified","2014-03-02",0.5,1.0,true,"","2023-12-31T23:59:59Z"]
+  ["5","2","apple","2020-01-01",-1.5,2.0,false,"AA==","2024-06-15T00:00:00Z"]
+expect@spanner:
+  same
+
+case identifiers_and_expressions
+query:
+  SELECT * FROM Singers WHERE Singer_ID = 2
+expect:
+  columns: singer_id INT64, first_name STRING, last_name STRING
+  ["2","Catalina","Smith"]
+expect@spanner:
+  same
+query:
+  SELECT album_id AS "Id", album_id * 10 + 1 AS scaled, -singer_id, upper(title) AS t, is_live IS NULL AS unknown
+  FROM albums WHERE album_id <= 3 ORDER BY album_id DESC
+expect:
+  columns: Id INT64, scaled INT64, ?column? INT64, t STRING, unknown BOOL
+  ["3","31","-2","GREEN",true]
+  ["2","21","-1","GO GO GO",false]
+  ["1","11","-1","TOTAL JUNK",false]
+expect@spanner:
+  same
+
+case joins
+query:
+  SELECT s.last_name, a.title
+  FROM singers s JOIN albums a ON a.singer_id = s.singer_id
+  WHERE a.is_live
+  ORDER BY a.album_id
+expect:
+  columns: last_name STRING, title STRING
+  ["Richards","go go go"]
+  ["Smith","Terrified"]
+expect@spanner:
+  same
+query:
+  SELECT s.singer_id, a.album_id
+  FROM singers AS s LEFT OUTER JOIN albums AS a ON a.singer_id = s.singer_id AND a.released IS NOT NULL
+  ORDER BY s.singer_id, a.album_id NULLS FIRST
+expect:
+  columns: singer_id INT64, album_id INT64
+  ["1","1"]
+  ["1","2"]
+  ["2","4"]
+  ["2","5"]
+  ["3",null]
+expect@spanner:
+  same
+
+case order_by_nulls
+query:
+  SELECT album_id, released FROM albums ORDER BY released, album_id
+expect:
+  columns: album_id INT64, released DATE
+  ["1","2014-03-02"]
+  ["4","2014-03-02"]
+  ["2","2016-07-15"]
+  ["5","2020-01-01"]
+  ["3",null]
+expect@spanner:
+  same
+query:
+  SELECT album_id, released FROM albums ORDER BY released DESC, album_id
+expect:
+  columns: album_id INT64, released DATE
+  ["3",null]
+  ["5","2020-01-01"]
+  ["2","2016-07-15"]
+  ["1","2014-03-02"]
+  ["4","2014-03-02"]
+expect@spanner:
+  same
+query:
+  SELECT album_id, is_live FROM albums ORDER BY is_live NULLS FIRST, album_id DESC
+expect:
+  columns: album_id INT64, is_live BOOL
+  ["3",null]
+  ["5",false]
+  ["1",false]
+  ["4",true]
+  ["2",true]
+expect@spanner:
+  same
+query:
+  SELECT album_id, updated_at FROM albums ORDER BY updated_at DESC NULLS LAST
+expect:
+  columns: album_id INT64, updated_at TIMESTAMP
+  ["5","2024-06-15T00:00:00Z"]
+  ["2","2024-02-01T10:00:00.123456Z"]
+  ["1","2024-01-01T10:00:00Z"]
+  ["4","2023-12-31T23:59:59Z"]
+  ["3",null]
+expect@spanner:
+  same
+
+case order_by_text_and_bytea
+query:
+  SELECT title FROM albums ORDER BY title
+expect:
+  columns: title STRING
+  ["Green"]
+  ["Terrified"]
+  ["Total Junk"]
+  ["apple"]
+  ["go go go"]
+expect@spanner:
+  same
+query:
+  SELECT album_id, cover FROM albums WHERE cover IS NOT NULL ORDER BY cover DESC
+expect:
+  columns: album_id INT64, cover BYTES
+  ["3","/w=="]
+  ["1","AQID"]
+  ["5","AA=="]
+  ["4",""]
+expect@spanner:
+  same
+
+case limit_offset
+query:
+  SELECT album_id FROM albums ORDER BY album_id LIMIT 2 OFFSET 1
+expect:
+  columns: album_id INT64
+  ["2"]
+  ["3"]
+expect@spanner:
+  same
+query:
+  SELECT album_id FROM albums ORDER BY album_id DESC LIMIT $1 OFFSET $2
+params:
+  @p1 INT64 = 3
+  @p2 INT64 = 3
+expect:
+  columns: album_id INT64
+  ["2"]
+  ["1"]
+expect@spanner:
+  same
+query:
+  SELECT album_id FROM albums ORDER BY album_id OFFSET 4
+expect:
+  columns: album_id INT64
+  ["5"]
+expect@spanner:
+  same
+
+case params_of_each_plain_type
+query:
+  SELECT album_id FROM albums
+  WHERE released = $1 AND is_live = $2 AND title <> $3 AND updated_at < $4
+params:
+  @p1 DATE = "2014-03-02"
+  @p2 BOOL = true
+  @p3 STRING = "Total Junk"
+  @p4 TIMESTAMP = "2024-01-01T00:00:00Z"
+expect:
+  columns: album_id INT64
+  ["4"]
+expect@spanner:
+  same
+query:
+  SELECT album_id, title FROM albums WHERE cover = $1 OR singer_id = $2 ORDER BY album_id
+params:
+  @p1 BYTES = "AQID"
+  @p2 INT64 = null
+expect:
+  columns: album_id INT64, title STRING
+  ["1","Total Junk"]
+expect@spanner:
+  same
+query:
+  SELECT $1 AS i, $2 AS f, $3 AS b, $4 AS s, $5 AS d, $6 AS ts, $7 AS byt
+params:
+  @p1 INT64 = -9223372036854775808
+  @p2 FLOAT64 = 1.5
+  @p3 BOOL = false
+  @p4 STRING = "héllo"
+  @p5 DATE = "1999-12-31"
+  @p6 TIMESTAMP = "2024-02-29T12:34:56.789Z"
+  @p7 BYTES = "3q2+7w=="
+expect:
+  columns: i INT64, f FLOAT64, b BOOL, s STRING, d DATE, ts TIMESTAMP, byt BYTES
+  ["-9223372036854775808",1.5,false,"héllo","1999-12-31","2024-02-29T12:34:56.789Z","3q2+7w=="]
+expect@spanner:
+  same
+
+case key_and_index_lookups
+query:
+  SELECT album_id FROM albums WHERE album_id BETWEEN 2 AND 4 AND album_id <> 3 ORDER BY album_id
+expect:
+  columns: album_id INT64
+  ["2"]
+  ["4"]
+expect@spanner:
+  same
+query:
+  SELECT album_id FROM albums WHERE album_id IN (5, 1, 9) ORDER BY album_id
+expect:
+  columns: album_id INT64
+  ["1"]
+  ["5"]
+expect@spanner:
+  same
+query:
+  SELECT album_id, title FROM albums /*@ FORCE_INDEX = albums_by_singer */
+  WHERE singer_id = $1 ORDER BY album_id
+params:
+  @p1 INT64 = 2
+expect:
+  columns: album_id INT64, title STRING
+  ["3","Green"]
+  ["4","Terrified"]
+  ["5","apple"]
+expect@spanner:
+  same
+read albums cols=album_id,singer_id index=albums_by_singer:
+  [1]
+expect:
+  columns: album_id INT64, singer_id INT64
+  ["1","1"]
+  ["2","1"]
+expect@spanner:
+  same

@@ -461,7 +461,7 @@ fn reject_ttl_over_no_action(schema: &Schema, stmt: &Statement) -> Result<(), St
 }
 
 /// Cloud Spanner's code for dropping an indexed column of a PostgreSQL database, and its wording
-/// for a DROP of a sequence or view that doesn't exist.
+/// for a DROP of a sequence or view that doesn't exist and for schemas.
 fn production_pg_error(stmt: &Statement, e: Status) -> Status {
     if e.code() == tonic::Code::FailedPrecondition
         && matches!(
@@ -475,8 +475,19 @@ fn production_pg_error(stmt: &Statement, e: Status) -> Status {
     {
         return Status::invalid_argument(e.message());
     }
+    if let Statement::DropSchema { name } = stmt
+        && e.code() == tonic::Code::FailedPrecondition
+        && e.message().starts_with("Cannot drop schema")
+    {
+        return Status::invalid_argument(format!(
+            "Cannot drop schema {name} because there are still other schema objects defined within it."
+        ));
+    }
     if e.code() != tonic::Code::NotFound {
         return e;
+    }
+    if let Some(schema) = e.message().strip_prefix("Schema not found: ") {
+        return Status::not_found(format!("Schema `{schema}` not found."));
     }
     match stmt {
         Statement::DropSequence { name, .. } => Status::not_found(name.clone()),

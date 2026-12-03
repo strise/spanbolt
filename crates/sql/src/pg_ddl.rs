@@ -64,6 +64,9 @@ pub fn statement(schema: &Schema, sql: &str, emulator_compat: bool) -> Result<St
         .ok_or_else(|| Error::internal("the PostgreSQL translator returned no statement"))?;
     let mut stmt =
         map_statement(schema, s, production).map_err(|e| production_code(e, production))?;
+    if production {
+        check_database_options(&stmt)?;
+    }
     // spanner_pg makes a view that doesn't ask for `security_invoker` an invoker's view, as the
     // emulator keeps it; Cloud Spanner keeps it without.
     if production
@@ -100,6 +103,34 @@ fn production_only(sql: &str) -> Option<Statement> {
         }
         _ => None,
     }
+}
+
+/// Cloud Spanner's checks of `ALTER DATABASE` values that the emulator takes as they are: the
+/// retention period's range, and the optimizer statistics package, which must exist (spanbolt
+/// has none).
+fn check_database_options(stmt: &Statement) -> Result<()> {
+    let Statement::AlterDatabase { options, .. } = stmt else {
+        return Ok(());
+    };
+    for (k, v) in options {
+        let Some(value) = string_literal_value(v) else {
+            continue;
+        };
+        match k.as_str() {
+            "version_retention_period"
+                if spanbolt_ddl::retention_in_production_range(&value) == Some(false) =>
+            {
+                return Err(Error::invalid_argument(spanbolt_ddl::RETENTION_RANGE_ERROR));
+            }
+            "optimizer_statistics_package" if !value.is_empty() => {
+                return Err(Error::failed_precondition(format!(
+                    "Optimizer statistics package not found: {value}."
+                )));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// Cloud Spanner reports as INVALID_ARGUMENT what the emulator's translator reports as
@@ -371,7 +402,8 @@ fn for_clause_sql(f: &pb::ChangeStreamForClause) -> String {
 /// `spanner.internal.cloud_default_leader` is `default_leader`,
 /// `spanner.internal.minimum_version_retention_period` is `version_retention_period`.
 /// The options of `ALTER DATABASE ... SET`, checked as the emulator does; Cloud Spanner
-/// (`production`) also resets `default_leader` and `witness_location`.
+/// (`production`) also resets `default_leader` and `witness_location`, and takes the optimizer
+/// options.
 fn database_options(opts: &[pb::SetOption], production: bool) -> Result<Vec<(String, String)>> {
     let mut out = Vec::with_capacity(opts.len());
     for o in opts {
@@ -398,6 +430,8 @@ fn database_options(opts: &[pb::SetOption], production: bool) -> Result<Vec<(Str
             | "version_retention_period"
             | "columnar_policy" => string_or_null,
             "score_version" => o.int64_value.is_some() || o.null_value(),
+            "optimizer_version" if production => o.int64_value.is_some() || o.null_value(),
+            "optimizer_statistics_package" if production => string_or_null,
             _ => false,
         };
         if !ok {
@@ -1362,15 +1396,20 @@ fn dump(schema: &Schema, form: Form) -> Vec<Pb> {
     let name = schema.database_name.as_deref().unwrap_or_default();
     match form {
         Form::Emulator if !schema.last_options.is_empty() => {
-            let live: Vec<(String, String)> = schema
+            // The emulator prints an option the statement reset as ''.
+            let last: Vec<(String, String)> = schema
                 .last_options
                 .iter()
-                .filter(|(_, v)| !v.eq_ignore_ascii_case("NULL"))
-                .cloned()
+                .map(|(k, v)| {
+                    let v = if v.eq_ignore_ascii_case("NULL") {
+                        "''".to_string()
+                    } else {
+                        v.clone()
+                    };
+                    (k.clone(), v)
+                })
                 .collect();
-            if !live.is_empty() {
-                out.push(Pb::AlterDatabase(alter_database(name, &live)));
-            }
+            out.push(Pb::AlterDatabase(alter_database(name, &last)));
         }
         Form::Snapshot if !schema.options.is_empty() => {
             out.push(Pb::AlterDatabase(alter_database(name, &schema.options)));
@@ -1428,7 +1467,9 @@ pub fn get_ddl(schema: &Schema, emulator_compat: bool, database_id: &str) -> Res
     }
     // Production: one ALTER DATABASE per option first, then schemas and sequences by name,
     // tables by name each followed by its indexes and its interleaved children, change streams,
-    // and views.
+    // and views. A table's foreign keys to tables listed before it (or to itself) stay in its
+    // CREATE TABLE, by name; the others are an `ALTER TABLE ... ADD` right after the referenced
+    // table's CREATE TABLE, by constraint name (as `Schema::tables_ddl_production` does).
     let mut out: Vec<String> = schema
         .options
         .iter()
@@ -1458,8 +1499,33 @@ pub fn get_ddl(schema: &Schema, emulator_compat: bool, database_id: &str) -> Res
             stmts.push(Pb::CreateSequence(dump_sequence(s, Form::Emulator)));
         }
     }
+    let mut printed = std::collections::HashSet::new();
+    // Foreign keys waiting for the table they reference, by its lowercase name.
+    type Waiting = (String, String, pb::ForeignKey);
+    let mut deferred: std::collections::HashMap<String, Vec<Waiting>> =
+        std::collections::HashMap::new();
     for t in schema.production_table_order() {
         let mut table = dump_table(t, Form::Snapshot);
+        let lower = t.name.to_ascii_lowercase();
+        printed.insert(lower.clone());
+        let mut inline = Vec::new();
+        for (fk, d) in t
+            .foreign_keys
+            .iter()
+            .zip(std::mem::take(&mut table.foreign_key))
+        {
+            let r = fk.ref_table.to_ascii_lowercase();
+            if printed.contains(&r) {
+                inline.push((fk.name.clone(), d));
+            } else {
+                deferred
+                    .entry(r)
+                    .or_default()
+                    .push((t.name.clone(), fk.name.clone(), d));
+            }
+        }
+        inline.sort_by(|a, b| a.0.cmp(&b.0));
+        table.foreign_key = inline.into_iter().map(|(_, d)| d).collect();
         for k in &mut table.primary_key {
             k.order = None;
         }
@@ -1474,6 +1540,20 @@ pub fn get_ddl(schema: &Schema, emulator_compat: bool, database_id: &str) -> Res
             c.on_delete = None;
         }
         stmts.push(Pb::CreateTable(table));
+        if let Some(mut waiting) = deferred.remove(&lower) {
+            waiting.sort_by(|a, b| a.1.cmp(&b.1));
+            stmts.extend(waiting.into_iter().map(|(owner, _, fk)| {
+                Pb::AlterTable(pb::AlterTable {
+                    table_name: Some(owner),
+                    existence_modifier: None,
+                    alter_type: Some(pb::alter_table::AlterType::AddForeignKey(
+                        pb::alter_table::AddForeignKey {
+                            foreign_key: Some(fk),
+                        },
+                    )),
+                })
+            }));
+        }
         let mut idx: Vec<&Index> = schema
             .indexes
             .values()
@@ -1579,5 +1659,126 @@ impl spanbolt_storage::pg::PgDdl for PgDdl {
     }
     fn decode(&self, bytes: &[u8]) -> Result<Schema> {
         decode_schema(bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A PostgreSQL schema built from `stmts`, with production's rules unless `emulator_compat`.
+    fn pg_schema(stmts: &[&str], emulator_compat: bool) -> Schema {
+        let mut s = Schema {
+            dialect: Dialect::PostgreSql,
+            ..Schema::default()
+        };
+        for sql in stmts {
+            apply(&mut s, sql, emulator_compat).unwrap_or_else(|e| panic!("{sql}: {e:?}"));
+        }
+        s
+    }
+
+    fn apply(s: &mut Schema, sql: &str, emulator_compat: bool) -> Result<()> {
+        let stmt = statement(s, sql, emulator_compat)?;
+        if emulator_compat {
+            s.apply_emulator_compat(&stmt)
+        } else {
+            s.apply(&stmt)
+        }
+        .map_err(|e| Error::failed_precondition(e.to_string()))
+    }
+
+    #[test]
+    fn production_defers_a_foreign_key_to_a_later_table() {
+        let s = pg_schema(
+            &[
+                "CREATE TABLE aaa (id bigint PRIMARY KEY)",
+                "CREATE TABLE parent (id bigint PRIMARY KEY)",
+                "CREATE TABLE child (id bigint PRIMARY KEY, aid bigint, pid bigint, \
+                 CONSTRAINT fk_parent FOREIGN KEY (pid) REFERENCES parent (id) ON DELETE CASCADE, \
+                 CONSTRAINT fk_aaa FOREIGN KEY (aid) REFERENCES aaa (id))",
+            ],
+            false,
+        );
+        let ddl = get_ddl(&s, false, "db").unwrap();
+        assert_eq!(ddl.len(), 4, "{ddl:#?}");
+        assert!(ddl[1].starts_with("CREATE TABLE child"), "{ddl:#?}");
+        assert!(ddl[1].contains("CONSTRAINT fk_aaa FOREIGN KEY"), "{ddl:#?}");
+        assert!(!ddl[1].contains("fk_parent"), "{ddl:#?}");
+        assert!(ddl[2].starts_with("CREATE TABLE parent"), "{ddl:#?}");
+        assert_eq!(
+            ddl[3],
+            "ALTER TABLE child ADD CONSTRAINT fk_parent FOREIGN KEY (pid) REFERENCES parent(id) ON DELETE CASCADE"
+        );
+        // The emulator keeps every foreign key in its table.
+        let ddl = get_ddl(&s, true, "db").unwrap();
+        assert_eq!(ddl.len(), 3, "{ddl:#?}");
+        assert!(
+            ddl[2].contains("CONSTRAINT fk_parent FOREIGN KEY"),
+            "{ddl:#?}"
+        );
+    }
+
+    #[test]
+    fn emulator_prints_a_reset_option_as_empty() {
+        let s = pg_schema(
+            &[
+                "ALTER DATABASE db SET spanner.version_retention_period = '3d'",
+                "ALTER DATABASE db RESET spanner.version_retention_period",
+            ],
+            true,
+        );
+        assert_eq!(
+            get_ddl(&s, true, "db").unwrap(),
+            ["ALTER DATABASE db SET \"spanner.version_retention_period\" = ''"]
+        );
+    }
+
+    #[test]
+    fn production_database_options() {
+        let mut s = pg_schema(
+            &[
+                "ALTER DATABASE db SET spanner.version_retention_period = '2d'",
+                "ALTER DATABASE db SET spanner.optimizer_version = 5",
+            ],
+            false,
+        );
+        let e = apply(
+            &mut s,
+            "ALTER DATABASE db SET spanner.version_retention_period = '30m'",
+            false,
+        )
+        .unwrap_err();
+        assert_eq!(e.code, Code::InvalidArgument);
+        assert_eq!(
+            e.message,
+            "Option must be a value in the range [`1h`, `7d`]."
+        );
+        let e = apply(
+            &mut s,
+            "ALTER DATABASE db SET spanner.optimizer_statistics_package = 'nonexistent_pkg'",
+            false,
+        )
+        .unwrap_err();
+        assert_eq!(e.code, Code::FailedPrecondition);
+        assert_eq!(
+            e.message,
+            "Optimizer statistics package not found: nonexistent_pkg."
+        );
+        assert_eq!(
+            get_ddl(&s, false, "db").unwrap(),
+            [
+                "ALTER DATABASE \"db\" SET \"spanner.version_retention_period\" = '2d'",
+                "ALTER DATABASE \"db\" SET \"spanner.optimizer_version\" = 5",
+            ]
+        );
+        // The emulator doesn't take the optimizer options.
+        let e = statement(
+            &s,
+            "ALTER DATABASE db SET spanner.optimizer_version = 5",
+            true,
+        )
+        .unwrap_err();
+        assert_eq!(e.code, Code::FailedPrecondition);
     }
 }

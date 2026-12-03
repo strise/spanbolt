@@ -122,6 +122,18 @@ unsafe extern "C" {
     ) -> RawResult;
     fn gsql_pg_translate_ddl(sql: *const c_char, sql_len: usize) -> RawResult;
     fn gsql_pg_print_ddl(statements: *const u8, len: usize) -> RawResult;
+    fn gsql_pg_translate_expression(
+        catalog: *const RawCatalog,
+        table: *const c_char,
+        table_len: usize,
+        expression: *const c_char,
+        expression_len: usize,
+    ) -> RawResult;
+    fn gsql_pg_translate_view(
+        catalog: *const RawCatalog,
+        query: *const c_char,
+        query_len: usize,
+    ) -> RawResult;
     fn gsql_buf_free(buf: Buf);
 }
 
@@ -476,6 +488,38 @@ impl Catalog {
         result_bytes(r)
     }
 
+    /// Translates a PostgreSQL DEFAULT, generated column or CHECK expression of the catalog's
+    /// table `table` (its full name), as the emulator does when it applies PostgreSQL DDL.
+    pub fn pg_translate_expression(
+        &self,
+        table: &str,
+        expression: &str,
+    ) -> Result<pg::Translation, AnalyzeError> {
+        let raw = RawPtr(self.raw);
+        // SAFETY: catalog pointer is live for &self; string pointers valid for their lengths.
+        let r = with_stack_for(expression.len(), move || unsafe {
+            gsql_pg_translate_expression(
+                raw.get(),
+                table.as_ptr().cast(),
+                table.len(),
+                expression.as_ptr().cast(),
+                expression.len(),
+            )
+        });
+        pg::Translation::decode(result_bytes(r)?)
+    }
+
+    /// Translates the query of a PostgreSQL view over the catalog's tables, as the emulator does
+    /// for `CREATE VIEW`.
+    pub fn pg_translate_view(&self, query: &str) -> Result<pg::Translation, AnalyzeError> {
+        let raw = RawPtr(self.raw);
+        // SAFETY: catalog pointer is live for &self; string pointers valid for their lengths.
+        let r = with_stack_for(query.len(), move || unsafe {
+            gsql_pg_translate_view(raw.get(), query.as_ptr().cast(), query.len())
+        });
+        pg::Translation::decode(result_bytes(r)?)
+    }
+
     /// [`Catalog::analyze_pg_raw`], decoded into prost types.
     pub fn analyze_pg(
         &self,
@@ -492,6 +536,36 @@ pub mod pg {
     use prost::Message;
 
     use super::{AnalyzeError, ddl, result_bytes, with_stack_for};
+
+    /// A PostgreSQL expression or view query as the emulator keeps it.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct Translation {
+        /// As PostgreSQL deparses it: what GetDatabaseDdl prints.
+        pub pg: String,
+        /// Its GoogleSQL translation.
+        pub googlesql: String,
+    }
+
+    impl Translation {
+        pub(super) fn decode(json: Vec<u8>) -> Result<Self, AnalyzeError> {
+            let bad = |what: &str| AnalyzeError {
+                code: 13,
+                message: format!("translation is not a JSON object: {what}"),
+            };
+            let v: serde_json::Value =
+                serde_json::from_slice(&json).map_err(|e| bad(&e.to_string()))?;
+            let field = |k: &str| {
+                v.get(k)
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string)
+                    .ok_or_else(|| bad(k))
+            };
+            Ok(Translation {
+                pg: field("pg")?,
+                googlesql: field("googlesql")?,
+            })
+        }
+    }
 
     /// Translates one PostgreSQL DDL statement to the emulator's DDL proto, with the emulator's
     /// translation options and errors (its `ParseDDLByDialect`).

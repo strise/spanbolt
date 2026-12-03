@@ -26,6 +26,7 @@ mod info_schema;
 mod limits;
 mod literal;
 mod ops;
+pub mod pg_ddl;
 pub mod plan;
 mod prepared;
 pub mod protos;

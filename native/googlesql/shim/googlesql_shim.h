@@ -135,6 +135,21 @@ gsql_result gsql_pg_translate_ddl(const char* sql, size_t sql_len);
 // per printed statement.
 gsql_result gsql_pg_print_ddl(const uint8_t* statements, size_t len);
 
+// Translates a DEFAULT, generated column or CHECK expression of the catalog's
+// table `table` (its full name), as the emulator does when it applies
+// PostgreSQL DDL. On OK, `proto` holds a UTF-8 JSON object {"pg": the
+// expression as PostgreSQL deparses it (what GetDatabaseDdl prints),
+// "googlesql": its GoogleSQL translation}.
+gsql_result gsql_pg_translate_expression(const gsql_catalog* catalog,
+                                         const char* table, size_t table_len,
+                                         const char* expression,
+                                         size_t expression_len);
+
+// Translates the query of a PostgreSQL view over the catalog's tables. On OK,
+// `proto` holds the same JSON object as gsql_pg_translate_expression.
+gsql_result gsql_pg_translate_view(const gsql_catalog* catalog,
+                                   const char* query, size_t query_len);
+
 void gsql_buf_free(gsql_buf buf);
 
 #ifdef __cplusplus

@@ -195,6 +195,8 @@ pub fn default_engine(emulator_compat: bool) -> Arc<dyn SqlEngine> {
         {
             spanbolt_storage::expr::set_expr_evaluator(Some(Arc::new(ev)));
         }
+        // PostgreSQL-dialect DDL translates and prints through spanner_pg.
+        spanbolt_storage::pg::set_pg_ddl(Some(Arc::new(spanbolt_sql::pg_ddl::PgDdl)));
         Arc::new(spanbolt_sql::Engine::new(spanbolt_sql::Options {
             emulator_compat,
         }))

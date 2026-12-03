@@ -1,0 +1,1583 @@
+//! PostgreSQL-dialect DDL. `spanner_pg` (linked into the shim) translates each statement to the
+//! emulator's DDL proto, which maps here onto the schema model, so the same `Schema::apply` checks
+//! it. DEFAULT, CHECK and generated expressions and view queries keep the PostgreSQL text the
+//! emulator deparses (`origin`) next to their GoogleSQL translation. GetDatabaseDdl turns the
+//! schema back into DDL protos, as the emulator's `Schema::Dump` does, and prints them with
+//! `spanner_pg`'s printer. Snapshots store the same protos.
+
+use googlesql_sys::ddl as pb;
+use googlesql_sys::ddl::ddl_statement::Statement as Pb;
+use googlesql_sys::pg;
+use prost::Message;
+use spanbolt_ddl::{
+    AlterIndex, AlterTable, CheckConstraint, Column, ColumnType, CsTarget, Dialect, ForeignKey,
+    Generated, Index, Interleave, KeyPart, ObjectKind, OnDelete, RowDeletionPolicy, Schema,
+    Sequence, SortOrder, Statement, Table, View, quote_path, quote_string, string_literal_value,
+};
+use spanbolt_storage::{Code, Error, Result};
+
+use crate::types::{gsql_name, unimplemented};
+
+/// Maps a shim status (absl codes share gRPC numbering) to a storage error.
+fn map_error(e: googlesql_sys::AnalyzeError) -> Error {
+    let code = match e.code {
+        5 => Code::NotFound,
+        6 => Code::AlreadyExists,
+        9 => Code::FailedPrecondition,
+        11 => Code::OutOfRange,
+        12 => Code::Unimplemented,
+        13 => Code::Internal,
+        14 => Code::Unavailable,
+        _ => Code::InvalidArgument,
+    };
+    Error::new(code, e.message)
+}
+
+/// The database id a PostgreSQL `CREATE DATABASE` names; empty for any other statement, which
+/// the id's validation then rejects (as the emulator does).
+pub fn database_id(create_statement: &str) -> Result<String> {
+    match pg::translate_ddl(create_statement)
+        .map_err(map_error)?
+        .statement
+    {
+        Some(Pb::CreateDatabase(c)) => Ok(c.db_name().to_string()),
+        _ => Ok(String::new()),
+    }
+}
+
+/// Translates one PostgreSQL DDL statement into the schema model, against `schema` (the tables
+/// its expressions and view queries read, the column an ALTER COLUMN changes).
+/// The emulator's rules and errors when `emulator_compat`, else Cloud Spanner's.
+pub fn statement(schema: &Schema, sql: &str, emulator_compat: bool) -> Result<Statement> {
+    let production = !emulator_compat;
+    let proto = match pg::translate_ddl(sql) {
+        Ok(p) => p,
+        Err(e) => {
+            if production && let Some(s) = production_only(sql) {
+                return Ok(s);
+            }
+            return Err(production_code(map_error(e), production));
+        }
+    };
+    let s = proto
+        .statement
+        .ok_or_else(|| Error::internal("the PostgreSQL translator returned no statement"))?;
+    let mut stmt =
+        map_statement(schema, s, production).map_err(|e| production_code(e, production))?;
+    // spanner_pg makes a view that doesn't ask for `security_invoker` an invoker's view, as the
+    // emulator keeps it; Cloud Spanner keeps it without.
+    if production
+        && let Statement::CreateView { view, .. } = &mut stmt
+        && !asks_security_invoker(sql)
+    {
+        view.sql_security_invoker = false;
+    }
+    translate_expressions(schema, &mut stmt, production)?;
+    Ok(stmt)
+}
+
+/// Whether a CREATE VIEW names `security_invoker` (`WITH (security_invoker)` or `SQL SECURITY
+/// INVOKER`) before its query.
+fn asks_security_invoker(sql: &str) -> bool {
+    let words: Vec<String> = sql
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|w| !w.is_empty())
+        .map(str::to_ascii_lowercase)
+        .take_while(|w| w != "as" && w != "select")
+        .collect();
+    words.iter().any(|w| w == "security_invoker")
+        || words
+            .windows(3)
+            .any(|w| w[0] == "sql" && w[1] == "security" && w[2] == "invoker")
+}
+
+/// What Cloud Spanner runs and spanner_pg's translator refuses as unsupported (`CREATE ROLE`,
+/// `DROP ROLE`, `ANALYZE`), as the GoogleSQL model keeps it.
+fn production_only(sql: &str) -> Option<Statement> {
+    match spanbolt_ddl::parse_statement(sql) {
+        Ok(s @ Statement::Opaque { .. }) if matches!(&s, Statement::Opaque { object, .. } if matches!(object.kind.as_str(), "ROLE" | "ANALYZE")) => {
+            Some(s)
+        }
+        _ => None,
+    }
+}
+
+/// Cloud Spanner reports as INVALID_ARGUMENT what the emulator's translator reports as
+/// FAILED_PRECONDITION.
+fn production_code(e: Error, production: bool) -> Error {
+    if production && e.code == Code::FailedPrecondition {
+        Error::invalid_argument(e.message)
+    } else {
+        e
+    }
+}
+
+/// An error message as Cloud Spanner reports it: C-escaped when it spans lines.
+fn production_message(raw: String) -> String {
+    if raw.contains('\n') {
+        c_escape(&raw)
+    } else {
+        raw
+    }
+}
+
+fn c_escape(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() + 16);
+    for c in raw.chars() {
+        match c {
+            '\'' | '"' | '\\' => {
+                out.push('\\');
+                out.push(c);
+            }
+            '\n' => out.push_str("\\n"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn exists(m: Option<i32>, want: pb::ExistenceModifier) -> bool {
+    m == Some(want as i32)
+}
+
+fn map_statement(schema: &Schema, s: Pb, production: bool) -> Result<Statement> {
+    use pb::ExistenceModifier as E;
+    Ok(match s {
+        Pb::CreateTable(t) => Statement::CreateTable {
+            if_not_exists: exists(t.existence_modifier, E::IfNotExists),
+            table: table(&t)?,
+        },
+        Pb::DropTable(t) => Statement::DropTable {
+            name: t.table_name().to_string(),
+            if_exists: exists(t.existence_modifier, E::IfExists),
+        },
+        Pb::AlterTable(a) => Statement::AlterTable {
+            table: a.table_name().to_string(),
+            if_exists: exists(a.existence_modifier, E::IfExists),
+            action: alter_table(schema, &a)?,
+        },
+        Pb::CreateIndex(i) => Statement::CreateIndex {
+            if_not_exists: exists(i.existence_modifier, E::IfNotExists),
+            index: index(&i)?,
+        },
+        Pb::DropIndex(i) => Statement::DropIndex {
+            name: i.index_name().to_string(),
+            if_exists: exists(i.existence_modifier, E::IfExists),
+        },
+        Pb::AlterIndex(a) => {
+            use pb::alter_index::AlterType;
+            let name = a.index_name().to_string();
+            let action = match a.alter_type {
+                Some(AlterType::AddStoredColumn(c)) => {
+                    AlterIndex::AddStoredColumn(c.column_name().to_string())
+                }
+                Some(AlterType::DropStoredColumn(c)) => AlterIndex::DropStoredColumn(c),
+                _ => {
+                    return Err(unimplemented(
+                        "ALTER INDEX ... SET on a PostgreSQL database",
+                    ));
+                }
+            };
+            Statement::AlterIndex { name, action }
+        }
+        Pb::CreateFunction(f) => {
+            if f.function_kind() != pb::function::Kind::View {
+                return Err(unimplemented("CREATE FUNCTION"));
+            }
+            Statement::CreateView {
+                or_replace: f.is_or_replace(),
+                view: View {
+                    name: f.function_name().to_string(),
+                    sql: f.sql_body().to_string(),
+                    sql_security_invoker: f.sql_security() != pb::function::SqlSecurity::Definer,
+                    origin: f
+                        .sql_body_origin
+                        .as_ref()
+                        .map(|o| o.original_expression().trim().to_string()),
+                },
+            }
+        }
+        Pb::DropFunction(f) => {
+            if f.function_kind() != pb::function::Kind::View {
+                return Err(unimplemented("DROP FUNCTION"));
+            }
+            Statement::DropView {
+                name: f.function_name().to_string(),
+                if_exists: exists(f.existence_modifier, E::IfExists),
+            }
+        }
+        Pb::CreateSequence(c) => Statement::CreateSequence {
+            if_not_exists: exists(c.existence_modifier, E::IfNotExists),
+            sequence: Sequence {
+                name: c.sequence_name().to_string(),
+                options: c.set_options.iter().map(option).collect(),
+            },
+        },
+        Pb::AlterSequence(a) => {
+            use pb::alter_sequence::AlterType;
+            let options = match &a.alter_type {
+                Some(AlterType::SetOptions(o)) => o.options.iter().map(option).collect(),
+                Some(AlterType::SetStartWithCounter(c)) => {
+                    vec![("start_with_counter".into(), c.counter_value().to_string())]
+                }
+                Some(AlterType::SetSkipRange(r)) => vec![
+                    ("skip_range_min".into(), r.min_value().to_string()),
+                    ("skip_range_max".into(), r.max_value().to_string()),
+                ],
+                None => Vec::new(),
+            };
+            Statement::AlterSequence {
+                name: a.sequence_name().to_string(),
+                options,
+            }
+        }
+        Pb::DropSequence(d) => Statement::DropSequence {
+            name: d.sequence_name().to_string(),
+            if_exists: exists(d.existence_modifier, E::IfExists),
+        },
+        Pb::CreateSchema(c) => Statement::CreateSchema {
+            name: c.schema_name().to_string(),
+            if_not_exists: c.existence_modifier
+                == Some(pb::create_schema::ExistenceModifier::IfNotExists as i32),
+        },
+        Pb::DropSchema(d) => Statement::DropSchema {
+            name: d.schema_name().to_string(),
+        },
+        Pb::AlterDatabase(a) => {
+            let Some(pb::alter_database::AlterType::SetOptions(o)) = &a.alter_type else {
+                return Err(Error::internal("ALTER DATABASE without options"));
+            };
+            Statement::AlterDatabase {
+                name: a.db_name().to_string(),
+                options: database_options(&o.options, production)?,
+            }
+        }
+        Pb::CreateChangeStream(c) => {
+            let mut sql = format!(
+                "CREATE CHANGE STREAM {}",
+                quote_path(c.change_stream_name())
+            );
+            if let Some(f) = &c.for_clause {
+                sql.push_str(&format!(" FOR {}", for_clause_sql(f)));
+            }
+            if !c.set_options.is_empty() {
+                sql.push_str(&format!(" OPTIONS ({})", options_sql(&c.set_options)));
+            }
+            googlesql_ddl(&sql)?
+        }
+        Pb::AlterChangeStream(a) => {
+            use pb::alter_change_stream::AlterType;
+            let name = quote_path(a.change_stream_name());
+            let sql = match &a.alter_type {
+                Some(AlterType::SetForClause(f)) => {
+                    format!("ALTER CHANGE STREAM {name} SET FOR {}", for_clause_sql(f))
+                }
+                Some(AlterType::DropForClause(_)) => {
+                    format!("ALTER CHANGE STREAM {name} DROP FOR ALL")
+                }
+                Some(AlterType::SetOptions(o)) => format!(
+                    "ALTER CHANGE STREAM {name} SET OPTIONS ({})",
+                    options_sql(&o.options)
+                ),
+                None => return Err(Error::internal("ALTER CHANGE STREAM without an action")),
+            };
+            googlesql_ddl(&sql)?
+        }
+        Pb::DropChangeStream(d) => googlesql_ddl(&format!(
+            "DROP CHANGE STREAM {}",
+            quote_path(d.change_stream_name())
+        ))?,
+        Pb::CreateDatabase(_) => {
+            return Err(Error::failed_precondition(
+                "CREATE DATABASE is not a schema change.",
+            ));
+        }
+        _ => return Err(unimplemented("This PostgreSQL DDL statement")),
+    })
+}
+
+/// A statement spanbolt keeps as GoogleSQL text (change streams), through the GoogleSQL parser.
+fn googlesql_ddl(sql: &str) -> Result<Statement> {
+    spanbolt_ddl::parse_statement(sql).map_err(|e| {
+        Error::internal(format!(
+            "cannot parse the GoogleSQL form of a PostgreSQL statement ({e}): {sql}"
+        ))
+    })
+}
+
+/// An option value as SQL literal text, as the schema model keeps options.
+fn option_value(o: &pb::SetOption) -> String {
+    if o.null_value() {
+        "NULL".into()
+    } else if let Some(b) = o.bool_value {
+        b.to_string()
+    } else if let Some(i) = o.int64_value {
+        i.to_string()
+    } else if let Some(d) = o.double_value {
+        d.to_string()
+    } else if let Some(s) = &o.string_value {
+        quote_string(s)
+    } else if !o.string_list_value.is_empty() {
+        format!(
+            "[{}]",
+            o.string_list_value
+                .iter()
+                .map(|s| quote_string(s))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    } else {
+        "NULL".into()
+    }
+}
+
+fn option(o: &pb::SetOption) -> (String, String) {
+    (o.option_name().to_string(), option_value(o))
+}
+
+fn options_sql(opts: &[pb::SetOption]) -> String {
+    opts.iter()
+        .map(|o| format!("{} = {}", o.option_name(), option_value(o)))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn for_clause_sql(f: &pb::ChangeStreamForClause) -> String {
+    use pb::change_stream_for_clause::ForClauseType;
+    use pb::change_stream_for_clause::tracked_tables::entry::TrackType;
+    match &f.for_clause_type {
+        Some(ForClauseType::TrackedTables(t)) => t
+            .table_entry
+            .iter()
+            .map(|e| match &e.track_type {
+                Some(TrackType::TrackedColumns(c)) => format!(
+                    "{}({})",
+                    quote_path(e.table_name()),
+                    c.column_name
+                        .iter()
+                        .map(|c| spanbolt_ddl::quote_ident(c))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+                _ => quote_path(e.table_name()),
+            })
+            .collect::<Vec<_>>()
+            .join(", "),
+        _ => "ALL".into(),
+    }
+}
+
+/// The emulator's `ValidateAlterDatabaseOptions`, and the option names the schema model uses:
+/// `spanner.internal.cloud_default_leader` is `default_leader`,
+/// `spanner.internal.minimum_version_retention_period` is `version_retention_period`.
+/// The options of `ALTER DATABASE ... SET`, checked as the emulator does; Cloud Spanner
+/// (`production`) also resets `default_leader` and `witness_location`.
+fn database_options(opts: &[pb::SetOption], production: bool) -> Result<Vec<(String, String)>> {
+    let mut out = Vec::with_capacity(opts.len());
+    for o in opts {
+        let raw = o.option_name();
+        let name = raw.strip_prefix("spanner.internal.cloud_").unwrap_or(raw);
+        let name = name.strip_prefix("spanner.internal.").unwrap_or(name);
+        let name = match name.strip_prefix("minimum_") {
+            Some(rest) if rest == "version_retention_period" => rest,
+            _ => name,
+        };
+        let string_or_null = o.string_value.is_some() || o.null_value();
+        let ok = match name {
+            "witness_location" | "default_leader" => {
+                if o.null_value() && !production {
+                    return Err(Error::failed_precondition(
+                        "Alter Database Option has null value.",
+                    ));
+                }
+                string_or_null
+            }
+            "read_lease_regions" | "read_lease_labels" => o.string_value.is_some(),
+            "default_sequence_kind"
+            | "default_time_zone"
+            | "version_retention_period"
+            | "columnar_policy" => string_or_null,
+            "score_version" => o.int64_value.is_some() || o.null_value(),
+            _ => false,
+        };
+        if !ok {
+            return Err(Error::failed_precondition(format!(
+                "Invalid Alter Database Option: {name}. Supported options are witness_location, default_leader, and score_version."
+            )));
+        }
+        out.push((name.to_string(), option_value(o)));
+    }
+    Ok(out)
+}
+
+fn column_type(c: &pb::ColumnDefinition) -> Result<ColumnType> {
+    use pb::column_definition::Type as T;
+    let len = |l: Option<i64>| l.map(|n| n as u64);
+    Ok(match c.r#type() {
+        T::Double => ColumnType::Float64,
+        T::Float => ColumnType::Float32,
+        T::Int64 => ColumnType::Int64,
+        T::Bool => ColumnType::Bool,
+        T::String => ColumnType::String(len(c.length)),
+        T::Bytes => ColumnType::Bytes(len(c.length)),
+        T::Timestamp => ColumnType::Timestamp,
+        T::Date => ColumnType::Date,
+        T::Uuid => ColumnType::Uuid,
+        T::Interval => ColumnType::Interval,
+        T::Array => {
+            let sub = c
+                .array_subtype
+                .as_deref()
+                .ok_or_else(|| Error::internal("ARRAY column without an element type"))?;
+            ColumnType::Array(Box::new(column_type(sub)?))
+        }
+        T::PgNumeric => return Err(unimplemented("The PostgreSQL numeric type")),
+        T::PgJsonb => return Err(unimplemented("The PostgreSQL jsonb type")),
+        other => {
+            return Err(unimplemented(format!(
+                "The column type {}",
+                other.as_str_name()
+            )));
+        }
+    })
+}
+
+fn origin(o: &Option<pb::SqlExpressionOrigin>) -> Option<String> {
+    o.as_ref()
+        .and_then(|o| o.original_expression.as_ref())
+        .map(|e| e.trim().to_string())
+}
+
+/// `GENERATED BY DEFAULT AS IDENTITY (...)`'s options as GoogleSQL writes them.
+fn identity_options(id: &pb::column_definition::IdentityColumnDefinition) -> Option<String> {
+    let mut parts = Vec::new();
+    if id.r#type.is_some() {
+        parts.push("BIT_REVERSED_POSITIVE".to_string());
+    }
+    if let Some(n) = id.start_with_counter {
+        parts.push(format!("START COUNTER WITH {n}"));
+    }
+    if let (Some(a), Some(b)) = (id.skip_range_min, id.skip_range_max) {
+        parts.push(format!("SKIP RANGE {a}, {b}"));
+    }
+    (!parts.is_empty()).then(|| parts.join(" "))
+}
+
+/// The inverse of [`identity_options`].
+fn identity_definition(options: Option<&str>) -> pb::column_definition::IdentityColumnDefinition {
+    let mut id = pb::column_definition::IdentityColumnDefinition::default();
+    let Some(o) = options else {
+        return id;
+    };
+    let words: Vec<String> = o
+        .split(|c: char| c.is_whitespace() || c == ',' || c == '(' || c == ')')
+        .filter(|w| !w.is_empty())
+        .map(str::to_ascii_uppercase)
+        .collect();
+    let num = |i: usize| words.get(i).and_then(|w| w.parse::<i64>().ok());
+    for (i, w) in words.iter().enumerate() {
+        match w.as_str() {
+            "BIT_REVERSED_POSITIVE" => id.set_type(
+                pb::column_definition::identity_column_definition::Type::BitReversedPositive,
+            ),
+            "WITH" if i > 0 && words[i - 1] == "COUNTER" => id.start_with_counter = num(i + 1),
+            "RANGE" if i > 0 && words[i - 1] == "SKIP" => {
+                id.skip_range_min = num(i + 1);
+                id.skip_range_max = num(i + 2);
+            }
+            _ => {}
+        }
+    }
+    id
+}
+
+fn column(c: &pb::ColumnDefinition) -> Result<Column> {
+    if c.column_on_update.is_some() {
+        return Err(unimplemented("ON UPDATE"));
+    }
+    let mut col = Column {
+        name: c.column_name().to_string(),
+        ty: column_type(c)?,
+        not_null: c.not_null(),
+        default: None,
+        on_update: None,
+        generated: None,
+        allow_commit_timestamp: c
+            .set_options
+            .iter()
+            .any(|o| o.option_name() == "commit_timestamp" && o.bool_value()),
+        hidden: c.hidden(),
+        vector_length: c.vector_length.map(|n| n as u64),
+        locality_group: None,
+        origin: None,
+    };
+    if let Some(id) = &c.identity_column {
+        col.generated = Some(Generated::Identity {
+            options: identity_options(id),
+        });
+    } else if let Some(d) = &c.column_default {
+        col.default = Some(d.expression().to_string());
+        col.origin = origin(&d.expression_origin);
+    }
+    if let Some(g) = &c.generated_column {
+        col.generated = Some(Generated::Expr {
+            expr: g.expression().to_string(),
+            stored: g.stored(),
+        });
+        col.origin = origin(&g.expression_origin);
+    }
+    Ok(col)
+}
+
+fn key_part(k: &pb::KeyPartClause) -> Result<KeyPart> {
+    use pb::key_part_clause::Order;
+    if k.expression_index.is_some() {
+        return Err(unimplemented("An index on an expression"));
+    }
+    Ok(KeyPart {
+        column: k.key_name().to_string(),
+        order: match k.order() {
+            Order::Asc => SortOrder::Asc,
+            Order::Desc => SortOrder::Desc,
+            Order::AscNullsLast => SortOrder::AscNullsLast,
+            Order::DescNullsFirst => SortOrder::DescNullsFirst,
+        },
+    })
+}
+
+fn foreign_key(f: &pb::ForeignKey) -> ForeignKey {
+    use pb::foreign_key::Action;
+    ForeignKey {
+        name: f.constraint_name().to_string(),
+        columns: f.constrained_column_name.clone(),
+        ref_table: f.referenced_table_name().to_string(),
+        ref_columns: f.referenced_column_name.clone(),
+        on_delete: if f.on_delete() == Action::Cascade {
+            OnDelete::Cascade
+        } else {
+            OnDelete::NoAction
+        },
+        enforced: f.enforced.unwrap_or(true),
+        generated_name: f.constraint_name.is_none(),
+        on_delete_explicit: f.on_delete.is_some() && f.on_delete() != Action::Unspecified,
+    }
+}
+
+fn check(c: &pb::CheckConstraint) -> CheckConstraint {
+    CheckConstraint {
+        name: c.name().to_string(),
+        expr: c.expression().to_string(),
+        generated_name: c.name.is_none(),
+        origin: origin(&c.expression_origin),
+    }
+}
+
+fn row_deletion_policy(r: &pb::RowDeletionPolicy) -> Result<RowDeletionPolicy> {
+    let older = r
+        .older_than
+        .as_ref()
+        .ok_or_else(|| Error::internal("TTL without an interval"))?;
+    if older.unit() != pb::ddl_time_length_proto::Unit::Days {
+        return Err(unimplemented("A TTL in units other than days"));
+    }
+    Ok(RowDeletionPolicy {
+        column: r.column_name().to_string(),
+        days: older.count().max(0) as u64,
+    })
+}
+
+fn interleave(i: &pb::InterleaveClause) -> Interleave {
+    Interleave {
+        parent: i.table_name().to_string(),
+        on_delete: if i.on_delete() == pb::interleave_clause::Action::Cascade {
+            OnDelete::Cascade
+        } else {
+            OnDelete::NoAction
+        },
+        in_parent: i.r#type() == pb::interleave_clause::Type::InParent,
+    }
+}
+
+fn table(t: &pb::CreateTable) -> Result<Table> {
+    Ok(Table {
+        name: t.table_name().to_string(),
+        columns: t.column.iter().map(column).collect::<Result<_>>()?,
+        primary_key: t.primary_key.iter().map(key_part).collect::<Result<_>>()?,
+        interleave: t.interleave_clause.as_ref().map(interleave),
+        foreign_keys: t.foreign_key.iter().map(foreign_key).collect(),
+        checks: t.check_constraint.iter().map(check).collect(),
+        row_deletion_policy: t
+            .row_deletion_policy
+            .as_ref()
+            .map(row_deletion_policy)
+            .transpose()?,
+        synonym: t.synonym.clone().filter(|s| !s.is_empty()),
+        locality_group: None,
+    })
+}
+
+fn index(i: &pb::CreateIndex) -> Result<Index> {
+    let nulls: Vec<String> = i.null_filtered_column.clone();
+    Ok(Index {
+        name: i.index_name().to_string(),
+        table: i.index_base_name().to_string(),
+        key: i.key.iter().map(key_part).collect::<Result<_>>()?,
+        storing: i
+            .stored_column_definition
+            .iter()
+            .map(|c| c.name().to_string())
+            .collect(),
+        unique: i.unique(),
+        null_filtered: i.null_filtered(),
+        interleave_in: i.interleave_in_table.clone().filter(|s| !s.is_empty()),
+        filter: (!nulls.is_empty()).then(|| spanbolt_ddl::null_filter_sql(&nulls)),
+        locality_group: None,
+    })
+}
+
+fn alter_table(schema: &Schema, a: &pb::AlterTable) -> Result<AlterTable> {
+    use pb::alter_table::AlterType;
+    use pb::alter_table::alter_column::AlterColumnOp;
+    let existing = |name: &str| -> Result<Column> {
+        schema
+            .table_exact(a.table_name())
+            .and_then(|t| t.column_exact(name))
+            .cloned()
+            .ok_or_else(|| {
+                Error::new(
+                    Code::NotFound,
+                    format!("Column not found in table {}: {name}", a.table_name()),
+                )
+            })
+    };
+    let Some(action) = &a.alter_type else {
+        return Err(Error::internal("ALTER TABLE without an action"));
+    };
+    Ok(match action {
+        AlterType::AddColumn(c) => AlterTable::AddColumn {
+            column: column(
+                c.column
+                    .as_ref()
+                    .ok_or_else(|| Error::internal("ADD COLUMN without a column"))?,
+            )?,
+            if_not_exists: exists(c.existence_modifier, pb::ExistenceModifier::IfNotExists),
+        },
+        AlterType::DropColumn(name) => AlterTable::DropColumn { name: name.clone() },
+        AlterType::AlterColumn(ac) => {
+            let def = ac
+                .column
+                .as_ref()
+                .ok_or_else(|| Error::internal("ALTER COLUMN without a column"))?;
+            let name = def.column_name();
+            match ac.operation {
+                None => {
+                    // ALTER COLUMN c TYPE t: the new type, the rest as it was.
+                    let mut col = existing(name)?;
+                    col.ty = column_type(def)?;
+                    AlterTable::AlterColumn { column: col }
+                }
+                Some(_) => match ac.operation() {
+                    AlterColumnOp::SetDefault => {
+                        let mut col = existing(name)?;
+                        let d = def.column_default.as_ref();
+                        col.default =
+                            Some(d.map(|d| d.expression().to_string()).unwrap_or_default());
+                        col.origin = d.and_then(|d| origin(&d.expression_origin));
+                        AlterTable::AlterColumn { column: col }
+                    }
+                    AlterColumnOp::DropDefault => {
+                        let mut col = existing(name)?;
+                        col.default = None;
+                        col.origin = None;
+                        AlterTable::AlterColumn { column: col }
+                    }
+                    AlterColumnOp::SetNotNull | AlterColumnOp::DropNotNull => {
+                        let mut col = existing(name)?;
+                        col.not_null = ac.operation() == AlterColumnOp::SetNotNull;
+                        AlterTable::AlterColumn { column: col }
+                    }
+                    AlterColumnOp::AlterIdentity => {
+                        return Err(unimplemented("ALTER COLUMN ... identity options"));
+                    }
+                    AlterColumnOp::SetOnUpdate | AlterColumnOp::DropOnUpdate => {
+                        return Err(unimplemented("ON UPDATE"));
+                    }
+                },
+            }
+        }
+        AlterType::AddForeignKey(f) => AlterTable::AddForeignKey(foreign_key(
+            f.foreign_key
+                .as_ref()
+                .ok_or_else(|| Error::internal("ADD FOREIGN KEY without a key"))?,
+        )),
+        AlterType::AddCheckConstraint(c) => AlterTable::AddCheck(check(
+            c.check_constraint
+                .as_ref()
+                .ok_or_else(|| Error::internal("ADD CHECK without a constraint"))?,
+        )),
+        AlterType::DropConstraint(d) => AlterTable::DropConstraint {
+            name: d.name().to_string(),
+        },
+        AlterType::SetOnDelete(s) => {
+            AlterTable::SetOnDelete(if s.action() == pb::interleave_clause::Action::Cascade {
+                OnDelete::Cascade
+            } else {
+                OnDelete::NoAction
+            })
+        }
+        AlterType::SetInterleaveClause(s) => {
+            let il = interleave(
+                s.interleave_clause
+                    .as_ref()
+                    .ok_or_else(|| Error::internal("SET INTERLEAVE without a clause"))?,
+            );
+            let current = schema
+                .table_exact(a.table_name())
+                .and_then(|t| t.interleave.as_ref());
+            match current {
+                Some(c) if c.parent == il.parent && c.in_parent == il.in_parent => {
+                    AlterTable::SetOnDelete(il.on_delete)
+                }
+                _ => return Err(unimplemented("Changing the interleaving of a table")),
+            }
+        }
+        AlterType::AddRowDeletionPolicy(r) => {
+            AlterTable::AddRowDeletionPolicy(row_deletion_policy(r)?)
+        }
+        AlterType::AlterRowDeletionPolicy(r) => {
+            AlterTable::ReplaceRowDeletionPolicy(row_deletion_policy(r)?)
+        }
+        AlterType::DropRowDeletionPolicy(_) => AlterTable::DropRowDeletionPolicy,
+        AlterType::RenameTo(r) => match r.synonym.as_deref().filter(|s| !s.is_empty()) {
+            Some(s) => AlterTable::RenameWithSynonym {
+                to: r.name().to_string(),
+                synonym: s.to_string(),
+            },
+            None => AlterTable::Rename {
+                to: r.name().to_string(),
+            },
+        },
+        AlterType::AddSynonym(s) => AlterTable::AddSynonym(s.synonym().to_string()),
+        AlterType::DropSynonym(s) => AlterTable::DropSynonym(s.synonym().to_string()),
+        AlterType::SetOptions(_) => return Err(unimplemented("ALTER TABLE ... SET options")),
+    })
+}
+
+/// The shim catalog JSON of `tables` (column names, GoogleSQL types, primary keys).
+fn catalog(tables: &[&Table]) -> Result<googlesql_sys::Catalog> {
+    let tables: Vec<serde_json::Value> = tables
+        .iter()
+        .map(|t| {
+            let columns: Vec<serde_json::Value> = t
+                .columns
+                .iter()
+                .map(|c| {
+                    serde_json::json!({
+                        "name": c.name,
+                        "type": gsql_name(&c.ty),
+                        "hidden": c.hidden,
+                    })
+                })
+                .collect();
+            let pk: Vec<usize> = t
+                .primary_key
+                .iter()
+                .filter_map(|k| t.columns.iter().position(|c| c.name == k.column))
+                .collect();
+            serde_json::json!({"name": t.name, "columns": columns, "primary_key": pk})
+        })
+        .collect();
+    let json = serde_json::json!({ "tables": tables }).to_string();
+    googlesql_sys::Catalog::new(&json).map_err(|e| {
+        Error::internal(format!(
+            "cannot build the catalog for PostgreSQL expressions: {e}"
+        ))
+    })
+}
+
+/// Translates the expressions `t` declares that have PostgreSQL text and no GoogleSQL yet, over
+/// a catalog holding `t` alone (as the emulator does). In `production` a CHECK that doesn't
+/// translate fails with Cloud Spanner's message.
+fn translate_table(t: &mut Table, production: bool) -> Result<()> {
+    let pending = t
+        .columns
+        .iter()
+        .any(|c| c.origin.is_some() && column_expr(c).is_some_and(str::is_empty))
+        || t.checks
+            .iter()
+            .any(|c| c.origin.is_some() && c.expr.is_empty());
+    if !pending {
+        return Ok(());
+    }
+    let cat = catalog(&[t])?;
+    let name = t.name.clone();
+    let translate = |text: &str| cat.pg_translate_expression(&name, text).map_err(map_error);
+    for c in &mut t.columns {
+        let Some(text) = c.origin.clone() else {
+            continue;
+        };
+        if !column_expr(c).is_some_and(str::is_empty) {
+            continue;
+        }
+        let tr = translate(&text)?;
+        match &mut c.generated {
+            Some(Generated::Expr { expr, .. }) => *expr = tr.googlesql,
+            _ => c.default = Some(tr.googlesql),
+        }
+        c.origin = Some(tr.pg);
+    }
+    for k in &mut t.checks {
+        let Some(text) = k.origin.clone() else {
+            continue;
+        };
+        if !k.expr.is_empty() {
+            continue;
+        }
+        let tr = translate(&text).map_err(|e| {
+            if !production {
+                return e;
+            }
+            let name = if k.generated_name || k.name.is_empty() {
+                "<unnamed>"
+            } else {
+                &k.name
+            };
+            Error::new(
+                e.code,
+                production_message(format!(
+                    "Error parsing expression '' from check constraint '{name}' in table '{}': {}",
+                    t.name, e.message
+                )),
+            )
+        })?;
+        k.expr = tr.googlesql;
+        k.origin = Some(tr.pg);
+    }
+    Ok(())
+}
+
+/// The DEFAULT or generated expression of `c`.
+fn column_expr(c: &Column) -> Option<&str> {
+    match &c.generated {
+        Some(Generated::Expr { expr, .. }) => Some(expr),
+        Some(Generated::Identity { .. }) => None,
+        None => c.default.as_deref(),
+    }
+}
+
+fn translate_expressions(schema: &Schema, stmt: &mut Statement, production: bool) -> Result<()> {
+    match stmt {
+        Statement::CreateTable { table, .. } => translate_table(table, production),
+        Statement::AlterTable {
+            table: name,
+            action,
+            ..
+        } => {
+            let Some(existing) = schema.table_exact(name) else {
+                return Ok(());
+            };
+            let mut t = existing.clone();
+            match action {
+                AlterTable::AddColumn { column, .. } => {
+                    if column.origin.is_none() {
+                        return Ok(());
+                    }
+                    t.columns.retain(|c| c.name != column.name);
+                    t.columns.push(column.clone());
+                    t.checks.clear();
+                    translate_table(&mut t, production)?;
+                    if let Some(c) = t.columns.pop() {
+                        *column = c;
+                    }
+                }
+                AlterTable::AlterColumn { column } => {
+                    if column.origin.is_none() {
+                        return Ok(());
+                    }
+                    for c in &mut t.columns {
+                        c.origin = None;
+                    }
+                    t.checks.clear();
+                    let Some(i) = t.columns.iter().position(|c| c.name == column.name) else {
+                        return Ok(());
+                    };
+                    t.columns[i] = column.clone();
+                    translate_table(&mut t, production)?;
+                    *column = t.columns.swap_remove(i);
+                }
+                AlterTable::AddCheck(check) => {
+                    for c in &mut t.columns {
+                        c.origin = None;
+                    }
+                    t.checks = vec![check.clone()];
+                    translate_table(&mut t, production)?;
+                    if let Some(c) = t.checks.pop() {
+                        *check = c;
+                    }
+                }
+                _ => {}
+            }
+            Ok(())
+        }
+        Statement::CreateView { view, .. } => {
+            let Some(text) = view.origin.clone() else {
+                return Ok(());
+            };
+            if !view.sql.is_empty() {
+                return Ok(());
+            }
+            let tables: Vec<&Table> = schema.tables.values().collect();
+            let tr = catalog(&tables)?.pg_translate_view(&text).map_err(|e| {
+                let msg = if production {
+                    production_message(e.message)
+                } else {
+                    e.message
+                };
+                Error::invalid_argument(format!(
+                    "Error analyzing the definition of view `{}`: {msg}",
+                    view.name
+                ))
+            })?;
+            view.sql = tr.googlesql;
+            view.origin = Some(tr.pg);
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// How [`dump`] lays the schema out.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Form {
+    /// The emulator's `Schema::Dump`: creation order, unnamed CHECKs first, no key order in
+    /// primary keys, the last `ALTER DATABASE`'s options.
+    Emulator,
+    /// Everything the schema holds, in creation order, for snapshots.
+    Snapshot,
+}
+
+fn set_option_str(name: &str, value: &str) -> pb::SetOption {
+    pb::SetOption {
+        option_name: Some(name.to_string()),
+        string_value: Some(value.to_string()),
+        ..Default::default()
+    }
+}
+
+/// The DDL proto value of an option kept as SQL literal text.
+fn set_option(name: &str, value: &str) -> pb::SetOption {
+    let mut o = pb::SetOption {
+        option_name: Some(name.to_string()),
+        ..Default::default()
+    };
+    let v = value.trim();
+    if v.eq_ignore_ascii_case("NULL") {
+        o.null_value = Some(true);
+    } else if v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("false") {
+        o.bool_value = Some(v.eq_ignore_ascii_case("true"));
+    } else if let Ok(i) = v.parse::<i64>() {
+        o.int64_value = Some(i);
+    } else if let Some(s) = string_literal_value(v) {
+        o.string_value = Some(s);
+    } else if let Ok(d) = v.parse::<f64>() {
+        o.double_value = Some(d);
+    } else {
+        o.string_value = Some(v.to_string());
+    }
+    o
+}
+
+fn type_definition(ty: &ColumnType, c: &mut pb::ColumnDefinition) {
+    use pb::column_definition::Type as T;
+    let t = match ty {
+        ColumnType::Bool => T::Bool,
+        ColumnType::Int64 => T::Int64,
+        ColumnType::Float32 => T::Float,
+        ColumnType::Float64 => T::Double,
+        ColumnType::Numeric => T::Numeric,
+        ColumnType::String(n) => {
+            c.length = n.map(|n| n as i64);
+            T::String
+        }
+        ColumnType::Bytes(n) => {
+            c.length = n.map(|n| n as i64);
+            T::Bytes
+        }
+        ColumnType::Date => T::Date,
+        ColumnType::Timestamp => T::Timestamp,
+        ColumnType::Json => T::Json,
+        ColumnType::Interval => T::Interval,
+        ColumnType::Uuid => T::Uuid,
+        ColumnType::TokenList => T::Tokenlist,
+        ColumnType::Array(e) => {
+            let mut sub = pb::ColumnDefinition::default();
+            type_definition(e, &mut sub);
+            c.array_subtype = Some(Box::new(sub));
+            T::Array
+        }
+        ColumnType::Struct(_) => T::Struct,
+        ColumnType::Proto(_) | ColumnType::Enum(_) => T::None,
+    };
+    c.set_type(t);
+}
+
+fn expression_origin(text: &Option<String>) -> Option<pb::SqlExpressionOrigin> {
+    text.as_ref().map(|t| pb::SqlExpressionOrigin {
+        original_expression: Some(t.clone()),
+        serialized_parse_tree: None,
+    })
+}
+
+fn dump_column(c: &Column) -> pb::ColumnDefinition {
+    let mut d = pb::ColumnDefinition {
+        column_name: Some(c.name.clone()),
+        not_null: Some(c.not_null),
+        ..Default::default()
+    };
+    type_definition(&c.ty, &mut d);
+    if c.hidden {
+        d.hidden = Some(true);
+    }
+    if c.allow_commit_timestamp {
+        d.set_options.push(pb::SetOption {
+            option_name: Some("commit_timestamp".into()),
+            bool_value: Some(true),
+            ..Default::default()
+        });
+    }
+    match &c.generated {
+        Some(Generated::Identity { options }) => {
+            d.identity_column = Some(identity_definition(options.as_deref()));
+        }
+        Some(Generated::Expr { expr, stored }) => {
+            d.generated_column = Some(pb::column_definition::GeneratedColumnDefinition {
+                expression: Some(expr.clone()),
+                stored: Some(*stored),
+                expression_origin: expression_origin(&c.origin),
+            });
+        }
+        None => {
+            if let Some(expr) = &c.default {
+                d.column_default = Some(pb::column_definition::ColumnDefaultDefinition {
+                    expression: Some(expr.clone()),
+                    expression_origin: expression_origin(&c.origin),
+                });
+            }
+        }
+    }
+    d
+}
+
+fn dump_check(c: &CheckConstraint) -> pb::CheckConstraint {
+    pb::CheckConstraint {
+        name: (!c.generated_name).then(|| c.name.clone()),
+        expression: Some(c.expr.clone()),
+        enforced: Some(true),
+        expression_origin: expression_origin(&c.origin),
+    }
+}
+
+fn dump_order(o: &SortOrder) -> pb::key_part_clause::Order {
+    use pb::key_part_clause::Order;
+    match o {
+        SortOrder::Asc => Order::Asc,
+        SortOrder::Desc => Order::Desc,
+        SortOrder::AscNullsLast => Order::AscNullsLast,
+        SortOrder::DescNullsFirst => Order::DescNullsFirst,
+    }
+}
+
+fn dump_table(t: &Table, form: Form) -> pb::CreateTable {
+    use pb::foreign_key::Action;
+    let mut d = pb::CreateTable {
+        table_name: Some(t.name.clone()),
+        column: t.columns.iter().map(dump_column).collect(),
+        ..Default::default()
+    };
+    for fk in &t.foreign_keys {
+        d.foreign_key.push(pb::ForeignKey {
+            constraint_name: (!fk.generated_name).then(|| fk.name.clone()),
+            constrained_column_name: fk.columns.clone(),
+            referenced_table_name: Some(fk.ref_table.clone()),
+            referenced_column_name: fk.ref_columns.clone(),
+            enforced: Some(fk.enforced),
+            on_update: None,
+            on_delete: fk.on_delete_explicit.then_some(match fk.on_delete {
+                OnDelete::Cascade => Action::Cascade as i32,
+                OnDelete::NoAction => Action::NoAction as i32,
+            }),
+        });
+    }
+    for k in &t.primary_key {
+        let mut p = pb::KeyPartClause {
+            key_name: Some(k.column.clone()),
+            ..Default::default()
+        };
+        if form == Form::Snapshot {
+            p.set_order(dump_order(&k.order));
+        }
+        d.primary_key.push(p);
+    }
+    if let Some(il) = &t.interleave {
+        let mut c = pb::InterleaveClause {
+            table_name: Some(il.parent.clone()),
+            ..Default::default()
+        };
+        if il.in_parent {
+            c.set_type(pb::interleave_clause::Type::InParent);
+            c.set_on_delete(match il.on_delete {
+                OnDelete::Cascade => pb::interleave_clause::Action::Cascade,
+                OnDelete::NoAction => pb::interleave_clause::Action::NoAction,
+            });
+        } else {
+            c.set_type(pb::interleave_clause::Type::In);
+        }
+        d.interleave_clause = Some(c);
+    }
+    let checks: Vec<&CheckConstraint> = if form == Form::Emulator {
+        let unnamed = t.checks.iter().filter(|c| c.generated_name);
+        unnamed
+            .chain(t.checks.iter().filter(|c| !c.generated_name))
+            .collect()
+    } else {
+        t.checks.iter().collect()
+    };
+    d.check_constraint = checks.into_iter().map(dump_check).collect();
+    if let Some(r) = &t.row_deletion_policy {
+        let len = pb::DdlTimeLengthProto {
+            count: Some(r.days as i64),
+            unit: Some(pb::ddl_time_length_proto::Unit::Days as i32),
+        };
+        d.row_deletion_policy = Some(pb::RowDeletionPolicy {
+            column_name: Some(r.column.clone()),
+            older_than: Some(len),
+            interval: Some(len),
+        });
+    }
+    // The emulator's dump leaves synonyms out.
+    if let Some(s) = t.synonym.as_ref().filter(|_| form != Form::Emulator) {
+        d.synonym = Some(s.clone());
+    }
+    d
+}
+
+fn dump_index(i: &Index) -> pb::CreateIndex {
+    pb::CreateIndex {
+        index_name: Some(i.name.clone()),
+        index_base_name: Some(i.table.clone()),
+        key: i
+            .key
+            .iter()
+            .map(|k| {
+                let mut p = pb::KeyPartClause {
+                    key_name: Some(k.column.clone()),
+                    ..Default::default()
+                };
+                p.set_order(dump_order(&k.order));
+                p
+            })
+            .collect(),
+        null_filtered: i.null_filtered.then_some(true),
+        interleave_in_table: i.interleave_in.clone(),
+        unique: Some(i.unique),
+        stored_column_definition: i
+            .storing
+            .iter()
+            .map(|s| pb::StoredColumnDefinition {
+                name: Some(s.clone()),
+            })
+            .collect(),
+        null_filtered_column: i
+            .filter
+            .as_deref()
+            .and_then(|f| spanbolt_ddl::null_filter_columns(f).ok())
+            .unwrap_or_default(),
+        ..Default::default()
+    }
+}
+
+fn dump_sequence(s: &Sequence, form: Form) -> pb::CreateSequence {
+    let mut d = pb::CreateSequence {
+        sequence_name: Some(s.name.clone()),
+        ..Default::default()
+    };
+    let get = |k: &str| {
+        s.options
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(k))
+            .map(|(_, v)| v.as_str())
+            .filter(|v| !v.eq_ignore_ascii_case("NULL"))
+    };
+    if form == Form::Snapshot {
+        d.set_options = s.options.iter().map(|(k, v)| set_option(k, v)).collect();
+        return d;
+    }
+    // The emulator prints a sequence's options only for an explicit kind.
+    let Some(kind) = get("sequence_kind").and_then(string_literal_value) else {
+        return d;
+    };
+    if !kind.eq_ignore_ascii_case("bit_reversed_positive") {
+        return d;
+    }
+    d.set_options
+        .push(set_option_str("sequence_kind", "bit_reversed_positive"));
+    for k in ["start_with_counter", "skip_range_min", "skip_range_max"] {
+        if let Some(v) = get(k) {
+            d.set_options.push(set_option(k, v));
+        }
+    }
+    d
+}
+
+fn dump_change_stream(ddl: &str) -> Option<pb::CreateChangeStream> {
+    use pb::change_stream_for_clause::tracked_tables::{Entry, entry};
+    use pb::change_stream_for_clause::{ForClauseType, TrackedTables};
+    let cs = spanbolt_ddl::ChangeStream::parse(ddl).ok()?;
+    let for_clause = match &cs.target {
+        CsTarget::None => None,
+        CsTarget::All => Some(ForClauseType::All(true)),
+        CsTarget::Tables(ts) => Some(ForClauseType::TrackedTables(TrackedTables {
+            table_entry: ts
+                .iter()
+                .map(|(t, cols)| Entry {
+                    table_name: Some(t.clone()),
+                    track_type: Some(match cols {
+                        None => entry::TrackType::AllColumns(true),
+                        Some(c) => entry::TrackType::TrackedColumns(entry::TrackedColumns {
+                            column_name: c.clone(),
+                        }),
+                    }),
+                })
+                .collect(),
+        })),
+    };
+    // The emulator's fixed option order.
+    const ORDER: [&str; 8] = [
+        "value_capture_type",
+        "retention_period",
+        "exclude_insert",
+        "exclude_update",
+        "exclude_delete",
+        "exclude_ttl_deletes",
+        "allow_txn_exclusion",
+        "partition_mode",
+    ];
+    let mut options: Vec<&(String, String)> = cs
+        .options
+        .iter()
+        .filter(|(_, v)| !v.eq_ignore_ascii_case("NULL"))
+        .collect();
+    options.sort_by_key(|(k, _)| {
+        ORDER
+            .iter()
+            .position(|o| o.eq_ignore_ascii_case(k))
+            .unwrap_or(ORDER.len())
+    });
+    Some(pb::CreateChangeStream {
+        change_stream_name: Some(cs.name.clone()),
+        for_clause: for_clause.map(|f| pb::ChangeStreamForClause {
+            for_clause_type: Some(f),
+        }),
+        set_options: options
+            .into_iter()
+            .map(|(k, v)| set_option(&k.to_ascii_lowercase(), v))
+            .collect(),
+        existence_modifier: None,
+    })
+}
+
+/// The DDL proto name of a database option of the schema model.
+fn internal_option_name(name: &str) -> String {
+    match name {
+        "version_retention_period" => "spanner.internal.minimum_version_retention_period".into(),
+        "witness_location"
+        | "default_leader"
+        | "default_sequence_kind"
+        | "default_time_zone"
+        | "read_lease_regions"
+        | "read_lease_labels" => {
+            format!("spanner.internal.cloud_{name}")
+        }
+        _ => name.to_string(),
+    }
+}
+
+fn alter_database(name: &str, options: &[(String, String)]) -> pb::AlterDatabase {
+    pb::AlterDatabase {
+        db_name: Some(name.to_string()),
+        alter_type: Some(pb::alter_database::AlterType::SetOptions(
+            pb::alter_database::SetOptions {
+                options: options
+                    .iter()
+                    .map(|(k, v)| set_option(&internal_option_name(k), v))
+                    .collect(),
+            },
+        )),
+    }
+}
+
+fn ordered(schema: &Schema, kind: ObjectKind) -> impl Iterator<Item = &str> {
+    schema
+        .creation_order
+        .iter()
+        .filter(move |(k, _)| *k == kind)
+        .map(|(_, n)| n.as_str())
+}
+
+/// The emulator's `Schema::Dump`.
+fn dump(schema: &Schema, form: Form) -> Vec<Pb> {
+    let mut out = Vec::new();
+    for key in ordered(schema, ObjectKind::Schema) {
+        if let Some(name) = schema.schemas.get(key) {
+            out.push(Pb::CreateSchema(pb::CreateSchema {
+                schema_name: Some(name.clone()),
+                ..Default::default()
+            }));
+        }
+    }
+    for key in ordered(schema, ObjectKind::Sequence) {
+        if let Some(s) = schema.sequences.get(key) {
+            out.push(Pb::CreateSequence(dump_sequence(s, form)));
+        }
+    }
+    for key in ordered(schema, ObjectKind::Table) {
+        if let Some(t) = schema.tables.get(key) {
+            out.push(Pb::CreateTable(dump_table(t, form)));
+        }
+    }
+    // The emulator walks a hash map; name order is as good as any.
+    for i in schema.indexes.values() {
+        out.push(Pb::CreateIndex(dump_index(i)));
+    }
+    for key in ordered(schema, ObjectKind::View) {
+        if let Some(v) = schema.views.get(key) {
+            out.push(Pb::CreateFunction(dump_view(v)));
+        }
+    }
+    for o in schema.opaque.iter().filter(|o| o.kind == "CHANGE STREAM") {
+        if let Some(cs) = dump_change_stream(&o.ddl) {
+            out.push(Pb::CreateChangeStream(cs));
+        }
+    }
+    let name = schema.database_name.as_deref().unwrap_or_default();
+    match form {
+        Form::Emulator if !schema.last_options.is_empty() => {
+            let live: Vec<(String, String)> = schema
+                .last_options
+                .iter()
+                .filter(|(_, v)| !v.eq_ignore_ascii_case("NULL"))
+                .cloned()
+                .collect();
+            if !live.is_empty() {
+                out.push(Pb::AlterDatabase(alter_database(name, &live)));
+            }
+        }
+        Form::Snapshot if !schema.options.is_empty() => {
+            out.push(Pb::AlterDatabase(alter_database(name, &schema.options)));
+            if !schema.last_options.is_empty() && schema.last_options != schema.options {
+                out.push(Pb::AlterDatabase(alter_database(
+                    name,
+                    &schema.last_options,
+                )));
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+fn dump_view(v: &View) -> pb::CreateFunction {
+    let mut f = pb::CreateFunction {
+        function_name: Some(v.name.clone()),
+        sql_body: Some(v.sql.clone()),
+        sql_body_origin: expression_origin(&v.origin),
+        ..Default::default()
+    };
+    f.set_function_kind(pb::function::Kind::View);
+    f.set_sql_security(if v.sql_security_invoker {
+        pb::function::SqlSecurity::Invoker
+    } else {
+        pb::function::SqlSecurity::Definer
+    });
+    f
+}
+
+fn print(statements: Vec<Pb>) -> Result<Vec<String>> {
+    let list: Vec<pb::DdlStatement> = statements
+        .into_iter()
+        .map(|s| pb::DdlStatement { statement: Some(s) })
+        .collect();
+    pg::print_ddl(&list).map_err(map_error)
+}
+
+/// A PostgreSQL string literal.
+fn pg_string(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "''"))
+}
+
+/// A PostgreSQL identifier, double-quoted.
+fn pg_quoted(s: &str) -> String {
+    format!("\"{}\"", s.replace('"', "\"\""))
+}
+
+/// GetDatabaseDdl of a PostgreSQL database: the emulator's (`emulator_compat`) or production's.
+/// `database_id` names the database in production's `ALTER DATABASE` statements.
+pub fn get_ddl(schema: &Schema, emulator_compat: bool, database_id: &str) -> Result<Vec<String>> {
+    if emulator_compat {
+        return print(dump(schema, Form::Emulator));
+    }
+    // Production: one ALTER DATABASE per option first, then schemas and sequences by name,
+    // tables by name each followed by its indexes and its interleaved children, change streams,
+    // and views.
+    let mut out: Vec<String> = schema
+        .options
+        .iter()
+        .filter(|(_, v)| !v.eq_ignore_ascii_case("NULL"))
+        .map(|(k, v)| {
+            let value = match string_literal_value(v) {
+                Some(s) => pg_string(&s),
+                None => v.clone(),
+            };
+            format!(
+                "ALTER DATABASE {} SET \"spanner.{k}\" = {value}",
+                pg_quoted(database_id)
+            )
+        })
+        .collect();
+    let mut stmts = Vec::new();
+    for key in schema.production_order(ObjectKind::Schema) {
+        if let Some(name) = schema.schemas.get(key) {
+            stmts.push(Pb::CreateSchema(pb::CreateSchema {
+                schema_name: Some(name.clone()),
+                ..Default::default()
+            }));
+        }
+    }
+    for key in schema.production_order(ObjectKind::Sequence) {
+        if let Some(s) = schema.sequences.get(key) {
+            stmts.push(Pb::CreateSequence(dump_sequence(s, Form::Emulator)));
+        }
+    }
+    for t in schema.production_table_order() {
+        let mut table = dump_table(t, Form::Snapshot);
+        for k in &mut table.primary_key {
+            k.order = None;
+        }
+        // Production lists CHECKs by name, generated names included.
+        let mut checks: Vec<&CheckConstraint> = t.checks.iter().collect();
+        checks.sort_by_cached_key(|c| c.name.to_ascii_lowercase());
+        table.check_constraint = checks.into_iter().map(dump_check).collect();
+        // Production leaves the default `ON DELETE NO ACTION` out.
+        if let Some(c) = table.interleave_clause.as_mut()
+            && c.on_delete == Some(pb::interleave_clause::Action::NoAction as i32)
+        {
+            c.on_delete = None;
+        }
+        stmts.push(Pb::CreateTable(table));
+        let mut idx: Vec<&Index> = schema
+            .indexes
+            .values()
+            .filter(|i| i.table.eq_ignore_ascii_case(&t.name))
+            .collect();
+        idx.sort_by(|a, b| a.name.cmp(&b.name));
+        stmts.extend(idx.into_iter().map(|i| Pb::CreateIndex(dump_index(i))));
+    }
+    let mut streams: Vec<_> = schema
+        .opaque
+        .iter()
+        .filter(|o| o.kind == "CHANGE STREAM")
+        .collect();
+    streams.sort_by(|a, b| a.name.cmp(&b.name));
+    stmts.extend(
+        streams
+            .into_iter()
+            .filter_map(|o| dump_change_stream(&o.ddl))
+            .map(Pb::CreateChangeStream),
+    );
+    // spanner_pg's printer only prints invoker's views; Cloud Spanner prints one without
+    // `security_invoker` as the same text with the option left out.
+    let mut definer = Vec::new();
+    for key in schema.production_order(ObjectKind::View) {
+        if let Some(v) = schema.views.get(key) {
+            if !v.sql_security_invoker {
+                definer.push(stmts.len());
+            }
+            let mut f = dump_view(v);
+            f.set_sql_security(pb::function::SqlSecurity::Invoker);
+            stmts.push(Pb::CreateFunction(f));
+        }
+    }
+    let count = stmts.len();
+    let mut printed = print(stmts)?;
+    if printed.len() == count {
+        for i in definer {
+            printed[i] = printed[i].replacen("WITH (security_invoker)", "", 1);
+        }
+    }
+    out.extend(printed);
+    Ok(out)
+}
+
+/// A PostgreSQL schema as a snapshot stores it: a serialized `DDLStatementList`.
+pub fn encode_schema(schema: &Schema) -> Vec<u8> {
+    pb::DdlStatementList {
+        statement: dump(schema, Form::Snapshot)
+            .into_iter()
+            .map(|s| pb::DdlStatement { statement: Some(s) })
+            .collect(),
+    }
+    .encode_to_vec()
+}
+
+/// The inverse of [`encode_schema`]: replays the statements with the emulator's rules (as
+/// GoogleSQL snapshots load), keeping the translated expressions they carry.
+pub fn decode_schema(bytes: &[u8]) -> Result<Schema> {
+    let list = pb::DdlStatementList::decode(bytes)
+        .map_err(|e| Error::failed_precondition(format!("Snapshot schema does not decode: {e}")))?;
+    let mut schema = Schema {
+        dialect: Dialect::PostgreSql,
+        ..Schema::default()
+    };
+    for s in list.statement.into_iter().filter_map(|s| s.statement) {
+        // Production's rules: they accept whatever either mode stored.
+        let mut stmt = map_statement(&schema, s, true)?;
+        translate_expressions(&schema, &mut stmt, false)?;
+        schema
+            .apply_emulator_compat(&stmt)
+            .map_err(|e| Error::failed_precondition(format!("Snapshot schema: {e}")))?;
+    }
+    Ok(schema)
+}
+
+/// The engine's [`spanbolt_storage::pg::PgDdl`], registered with the SQL engine.
+pub struct PgDdl;
+
+impl spanbolt_storage::pg::PgDdl for PgDdl {
+    fn database_id(&self, create_statement: &str) -> Result<String> {
+        database_id(create_statement)
+    }
+    fn check_syntax(&self, sql: &str) -> Result<()> {
+        match pg::translate_ddl(sql) {
+            Ok(_) => Ok(()),
+            Err(_) if production_only(sql).is_some() => Ok(()),
+            Err(e) => Err(production_code(map_error(e), true)),
+        }
+    }
+    fn statement(&self, schema: &Schema, sql: &str, emulator_compat: bool) -> Result<Statement> {
+        statement(schema, sql, emulator_compat)
+    }
+    fn get_ddl(
+        &self,
+        schema: &Schema,
+        emulator_compat: bool,
+        database_id: &str,
+    ) -> Result<Vec<String>> {
+        get_ddl(schema, emulator_compat, database_id)
+    }
+    fn encode(&self, schema: &Schema) -> Vec<u8> {
+        encode_schema(schema)
+    }
+    fn decode(&self, bytes: &[u8]) -> Result<Schema> {
+        decode_schema(bytes)
+    }
+}

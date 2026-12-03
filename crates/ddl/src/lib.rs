@@ -10,10 +10,10 @@ pub mod protos;
 mod retention;
 mod schema;
 
-pub use apply::DataCheck;
+pub use apply::{DataCheck, unquote as string_literal_value};
 pub use lexer::{SqlToken, column_references, identifiers, is_reserved, sql_tokens};
 pub use parser::{
-    ChangeStream, CsTarget, is_ddl, null_filter_columns, parse_statement,
+    ChangeStream, CsTarget, is_ddl, null_filter_columns, null_filter_sql, parse_statement,
     parse_statement_emulator_compat, quote_ident, quote_path, quote_string,
 };
 pub use printer::print_statement;

@@ -315,4 +315,40 @@ TEST(PgDdl, PrintRejectsBytesThatDoNotParse) {
   EXPECT_EQ(empty.proto, "[]");
 }
 
+// DEFAULT, CHECK and generated expressions keep the emulator's deparsed text
+// next to their GoogleSQL translation.
+TEST(PgExpression, TranslatesToDeparsedTextAndGoogleSql) {
+  gsql_catalog* catalog = NewCatalog();
+  ASSERT_NE(catalog, nullptr);
+  const std::string table = "users";
+  const std::string expr = "id > 0 AND name <> ''";
+  Result r = Take(gsql_pg_translate_expression(
+      catalog, table.data(), table.size(), expr.data(), expr.size()));
+  ASSERT_EQ(r.code, 0) << r.error;
+  nlohmann::json out = nlohmann::json::parse(r.proto);
+  EXPECT_EQ(out["pg"], "((id > '0'::bigint) AND (name <> ''::text))") << r.proto;
+  EXPECT_FALSE(out["googlesql"].get<std::string>().empty()) << r.proto;
+
+  const std::string bad = "nope > 0";
+  Result missing = Take(gsql_pg_translate_expression(
+      catalog, table.data(), table.size(), bad.data(), bad.size()));
+  EXPECT_EQ(missing.code, 3) << missing.error;  // INVALID_ARGUMENT
+  gsql_catalog_free(catalog);
+}
+
+TEST(PgView, TranslatesToDeparsedTextAndGoogleSql) {
+  gsql_catalog* catalog = NewCatalog();
+  ASSERT_NE(catalog, nullptr);
+  const std::string query = "SELECT id, upper(name) AS n FROM users WHERE score > 1";
+  Result r = Take(gsql_pg_translate_view(catalog, query.data(), query.size()));
+  ASSERT_EQ(r.code, 0) << r.error;
+  nlohmann::json out = nlohmann::json::parse(r.proto);
+  EXPECT_EQ(out["pg"],
+            "SELECT id, upper(name) AS n FROM users WHERE (score > "
+            "('1'::bigint)::double precision)")
+      << r.proto;
+  EXPECT_FALSE(out["googlesql"].get<std::string>().empty()) << r.proto;
+  gsql_catalog_free(catalog);
+}
+
 }  // namespace

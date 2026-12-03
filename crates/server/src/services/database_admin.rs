@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use spanbolt_ddl::{AlterIndex, AlterTable, DataCheck, Schema, Statement};
+use spanbolt_ddl::{AlterIndex, AlterTable, DataCheck, Dialect, OnDelete, Schema, Statement};
 use spanbolt_proto::database_admin as da;
 use spanbolt_proto::database_admin::database_admin_server::DatabaseAdmin;
 use spanbolt_proto::google::iam::v1 as iam;
@@ -21,6 +21,9 @@ pub struct DatabaseAdminService {
 
 const TYPE_PREFIX: &str = "type.googleapis.com/google.spanner.admin.database.v1.";
 
+/// Cloud Spanner's error for a PostgreSQL create statement without a valid database id.
+const PG_INVALID_CREATE: &str = "Invalid create statement. Database ids should be 2-30 characters long, contain only lowercase letters, numbers, underscores or hyphens, start with a letter and cannot end with an underscore or hyphen. Example of valid create statement: CREATE DATABASE \"my-database\"";
+
 /// `emulator_compat`: the emulator leaves `version_retention_period` empty; production reports
 /// the option, or its default of one hour.
 fn to_proto(entry: &DatabaseEntry, emulator_compat: bool) -> da::Database {
@@ -37,7 +40,10 @@ fn to_proto(entry: &DatabaseEntry, emulator_compat: bool) -> da::Database {
         create_time: Some(entry.create_time.to_proto()),
         version_retention_period,
         earliest_version_time: Some(earliest.to_proto()),
-        database_dialect: da::DatabaseDialect::GoogleStandardSql as i32,
+        database_dialect: match schema.dialect {
+            Dialect::GoogleSql => da::DatabaseDialect::GoogleStandardSql,
+            Dialect::PostgreSql => da::DatabaseDialect::Postgresql,
+        } as i32,
         ..Default::default()
     }
 }
@@ -114,6 +120,9 @@ fn validate_exprs(
     emulator_compat: bool,
 ) -> Result<(), Status> {
     use spanbolt_storage::expr::ExprKind;
+    // Cloud Spanner reports a PostgreSQL definition's errors as the GoogleSQL ones; the emulator
+    // analyses the translation bare.
+    let parenthesized = schema.dialect == Dialect::GoogleSql || !emulator_compat;
     let (table, only): (&str, Option<&str>) = match stmt {
         Statement::Opaque {
             object,
@@ -169,6 +178,7 @@ fn validate_exprs(
                     column: c.name.clone(),
                     ty: c.ty.clone(),
                     stored,
+                    parenthesized,
                 },
             ));
         }
@@ -211,6 +221,7 @@ fn validate_exprs(
                         column: c.name.clone(),
                         ty: c.ty.clone(),
                         stored: false,
+                        parenthesized,
                     },
                 ));
             }
@@ -306,6 +317,9 @@ fn apply_schema(
     emulator_compat: bool,
 ) -> Result<Vec<DataCheck>, Status> {
     let ddl = |e: spanbolt_ddl::DdlError| to_status(e.into());
+    if schema.dialect == Dialect::PostgreSql {
+        return apply_pg_schema(schema, sql, emulator_compat);
+    }
     let mut stmt = if emulator_compat {
         spanbolt_ddl::parse_statement_emulator_compat(sql)
     } else {
@@ -318,20 +332,7 @@ fn apply_schema(
         *d = Some(descriptors.clone());
     }
     let checks = schema.data_checks(&stmt);
-    for check in &checks {
-        if let DataCheck::TableEmpty { message, .. } = check
-            && matches!(
-                &stmt,
-                Statement::AlterTable {
-                    action: AlterTable::AddColumn { .. },
-                    ..
-                }
-            )
-        {
-            // The official emulator rejects ADD COLUMN NOT NULL without a default outright.
-            return Err(Status::unimplemented(message.clone()));
-        }
-    }
+    reject_not_null_without_default(&stmt, &checks)?;
     // `CREATE OR REPLACE VIEW` of an existing view words a bad query differently, and must
     // keep the views that read it valid.
     let replaced = match &stmt {
@@ -369,6 +370,119 @@ fn apply_schema(
             .map_err(to_status)?;
     }
     Ok(checks)
+}
+
+/// The official emulator rejects ADD COLUMN NOT NULL without a default outright.
+fn reject_not_null_without_default(stmt: &Statement, checks: &[DataCheck]) -> Result<(), Status> {
+    for check in checks {
+        if let DataCheck::TableEmpty { message, .. } = check
+            && matches!(
+                stmt,
+                Statement::AlterTable {
+                    action: AlterTable::AddColumn { .. },
+                    ..
+                }
+            )
+        {
+            return Err(Status::unimplemented(message.clone()));
+        }
+    }
+    Ok(())
+}
+
+/// [`apply_schema`] for a PostgreSQL database: spanner_pg translates the statement into the schema
+/// model (expressions and view queries with their GoogleSQL translation), which the same schema
+/// rules then apply, with the engine checking the translated expressions' types. spanner_pg has
+/// already analysed the view queries.
+fn apply_pg_schema(
+    schema: &mut Schema,
+    sql: &str,
+    emulator_compat: bool,
+) -> Result<Vec<DataCheck>, Status> {
+    let ddl = |e: spanbolt_ddl::DdlError| to_status(e.into());
+    let pg = spanbolt_storage::pg::pg_ddl().map_err(to_status)?;
+    let stmt = pg
+        .statement(schema, sql, emulator_compat)
+        .map_err(to_status)?;
+    let checks = schema.data_checks(&stmt);
+    reject_not_null_without_default(&stmt, &checks)?;
+    if emulator_compat {
+        schema.apply_emulator_compat(&stmt).map_err(ddl)?;
+    } else {
+        reject_ttl_over_no_action(schema, &stmt)?;
+        schema
+            .apply(&stmt)
+            .map_err(|e| production_pg_error(&stmt, ddl(e)))?;
+    }
+    // spanner_pg has accepted the expressions; what the engine can't analyse yet (`pg.*`
+    // functions, #230) waits for their evaluation.
+    match validate_exprs(schema, &stmt, emulator_compat) {
+        Err(e) if e.code() != tonic::Code::Unimplemented => return Err(e),
+        _ => {}
+    }
+    check_index_determinism(schema, &stmt)?;
+    Ok(checks)
+}
+
+/// Cloud Spanner refuses a TTL on a table with an interleaved descendant that doesn't cascade
+/// deletes (checked for PostgreSQL databases).
+fn reject_ttl_over_no_action(schema: &Schema, stmt: &Statement) -> Result<(), Status> {
+    let Statement::AlterTable {
+        table,
+        action: AlterTable::AddRowDeletionPolicy(_) | AlterTable::ReplaceRowDeletionPolicy(_),
+        ..
+    } = stmt
+    else {
+        return Ok(());
+    };
+    let Some(root) = schema.table(table) else {
+        return Ok(());
+    };
+    let mut parents = vec![root.name.clone()];
+    while let Some(parent) = parents.pop() {
+        for t in schema.tables.values() {
+            let Some(il) = t
+                .interleave
+                .as_ref()
+                .filter(|il| il.parent.eq_ignore_ascii_case(&parent))
+            else {
+                continue;
+            };
+            if il.in_parent && il.on_delete == OnDelete::NoAction {
+                return Err(Status::invalid_argument(format!(
+                    "Cannot create row deletion policy on {} because there is a descendant Table {} with ON DELETE NO ACTION.",
+                    root.name, t.name
+                )));
+            }
+            parents.push(t.name.clone());
+        }
+    }
+    Ok(())
+}
+
+/// Cloud Spanner's code for dropping an indexed column of a PostgreSQL database, and its wording
+/// for a DROP of a sequence or view that doesn't exist.
+fn production_pg_error(stmt: &Statement, e: Status) -> Status {
+    if e.code() == tonic::Code::FailedPrecondition
+        && matches!(
+            stmt,
+            Statement::AlterTable {
+                action: AlterTable::DropColumn { .. },
+                ..
+            }
+        )
+        && e.message().contains("because it is used by index")
+    {
+        return Status::invalid_argument(e.message());
+    }
+    if e.code() != tonic::Code::NotFound {
+        return e;
+    }
+    match stmt {
+        Statement::DropSequence { name, .. } => Status::not_found(name.clone()),
+        Statement::DropView { name, .. } => Status::not_found(format!("VIEW not found: {name}")),
+        _ => e,
+    }
 }
 
 /// The column `stmt` drops or alters, when a view of `schema` names its table.
@@ -488,16 +602,45 @@ impl DatabaseAdmin for DatabaseAdminService {
         req: Request<da::CreateDatabaseRequest>,
     ) -> Result<Response<Operation>, Status> {
         let req = req.into_inner();
-        if req.database_dialect == da::DatabaseDialect::Postgresql as i32 {
-            return Err(unimplemented("The PostgreSQL dialect"));
-        }
-        let id = names::parse_create_database(&req.create_statement)?;
+        let postgresql = req.database_dialect == da::DatabaseDialect::Postgresql as i32;
+        let compat = self.emu.emulator_compat;
+        let id = if postgresql {
+            let pg = spanbolt_storage::pg::pg_ddl().map_err(to_status)?;
+            let id = pg.database_id(&req.create_statement);
+            if compat {
+                id.map_err(to_status)?
+            } else {
+                // Cloud Spanner words every bad create statement of a PostgreSQL database alike,
+                // and takes its schema only through UpdateDatabaseDdl (the emulator applies it).
+                let id = match id {
+                    Ok(id) if names::validate_database_id(&id).is_ok() => id,
+                    _ => return Err(Status::invalid_argument(PG_INVALID_CREATE)),
+                };
+                if !req.extra_statements.is_empty() {
+                    return Err(Status::invalid_argument(
+                        "DDL statements other than <CREATE DATABASE> are not allowed in database creation request for PostgreSQL-enabled databases.",
+                    ));
+                }
+                id
+            }
+        } else {
+            names::parse_create_database(&req.create_statement)?
+        };
         names::validate_database_id(&id)?;
         self.emu.instance(&req.parent)?;
         let name = format!("{}/databases/{id}", req.parent);
+        let empty = DbState::new(Schema {
+            dialect: if postgresql {
+                Dialect::PostgreSql
+            } else {
+                Dialect::GoogleSql
+            },
+            ..Schema::default()
+        })
+        .map_err(to_status)?;
         let entry = self.emu.add_database(&name, || {
             let state = apply_ddl(
-                &DbState::default(),
+                &empty,
                 &req.extra_statements,
                 &Arc::new(req.proto_descriptors.clone()),
                 self.emu.clock.now(),
@@ -595,9 +738,16 @@ impl DatabaseAdmin for DatabaseAdminService {
         // and applies nothing for an invalid statement, and keeps the statements before one the
         // rows violate. UNIMPLEMENTED always fails the request.
         let compat = self.emu.emulator_compat;
+        let postgresql = entry.db.latest().state.schema.dialect == Dialect::PostgreSql;
         if !compat {
             for sql in &req.statements {
-                spanbolt_ddl::parse_statement(sql).map_err(|e| to_status(e.into()))?;
+                if postgresql {
+                    spanbolt_storage::pg::pg_ddl()
+                        .and_then(|pg| pg.check_syntax(sql))
+                        .map_err(to_status)?;
+                } else {
+                    spanbolt_ddl::parse_statement(sql).map_err(|e| to_status(e.into()))?;
+                }
             }
         }
         let mut schema_error: Option<Status> = None;
@@ -680,6 +830,16 @@ impl DatabaseAdmin for DatabaseAdminService {
     ) -> Result<Response<da::GetDatabaseDdlResponse>, Status> {
         let entry = self.emu.database(&req.get_ref().database)?;
         let schema = &entry.db.latest().state.schema;
+        if schema.dialect == Dialect::PostgreSql {
+            let id = names::database_name(&entry.name)?.id;
+            let statements = spanbolt_storage::pg::pg_ddl()
+                .and_then(|pg| pg.get_ddl(schema, self.emu.emulator_compat, id))
+                .map_err(to_status)?;
+            return Ok(Response::new(da::GetDatabaseDdlResponse {
+                statements,
+                proto_descriptors: Vec::new(),
+            }));
+        }
         // The emulator leaves roles and grants out of GetDatabaseDdl.
         let statements = if self.emu.emulator_compat {
             let mut out = schema.to_ddl_emulator_compat();
@@ -898,6 +1058,8 @@ fn code_of(s: &Status) -> spanbolt_storage::Code {
         tonic::Code::NotFound => Code::NotFound,
         tonic::Code::AlreadyExists => Code::AlreadyExists,
         tonic::Code::FailedPrecondition => Code::FailedPrecondition,
+        tonic::Code::Unimplemented => Code::Unimplemented,
+        tonic::Code::Unavailable => Code::Unavailable,
         _ => Code::InvalidArgument,
     }
 }

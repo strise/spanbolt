@@ -1,0 +1,89 @@
+# PostgreSQL DDL (#227): views.
+dialect: postgresql
+tags: ddl
+schema:
+  CREATE TABLE singers (id bigint PRIMARY KEY, name varchar(100), score bigint)
+
+case create_and_replace
+ddl:
+  CREATE VIEW v SQL SECURITY INVOKER AS SELECT id, upper(name) AS n FROM singers WHERE score > 1
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying(100),\n  score bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE VIEW v WITH (security_invoker) AS SELECT id, upper(name) AS n FROM singers WHERE (score > '1'::bigint)"
+expect@spanner:
+  same
+ddl:
+  CREATE OR REPLACE VIEW v SQL SECURITY INVOKER AS SELECT id FROM singers
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying(100),\n  score bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE VIEW v WITH (security_invoker) AS SELECT id FROM singers"
+expect@spanner:
+  same
+
+case drop_view
+ddl:
+  CREATE VIEW v SQL SECURITY INVOKER AS SELECT id FROM singers;
+  DROP VIEW v
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying(100),\n  score bigint,\n  PRIMARY KEY(id)\n)"
+expect@spanner:
+  same
+
+case unknown_column
+ddl:
+  CREATE VIEW v SQL SECURITY INVOKER AS SELECT nope FROM singers
+expect:
+  error: INVALID_ARGUMENT
+  message: Error analyzing the definition of view `v`: [ERROR] column "nope" does not exist Hint: Perhaps you meant to reference the column "singers.name".
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error analyzing the definition of view `v`: [ERROR] column \"nope\" does not exist\nHint: Perhaps you meant to reference the column \"singers.name\".
+
+case unknown_table
+ddl:
+  CREATE VIEW v SQL SECURITY INVOKER AS SELECT id FROM nope
+expect:
+  error: INVALID_ARGUMENT
+  message: Error analyzing the definition of view `v`: relation "nope" does not exist
+expect@spanner:
+  same
+
+case without_security_invoker
+ddl:
+  CREATE VIEW v AS SELECT id FROM singers
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying(100),\n  score bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE VIEW v WITH (security_invoker) AS SELECT id FROM singers"
+expect@spanner:
+  statements:
+  "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying(100),\n  score bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE VIEW v  AS SELECT id FROM singers"
+
+case duplicate_view
+ddl:
+  CREATE VIEW v SQL SECURITY INVOKER AS SELECT id FROM singers
+ddl:
+  CREATE VIEW v SQL SECURITY INVOKER AS SELECT name FROM singers
+expect:
+  error: FAILED_PRECONDITION
+  message: Duplicate name in schema: v.
+expect@spanner:
+  same
+
+case drop_unknown_view
+ddl:
+  DROP VIEW nope
+expect:
+  error: NOT_FOUND
+  message: View not found: nope
+expect@spanner:
+  error: NOT_FOUND
+  message: VIEW not found: nope

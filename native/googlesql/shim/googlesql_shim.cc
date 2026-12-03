@@ -966,6 +966,25 @@ gsql_result gsql_pg_print_ddl(const uint8_t* statements, size_t len) {
   return gsql_result{0, CopyBytes(*result), gsql_buf{nullptr, 0}};
 }
 
+gsql_result gsql_pg_translate_expression(const gsql_catalog* catalog,
+                                         const char* table, size_t table_len,
+                                         const char* expression,
+                                         size_t expression_len) {
+  absl::StatusOr<std::string> result = spanbolt::pg::TranslateExpression(
+      std::string(expression, expression_len), std::string(table, table_len),
+      catalog->tables.get(), catalog->options);
+  if (!result.ok()) return Error(result.status());
+  return gsql_result{0, CopyBytes(*result), gsql_buf{nullptr, 0}};
+}
+
+gsql_result gsql_pg_translate_view(const gsql_catalog* catalog,
+                                   const char* query, size_t query_len) {
+  absl::StatusOr<std::string> result = spanbolt::pg::TranslateView(
+      std::string(query, query_len), catalog->tables.get(), catalog->options);
+  if (!result.ok()) return Error(result.status());
+  return gsql_result{0, CopyBytes(*result), gsql_buf{nullptr, 0}};
+}
+
 int32_t gsql_catalog_add_property_graph(gsql_catalog* catalog,
                                         const char* json_text, size_t json_len,
                                         gsql_buf* error) {

@@ -1,0 +1,887 @@
+# #231: the columns and result types of every information_schema and pg_catalog relation the
+# emulator serves on a PostgreSQL database, read with LIMIT 0, and which system relations it lists.
+dialect: postgresql
+tags: catalog
+schema:
+  CREATE TABLE t (id bigint NOT NULL, PRIMARY KEY (id))
+
+
+case information_schema_shapes_schema_objects
+query:
+  SELECT * FROM information_schema.tables LIMIT 0
+expect:
+  columns: table_catalog STRING, table_schema STRING, table_name STRING, table_type STRING, self_referencing_column_name STRING, reference_generation STRING, user_defined_type_catalog STRING, user_defined_type_schema STRING, user_defined_type_name STRING, is_insertable_into STRING, is_typed STRING, commit_action STRING, parent_table_name STRING, on_delete_action STRING, spanner_state STRING, interleave_type STRING, row_deletion_policy_expression STRING
+expect@spanner:
+  same
+query:
+  SELECT * FROM information_schema.columns LIMIT 0
+expect:
+  columns: table_catalog STRING, table_schema STRING, table_name STRING, column_name STRING, ordinal_position INT64, column_default STRING, is_nullable STRING, data_type STRING, character_maximum_length INT64, character_octet_length INT64, numeric_precision INT64, numeric_precision_radix INT64, numeric_scale INT64, datetime_precision INT64, interval_type STRING, interval_precision INT64, character_set_catalog STRING, character_set_schema STRING, character_set_name STRING, collation_catalog STRING, collation_schema STRING, collation_name STRING, domain_catalog STRING, domain_schema STRING, domain_name STRING, udt_catalog STRING, udt_schema STRING, udt_name STRING, scope_catalog STRING, scope_schema STRING, scope_name STRING, maximum_cardinality INT64, dtd_identifier STRING, is_self_referencing STRING, is_identity STRING, identity_generation STRING, identity_start STRING, identity_increment STRING, identity_maximum STRING, identity_minimum STRING, identity_cycle STRING, identity_kind STRING, identity_start_with_counter STRING, identity_skip_range_min STRING, identity_skip_range_max STRING, is_generated STRING, generation_expression STRING, on_update_expression STRING, is_updatable STRING, spanner_type STRING, is_stored STRING, spanner_state STRING, is_hidden STRING
+expect@spanner:
+  columns: table_catalog STRING, table_schema STRING, table_name STRING, column_name STRING, ordinal_position INT64, column_default STRING, is_nullable STRING, data_type STRING, character_maximum_length INT64, character_octet_length INT64, numeric_precision INT64, numeric_precision_radix INT64, numeric_scale INT64, datetime_precision INT64, interval_type STRING, interval_precision INT64, character_set_catalog STRING, character_set_schema STRING, character_set_name STRING, collation_catalog STRING, collation_schema STRING, collation_name STRING, domain_catalog STRING, domain_schema STRING, domain_name STRING, udt_catalog STRING, udt_schema STRING, udt_name STRING, scope_catalog STRING, scope_schema STRING, scope_name STRING, maximum_cardinality INT64, dtd_identifier STRING, is_self_referencing STRING, is_identity STRING, identity_generation STRING, identity_start STRING, identity_increment STRING, identity_maximum STRING, identity_minimum STRING, identity_cycle STRING, is_generated STRING, generation_expression STRING, is_updatable STRING, spanner_type STRING, is_stored STRING, spanner_state STRING, identity_kind STRING, identity_start_with_counter STRING, identity_skip_range_min STRING, identity_skip_range_max STRING, is_hidden STRING, on_update_expression STRING
+query:
+  SELECT * FROM information_schema.schemata LIMIT 0
+expect:
+  columns: catalog_name STRING, schema_name STRING, schema_owner STRING, default_character_set_catalog STRING, default_character_set_schema STRING, default_character_set_name STRING, sql_path STRING, effective_timestamp INT64
+expect@spanner:
+  same
+query:
+  SELECT * FROM information_schema.views LIMIT 0
+expect:
+  columns: table_catalog STRING, table_schema STRING, table_name STRING, view_definition STRING, check_option STRING, is_updatable STRING, is_insertable_into STRING, is_trigger_updatable STRING, is_trigger_deletable STRING, is_trigger_insertable_into STRING, security_type STRING
+expect@spanner:
+  same
+query:
+  SELECT * FROM information_schema.sequences LIMIT 0
+expect:
+  columns: sequence_catalog STRING, sequence_schema STRING, sequence_name STRING, data_type STRING, numeric_precision INT64, numeric_precision_radix INT64, numeric_scale INT64, start_value INT64, minimum_value INT64, maximum_value INT64, increment INT64, cycle_option STRING, sequence_kind STRING, counter_start_value INT64, skip_range_min INT64, skip_range_max INT64
+expect@spanner:
+  same
+query:
+  SELECT * FROM information_schema.indexes LIMIT 0
+expect:
+  columns: table_catalog STRING, table_schema STRING, table_name STRING, index_name STRING, index_type STRING, parent_table_name STRING, is_unique STRING, is_null_filtered STRING, index_state STRING, spanner_is_managed STRING, filter STRING, search_partition_by ARRAY<STRING>, search_order_by ARRAY<STRING>
+expect@spanner:
+  columns: table_catalog STRING, table_schema STRING, table_name STRING, index_name STRING, index_type STRING, parent_table_name STRING, is_unique STRING, is_null_filtered STRING, index_state STRING, spanner_is_managed STRING, filter STRING, search_partition_by ARRAY<STRING>, search_order_by ARRAY<STRING>, search_unnest ARRAY<STRING>
+query:
+  SELECT * FROM information_schema.index_columns LIMIT 0
+expect:
+  columns: table_catalog STRING, table_schema STRING, table_name STRING, index_name STRING, index_type STRING, column_name STRING, ordinal_position INT64, column_ordering STRING, is_nullable STRING, spanner_type STRING
+expect@spanner:
+  columns: table_catalog STRING, table_schema STRING, table_name STRING, index_name STRING, index_type STRING, column_name STRING, ordinal_position INT64, column_ordering STRING, is_nullable STRING, spanner_type STRING, expression STRING
+query:
+  SELECT * FROM information_schema.column_column_usage LIMIT 0
+expect:
+  columns: table_catalog STRING, table_schema STRING, table_name STRING, column_name STRING, dependent_column STRING
+expect@spanner:
+  same
+query:
+  SELECT * FROM information_schema.column_options LIMIT 0
+expect:
+  columns: table_catalog STRING, table_schema STRING, table_name STRING, column_name STRING, option_name STRING, option_value STRING, option_type STRING
+expect@spanner:
+  columns: table_catalog STRING, table_schema STRING, table_name STRING, column_name STRING, option_name STRING, option_value STRING, option_type STRING, is_inherited STRING
+
+case information_schema_shapes_constraints_and_options
+query:
+  SELECT * FROM information_schema.table_constraints LIMIT 0
+expect:
+  columns: constraint_catalog STRING, constraint_schema STRING, constraint_name STRING, table_catalog STRING, table_schema STRING, table_name STRING, constraint_type STRING, is_deferrable STRING, initially_deferred STRING, enforced STRING
+expect@spanner:
+  same
+query:
+  SELECT * FROM information_schema.key_column_usage LIMIT 0
+expect:
+  columns: constraint_catalog STRING, constraint_schema STRING, constraint_name STRING, table_catalog STRING, table_schema STRING, table_name STRING, column_name STRING, ordinal_position INT64, position_in_unique_constraint INT64
+expect@spanner:
+  same
+query:
+  SELECT * FROM information_schema.referential_constraints LIMIT 0
+expect:
+  columns: constraint_catalog STRING, constraint_schema STRING, constraint_name STRING, unique_constraint_catalog STRING, unique_constraint_schema STRING, unique_constraint_name STRING, match_option STRING, update_rule STRING, delete_rule STRING, spanner_state STRING
+expect@spanner:
+  same
+query:
+  SELECT * FROM information_schema.check_constraints LIMIT 0
+expect:
+  columns: constraint_catalog STRING, constraint_schema STRING, constraint_name STRING, check_clause STRING, spanner_state STRING
+expect@spanner:
+  same
+query:
+  SELECT * FROM information_schema.constraint_column_usage LIMIT 0
+expect:
+  columns: table_catalog STRING, table_schema STRING, table_name STRING, column_name STRING, constraint_catalog STRING, constraint_schema STRING, constraint_name STRING
+expect@spanner:
+  same
+query:
+  SELECT * FROM information_schema.constraint_table_usage LIMIT 0
+expect:
+  columns: table_catalog STRING, table_schema STRING, table_name STRING, constraint_catalog STRING, constraint_schema STRING, constraint_name STRING
+expect@spanner:
+  same
+query:
+  SELECT * FROM information_schema.database_options LIMIT 0
+expect:
+  columns: catalog_name STRING, schema_name STRING, option_name STRING, option_type STRING, option_value STRING
+expect@spanner:
+  same
+query:
+  SELECT * FROM information_schema.spanner_statistics LIMIT 0
+expect:
+  columns: catalog_name STRING, schema_name STRING, package_name STRING, allow_gc STRING
+expect@spanner:
+  same
+query:
+  SELECT * FROM information_schema.change_streams LIMIT 0
+expect:
+  columns: change_stream_catalog STRING, change_stream_schema STRING, change_stream_name STRING, all STRING
+expect@spanner:
+  same
+query:
+  SELECT * FROM information_schema.change_stream_tables LIMIT 0
+expect:
+  columns: change_stream_catalog STRING, change_stream_schema STRING, change_stream_name STRING, table_catalog STRING, table_schema STRING, table_name STRING, all_columns STRING
+expect@spanner:
+  same
+query:
+  SELECT * FROM information_schema.change_stream_columns LIMIT 0
+expect:
+  columns: change_stream_catalog STRING, change_stream_schema STRING, change_stream_name STRING, table_catalog STRING, table_schema STRING, table_name STRING, column_name STRING
+expect@spanner:
+  same
+query:
+  SELECT * FROM information_schema.change_stream_options LIMIT 0
+expect:
+  columns: change_stream_catalog STRING, change_stream_schema STRING, change_stream_name STRING, option_name STRING, option_type STRING, option_value STRING
+expect@spanner:
+  same
+query:
+  SELECT * FROM information_schema.placements LIMIT 0
+expect:
+  columns: placement_name STRING, is_default STRING
+expect@spanner:
+  same
+query:
+  SELECT * FROM information_schema.placement_options LIMIT 0
+expect:
+  columns: placement_name STRING, option_name STRING, option_type STRING, option_value STRING
+expect@spanner:
+  same
+query:
+  SELECT * FROM information_schema.locality_group_options LIMIT 0
+expect:
+  columns: option_name STRING, option_value STRING
+expect@spanner:
+  columns: locality_group_name STRING, option_name STRING, option_value STRING, is_inherited STRING
+
+case pg_catalog_shapes_tables
+query:
+  SELECT * FROM pg_catalog.pg_namespace LIMIT 0
+expect:
+  columns: oid PG_OID, nspname STRING, nspowner PG_OID
+expect@spanner:
+  same
+query:
+  SELECT * FROM pg_catalog.pg_class LIMIT 0
+expect:
+  columns: oid PG_OID, relname STRING, relnamespace PG_OID, reltype PG_OID, reloftype PG_OID, relowner PG_OID, relam PG_OID, relfilenode PG_OID, reltablespace PG_OID, relpages INT64, reltuples FLOAT64, relallvisible INT64, reltoastrelid PG_OID, relhasindex BOOL, relisshared BOOL, relpersistence STRING, relkind STRING, relnatts INT64, relchecks INT64, relhasrules BOOL, relhastriggers BOOL, relhassubclass BOOL, relrowsecurity BOOL, relforcerowsecurity BOOL, relispopulated BOOL, relreplident STRING, relispartition BOOL, relrewrite PG_OID, relfrozenxid INT64, relminmxid INT64, reloptions STRING, relpartbound STRING
+expect@spanner:
+  same
+query:
+  SELECT * FROM pg_catalog.pg_attribute LIMIT 0
+expect:
+  columns: attrelid PG_OID, attname STRING, atttypid PG_OID, attstattarget INT64, attlen INT64, attnum INT64, attndims INT64, attcacheoff INT64, atttypmod INT64, attbyval BOOL, attalign STRING, attstorage STRING, attcompression STRING, attnotnull BOOL, atthasdef BOOL, atthasmissing BOOL, attidentity STRING, attgenerated STRING, attisdropped BOOL, attislocal BOOL, attinhcount INT64, attcollation PG_OID, attoptions STRING, attfdwoptions STRING
+expect@spanner:
+  same
+query:
+  SELECT * FROM pg_catalog.pg_attrdef LIMIT 0
+expect:
+  columns: oid PG_OID, adrelid PG_OID, adnum INT64, adbin STRING
+expect@spanner:
+  same
+query:
+  SELECT * FROM pg_catalog.pg_type LIMIT 0
+expect:
+  columns: oid PG_OID, typname STRING, typnamespace PG_OID, typowner PG_OID, typlen INT64, typbyval BOOL, typtype STRING, typcategory STRING, typispreferred BOOL, typisdefined BOOL, typdelim STRING, typrelid PG_OID, typelem PG_OID, typarray PG_OID, typalign STRING, typstorage STRING, typnotnull BOOL, typbasetype PG_OID, typtypmod INT64, typndims INT64, typcollation PG_OID, typdefaultbin STRING, typdefault STRING
+expect@spanner:
+  same
+query:
+  SELECT * FROM pg_catalog.pg_index LIMIT 0
+expect:
+  columns: indexrelid PG_OID, indrelid PG_OID, indnatts INT64, indnkeyatts INT64, indisunique BOOL, indisprimary BOOL, indisexclusion BOOL, indimmediate BOOL, indisclustered BOOL, indisvalid BOOL, indcheckxmin BOOL, indisready BOOL, indislive BOOL, indisreplident BOOL, indkey ARRAY<INT64>, indcollation ARRAY<INT64>, indclass ARRAY<INT64>, indoption ARRAY<INT64>, indexprs STRING, indpred STRING
+expect@spanner:
+  columns: indexrelid PG_OID, indrelid PG_OID, indnatts INT64, indnkeyatts INT64, indisunique BOOL, indnullsnotdistinct BOOL, indisprimary BOOL, indisexclusion BOOL, indimmediate BOOL, indisclustered BOOL, indisvalid BOOL, indcheckxmin BOOL, indisready BOOL, indislive BOOL, indisreplident BOOL, indkey ARRAY<INT64>, indcollation ARRAY<PG_OID>, indclass ARRAY<PG_OID>, indoption ARRAY<INT64>, indexprs STRING, indpred STRING
+query:
+  SELECT * FROM pg_catalog.pg_constraint LIMIT 0
+expect:
+  columns: oid PG_OID, conname STRING, connamespace PG_OID, contype STRING, condeferrable BOOL, condeferred BOOL, convalidated BOOL, conrelid PG_OID, contypid PG_OID, conindid PG_OID, conparentid PG_OID, confrelid PG_OID, confupdtype STRING, confdeltype STRING, confmatchtype STRING, conislocal BOOL, coninhcount INT64, connoinherit BOOL, conkey ARRAY<INT64>, confkey ARRAY<INT64>, conpfeqop ARRAY<PG_OID>, conppeqop ARRAY<PG_OID>, conffeqop ARRAY<PG_OID>, conexclop ARRAY<PG_OID>, conbin STRING
+expect@spanner:
+  columns: oid PG_OID, conname STRING, connamespace PG_OID, contype STRING, condeferrable BOOL, condeferred BOOL, convalidated BOOL, conrelid PG_OID, contypid PG_OID, conindid PG_OID, conparentid PG_OID, confrelid PG_OID, confupdtype STRING, confdeltype STRING, confmatchtype STRING, conislocal BOOL, coninhcount INT64, connoinherit BOOL, conkey ARRAY<INT64>, confkey ARRAY<INT64>, conpfeqop ARRAY<PG_OID>, conppeqop ARRAY<PG_OID>, conffeqop ARRAY<PG_OID>, conexclop ARRAY<PG_OID>, confdelsetcols ARRAY<INT64>, conbin STRING
+query:
+  SELECT * FROM pg_catalog.pg_am LIMIT 0
+expect:
+  columns: oid PG_OID, amname STRING, amtype STRING
+expect@spanner:
+  same
+query:
+  SELECT * FROM pg_catalog.pg_collation LIMIT 0
+expect:
+  columns: oid PG_OID, collname STRING, collnamespace PG_OID, collowner PG_OID, collprovider STRING, collisdeterministic BOOL, collencoding INT64, collcollate STRING, collctype STRING, colliculocale STRING, collversion STRING
+expect@spanner:
+  same
+query:
+  SELECT * FROM pg_catalog.pg_description LIMIT 0
+expect:
+  columns: objoid PG_OID, classoid PG_OID, objsubid INT64, description STRING
+expect@spanner:
+  same
+query:
+  SELECT * FROM pg_catalog.pg_proc LIMIT 0
+expect:
+  columns: oid PG_OID, proname STRING, pronamespace PG_OID, proowner PG_OID, prolang PG_OID, procost FLOAT64, prorows FLOAT64, provariadic PG_OID, prokind STRING, prosecdef BOOL, proleakproof BOOL, proisstrict BOOL, proretset BOOL, provolatile STRING, proparallel STRING, pronargs INT64, pronargdefaults INT64, prorettype PG_OID, proargtypes ARRAY<PG_OID>, proallargtypes ARRAY<PG_OID>, proargmodes ARRAY<STRING>, proargnames ARRAY<STRING>, proargdefaults STRING, protrftypes ARRAY<PG_OID>, prosrc STRING, probin STRING, prosqlbody STRING, proconfig ARRAY<STRING>
+expect@spanner:
+  same
+query:
+  SELECT * FROM pg_catalog.pg_enum LIMIT 0
+expect:
+  columns: oid PG_OID, enumtypid PG_OID, enumsortorder FLOAT64, enumlabel STRING
+expect@spanner:
+  same
+query:
+  SELECT * FROM pg_catalog.pg_extension LIMIT 0
+expect:
+  columns: oid PG_OID, extname STRING, extowner PG_OID, extnamespace PG_OID, extrelocatable BOOL, extversion STRING, extconfig ARRAY<PG_OID>, extcondition ARRAY<STRING>
+expect@spanner:
+  same
+query:
+  SELECT * FROM pg_catalog.pg_language LIMIT 0
+expect:
+  columns: oid PG_OID, lanname STRING, lanowner PG_OID, lanispl BOOL, lanpltrusted BOOL, lanplcallfoid PG_OID, laninline PG_OID, lanvalidator PG_OID, lanacl STRING
+expect@spanner:
+  same
+query:
+  SELECT * FROM pg_catalog.pg_range LIMIT 0
+expect:
+  columns: rngtypid PG_OID, rngsubtype PG_OID, rngmultitypid PG_OID, rngcollation PG_OID, rngsubopc PG_OID, rngcanonical INT64, rngsubdiff INT64
+expect@spanner:
+  same
+query:
+  SELECT * FROM pg_catalog.pg_sequence LIMIT 0
+expect:
+  columns: seqrelid PG_OID, seqtypid PG_OID, seqstart INT64, seqincrement INT64, seqmax INT64, seqmin INT64, seqcache INT64, seqcycle BOOL
+expect@spanner:
+  same
+
+case pg_catalog_shapes_views
+query:
+  SELECT * FROM pg_catalog.pg_tables LIMIT 0
+expect:
+  columns: schemaname STRING, tablename STRING, tableowner STRING, tablespace STRING, hasindexes BOOL, hasrules BOOL, hastriggers BOOL, rowsecurity BOOL
+expect@spanner:
+  same
+query:
+  SELECT * FROM pg_catalog.pg_views LIMIT 0
+expect:
+  columns: schemaname STRING, viewname STRING, viewowner STRING, definition STRING
+expect@spanner:
+  same
+query:
+  SELECT * FROM pg_catalog.pg_indexes LIMIT 0
+expect:
+  columns: schemaname STRING, tablename STRING, indexname STRING, tablespace STRING, indexdef STRING
+expect@spanner:
+  same
+query:
+  SELECT * FROM pg_catalog.pg_sequences LIMIT 0
+expect:
+  columns: schemaname STRING, sequencename STRING, sequenceowner STRING, start_value INT64, min_value INT64, max_value INT64, increment_by INT64, cycle BOOL, cache_size INT64, last_value INT64
+expect@spanner:
+  same
+query:
+  SELECT * FROM pg_catalog.pg_matviews LIMIT 0
+expect:
+  columns: schemaname STRING, matviewname STRING, matviewowner STRING, tablespace STRING, hasindexes BOOL, ispopulated BOOL, definition STRING
+expect@spanner:
+  same
+query:
+  SELECT * FROM pg_catalog.pg_rules LIMIT 0
+expect:
+  columns: schemaname STRING, tablename STRING, rulename STRING, definition STRING
+expect@spanner:
+  same
+query:
+  SELECT * FROM pg_catalog.pg_policies LIMIT 0
+expect:
+  columns: schemaname STRING, tablename STRING, policyname STRING, permissive STRING, roles ARRAY<STRING>, cmd STRING, qual STRING, with_check STRING
+expect@spanner:
+  same
+query:
+  SELECT * FROM pg_catalog.pg_roles LIMIT 0
+expect:
+  columns: rolname STRING, rolsuper BOOL, rolinherit BOOL, rolcreaterole BOOL, rolcreatedb BOOL, rolcanlogin BOOL, rolreplication BOOL, rolconnlimit INT64, rolpassword STRING, rolvaliduntil TIMESTAMP, rolbypassrls BOOL, rolconfig ARRAY<STRING>, oid PG_OID
+expect@spanner:
+  same
+query:
+  SELECT * FROM pg_catalog.pg_settings LIMIT 0
+expect:
+  columns: name STRING, setting STRING, unit STRING, category STRING, short_desc STRING, extra_desc STRING, context STRING, vartype STRING, source STRING, min_val STRING, max_val STRING, enumvals ARRAY<STRING>, boot_val STRING, reset_val STRING, sourcefile STRING, sourceline INT64, pending_restart BOOL
+expect@spanner:
+  same
+query:
+  SELECT * FROM pg_catalog.pg_available_extensions LIMIT 0
+expect:
+  columns: name STRING, default_version STRING, installed_version STRING, comment STRING
+expect@spanner:
+  same
+query:
+  SELECT * FROM pg_catalog.pg_available_extension_versions LIMIT 0
+expect:
+  columns: name STRING, version STRING, installed BOOL, superuser BOOL, trusted BOOL, relocatable BOOL, schema STRING, requires ARRAY<STRING>, comment STRING
+expect@spanner:
+  same
+query:
+  SELECT * FROM pg_catalog.pg_backend_memory_contexts LIMIT 0
+expect:
+  columns: name STRING, ident STRING, parent STRING, level INT64, total_bytes INT64, total_nblocks INT64, free_bytes INT64, free_chunks INT64, used_bytes INT64
+expect@spanner:
+  same
+query:
+  SELECT * FROM pg_catalog.pg_config LIMIT 0
+expect:
+  columns: name STRING, setting STRING
+expect@spanner:
+  same
+query:
+  SELECT * FROM pg_catalog.pg_cursors LIMIT 0
+expect:
+  columns: name STRING, statement STRING, is_holdable BOOL, is_binary BOOL, is_scrollable BOOL, creation_time TIMESTAMP
+expect@spanner:
+  same
+query:
+  SELECT * FROM pg_catalog.pg_file_settings LIMIT 0
+expect:
+  columns: sourcefile STRING, sourceline INT64, seqno INT64, name STRING, setting STRING, applied BOOL, error STRING
+expect@spanner:
+  same
+query:
+  SELECT * FROM pg_catalog.pg_hba_file_rules LIMIT 0
+expect:
+  columns: line_number INT64, type STRING, database ARRAY<STRING>, user_name ARRAY<STRING>, address STRING, netmask STRING, auth_method STRING, options ARRAY<STRING>, error STRING
+expect@spanner:
+  same
+query:
+  SELECT * FROM pg_catalog.pg_prepared_xacts LIMIT 0
+expect:
+  columns: transaction INT64, gid STRING, prepared TIMESTAMP, owner STRING, database STRING
+expect@spanner:
+  same
+query:
+  SELECT * FROM pg_catalog.pg_publication_tables LIMIT 0
+expect:
+  columns: pubname STRING, schemaname STRING, tablename STRING
+expect@spanner:
+  same
+query:
+  SELECT * FROM pg_catalog.pg_shmem_allocations LIMIT 0
+expect:
+  columns: name STRING, off INT64, size INT64, allocated_size INT64
+expect@spanner:
+  same
+
+# pg_class lists these information_schema views, but the emulator does not serve them.
+case information_schema_relations_not_served
+query:
+  SELECT * FROM information_schema.routines LIMIT 0
+expect:
+  error: INVALID_ARGUMENT
+  message: relation "information_schema.routines" does not exist
+expect@spanner:
+  columns: specific_catalog STRING, specific_schema STRING, specific_name STRING, routine_catalog STRING, routine_schema STRING, routine_name STRING, routine_type STRING, module_catalog STRING, module_schema STRING, module_name STRING, udt_catalog STRING, udt_schema STRING, udt_name STRING, data_type STRING, character_maximum_length INT64, character_octet_length INT64, character_set_catalog STRING, character_set_schema STRING, character_set_name STRING, collation_catalog STRING, collation_schema STRING, collation_name STRING, numeric_precision INT64, numeric_precision_radix INT64, numeric_scale INT64, datetime_precision INT64, interval_type STRING, interval_precision INT64, type_udt_catalog STRING, type_udt_schema STRING, type_udt_name STRING, scope_catalog STRING, scope_schema STRING, scope_name STRING, maximum_cardinality INT64, dtd_identifier STRING, routine_body STRING, routine_definition STRING, external_name STRING, external_language STRING, parameter_style STRING, is_deterministic STRING, sql_data_access STRING, is_null_call STRING, sql_path STRING, schema_level_routine STRING, max_dynamic_result_sets STRING, is_user_defined_cast STRING, is_implicitly_invocable STRING, security_type STRING, to_sql_specific_catalog STRING, to_sql_specific_schema STRING, to_sql_specific_name STRING, as_locator STRING, created TIMESTAMP, last_altered TIMESTAMP, new_savepoint_level STRING, is_udt_dependent STRING, result_cast_from_data_type STRING, result_cast_as_locator STRING, result_cast_char_max_length INT64, result_cast_char_octet_length INT64, result_cast_char_set_catalog STRING, result_cast_char_set_schema STRING, result_cast_char_set_name STRING, result_cast_collation_catalog STRING, result_cast_collation_schema STRING, result_cast_collation_name STRING, result_cast_numeric_precision INT64, result_cast_numeric_precision_radix INT64, result_cast_numeric_scale INT64, result_cast_datetime_precision INT64, result_cast_interval_type STRING, result_cast_interval_precision INT64, result_cast_type_udt_catalog STRING, result_cast_type_udt_schema STRING, result_cast_type_udt_name STRING, result_cast_scope_catalog STRING, result_cast_scope_schema STRING, result_cast_scope_name STRING, result_cast_maximum_cardinality INT64, result_cast_dtd_identifier STRING, spanner_type STRING, spanner_determinism STRING
+query:
+  SELECT * FROM information_schema.parameters LIMIT 0
+expect:
+  error: INVALID_ARGUMENT
+  message: relation "information_schema.parameters" does not exist
+expect@spanner:
+  columns: specific_catalog STRING, specific_schema STRING, specific_name STRING, ordinal_position INT64, parameter_mode STRING, is_result STRING, as_locator STRING, parameter_name STRING, data_type STRING, character_maximum_length INT64, character_octet_length INT64, character_set_catalog STRING, character_set_schema STRING, character_set_name STRING, collation_catalog STRING, collation_schema STRING, collation_name STRING, numeric_precision INT64, numeric_precision_radix INT64, numeric_scale INT64, datetime_precision INT64, interval_type STRING, interval_precision INT64, udt_catalog STRING, udt_schema STRING, udt_name STRING, scope_catalog STRING, scope_schema STRING, scope_name STRING, maximum_cardinality INT64, dtd_identifier STRING, parameter_default STRING, spanner_type STRING
+query:
+  SELECT * FROM information_schema.table_privileges LIMIT 0
+expect:
+  error: INVALID_ARGUMENT
+  message: relation "information_schema.table_privileges" does not exist
+expect@spanner:
+  columns: grantor STRING, grantee STRING, table_catalog STRING, table_schema STRING, table_name STRING, privilege_type STRING, is_grantable STRING, with_hierarchy STRING
+query:
+  SELECT * FROM information_schema.applicable_roles LIMIT 0
+expect:
+  error: INVALID_ARGUMENT
+  message: relation "information_schema.applicable_roles" does not exist
+expect@spanner:
+  columns: grantee STRING, role_name STRING, is_grantable STRING
+
+case system_relations_listed
+query:
+  SELECT n.nspname, c.relname, c.relkind
+  FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname <> 'public'
+  ORDER BY n.nspname, c.relname
+expect:
+  columns: nspname STRING, relname STRING, relkind STRING
+  ["information_schema","applicable_roles","v"]
+  ["information_schema","change_stream_columns","v"]
+  ["information_schema","change_stream_options","v"]
+  ["information_schema","change_stream_privileges","v"]
+  ["information_schema","change_stream_tables","v"]
+  ["information_schema","change_streams","v"]
+  ["information_schema","check_constraints","v"]
+  ["information_schema","column_column_usage","v"]
+  ["information_schema","column_options","v"]
+  ["information_schema","column_privileges","v"]
+  ["information_schema","columns","v"]
+  ["information_schema","constraint_column_usage","v"]
+  ["information_schema","constraint_table_usage","v"]
+  ["information_schema","database_options","v"]
+  ["information_schema","enabled_roles","v"]
+  ["information_schema","index_columns","v"]
+  ["information_schema","indexes","v"]
+  ["information_schema","information_schema_catalog_name","v"]
+  ["information_schema","key_column_usage","v"]
+  ["information_schema","parameters","v"]
+  ["information_schema","placement_options","v"]
+  ["information_schema","placements","v"]
+  ["information_schema","referential_constraints","v"]
+  ["information_schema","role_change_stream_grants","v"]
+  ["information_schema","role_column_grants","v"]
+  ["information_schema","role_routine_grants","v"]
+  ["information_schema","role_table_grants","v"]
+  ["information_schema","routine_options","v"]
+  ["information_schema","routine_privileges","v"]
+  ["information_schema","routines","v"]
+  ["information_schema","schemata","v"]
+  ["information_schema","sequences","v"]
+  ["information_schema","spanner_statistics","v"]
+  ["information_schema","table_constraints","v"]
+  ["information_schema","table_privileges","v"]
+  ["information_schema","tables","v"]
+  ["information_schema","views","v"]
+  ["pg_catalog","pg_am","r"]
+  ["pg_catalog","pg_attrdef","r"]
+  ["pg_catalog","pg_attribute","r"]
+  ["pg_catalog","pg_available_extension_versions","v"]
+  ["pg_catalog","pg_available_extensions","v"]
+  ["pg_catalog","pg_backend_memory_contexts","v"]
+  ["pg_catalog","pg_class","r"]
+  ["pg_catalog","pg_collation","r"]
+  ["pg_catalog","pg_config","v"]
+  ["pg_catalog","pg_constraint","r"]
+  ["pg_catalog","pg_cursors","v"]
+  ["pg_catalog","pg_description","r"]
+  ["pg_catalog","pg_enum","r"]
+  ["pg_catalog","pg_extension","r"]
+  ["pg_catalog","pg_file_settings","v"]
+  ["pg_catalog","pg_hba_file_rules","v"]
+  ["pg_catalog","pg_index","r"]
+  ["pg_catalog","pg_indexes","v"]
+  ["pg_catalog","pg_language","r"]
+  ["pg_catalog","pg_matviews","v"]
+  ["pg_catalog","pg_namespace","r"]
+  ["pg_catalog","pg_policies","v"]
+  ["pg_catalog","pg_prepared_xacts","v"]
+  ["pg_catalog","pg_proc","r"]
+  ["pg_catalog","pg_publication_tables","v"]
+  ["pg_catalog","pg_range","r"]
+  ["pg_catalog","pg_roles","v"]
+  ["pg_catalog","pg_rules","v"]
+  ["pg_catalog","pg_sequence","r"]
+  ["pg_catalog","pg_sequences","v"]
+  ["pg_catalog","pg_settings","v"]
+  ["pg_catalog","pg_shmem_allocations","v"]
+  ["pg_catalog","pg_tables","v"]
+  ["pg_catalog","pg_type","r"]
+  ["pg_catalog","pg_views","v"]
+  ["spanner_sys","active_partitioned_dmls","v"]
+  ["spanner_sys","active_queries_summary","v"]
+  ["spanner_sys","lock_stats_top_10minute","v"]
+  ["spanner_sys","lock_stats_top_hour","v"]
+  ["spanner_sys","lock_stats_top_minute","v"]
+  ["spanner_sys","lock_stats_total_10minute","v"]
+  ["spanner_sys","lock_stats_total_hour","v"]
+  ["spanner_sys","lock_stats_total_minute","v"]
+  ["spanner_sys","oldest_active_queries","v"]
+  ["spanner_sys","query_profiles_top_10minute","v"]
+  ["spanner_sys","query_profiles_top_hour","v"]
+  ["spanner_sys","query_profiles_top_minute","v"]
+  ["spanner_sys","query_stats_top_10minute","v"]
+  ["spanner_sys","query_stats_top_hour","v"]
+  ["spanner_sys","query_stats_top_minute","v"]
+  ["spanner_sys","query_stats_total_10minute","v"]
+  ["spanner_sys","query_stats_total_hour","v"]
+  ["spanner_sys","query_stats_total_minute","v"]
+  ["spanner_sys","read_stats_top_10minute","v"]
+  ["spanner_sys","read_stats_top_hour","v"]
+  ["spanner_sys","read_stats_top_minute","v"]
+  ["spanner_sys","read_stats_total_10minute","v"]
+  ["spanner_sys","read_stats_total_hour","v"]
+  ["spanner_sys","read_stats_total_minute","v"]
+  ["spanner_sys","row_deletion_policies","v"]
+  ["spanner_sys","supported_optimizer_versions","v"]
+  ["spanner_sys","table_operations_stats_10minute","v"]
+  ["spanner_sys","table_operations_stats_hour","v"]
+  ["spanner_sys","table_operations_stats_minute","v"]
+  ["spanner_sys","table_sizes_stats_1hour","v"]
+  ["spanner_sys","txn_stats_top_10minute","v"]
+  ["spanner_sys","txn_stats_top_hour","v"]
+  ["spanner_sys","txn_stats_top_minute","v"]
+  ["spanner_sys","txn_stats_total_10minute","v"]
+  ["spanner_sys","txn_stats_total_hour","v"]
+  ["spanner_sys","txn_stats_total_minute","v"]
+expect@spanner:
+  columns: nspname STRING, relname STRING, relkind STRING
+  ["information_schema","applicable_roles","v"]
+  ["information_schema","change_stream_columns","v"]
+  ["information_schema","change_stream_options","v"]
+  ["information_schema","change_stream_privileges","v"]
+  ["information_schema","change_stream_tables","v"]
+  ["information_schema","change_streams","v"]
+  ["information_schema","check_constraints","v"]
+  ["information_schema","column_column_usage","v"]
+  ["information_schema","column_options","v"]
+  ["information_schema","column_privileges","v"]
+  ["information_schema","columns","v"]
+  ["information_schema","constraint_column_usage","v"]
+  ["information_schema","constraint_table_usage","v"]
+  ["information_schema","database_options","v"]
+  ["information_schema","enabled_roles","v"]
+  ["information_schema","index_columns","v"]
+  ["information_schema","index_options","v"]
+  ["information_schema","indexes","v"]
+  ["information_schema","information_schema_catalog_name","v"]
+  ["information_schema","key_column_usage","v"]
+  ["information_schema","locality_group_options","v"]
+  ["information_schema","parameters","v"]
+  ["information_schema","placement_options","v"]
+  ["information_schema","placements","v"]
+  ["information_schema","referential_constraints","v"]
+  ["information_schema","role_change_stream_grants","v"]
+  ["information_schema","role_column_grants","v"]
+  ["information_schema","role_routine_grants","v"]
+  ["information_schema","role_table_grants","v"]
+  ["information_schema","routine_options","v"]
+  ["information_schema","routine_privileges","v"]
+  ["information_schema","routines","v"]
+  ["information_schema","schemata","v"]
+  ["information_schema","sequences","v"]
+  ["information_schema","spanner_statistics","v"]
+  ["information_schema","table_constraints","v"]
+  ["information_schema","table_options","v"]
+  ["information_schema","table_privileges","v"]
+  ["information_schema","table_synonyms","v"]
+  ["information_schema","tables","v"]
+  ["information_schema","views","v"]
+  ["pg_catalog","pg_am","r"]
+  ["pg_catalog","pg_attrdef","r"]
+  ["pg_catalog","pg_attribute","r"]
+  ["pg_catalog","pg_available_extension_versions","v"]
+  ["pg_catalog","pg_available_extensions","v"]
+  ["pg_catalog","pg_backend_memory_contexts","v"]
+  ["pg_catalog","pg_class","r"]
+  ["pg_catalog","pg_collation","r"]
+  ["pg_catalog","pg_config","v"]
+  ["pg_catalog","pg_constraint","r"]
+  ["pg_catalog","pg_cursors","v"]
+  ["pg_catalog","pg_description","r"]
+  ["pg_catalog","pg_enum","r"]
+  ["pg_catalog","pg_extension","r"]
+  ["pg_catalog","pg_file_settings","v"]
+  ["pg_catalog","pg_hba_file_rules","v"]
+  ["pg_catalog","pg_index","r"]
+  ["pg_catalog","pg_indexes","v"]
+  ["pg_catalog","pg_language","r"]
+  ["pg_catalog","pg_matviews","v"]
+  ["pg_catalog","pg_namespace","r"]
+  ["pg_catalog","pg_policies","v"]
+  ["pg_catalog","pg_prepared_xacts","v"]
+  ["pg_catalog","pg_proc","r"]
+  ["pg_catalog","pg_publication_tables","v"]
+  ["pg_catalog","pg_range","r"]
+  ["pg_catalog","pg_roles","v"]
+  ["pg_catalog","pg_rules","v"]
+  ["pg_catalog","pg_sequence","r"]
+  ["pg_catalog","pg_sequences","v"]
+  ["pg_catalog","pg_settings","v"]
+  ["pg_catalog","pg_shmem_allocations","v"]
+  ["pg_catalog","pg_tables","v"]
+  ["pg_catalog","pg_type","r"]
+  ["pg_catalog","pg_views","v"]
+  ["spanner_sys","active_batch_operations","v"]
+  ["spanner_sys","active_partitioned_dmls","v"]
+  ["spanner_sys","active_queries_summary","v"]
+  ["spanner_sys","batch_operations","v"]
+  ["spanner_sys","column_operations_stats_10minute","v"]
+  ["spanner_sys","column_operations_stats_hour","v"]
+  ["spanner_sys","column_operations_stats_minute","v"]
+  ["spanner_sys","lock_stats_top_10minute","v"]
+  ["spanner_sys","lock_stats_top_hour","v"]
+  ["spanner_sys","lock_stats_top_minute","v"]
+  ["spanner_sys","lock_stats_total_10minute","v"]
+  ["spanner_sys","lock_stats_total_hour","v"]
+  ["spanner_sys","lock_stats_total_minute","v"]
+  ["spanner_sys","oldest_active_queries","v"]
+  ["spanner_sys","query_profiles_top_10minute","v"]
+  ["spanner_sys","query_profiles_top_hour","v"]
+  ["spanner_sys","query_profiles_top_minute","v"]
+  ["spanner_sys","query_recommendations","v"]
+  ["spanner_sys","query_stats_top_10minute","v"]
+  ["spanner_sys","query_stats_top_hour","v"]
+  ["spanner_sys","query_stats_top_minute","v"]
+  ["spanner_sys","query_stats_total_10minute","v"]
+  ["spanner_sys","query_stats_total_hour","v"]
+  ["spanner_sys","query_stats_total_minute","v"]
+  ["spanner_sys","read_stats_top_10minute","v"]
+  ["spanner_sys","read_stats_top_hour","v"]
+  ["spanner_sys","read_stats_top_minute","v"]
+  ["spanner_sys","read_stats_total_10minute","v"]
+  ["spanner_sys","read_stats_total_hour","v"]
+  ["spanner_sys","read_stats_total_minute","v"]
+  ["spanner_sys","row_deletion_policies","v"]
+  ["spanner_sys","schema_recommendations","v"]
+  ["spanner_sys","split_hotness_stats_top_minute","v"]
+  ["spanner_sys","split_stats_top_10minute","v"]
+  ["spanner_sys","split_stats_top_hour","v"]
+  ["spanner_sys","split_stats_top_minute","v"]
+  ["spanner_sys","supported_optimizer_versions","v"]
+  ["spanner_sys","table_operations_stats_10minute","v"]
+  ["spanner_sys","table_operations_stats_hour","v"]
+  ["spanner_sys","table_operations_stats_minute","v"]
+  ["spanner_sys","table_sizes_stats_1hour","v"]
+  ["spanner_sys","table_sizes_stats_per_locality_group_1hour","v"]
+  ["spanner_sys","tasks","v"]
+  ["spanner_sys","txn_stats_top_10minute","v"]
+  ["spanner_sys","txn_stats_top_hour","v"]
+  ["spanner_sys","txn_stats_top_minute","v"]
+  ["spanner_sys","txn_stats_total_10minute","v"]
+  ["spanner_sys","txn_stats_total_hour","v"]
+  ["spanner_sys","txn_stats_total_minute","v"]
+  ["spanner_sys","user_split_points","v"]
+query:
+  SELECT table_schema, table_name, table_type, spanner_state
+  FROM information_schema.tables
+  WHERE table_schema <> 'public'
+  ORDER BY table_schema, table_name
+expect:
+  columns: table_schema STRING, table_name STRING, table_type STRING, spanner_state STRING
+  ["information_schema","change_stream_columns","VIEW",null]
+  ["information_schema","change_stream_options","VIEW",null]
+  ["information_schema","change_stream_tables","VIEW",null]
+  ["information_schema","change_streams","VIEW",null]
+  ["information_schema","check_constraints","VIEW",null]
+  ["information_schema","column_column_usage","VIEW",null]
+  ["information_schema","column_options","VIEW",null]
+  ["information_schema","columns","VIEW",null]
+  ["information_schema","constraint_column_usage","VIEW",null]
+  ["information_schema","constraint_table_usage","VIEW",null]
+  ["information_schema","database_options","VIEW",null]
+  ["information_schema","index_columns","VIEW",null]
+  ["information_schema","indexes","VIEW",null]
+  ["information_schema","key_column_usage","VIEW",null]
+  ["information_schema","locality_group_options","VIEW",null]
+  ["information_schema","placement_options","VIEW",null]
+  ["information_schema","placements","VIEW",null]
+  ["information_schema","referential_constraints","VIEW",null]
+  ["information_schema","schemata","VIEW",null]
+  ["information_schema","sequences","VIEW",null]
+  ["information_schema","spanner_statistics","VIEW",null]
+  ["information_schema","table_constraints","VIEW",null]
+  ["information_schema","tables","VIEW",null]
+  ["information_schema","views","VIEW",null]
+  ["spanner_sys","SUPPORTED_OPTIMIZER_VERSIONS","VIEW",null]
+expect@spanner:
+  columns: table_schema STRING, table_name STRING, table_type STRING, spanner_state STRING
+  ["information_schema","applicable_roles","VIEW",null]
+  ["information_schema","change_stream_columns","VIEW",null]
+  ["information_schema","change_stream_options","VIEW",null]
+  ["information_schema","change_stream_privileges","VIEW",null]
+  ["information_schema","change_stream_tables","VIEW",null]
+  ["information_schema","change_streams","VIEW",null]
+  ["information_schema","check_constraints","VIEW",null]
+  ["information_schema","column_column_usage","VIEW",null]
+  ["information_schema","column_options","VIEW",null]
+  ["information_schema","column_privileges","VIEW",null]
+  ["information_schema","columns","VIEW",null]
+  ["information_schema","constraint_column_usage","VIEW",null]
+  ["information_schema","constraint_table_usage","VIEW",null]
+  ["information_schema","database_options","VIEW",null]
+  ["information_schema","enabled_roles","VIEW",null]
+  ["information_schema","index_columns","VIEW",null]
+  ["information_schema","index_options","VIEW",null]
+  ["information_schema","indexes","VIEW",null]
+  ["information_schema","information_schema_catalog_name","VIEW",null]
+  ["information_schema","key_column_usage","VIEW",null]
+  ["information_schema","locality_group_options","VIEW",null]
+  ["information_schema","parameters","VIEW",null]
+  ["information_schema","placement_options","VIEW",null]
+  ["information_schema","placements","VIEW",null]
+  ["information_schema","referential_constraints","VIEW",null]
+  ["information_schema","role_change_stream_grants","VIEW",null]
+  ["information_schema","role_column_grants","VIEW",null]
+  ["information_schema","role_routine_grants","VIEW",null]
+  ["information_schema","role_table_grants","VIEW",null]
+  ["information_schema","routine_options","VIEW",null]
+  ["information_schema","routine_privileges","VIEW",null]
+  ["information_schema","routines","VIEW",null]
+  ["information_schema","schemata","VIEW",null]
+  ["information_schema","sequences","VIEW",null]
+  ["information_schema","spanner_statistics","VIEW",null]
+  ["information_schema","table_constraints","VIEW",null]
+  ["information_schema","table_options","VIEW",null]
+  ["information_schema","table_privileges","VIEW",null]
+  ["information_schema","table_synonyms","VIEW",null]
+  ["information_schema","tables","VIEW",null]
+  ["information_schema","views","VIEW",null]
+  ["spanner_sys","active_batch_operations","VIEW",null]
+  ["spanner_sys","active_partitioned_dmls","VIEW",null]
+  ["spanner_sys","active_queries_summary","VIEW",null]
+  ["spanner_sys","batch_operations","VIEW",null]
+  ["spanner_sys","column_operations_stats_10minute","VIEW",null]
+  ["spanner_sys","column_operations_stats_hour","VIEW",null]
+  ["spanner_sys","column_operations_stats_minute","VIEW",null]
+  ["spanner_sys","graph_operation_execution_status","VIEW",null]
+  ["spanner_sys","lock_stats_top_10minute","VIEW",null]
+  ["spanner_sys","lock_stats_top_hour","VIEW",null]
+  ["spanner_sys","lock_stats_top_minute","VIEW",null]
+  ["spanner_sys","lock_stats_total_10minute","VIEW",null]
+  ["spanner_sys","lock_stats_total_hour","VIEW",null]
+  ["spanner_sys","lock_stats_total_minute","VIEW",null]
+  ["spanner_sys","oldest_active_queries","VIEW",null]
+  ["spanner_sys","query_profiles_top_10minute","VIEW",null]
+  ["spanner_sys","query_profiles_top_hour","VIEW",null]
+  ["spanner_sys","query_profiles_top_minute","VIEW",null]
+  ["spanner_sys","query_recommendations","VIEW",null]
+  ["spanner_sys","query_stats_top_10minute","VIEW",null]
+  ["spanner_sys","query_stats_top_hour","VIEW",null]
+  ["spanner_sys","query_stats_top_minute","VIEW",null]
+  ["spanner_sys","query_stats_total_10minute","VIEW",null]
+  ["spanner_sys","query_stats_total_hour","VIEW",null]
+  ["spanner_sys","query_stats_total_minute","VIEW",null]
+  ["spanner_sys","read_stats_top_10minute","VIEW",null]
+  ["spanner_sys","read_stats_top_hour","VIEW",null]
+  ["spanner_sys","read_stats_top_minute","VIEW",null]
+  ["spanner_sys","read_stats_total_10minute","VIEW",null]
+  ["spanner_sys","read_stats_total_hour","VIEW",null]
+  ["spanner_sys","read_stats_total_minute","VIEW",null]
+  ["spanner_sys","row_deletion_policies","VIEW",null]
+  ["spanner_sys","schema_recommendations","VIEW",null]
+  ["spanner_sys","split_hotness_stats_top_minute","VIEW",null]
+  ["spanner_sys","split_stats_top_10minute","VIEW",null]
+  ["spanner_sys","split_stats_top_hour","VIEW",null]
+  ["spanner_sys","split_stats_top_minute","VIEW",null]
+  ["spanner_sys","supported_optimizer_versions","VIEW",null]
+  ["spanner_sys","table_operations_stats_10minute","VIEW",null]
+  ["spanner_sys","table_operations_stats_hour","VIEW",null]
+  ["spanner_sys","table_operations_stats_minute","VIEW",null]
+  ["spanner_sys","table_sizes_stats_1hour","VIEW",null]
+  ["spanner_sys","table_sizes_stats_per_locality_group_1hour","VIEW",null]
+  ["spanner_sys","tasks","VIEW",null]
+  ["spanner_sys","txn_stats_top_10minute","VIEW",null]
+  ["spanner_sys","txn_stats_top_hour","VIEW",null]
+  ["spanner_sys","txn_stats_top_minute","VIEW",null]
+  ["spanner_sys","txn_stats_total_10minute","VIEW",null]
+  ["spanner_sys","txn_stats_total_hour","VIEW",null]
+  ["spanner_sys","txn_stats_total_minute","VIEW",null]
+  ["spanner_sys","user_split_points","VIEW",null]
+  ["spanner_sys","vector_index_metrics_history","VIEW",null]
+query:
+  SELECT schema_name, schema_owner, effective_timestamp
+  FROM information_schema.schemata
+  ORDER BY schema_name
+expect:
+  columns: schema_name STRING, schema_owner STRING, effective_timestamp INT64
+  ["information_schema","","0"]
+  ["pg_catalog","","0"]
+  ["public","","0"]
+  ["spanner_sys","","0"]
+expect@spanner:
+  columns: schema_name STRING, schema_owner STRING, effective_timestamp INT64
+  ["information_schema","spanner_system",null]
+  ["pg_catalog","spanner_system",null]
+  ["public","spanner_admin","<any>"]
+  ["spanner_sys","spanner_system",null]
+
+case information_schema_columns_of_catalog_views
+query:
+  SELECT table_schema, table_name, column_name, ordinal_position, data_type, spanner_type, is_nullable
+  FROM information_schema.columns
+  WHERE table_schema IN ('information_schema', 'pg_catalog') AND table_name IN ('schemata', 'tables', 'pg_namespace', 'pg_tables')
+  ORDER BY table_schema, table_name, ordinal_position
+expect:
+  columns: table_schema STRING, table_name STRING, column_name STRING, ordinal_position INT64, data_type STRING, spanner_type STRING, is_nullable STRING
+  ["information_schema","schemata","catalog_name","1","character varying","character varying","YES"]
+  ["information_schema","schemata","schema_name","2","character varying","character varying","YES"]
+  ["information_schema","schemata","schema_owner","3","character varying","character varying","YES"]
+  ["information_schema","schemata","default_character_set_catalog","4","character varying","character varying","YES"]
+  ["information_schema","schemata","default_character_set_schema","5","character varying","character varying","YES"]
+  ["information_schema","schemata","default_character_set_name","6","character varying","character varying","YES"]
+  ["information_schema","schemata","sql_path","7","character varying","character varying","YES"]
+  ["information_schema","schemata","effective_timestamp","8","bigint","bigint","YES"]
+  ["information_schema","tables","table_catalog","1","character varying","character varying","YES"]
+  ["information_schema","tables","table_schema","2","character varying","character varying","YES"]
+  ["information_schema","tables","table_name","3","character varying","character varying","YES"]
+  ["information_schema","tables","table_type","4","character varying","character varying","YES"]
+  ["information_schema","tables","self_referencing_column_name","5","character varying","character varying","YES"]
+  ["information_schema","tables","reference_generation","6","character varying","character varying","YES"]
+  ["information_schema","tables","user_defined_type_catalog","7","character varying","character varying","YES"]
+  ["information_schema","tables","user_defined_type_schema","8","character varying","character varying","YES"]
+  ["information_schema","tables","user_defined_type_name","9","character varying","character varying","YES"]
+  ["information_schema","tables","is_insertable_into","10","character varying","character varying","YES"]
+  ["information_schema","tables","is_typed","11","character varying","character varying","YES"]
+  ["information_schema","tables","commit_action","12","character varying","character varying","YES"]
+  ["information_schema","tables","parent_table_name","13","character varying","character varying","YES"]
+  ["information_schema","tables","on_delete_action","14","character varying","character varying","YES"]
+  ["information_schema","tables","spanner_state","15","character varying","character varying","YES"]
+  ["information_schema","tables","interleave_type","16","character varying","character varying","YES"]
+  ["information_schema","tables","row_deletion_policy_expression","17","character varying","character varying","YES"]
+expect@spanner:
+  columns: table_schema STRING, table_name STRING, column_name STRING, ordinal_position INT64, data_type STRING, spanner_type STRING, is_nullable STRING
+  ["information_schema","schemata","catalog_name","1","character varying","character varying","YES"]
+  ["information_schema","schemata","schema_name","2","character varying","character varying","YES"]
+  ["information_schema","schemata","schema_owner","3","character varying","character varying","YES"]
+  ["information_schema","schemata","default_character_set_catalog","4","character varying","character varying","YES"]
+  ["information_schema","schemata","default_character_set_schema","5","character varying","character varying","YES"]
+  ["information_schema","schemata","default_character_set_name","6","character varying","character varying","YES"]
+  ["information_schema","schemata","sql_path","7","character varying","character varying","YES"]
+  ["information_schema","schemata","effective_timestamp","8","bigint","bigint","YES"]
+  ["information_schema","tables","table_catalog","1","character varying","character varying","YES"]
+  ["information_schema","tables","table_schema","2","character varying","character varying","YES"]
+  ["information_schema","tables","table_name","3","character varying","character varying","YES"]
+  ["information_schema","tables","table_type","4","character varying","character varying","YES"]
+  ["information_schema","tables","self_referencing_column_name","5","character varying","character varying","YES"]
+  ["information_schema","tables","reference_generation","6","character varying","character varying","YES"]
+  ["information_schema","tables","user_defined_type_catalog","7","character varying","character varying","YES"]
+  ["information_schema","tables","user_defined_type_schema","8","character varying","character varying","YES"]
+  ["information_schema","tables","user_defined_type_name","9","character varying","character varying","YES"]
+  ["information_schema","tables","is_insertable_into","10","character varying","character varying","YES"]
+  ["information_schema","tables","is_typed","11","character varying","character varying","YES"]
+  ["information_schema","tables","commit_action","12","character varying","character varying","YES"]
+  ["information_schema","tables","parent_table_name","13","character varying","character varying","YES"]
+  ["information_schema","tables","on_delete_action","14","character varying","character varying","YES"]
+  ["information_schema","tables","spanner_state","15","character varying","character varying","YES"]
+  ["information_schema","tables","interleave_type","16","character varying","character varying","YES"]
+  ["information_schema","tables","row_deletion_policy_expression","17","character varying","character varying","YES"]
+  ["pg_catalog","pg_namespace","oid","1","oid","oid","YES"]
+  ["pg_catalog","pg_namespace","nspname","2","character varying","character varying","YES"]
+  ["pg_catalog","pg_namespace","nspowner","3","oid","oid","YES"]
+  ["pg_catalog","pg_tables","schemaname","1","character varying","character varying","YES"]
+  ["pg_catalog","pg_tables","tablename","2","character varying","character varying","YES"]
+  ["pg_catalog","pg_tables","tableowner","3","character varying","character varying","YES"]
+  ["pg_catalog","pg_tables","tablespace","4","character varying","character varying","YES"]
+  ["pg_catalog","pg_tables","hasindexes","5","boolean","boolean","YES"]
+  ["pg_catalog","pg_tables","hasrules","6","boolean","boolean","YES"]
+  ["pg_catalog","pg_tables","hastriggers","7","boolean","boolean","YES"]
+  ["pg_catalog","pg_tables","rowsecurity","8","boolean","boolean","YES"]
+
+case pg_type_builtin_types
+query:
+  SELECT oid, typname, typlen, typbyval, typtype, typcategory, typelem, typarray, typdelim, typnotnull
+  FROM pg_catalog.pg_type
+  WHERE typname IN ('bool', 'bytea', 'int8', 'float4', 'float8', 'numeric', 'varchar', 'text', 'date', 'timestamptz', 'jsonb', 'oid', 'interval', '_int8', '_varchar', '_jsonb')
+  ORDER BY oid
+expect:
+  columns: oid PG_OID, typname STRING, typlen INT64, typbyval BOOL, typtype STRING, typcategory STRING, typelem PG_OID, typarray PG_OID, typdelim STRING, typnotnull BOOL
+  ["16","bool","1",true,"b","B","0","1000",",",null]
+  ["17","bytea","-1",false,"b","U","0","1001",",",null]
+  ["20","int8","8",true,"b","N","0","1016",",",null]
+  ["25","text","-1",false,"b","S","0","1009",",",null]
+  ["26","oid","4",true,"b","N","0","1028",",",null]
+  ["700","float4","4",true,"b","N","0","1021",",",null]
+  ["701","float8","8",true,"b","N","0","1022",",",null]
+  ["1015","_varchar","-1",false,"b","A","1043","0",",",null]
+  ["1016","_int8","-1",false,"b","A","20","0",",",null]
+  ["1043","varchar","-1",false,"b","S","0","1015",",",null]
+  ["1082","date","4",true,"b","D","0","1182",",",null]
+  ["1184","timestamptz","8",true,"b","D","0","1185",",",null]
+  ["1186","interval","16",false,"b","T","0","1187",",",null]
+  ["1700","numeric","-1",false,"b","N","0","1231",",",null]
+  ["3802","jsonb","-1",false,"b","U","0","3807",",",null]
+  ["3807","_jsonb","-1",false,"b","A","3802","0",",",null]
+expect@spanner:
+  same

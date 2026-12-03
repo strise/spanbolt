@@ -56,6 +56,14 @@
       "total": 6,
       "unimplemented": 0
     },
+    "catalog": {
+      "error": 0,
+      "fail": 6,
+      "pass": 23,
+      "skipped": 0,
+      "total": 29,
+      "unimplemented": 0
+    },
     "change_stream": {
       "error": 0,
       "fail": 0,
@@ -91,9 +99,9 @@
     "ddl": {
       "error": 0,
       "fail": 11,
-      "pass": 756,
+      "pass": 763,
       "skipped": 1,
-      "total": 775,
+      "total": 782,
       "unimplemented": 7
     },
     "diverges-from-emulator": {
@@ -314,10 +322,10 @@
     },
     "pg": {
       "error": 0,
-      "fail": 5,
-      "pass": 664,
+      "fail": 11,
+      "pass": 687,
       "skipped": 0,
-      "total": 671,
+      "total": 700,
       "unimplemented": 2
     },
     "pg-ddl": {
@@ -358,6 +366,14 @@
       "pass": 30,
       "skipped": 0,
       "total": 30,
+      "unimplemented": 0
+    },
+    "pgadapter": {
+      "error": 0,
+      "fail": 1,
+      "pass": 4,
+      "skipped": 0,
+      "total": 5,
       "unimplemented": 0
     },
     "pipe": {
@@ -9981,6 +9997,279 @@
         "pg",
         "information_schema",
         "pg_catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/after_ddl/add_and_drop_column",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/after_ddl/alter_column_type_and_nullability",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/after_ddl/create_and_drop_index",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/after_ddl/create_and_drop_table",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/after_ddl/add_and_drop_foreign_key_and_check",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/after_ddl/replace_and_drop_view",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/after_ddl/alter_and_drop_sequence",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/pgadapter/connect_database_options",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog",
+        "pgadapter"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/pgadapter/psql_dt_and_d",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog",
+        "pgadapter"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/pgadapter/psql_d_table",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog",
+        "pgadapter"
+      ]
+    },
+    {
+      "detail": "line 208:\n  rows (unordered): expected 4, got 4\n    - [\"<any>\",\"public\",\"concerts\",\"IDX_concerts_singer_id_N_E69EF1394455F7E2\",\"INDEX\",\"\",\"NO\",\"YES\",\"READ_WRITE\",\"YES\"]\n    + [\"kvwsjfx1221\",\"public\",\"concerts\",\"IDX_concerts_singer_id_N_E92CCCE963BE681C\",\"INDEX\",\"\",\"NO\",\"YES\",\"READ_WRITE\",\"YES\"]",
+      "name": "pg/holdout_pg_catalog/pgadapter/psql_di_and_dn",
+      "status": "fail",
+      "tags": [
+        "pg",
+        "catalog",
+        "pgadapter"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/pgadapter/drop_cascade_lookups",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog",
+        "pgadapter"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/relations/information_schema_shapes_schema_objects",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/relations/information_schema_shapes_constraints_and_options",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/relations/pg_catalog_shapes_tables",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/relations/pg_catalog_shapes_views",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/relations/information_schema_relations_not_served",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/relations/system_relations_listed",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/relations/information_schema_columns_of_catalog_views",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/relations/pg_type_builtin_types",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/schema_rows/information_schema_tables_public",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/schema_rows/information_schema_columns_public",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": "line 100:\n  rows (ordered): expected 7, got 7\n      [\"albums\",\"PRIMARY_KEY\",\"PRIMARY_KEY\",\"\",\"YES\",\"NO\",null,\"NO\",null]\n      [\"albums\",\"albums_by_title\",\"INDEX\",\"singers\",\"NO\",\"NO\",\"READ_WRITE\",\"NO\",null]\n    - [\"concerts\",\"IDX_concerts_singer_id_N_E69EF1394455F7E2\",\"INDEX\",\"\",\"NO\",\"YES\",\"READ_WRITE\",\"YES\",\"singer_id IS NOT NULL\"]\n    + [\"concerts\",\"IDX_concerts_singer_id_N_E92CCCE963BE681C\",\"INDEX\",\"\",\"NO\",\"YES\",\"READ_WRITE\",\"YES\",\"singer_id IS NOT NULL\"]\n      [\"concerts\",\"PRIMARY_KEY\",\"PRIMARY_KEY\",\"\",\"YES\",\"NO\",null,\"NO\",null]\n      [\"concerts\",\"concerts_by_venue\",\"INDEX\",\"\",\"NO\",\"NO\",\"READ_WRITE\",\"NO\",\"venue IS NOT NULL\"]\n      [\"singers\",\"PRIMARY_KEY\",\"PRIMARY_KEY\",\"\",\"YES\",\"NO\",null,\"NO\",null]\n      [\"singers\",\"singers_by_name\",\"INDEX\",\"\",\"YES\",\"NO\",\"READ_WRITE\",\"NO\",\"first_name IS NOT NULL AND last_name IS NOT NULL\"]\nline 123:\n  rows (ordered): expected 11, got 11\n      [\"albums\",\"PRIMARY_KEY\",\"PRIMARY_KEY\",\"album_id\",\"2\",\"ASC\",\"NO\",\"bigint\"]\n      [\"albums\",\"PRIMARY_KEY\",\"PRIMARY_KEY\",\"singer_id\",\"1\",\"ASC\",\"NO\",\"bigint\"]\n      [\"albums\",\"albums_by_title\",\"INDEX\",\"released\",null,null,\"YES\",\"date\"]\n      [\"albums\",\"albums_by_title\",\"INDEX\",\"singer_id\",\"1\",\"ASC\",\"NO\",\"bigint\"]\n      [\"albums\",\"albums_by_title\",\"INDEX\",\"title\",\"2\",\"DESC\",\"YES\",\"character varying\"]\n    - [\"concerts\",\"IDX_concerts_singer_id_N_E69EF1394455F7E2\",\"INDEX\",\"singer_id\",\"1\",\"ASC NULLS FIRST\",\"NO\",\"bigint\"]\n    + [\"concerts\",\"IDX_concerts_singer_id_N_E92CCCE963BE681C\",\"INDEX\",\"singer_id\",\"1\",\"ASC NULLS FIRST\",\"NO\",\"bigint\"]\n      [\"concerts\",\"PRIMARY_KEY\",\"PRIMARY_KEY\",\"concert_id\",\"1\",\"ASC\",\"NO\",\"bigint\"]\n      [\"concerts\",\"concerts_by_venue\",\"INDEX\",\"venue\",\"1\",\"ASC\",\"NO\",\"character varying(50)\"]\n      [\"singers\",\"PRIMARY_KEY\",\"PRIMARY_KEY\",\"singer_id\",\"1\",\"ASC\",\"NO\",\"bigint\"]\n      [\"singers\",\"singers_by_name\",\"INDEX\",\"first_name\",\"2\",\"ASC\",\"NO\",\"character varying(100)\"]\n      [\"singers\",\"singers_by_name\",\"INDEX\",\"last_name\",\"1\",\"ASC\",\"NO\",\"character varying\"]",
+      "name": "pg/holdout_pg_catalog/schema_rows/information_schema_indexes_public",
+      "status": "fail",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/schema_rows/information_schema_constraints_public",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/schema_rows/information_schema_views_and_sequences",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": "line 280:\n  rows (ordered): expected 12, got 12\n    - [\"IDX_concerts_singer_id_N_E69EF1394455F7E2\",\"i\",\"1\",\"p\",false,\"0\",null]\n    + [\"IDX_concerts_singer_id_N_E92CCCE963BE681C\",\"i\",\"1\",\"p\",false,\"0\",null]\n      [\"PK_albums\",\"i\",\"2\",\"p\",false,\"0\",null]\n      [\"PK_concerts\",\"i\",\"1\",\"p\",false,\"0\",null]\n      [\"PK_singers\",\"i\",\"1\",\"p\",false,\"0\",null]\n      [\"albums\",\"r\",\"4\",\"p\",true,\"0\",null]\n      [\"albums_by_title\",\"i\",\"3\",\"p\",false,\"0\",null]\n      [\"concerts\",\"r\",\"3\",\"p\",true,\"0\",null]\n      [\"concerts_by_venue\",\"i\",\"1\",\"p\",false,\"0\",null]\n      [\"singer_names\",\"v\",\"3\",\"p\",false,\"0\",null]\n      [\"singers\",\"r\",\"13\",\"p\",true,\"1\",null]\n      [\"singers_by_name\",\"i\",\"2\",\"p\",false,\"0\",null]\n      [\"ticket_ids\",\"S\",null,\"p\",false,\"0\",null]",
+      "name": "pg/holdout_pg_catalog/schema_rows/pg_class_and_namespace_public",
+      "status": "fail",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": "line 333:\n  rows (ordered): expected 34, got 34\n    - [\"IDX_concerts_singer_id_N_E69EF1394455F7E2\",\"singer_id\",\"1\",\"int8\",\"20\",null,true,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n    + [\"IDX_concerts_singer_id_N_E92CCCE963BE681C\",\"singer_id\",\"1\",\"int8\",\"20\",null,true,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"PK_albums\",\"singer_id\",\"1\",\"int8\",\"20\",null,true,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"PK_albums\",\"album_id\",\"2\",\"int8\",\"20\",null,true,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"PK_concerts\",\"concert_id\",\"1\",\"int8\",\"20\",null,true,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"PK_singers\",\"singer_id\",\"1\",\"int8\",\"20\",null,true,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"albums\",\"singer_id\",\"1\",\"int8\",\"20\",null,true,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"albums\",\"album_id\",\"2\",\"int8\",\"20\",null,true,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"albums\",\"title\",\"3\",\"varchar\",\"1043\",null,false,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"albums\",\"released\",\"4\",\"date\",\"1082\",null,false,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"albums_by_title\",\"singer_id\",\"1\",\"int8\",\"20\",null,true,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"albums_by_title\",\"title\",\"2\",\"varchar\",\"1043\",null,false,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"albums_by_title\",\"released\",\"4\",\"date\",\"1082\",null,false,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"concerts\",\"concert_id\",\"1\",\"int8\",\"20\",null,true,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"concerts\",\"singer_id\",\"2\",\"int8\",\"20\",null,false,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"concerts\",\"venue\",\"3\",\"varchar\",\"1043\",null,false,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"concerts_by_venue\",\"venue\",\"1\",\"varchar\",\"1043\",null,true,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"singer_names\",\"singer_id\",\"1\",\"int8\",\"20\",null,false,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"singer_names\",\"first_name\",\"2\",\"varchar\",\"1043\",null,false,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"singer_names\",\"last_name\",\"3\",\"varchar\",\"1043\",null,false,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"singers\",\"singer_id\",\"1\",\"int8\",\"20\",null,true,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"singers\",\"first_name\",\"2\",\"varchar\",\"1043\",null,false,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"singers\",\"last_name\",\"3\",\"varchar\",\"1043\",null,true,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"singers\",\"full_name\",\"4\",\"varchar\",\"1043\",null,false,false,\"s\",false,\"\\u0000\",null,\"0\"]\n      [\"singers\",\"rating\",\"5\",\"numeric\",\"1700\",null,false,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"singers\",\"info\",\"6\",\"jsonb\",\"3802\",null,false,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"singers\",\"active\",\"7\",\"bool\",\"16\",null,false,true,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"singers\",\"born\",\"8\",\"date\",\"1082\",null,false,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"singers\",\"created\",\"9\",\"timestamptz\",\"1184\",null,false,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"singers\",\"photo\",\"10\",\"bytea\",\"17\",null,false,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"singers\",\"score\",\"11\",\"float8\",\"701\",null,false,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"singers\",\"score4\",\"12\",\"float4\",\"700\",null,false,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"singers\",\"tags\",\"13\",\"_varchar\",\"1015\",null,false,false,\"\\u0000\",false,\"\\u0000\",null,\"1\"]\n      [\"singers_by_name\",\"last_name\",\"1\",\"varchar\",\"1043\",null,true,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"singers_by_name\",\"first_name\",\"2\",\"varchar\",\"1043\",null,true,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]",
+      "name": "pg/holdout_pg_catalog/schema_rows/pg_attribute_public",
+      "status": "fail",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": "line 427:\n  rows (ordered): expected 7, got 7\n      [\"PK_albums\",\"albums\",\"2\",\"2\",true,true,[\"1\",\"2\"],true,null]\n      [\"albums_by_title\",\"albums\",\"3\",\"2\",false,false,[\"1\",\"3\",\"4\"],true,null]\n    - [\"IDX_concerts_singer_id_N_E69EF1394455F7E2\",\"concerts\",\"1\",\"1\",false,false,[\"2\"],true,null]\n    + [\"IDX_concerts_singer_id_N_E92CCCE963BE681C\",\"concerts\",\"1\",\"1\",false,false,[\"2\"],true,null]\n      [\"PK_concerts\",\"concerts\",\"1\",\"1\",true,true,[\"1\"],true,null]\n      [\"concerts_by_venue\",\"concerts\",\"1\",\"1\",false,false,[\"3\"],true,null]\n      [\"PK_singers\",\"singers\",\"1\",\"1\",true,true,[\"1\"],true,null]\n      [\"singers_by_name\",\"singers\",\"2\",\"2\",true,false,[\"3\",\"2\"],true,null]",
+      "name": "pg/holdout_pg_catalog/schema_rows/pg_index_and_constraint_public",
+      "status": "fail",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": "line 499:\n  rows (ordered): expected 7, got 7\n      [\"public\",\"albums\",\"PK_albums\",null,null]\n      [\"public\",\"albums\",\"albums_by_title\",null,null]\n    - [\"public\",\"concerts\",\"IDX_concerts_singer_id_N_E69EF1394455F7E2\",null,null]\n    + [\"public\",\"concerts\",\"IDX_concerts_singer_id_N_E92CCCE963BE681C\",null,null]\n      [\"public\",\"concerts\",\"PK_concerts\",null,null]\n      [\"public\",\"concerts\",\"concerts_by_venue\",null,null]\n      [\"public\",\"singers\",\"PK_singers\",null,null]\n      [\"public\",\"singers\",\"singers_by_name\",null,null]",
+      "name": "pg/holdout_pg_catalog/schema_rows/pg_catalog_views_public",
+      "status": "fail",
+      "tags": [
+        "pg",
+        "catalog"
       ]
     },
     {
@@ -56286,13 +56575,13 @@
       ]
     }
   ],
-  "target": "127.0.0.1:62194",
+  "target": "127.0.0.1:53969",
   "totals": {
     "error": 0,
-    "fail": 72,
-    "pass": 6055,
+    "fail": 78,
+    "pass": 6078,
     "skipped": 24,
-    "total": 6184,
+    "total": 6213,
     "unimplemented": 33
   },
   "unimplemented": "skip"

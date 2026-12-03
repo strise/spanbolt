@@ -56,6 +56,14 @@
       "total": 6,
       "unimplemented": 0
     },
+    "catalog": {
+      "error": 0,
+      "fail": 0,
+      "pass": 29,
+      "skipped": 0,
+      "total": 29,
+      "unimplemented": 0
+    },
     "change_stream": {
       "error": 0,
       "fail": 0,
@@ -91,9 +99,9 @@
     "ddl": {
       "error": 0,
       "fail": 8,
-      "pass": 750,
+      "pass": 757,
       "skipped": 10,
-      "total": 775,
+      "total": 782,
       "unimplemented": 7
     },
     "diverges-from-emulator": {
@@ -315,9 +323,9 @@
     "pg": {
       "error": 0,
       "fail": 0,
-      "pass": 670,
+      "pass": 699,
       "skipped": 1,
-      "total": 671,
+      "total": 700,
       "unimplemented": 0
     },
     "pg-ddl": {
@@ -358,6 +366,14 @@
       "pass": 30,
       "skipped": 0,
       "total": 30,
+      "unimplemented": 0
+    },
+    "pgadapter": {
+      "error": 0,
+      "fail": 0,
+      "pass": 5,
+      "skipped": 0,
+      "total": 5,
       "unimplemented": 0
     },
     "pipe": {
@@ -9985,6 +10001,279 @@
     },
     {
       "detail": null,
+      "name": "pg/holdout_pg_catalog/after_ddl/add_and_drop_column",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/after_ddl/alter_column_type_and_nullability",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/after_ddl/create_and_drop_index",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/after_ddl/create_and_drop_table",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/after_ddl/add_and_drop_foreign_key_and_check",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/after_ddl/replace_and_drop_view",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/after_ddl/alter_and_drop_sequence",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/pgadapter/connect_database_options",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog",
+        "pgadapter"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/pgadapter/psql_dt_and_d",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog",
+        "pgadapter"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/pgadapter/psql_d_table",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog",
+        "pgadapter"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/pgadapter/psql_di_and_dn",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog",
+        "pgadapter"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/pgadapter/drop_cascade_lookups",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog",
+        "pgadapter"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/relations/information_schema_shapes_schema_objects",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/relations/information_schema_shapes_constraints_and_options",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/relations/pg_catalog_shapes_tables",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/relations/pg_catalog_shapes_views",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/relations/information_schema_relations_not_served",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/relations/system_relations_listed",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/relations/information_schema_columns_of_catalog_views",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/relations/pg_type_builtin_types",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/schema_rows/information_schema_tables_public",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/schema_rows/information_schema_columns_public",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/schema_rows/information_schema_indexes_public",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/schema_rows/information_schema_constraints_public",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/schema_rows/information_schema_views_and_sequences",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/schema_rows/pg_class_and_namespace_public",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/schema_rows/pg_attribute_public",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/schema_rows/pg_index_and_constraint_public",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/schema_rows/pg_catalog_views_public",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": null,
       "name": "pg/holdout_pg_ddl/change_streams/create_alter_drop_change_stream",
       "status": "pass",
       "tags": [
@@ -15180,7 +15469,7 @@
       ]
     },
     {
-      "detail": "line 259:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-12-03T22:48:36.93799Z\"]",
+      "detail": "line 259:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-12-03T23:11:00.683009Z\"]",
       "name": "sql/commit_timestamp_columns/add_column_on_update",
       "status": "fail",
       "tags": [
@@ -15390,7 +15679,7 @@
       ]
     },
     {
-      "detail": "line 558:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-12-03T22:48:36.947954Z\"]",
+      "detail": "line 558:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-12-03T23:11:00.702023Z\"]",
       "name": "sql/commit_timestamp_columns/add_column_default_pending",
       "status": "fail",
       "tags": [
@@ -15410,7 +15699,7 @@
       ]
     },
     {
-      "detail": "line 12:\n  status: expected FAILED_PRECONDITION, got OK\nline 19:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-12-03T22:48:36.947653Z\"]",
+      "detail": "line 12:\n  status: expected FAILED_PRECONDITION, got OK\nline 19:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-12-03T23:11:00.693782Z\"]",
       "name": "sql/commit_timestamp_generated_key/mutation_insert",
       "status": "fail",
       "tags": [
@@ -15419,7 +15708,7 @@
       ]
     },
     {
-      "detail": "line 28:\n  status: expected FAILED_PRECONDITION, got OK\nline 35:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-12-03T22:48:36.947602Z\"]",
+      "detail": "line 28:\n  status: expected FAILED_PRECONDITION, got OK\nline 35:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-12-03T23:11:00.694503Z\"]",
       "name": "sql/commit_timestamp_generated_key/mutation_insert_or_update",
       "status": "fail",
       "tags": [
@@ -56286,13 +56575,13 @@
       ]
     }
   ],
-  "target": "127.0.0.1:62258",
+  "target": "127.0.0.1:54210",
   "totals": {
     "error": 0,
     "fail": 32,
-    "pass": 6114,
+    "pass": 6143,
     "skipped": 22,
-    "total": 6184,
+    "total": 6213,
     "unimplemented": 16
   },
   "unimplemented": "skip"

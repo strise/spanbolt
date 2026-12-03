@@ -1,0 +1,56 @@
+# PostgreSQL-dialect databases (#227): CreateDatabase with the PostgreSQL dialect, what a fresh
+# database reports, and that statements go through the PostgreSQL DDL front end.
+dialect: postgresql
+tags: pg-ddl
+
+case fresh_database_is_postgresql
+get_ddl
+expect:
+  statements:
+expect@spanner:
+  same
+get_database
+expect:
+  columns: version_retention_period STRING
+  [""]
+expect@spanner:
+  columns: version_retention_period STRING
+  ["1h"]
+ddl:
+  CREATE TABLE Singers (
+    SingerId INT64 NOT NULL,
+    Name STRING(MAX),
+  ) PRIMARY KEY (SingerId)
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] syntax error at or near ")"; failed to parse the DDL statements.
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+expect@spanner:
+  same
+
+case schema_loaded_after_create
+schema:
+  CREATE TABLE singers (
+    id bigint NOT NULL,
+    name varchar(100),
+    PRIMARY KEY (id)
+  );
+  CREATE INDEX singers_by_name ON singers (name)
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying(100),\n  PRIMARY KEY(id)\n)"
+  "CREATE INDEX singers_by_name ON singers (name)"
+expect@spanner:
+  same
+get_database
+expect:
+  columns: version_retention_period STRING
+  [""]
+expect@spanner:
+  columns: version_retention_period STRING
+  ["1h"]

@@ -315,10 +315,18 @@
     "pg": {
       "error": 0,
       "fail": 7,
-      "pass": 633,
+      "pass": 642,
       "skipped": 0,
-      "total": 642,
+      "total": 651,
       "unimplemented": 2
+    },
+    "pg-ddl": {
+      "error": 0,
+      "fail": 0,
+      "pass": 30,
+      "skipped": 0,
+      "total": 30,
+      "unimplemented": 0
     },
     "pg_catalog": {
       "error": 0,
@@ -419,9 +427,9 @@
     "sql": {
       "error": 0,
       "fail": 46,
-      "pass": 4292,
+      "pass": 4271,
       "skipped": 4,
-      "total": 4366,
+      "total": 4345,
       "unimplemented": 24
     },
     "string": {
@@ -9789,6 +9797,276 @@
     },
     {
       "detail": null,
+      "name": "pg/holdout_pg_ddl/change_streams/create_alter_drop_change_stream",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/change_streams/change_stream_errors",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/database/fresh_database_is_postgresql",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/database/schema_loaded_after_create",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/database_options/version_retention_period",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/database_options/optimizer_options",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/database_options/reset_and_default_sequence_kind",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/database_options/option_errors",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/indexes/index_variants",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/indexes/alter_and_drop_index",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/indexes/index_errors",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/rejected/table_shape_errors",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/rejected/unsupported_statements",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/rejected/object_conflicts",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/rejected/failed_batches",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/schemas/create_schema_with_objects",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/schemas/drop_schema",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/schemas/schema_errors",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/sequences/create_alter_drop_sequence",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/sequences/sequence_default_column",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/sequences/identity_columns",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/sequences/sequence_errors",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/tables/create_table_all_types",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/tables/defaults_generated_checks",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/tables/interleave_and_foreign_keys",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/tables/alter_table_columns",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/tables/alter_table_constraints_and_ttl",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/tables/rename_and_drop_table",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/views/create_replace_drop_view",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/views/view_errors",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
       "name": "pg/holdout_pg_queries/aggregates/group_by_aggregates",
       "status": "pass",
       "tags": [
@@ -10364,22 +10642,6 @@
     {
       "detail": null,
       "name": "pg/information_schema/ordinal_after_add_column",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/information_schema_numeric_jsonb/columns",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/information_schema_numeric_jsonb/index_columns",
       "status": "pass",
       "tags": [
         "pg"
@@ -11900,158 +12162,6 @@
     {
       "detail": null,
       "name": "pg/pg_catalog/oids_after_drop",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/plan_mode/select_where_param",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/plan_mode/select_untyped_param",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/plan_mode/select_cast_and_untyped",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/plan_mode/select_types",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/plan_mode/select_any_array",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/plan_mode/select_limit_offset",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/plan_mode/select_ten_params",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/plan_mode/select_no_params",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/plan_mode/select_declared_param",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/plan_mode/select_declared_and_undeclared",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/plan_mode/select_bad_sql",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/plan_mode/insert_plan_changes_nothing",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/plan_mode/insert_literal_plan_changes_nothing",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/plan_mode/update_returning_plan",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/plan_mode/delete_plan_in_transaction",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/plan_mode/normal_typed_params",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/plan_mode/normal_untyped_param",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/plan_mode/normal_typed_and_untyped",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/plan_mode/normal_dml_untyped",
       "status": "pass",
       "tags": [
         "pg"
@@ -44927,174 +45037,6 @@
     },
     {
       "detail": null,
-      "name": "sql/plan_mode/select_where_param",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/select_untyped_param",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/select_arithmetic_and_untyped",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/select_types",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/select_in_unnest",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/select_array_function",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/select_struct_field_of_untyped",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/select_limit_offset",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/select_param_name_case",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/select_no_params",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/select_declared_param",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/select_declared_and_undeclared",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/select_bad_sql",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/insert_plan_changes_nothing",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/insert_literal_plan_changes_nothing",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/update_then_return_plan",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/delete_plan_in_transaction",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/normal_typed_params",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/normal_untyped_param",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/normal_typed_and_untyped",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/normal_dml_untyped",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
       "name": "sql/prod_fidelity/window_rank_dense_rank",
       "status": "pass",
       "tags": [
@@ -55994,13 +55936,13 @@
       ]
     }
   ],
-  "target": "127.0.0.1:62872",
+  "target": "127.0.0.1:63843",
   "totals": {
     "error": 0,
     "fail": 74,
-    "pass": 6027,
+    "pass": 6015,
     "skipped": 24,
-    "total": 6158,
+    "total": 6146,
     "unimplemented": 33
   },
   "unimplemented": "skip"

@@ -171,12 +171,16 @@ async fn invalid_statements_fail_with_the_translator_error() {
         .err()
         .map(|e| e.code());
     assert_eq!(e, Some(Code::InvalidArgument));
+    // A type Spanner lacks: the translator's FAILED_PRECONDITION is INVALID_ARGUMENT in production.
     let e = env
         .ddl("pgdb", &["CREATE TABLE n (id bigint PRIMARY KEY, v oid)"])
         .await
         .err()
-        .map(|e| e.code());
-    assert_eq!(e, Some(Code::FailedPrecondition));
+        .map(|e| (e.code(), e.message().to_string()));
+    assert_eq!(
+        e,
+        Some((Code::InvalidArgument, "Type <oid> is not supported.".into()))
+    );
 }
 
 #[tokio::test]

@@ -2069,6 +2069,12 @@ impl Schema {
                     c.name
                 )));
             }
+            if !compat && matches!(c.ty, ColumnType::PgNumeric | ColumnType::PgJsonb) {
+                return Err(pre(format!(
+                    "Index {n} is defined on a column of unsupported type {}.",
+                    base_type(&c.ty)
+                )));
+            }
             if not_keyable(&c.ty) {
                 return Err(pre(format!(
                     "Cannot reference {} {} in the creation of index {n}.",

@@ -222,6 +222,21 @@ pub fn check_typmod(precision: i64, scale: i64) -> Result<(i32, i32), String> {
     Ok((precision as i32, scale as i32))
 }
 
+/// Production Spanner's error for numeric text its parser rejects before PostgreSQL's: a
+/// character other than a digit, a point, a sign or an exponent marker, unless the text is NaN.
+/// `None` when that parser takes it (PostgreSQL's then decides).
+pub fn prod_invalid_character(s: &str) -> Option<String> {
+    if s.eq_ignore_ascii_case("nan") {
+        return None;
+    }
+    let c = s
+        .chars()
+        .find(|c| !c.is_ascii_digit() && !matches!(c, '.' | '+' | '-' | 'e' | 'E'))?;
+    Some(format!(
+        "Invalid NUMERIC value: invalidCharacter {c} found in {s}"
+    ))
+}
+
 /// A finite decimal: `digits` (most significant first) times 10^-`scale`.
 #[derive(Debug, Clone)]
 struct Decimal {

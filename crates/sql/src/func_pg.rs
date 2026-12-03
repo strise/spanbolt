@@ -27,7 +27,8 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
             })
         })),
         "pg.cast_to_numeric" if (1..=3).contains(&sig.args.len()) => {
-            Some(crate::func::f(|_, a| cast_to_numeric(a)))
+            let emulator = sig.emulator_compat;
+            Some(crate::func::f(move |_, a| cast_to_numeric(a, emulator)))
         }
         "pg.cast_to_double" | "pg.cast_to_float" | "pg.cast_to_int64" | "pg.cast_to_string"
             if matches!(sig.args, [Type::PgNumeric]) =>
@@ -38,7 +39,9 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
                 "pg.cast_to_int64" => Type::Int64,
                 _ => Type::String(None),
             };
+            let emulator = sig.emulator_compat;
             Some(strict(move |a| match cast(&a[0], &Type::PgNumeric, &to) {
+                Some(Err(e)) if !emulator => Err(prod_numeric_cast_error(e, &a[0], &to)),
                 Some(r) => r,
                 None => Err(Error::internal("bad pg.cast_to_* input")),
             }))
@@ -47,8 +50,26 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
     }
 }
 
+/// Production's error for a numeric cast to a plain type that fails (`e` is the emulator's):
+/// NaN and integers that don't fit are worded by Spanner's own cast, not PostgreSQL's.
+fn prod_numeric_cast_error(e: Error, v: &Value, to: &Type) -> Error {
+    let Value::PgNumeric(n) = v else {
+        return e;
+    };
+    match to {
+        Type::Int64 if n.is_nan() => Error::new(Code::OutOfRange, "Cannot cast from NaN"),
+        Type::Int64 if e.code == Code::OutOfRange => Error::new(
+            Code::OutOfRange,
+            format!("Cannot cast to INT64 from {}", n.as_str()),
+        ),
+        _ => e,
+    }
+}
+
 /// `pg.cast_to_numeric(value [, precision [, scale]])`, the emulator's `EvalCastToNumeric`.
-fn cast_to_numeric(a: &[Value]) -> Result<Value> {
+/// Production takes the precision PostgreSQL takes but a scale only from 0 to the precision, and
+/// words its range errors itself.
+fn cast_to_numeric(a: &[Value], emulator: bool) -> Result<Value> {
     if a[1..].iter().any(Value::is_null) {
         return Err(Error::invalid_argument(
             "type modifiers must be simple constants or identifiers",
@@ -64,6 +85,16 @@ fn cast_to_numeric(a: &[Value]) -> Result<Value> {
         [_, p, s] => Some((int(p)?, int(s)?)),
         _ => return Err(Error::internal("bad pg.cast_to_numeric arguments")),
     };
+    if let Some((p, s)) = typmod
+        && !emulator
+        && (1..=1000).contains(&p)
+        && !(0..=p).contains(&s)
+    {
+        return Err(Error::new(
+            Code::OutOfRange,
+            format!("NUMERIC scale {s} must be between 0 and precision {p}"),
+        ));
+    }
     let typmod = typmod
         .map(|(p, s)| pg_numeric::check_typmod(p, s))
         .transpose()
@@ -71,8 +102,8 @@ fn cast_to_numeric(a: &[Value]) -> Result<Value> {
     let n = match &a[0] {
         Value::Null => return Ok(Value::Null),
         Value::Int64(i) => PgNumeric::from_i128(i128::from(*i)),
-        Value::Float64(x) => float_to_numeric(*x, 15)?,
-        Value::Float32(x) => float_to_numeric(f64::from(*x), 6)?,
+        Value::Float64(x) => float_to_numeric(*x, 15, emulator)?,
+        Value::Float32(x) => float_to_numeric(f64::from(*x), 6, emulator)?,
         Value::String(s) => parse_numeric(s)?,
         Value::PgNumeric(n) => n.clone(),
         v => {
@@ -91,6 +122,15 @@ fn cast_to_numeric(a: &[Value]) -> Result<Value> {
                 } else {
                     format!("10^{max}")
                 };
+                if !emulator {
+                    return Error::new(
+                        Code::OutOfRange,
+                        format!(
+                            "A field with precision {p}, scale {s} must round to an absolute \
+                             value less than {bound}"
+                        ),
+                    );
+                }
                 Error::new(
                     Code::OutOfRange,
                     format!(
@@ -108,11 +148,13 @@ fn unreachable_field_overflow() -> Error {
     Error::internal("numeric field overflow outside a type modifier")
 }
 
-fn float_to_numeric(x: f64, digits10: usize) -> Result<PgNumeric> {
+fn float_to_numeric(x: f64, digits10: usize, emulator: bool) -> Result<PgNumeric> {
     if x.is_infinite() {
-        return Err(Error::invalid_argument(
-            "Cannot cast infinity to PG.NUMERIC",
-        ));
+        let code = match emulator {
+            true => Code::InvalidArgument,
+            false => Code::OutOfRange,
+        };
+        return Err(Error::new(code, "Cannot cast infinity to PG.NUMERIC"));
     }
     PgNumeric::from_float(x, digits10)
         .ok_or_else(|| Error::internal(format!("cannot convert {x} to PG.NUMERIC")))
@@ -156,7 +198,7 @@ pub fn cast(v: &Value, from: &Type, to: &Type) -> Option<Result<Value>> {
                 parse_numeric(j).map(Value::PgNumeric)
             }
         }
-        (_, _, Type::PgNumeric) => cast_to_numeric(std::slice::from_ref(v)),
+        (_, _, Type::PgNumeric) => cast_to_numeric(std::slice::from_ref(v), true),
         (Value::String(s), _, Type::PgJsonb) => jsonb(s).map(|j| Value::PgJsonb(j.into())),
         (Value::PgJsonb(j), _, Type::String(_)) => Ok(Value::string(j)),
         (Value::PgJsonb(j), _, Type::Bool) => match &**j {
@@ -335,15 +377,9 @@ pub fn numeric_literal_cast(
     };
     let n = Value::PgNumeric(PgNumeric::from_normalized(text.into()));
     let r = cast(&n, &Type::PgNumeric, &to)?;
-    Some(r.map_err(|e| {
-        if emulator || to != Type::Int64 || e.code != Code::OutOfRange || text == "NaN" {
-            e
-        } else {
-            Error::new(
-                Code::OutOfRange,
-                format!("Cannot cast to INT64 from {text}"),
-            )
-        }
+    Some(r.map_err(|e| match emulator {
+        true => e,
+        false => prod_numeric_cast_error(e, &n, &to),
     }))
 }
 

@@ -26,6 +26,18 @@ fn map_error(e: googlesql_sys::AnalyzeError) -> Error {
 /// Production C-escapes a PostgreSQL error that spans lines (`column \"nope\" does not
 /// exist\nHint: ...`, backslashes and all); the emulator returns it as the translator words it.
 fn prod_message(mut e: Error, emulator: bool) -> Error {
+    // A numeric literal spanner_pg folds and its numeric parser refuses (Infinity) is refused by
+    // production's own parser first.
+    if !emulator
+        && e.message.contains("pg_numeric_parse.cc")
+        && let Some(text) = e
+            .message
+            .split_once("Invalid NUMERIC value: ")
+            .map(|(_, t)| t.strip_suffix('.').unwrap_or(t))
+        && let Some(m) = spanbolt_storage::pg_numeric::prod_invalid_character(text)
+    {
+        return Error::invalid_argument(m);
+    }
     if !emulator && e.message.contains('\n') {
         let mut out = String::with_capacity(e.message.len() + 8);
         for c in e.message.chars() {

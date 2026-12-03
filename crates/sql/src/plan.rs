@@ -2386,7 +2386,18 @@ impl<'c> Planner<'c> {
         }
         crate::validate::function(full_fn_name(base))?;
         let kind = match AggKind::parse(fn_name(base))? {
-            AggKind::PgAvg if !self.opts.emulator_compat => AggKind::PgMean,
+            // Production averages reals in double with a running mean; bigints and numerics
+            // are a numeric sum divided by the count in both modes.
+            AggKind::PgAvg
+                if !self.opts.emulator_compat
+                    && !base
+                        .argument_list
+                        .first()
+                        .and_then(|a| type_of(a).ok())
+                        .is_some_and(|t| matches!(t, Type::Int64 | Type::PgNumeric)) =>
+            {
+                AggKind::PgMean
+            }
             kind => kind,
         };
         let mut args = Vec::new();

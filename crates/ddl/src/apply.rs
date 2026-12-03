@@ -186,6 +186,9 @@ fn base_type_name(ty: &ColumnType) -> &'static str {
         ColumnType::Struct(_) => "STRUCT",
         ColumnType::Proto(_) => "PROTO",
         ColumnType::Enum(_) => "ENUM",
+        ColumnType::PgNumeric => "PG.NUMERIC",
+        ColumnType::PgJsonb => "PG.JSONB",
+        ColumnType::PgOid => "PG.OID",
     }
 }
 
@@ -199,7 +202,13 @@ fn same_base(a: &ColumnType, b: &ColumnType) -> bool {
 fn not_keyable(ty: &ColumnType) -> bool {
     matches!(
         ty,
-        ColumnType::Array(_) | ColumnType::Json | ColumnType::TokenList | ColumnType::Struct(_)
+        ColumnType::Array(_)
+            | ColumnType::Json
+            | ColumnType::TokenList
+            | ColumnType::Struct(_)
+            | ColumnType::PgNumeric
+            | ColumnType::PgJsonb
+            | ColumnType::PgOid
     )
 }
 

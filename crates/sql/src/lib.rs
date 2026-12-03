@@ -28,6 +28,7 @@ mod limits;
 mod literal;
 mod ops;
 pub mod pg_ddl;
+mod pg_info;
 mod pg_query;
 pub mod plan;
 mod prepared;

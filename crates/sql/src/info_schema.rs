@@ -16,7 +16,7 @@ use spanbolt_ddl::{
 };
 use spanbolt_storage::{Result, Value};
 
-use crate::catalog::{Relation, SqlCatalog};
+use crate::catalog::{InfoSchema, Relation, SqlCatalog};
 use crate::exec::Row;
 
 fn s(v: &str) -> Value {
@@ -74,7 +74,9 @@ fn info_tables(cat: &SqlCatalog) -> Vec<(String, InfoCols)> {
     let mut v: Vec<_> = cat
         .relations()
         .filter_map(|r| match r {
-            Relation::Info(it) => Some((it.name.clone(), it.columns.clone())),
+            Relation::Info(it) if it.schema == InfoSchema::GoogleSql => {
+                Some((it.name.clone(), it.columns.clone()))
+            }
             _ => None,
         })
         .collect();
@@ -83,7 +85,7 @@ fn info_tables(cat: &SqlCatalog) -> Vec<(String, InfoCols)> {
 }
 
 /// Columns a CHECK expression mentions (identifiers that are column names).
-fn check_columns<'t>(t: &'t Table, expr: &str) -> Vec<&'t str> {
+pub(crate) fn check_columns<'t>(t: &'t Table, expr: &str) -> Vec<&'t str> {
     let words: Vec<&str> = expr
         .split(|c: char| !(c.is_alphanumeric() || c == '_'))
         .filter(|w| !w.is_empty())
@@ -101,6 +103,8 @@ fn check_columns<'t>(t: &'t Table, expr: &str) -> Vec<&'t str> {
 pub struct InfoRows {
     pub rows: Vec<Row>,
     by_table_name: Option<HashMap<String, Vec<usize>>>,
+    /// Columns that hold [`crate::pg_info::DATABASE`] in some row.
+    database_cols: Vec<usize>,
 }
 
 impl InfoRows {
@@ -114,10 +118,26 @@ impl InfoRows {
             }
             m
         });
+        let width = rows.first().map_or(0, Vec::len);
+        let database_cols = (0..width)
+            .filter(|&c| rows.iter().any(|r| is_database(r.get(c))))
+            .collect();
         InfoRows {
             rows,
             by_table_name,
+            database_cols,
         }
+    }
+
+    /// Row `i`, with the database id `database` in place of [`crate::pg_info::DATABASE`].
+    pub fn row(&self, i: usize, database: &str) -> Row {
+        let mut r = self.rows[i].clone();
+        for &c in &self.database_cols {
+            if is_database(r.get(c)) {
+                r[c] = s(database);
+            }
+        }
+        r
     }
 
     /// Positions of the rows whose `TABLE_NAME` equals `name` ignoring ASCII case; `None` when
@@ -131,12 +151,16 @@ impl InfoRows {
     }
 }
 
+fn is_database(v: Option<&Value>) -> bool {
+    matches!(v, Some(Value::String(v)) if &**v == crate::pg_info::DATABASE)
+}
+
 fn null_row(n: usize) -> Row {
     vec![Value::Null; n]
 }
 
 /// The column names rows of `table` are built with: the emulator's, then production's others.
-fn layout(table: &str) -> Vec<&'static str> {
+pub(crate) fn layout(table: &str) -> Vec<&'static str> {
     let cols = |compat: bool| {
         crate::catalog::info_tables(compat)
             .iter()
@@ -239,7 +263,7 @@ fn synonym(t: &Table) -> Option<(&str, &str)> {
     ))
 }
 
-fn layout_rows(cat: &SqlCatalog, table: &str) -> Result<Vec<Row>> {
+pub(crate) fn layout_rows(cat: &SqlCatalog, table: &str) -> Result<Vec<Row>> {
     let schema = &cat.schema;
     let compat = cat.emulator_compat;
     let mut out: Vec<Row> = Vec::new();
@@ -467,6 +491,7 @@ fn layout_rows(cat: &SqlCatalog, table: &str) -> Result<Vec<Row>> {
             }
         }
         "INDEX_COLUMNS" => {
+            let pg = schema.dialect == spanbolt_ddl::Dialect::PostgreSql;
             for ix in managed_indexes(schema) {
                 let Some(t) = schema.table(&ix.table) else {
                     continue;
@@ -485,6 +510,7 @@ fn layout_rows(cat: &SqlCatalog, table: &str) -> Result<Vec<Row>> {
                         Some((pos + 1, order)),
                         !c.not_null && !ix.null_filtered,
                         &column_type(&c.ty, compat),
+                        pg,
                     ));
                 }
             }
@@ -499,6 +525,7 @@ fn layout_rows(cat: &SqlCatalog, table: &str) -> Result<Vec<Row>> {
                         Some((pos + 1, &k.order)),
                         !c.not_null,
                         &column_type(&c.ty, compat),
+                        pg,
                     ));
                 }
             }
@@ -524,6 +551,7 @@ fn layout_rows(cat: &SqlCatalog, table: &str) -> Result<Vec<Row>> {
                         Some((pos + 1, &k.order)),
                         !c.not_null && !ix.null_filtered && !in_filter(&c.name),
                         &column_type(&c.ty, compat),
+                        pg,
                     ));
                 }
                 for st in &ix.storing {
@@ -533,6 +561,7 @@ fn layout_rows(cat: &SqlCatalog, table: &str) -> Result<Vec<Row>> {
                         None,
                         !c.not_null && !in_filter(&c.name),
                         &column_type(&c.ty, compat),
+                        pg,
                     ));
                 }
             }
@@ -561,6 +590,7 @@ fn layout_rows(cat: &SqlCatalog, table: &str) -> Result<Vec<Row>> {
                         Some((pos + 1, order.unwrap_or(&asc))),
                         !c.not_null,
                         &column_type(&c.ty, compat),
+                        pg,
                     );
                     if order.is_none() {
                         r[7] = Value::Null;
@@ -574,6 +604,7 @@ fn layout_rows(cat: &SqlCatalog, table: &str) -> Result<Vec<Row>> {
                         None,
                         !c.not_null,
                         &column_type(&c.ty, compat),
+                        pg,
                     ));
                 }
             }
@@ -923,11 +954,25 @@ fn column_row(
 }
 
 /// `names` = schema, table, index, index type, column.
+/// The order of an index key column as `COLUMN_ORDERING` spells it. PostgreSQL names the null
+/// order when it isn't the direction's default (ASC NULLS LAST, DESC NULLS FIRST).
+fn column_ordering(o: &SortOrder, pg: bool) -> &'static str {
+    match (pg, o.is_desc(), o.nulls_last()) {
+        (false, false, _) => "ASC",
+        (false, true, _) => "DESC",
+        (true, false, true) => "ASC",
+        (true, false, false) => "ASC NULLS FIRST",
+        (true, true, false) => "DESC",
+        (true, true, true) => "DESC NULLS LAST",
+    }
+}
+
 fn index_col_row(
     names: [&str; 5],
     key: Option<(usize, &SortOrder)>,
     nullable: bool,
     ty: &str,
+    pg: bool,
 ) -> Row {
     let [sch, table, index, kind, col] = names;
     vec![
@@ -938,9 +983,7 @@ fn index_col_row(
         s(kind),
         s(col),
         key.map_or(Value::Null, |(p, _)| i(p)),
-        key.map_or(Value::Null, |(_, o)| {
-            s(if o.is_desc() { "DESC" } else { "ASC" })
-        }),
+        key.map_or(Value::Null, |(_, o)| s(column_ordering(o, pg))),
         s(if nullable { "YES" } else { "NO" }),
         s(ty),
     ]
@@ -1084,6 +1127,33 @@ fn fk_indexes(
 
 /// Every foreign key's managed indexes, once each (keys with the same columns share one), in
 /// schema order.
+/// The indexes the database manages for foreign keys: (table, index), both fully qualified.
+pub(crate) fn managed_index_names(schema: &Schema) -> Vec<(String, String)> {
+    managed_indexes(schema)
+        .into_iter()
+        .map(|ix| (ix.table, ix.name))
+        .collect()
+}
+
+/// Cloud Spanner's `FILTER` of each null-filtered managed index on a PostgreSQL database: index
+/// name (unqualified), table (qualified) and `c1 IS NOT NULL AND c2 IS NOT NULL`. The emulator
+/// leaves it NULL.
+pub(crate) fn managed_index_filters(schema: &Schema) -> Vec<(String, String, String)> {
+    managed_indexes(schema)
+        .into_iter()
+        .filter(|ix| ix.null_filtered)
+        .map(|ix| {
+            let filter = ix
+                .cols
+                .iter()
+                .map(|c| format!("{c} IS NOT NULL"))
+                .collect::<Vec<_>>()
+                .join(" AND ");
+            (split(&ix.name).1.to_string(), ix.table, filter)
+        })
+        .collect()
+}
+
 fn managed_indexes(schema: &Schema) -> Vec<ManagedIndex> {
     let mut out: Vec<ManagedIndex> = Vec::new();
     for t in schema.tables.values() {

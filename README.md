@@ -58,9 +58,11 @@ suite and the conformance cases exercise.
   or `TO_JSON` are not supported.
 - PostgreSQL-dialect databases ([#215](https://github.com/strise/spanbolt/issues/215)): DDL,
   mutations, the Read API, and queries and DML over `bigint`, `double precision`, `real`,
-  `boolean`, `text`/`varchar`, `bytea`, `date` and `timestamptz`. Not yet supported, and so
-  `UNIMPLEMENTED`: `numeric`, `jsonb` and `oid` values, most PostgreSQL functions (`ILIKE`,
-  `EXTRACT`, `to_char`, ...), and `information_schema` / `pg_catalog`.
+  `boolean`, `text`/`varchar`, `bytea`, `date` and `timestamptz`, and the `information_schema`
+  and `pg_catalog` relations the emulator serves (PGAdapter connects and `psql`'s `\d` works). Not
+  yet supported, and so `UNIMPLEMENTED`: `numeric`, `jsonb` and `oid` values, the `pg_catalog`
+  relations with `oid` columns (`pg_class`, `pg_type`, `pg_namespace`, `pg_attribute`, ...), and
+  most PostgreSQL functions (`ILIKE`, `EXTRACT`, `to_char`, ...).
 - Not supported: `APPROX_*` distance functions with `options`, backups, IAM policies, the
   emulator's own command-line flags (see below for what to use instead), change stream reads (`READ_<stream>`), sequence values
   (`GET_NEXT_SEQUENCE_VALUE`; sequences themselves are stored), `ListDatabaseRoles`, and these

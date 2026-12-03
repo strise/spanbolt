@@ -886,7 +886,7 @@ impl Op for Generated {
                     if let Some(hits) = info.by_table_name(&name) {
                         let hits = hits.to_vec();
                         return Ok(Box::new(
-                            hits.into_iter().map(move |i| Ok(info.rows[i].clone())),
+                            hits.into_iter().map(move |i| Ok(info.row(i, cx.database))),
                         ));
                     }
                 }
@@ -894,7 +894,7 @@ impl Op for Generated {
             }
         }
         Ok(Box::new(
-            (0..info.rows.len()).map(move |i| Ok(info.rows[i].clone())),
+            (0..info.rows.len()).map(move |i| Ok(info.row(i, cx.database))),
         ))
     }
     fn describe(&self, out: &mut String, d: usize) {

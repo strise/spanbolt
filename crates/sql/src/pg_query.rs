@@ -19,13 +19,17 @@ fn map_error(e: googlesql_sys::AnalyzeError) -> Error {
     Error::new(code, e.message)
 }
 
-/// The catalog gives the translator the database's own tables only; PostgreSQL's
-/// information_schema and pg_catalog views come later (#231).
-fn system_relation(e: Error) -> Error {
+/// The catalog leaves out the system relations spanbolt doesn't serve yet (those with `oid`
+/// columns, `catalog::pg_served`); the ones this mode doesn't have at all keep the translator's
+/// "does not exist".
+fn system_relation(e: Error, emulator_compat: bool) -> Error {
     let m = &e.message;
     for schema in ["information_schema", "pg_catalog"] {
         if let Some(rest) = m.strip_prefix(&format!("relation \"{schema}."))
             && let Some((name, _)) = rest.split_once('"')
+            && crate::catalog::pg_info_tables(emulator_compat)
+                .iter()
+                .any(|t| t.key() == format!("{schema}.{name}"))
         {
             return crate::types::unimplemented(format!("The PostgreSQL view {schema}.{name}"));
         }
@@ -38,7 +42,7 @@ pub fn statement(cat: &SqlCatalog, sql: &str, params: &str) -> Result<AnyResolve
     let bytes = cat
         .gsql
         .analyze_pg_raw(sql, params)
-        .map_err(|e| system_relation(map_error(e)))?;
+        .map_err(|e| system_relation(map_error(e), cat.emulator_compat))?;
     googlesql_sys::with_stack_for(sql.len(), || {
         crate::limits::check(&bytes, cat.emulator_compat)
     })?;

@@ -496,6 +496,7 @@ impl ExprEvaluator for SchemaExprs {
             params: &params,
             now,
             rw: None,
+            database: "",
             with: RefCell::new(Vec::new()),
             memo: RefCell::new(HashMap::new()),
         };

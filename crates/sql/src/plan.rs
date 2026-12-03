@@ -1538,9 +1538,7 @@ impl<'c> Planner<'c> {
                 self.relation_scans += 1;
                 self.reads_info_schema = true;
                 let key = it
-                    .columns
-                    .iter()
-                    .position(|(n, ..)| n == "TABLE_NAME")
+                    .table_name_column()
                     .and_then(|c| idx.iter().position(|&i| i == c))
                     .map(|p| layout[p]);
                 let lookup = match key.and_then(|id| table_name_lookup(conj, id, &layout)) {
@@ -1548,7 +1546,7 @@ impl<'c> Planner<'c> {
                     None => None,
                 };
                 let generated = Generated {
-                    name: it.name.clone(),
+                    name: it.key(),
                     lookup,
                 };
                 Ok(Planned {

@@ -630,6 +630,7 @@ fn interleave(i: &pb::InterleaveClause) -> Interleave {
         } else {
             OnDelete::NoAction
         },
+        on_delete_explicit: i.on_delete.is_some(),
         in_parent: i.r#type() == pb::interleave_clause::Type::InParent,
     }
 }
@@ -754,13 +755,14 @@ fn alter_table(schema: &Schema, a: &pb::AlterTable) -> Result<AlterTable> {
         AlterType::DropConstraint(d) => AlterTable::DropConstraint {
             name: d.name().to_string(),
         },
-        AlterType::SetOnDelete(s) => {
-            AlterTable::SetOnDelete(if s.action() == pb::interleave_clause::Action::Cascade {
+        AlterType::SetOnDelete(s) => AlterTable::SetOnDelete {
+            on_delete: if s.action() == pb::interleave_clause::Action::Cascade {
                 OnDelete::Cascade
             } else {
                 OnDelete::NoAction
-            })
-        }
+            },
+            explicit: true,
+        },
         AlterType::SetInterleaveClause(s) => {
             let il = interleave(
                 s.interleave_clause
@@ -772,7 +774,10 @@ fn alter_table(schema: &Schema, a: &pb::AlterTable) -> Result<AlterTable> {
                 .and_then(|t| t.interleave.as_ref());
             match current {
                 Some(c) if c.parent == il.parent && c.in_parent == il.in_parent => {
-                    AlterTable::SetOnDelete(il.on_delete)
+                    AlterTable::SetOnDelete {
+                        on_delete: il.on_delete,
+                        explicit: il.on_delete_explicit,
+                    }
                 }
                 _ => return Err(unimplemented("Changing the interleaving of a table")),
             }
@@ -1174,10 +1179,14 @@ fn dump_table(t: &Table, form: Form) -> pb::CreateTable {
         };
         if il.in_parent {
             c.set_type(pb::interleave_clause::Type::InParent);
-            c.set_on_delete(match il.on_delete {
-                OnDelete::Cascade => pb::interleave_clause::Action::Cascade,
-                OnDelete::NoAction => pb::interleave_clause::Action::NoAction,
-            });
+            // The emulator always prints the action; a snapshot keeps whether it was spelt out.
+            if form == Form::Emulator || il.on_delete_explicit || il.on_delete == OnDelete::Cascade
+            {
+                c.set_on_delete(match il.on_delete {
+                    OnDelete::Cascade => pb::interleave_clause::Action::Cascade,
+                    OnDelete::NoAction => pb::interleave_clause::Action::NoAction,
+                });
+            }
         } else {
             c.set_type(pb::interleave_clause::Type::In);
         }
@@ -1548,12 +1557,6 @@ pub fn get_ddl(schema: &Schema, emulator_compat: bool, database_id: &str) -> Res
         let mut checks: Vec<&CheckConstraint> = t.checks.iter().collect();
         checks.sort_by_cached_key(|c| c.name.to_ascii_lowercase());
         table.check_constraint = checks.into_iter().map(dump_check).collect();
-        // Production leaves the default `ON DELETE NO ACTION` out.
-        if let Some(c) = table.interleave_clause.as_mut()
-            && c.on_delete == Some(pb::interleave_clause::Action::NoAction as i32)
-        {
-            c.on_delete = None;
-        }
         stmts.push(Pb::CreateTable(table));
         if let Some(mut waiting) = deferred.remove(&lower) {
             waiting.sort_by(|a, b| a.1.cmp(&b.1));
@@ -1740,6 +1743,29 @@ mod tests {
             ddl[2].contains("CONSTRAINT fk_parent FOREIGN KEY"),
             "{ddl:#?}"
         );
+    }
+
+    #[test]
+    fn snapshot_keeps_a_spelt_out_on_delete_no_action() {
+        let s = pg_schema(
+            &[
+                "CREATE TABLE p (id bigint PRIMARY KEY)",
+                "CREATE TABLE a (id bigint, c bigint, PRIMARY KEY (id, c)) INTERLEAVE IN PARENT p",
+                "CREATE TABLE b (id bigint, c bigint, PRIMARY KEY (id, c)) INTERLEAVE IN PARENT p \
+                 ON DELETE CASCADE",
+                "ALTER TABLE b SET ON DELETE NO ACTION",
+            ],
+            false,
+        );
+        let loaded = decode_schema(&encode_schema(&s)).unwrap();
+        for schema in [&s, &loaded] {
+            let ddl = get_ddl(schema, false, "db").unwrap();
+            assert!(ddl[1].ends_with("INTERLEAVE IN PARENT p"), "{ddl:#?}");
+            assert!(
+                ddl[2].ends_with("INTERLEAVE IN PARENT p ON DELETE NO ACTION"),
+                "{ddl:#?}"
+            );
+        }
     }
 
     #[test]

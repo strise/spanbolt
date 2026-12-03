@@ -3,9 +3,6 @@
 # the emulator and Cloud Spanner hand out from 100000 in different orders. Row order means nothing
 # in either, so every query sorts. Names Spanner generates for unnamed constraints and managed
 # indexes are left out: Cloud Spanner's fingerprints differ from the emulator's.
-# The schema's expressions avoid float comparisons and casts, and its numeric and jsonb columns sit
-# in a table without expressions: spanbolt's DDL validation rejects their spanner_pg translations
-# (PG.MAP_DOUBLE_TO_INT, PG.CAST_TO_DOUBLE, PG.NUMERIC and PG.JSONB row types) for now.
 dialect: postgresql
 schema:
   CREATE SCHEMA sch1;
@@ -14,7 +11,7 @@ schema:
     first_name varchar(1024),
     last_name varchar NOT NULL,
     full_name varchar GENERATED ALWAYS AS (first_name || ' ' || last_name) STORED,
-    score float8 DEFAULT 2,
+    score float8 DEFAULT 2.5::float8,
     ratio float4,
     active bool DEFAULT true,
     data bytea,
@@ -22,7 +19,9 @@ schema:
     updated timestamptz,
     tags varchar[],
     nums bigint[],
-    CONSTRAINT ck_score CHECK (score IS NOT NULL),
+    amount numeric,
+    info jsonb,
+    CONSTRAINT ck_score CHECK (score >= 0),
     CONSTRAINT ck_name CHECK (length(last_name) > 0)
   );
   CREATE TABLE albums (
@@ -30,8 +29,6 @@ schema:
     album_id bigint NOT NULL,
     title varchar(200),
     created_at spanner.commit_timestamp,
-    amount numeric,
-    info jsonb,
     PRIMARY KEY (singer_id, album_id)
   ) INTERLEAVE IN PARENT singers ON DELETE CASCADE;
   CREATE TABLE songs (
@@ -235,11 +232,11 @@ expect:
   ["PK_singers","public","i","75002",false,"1","0","p",true,null,null]
   ["PK_songs","public","i","75002",false,"3","0","p",true,null,null]
   ["PK_venues","public","i","75002",false,"1","0","p",true,null,null]
-  ["albums","public","r","75001",true,"6","0","p",true,null,null]
+  ["albums","public","r","75001",true,"4","0","p",true,null,null]
   ["albums_by_title","public","i","75002",false,"2","0","p",true,null,null]
   ["seq1","public","S","0",false,null,"0","p",true,null,null]
   ["singer_names","public","v","0",false,"2","0","p",true,null,null]
-  ["singers","public","r","75001",true,"12","2","p",true,null,null]
+  ["singers","public","r","75001",true,"14","2","p",true,null,null]
   ["singers_by_first","public","i","75002",false,"2","0","p",true,null,null]
   ["singers_by_last","public","i","75002",false,"1","0","p",true,null,null]
   ["songs","public","r","75001",false,"4","0","p",true,null,null]
@@ -311,8 +308,6 @@ expect:
   ["albums","album_id","20","2","0",true,false,false,false,"1","-1",null,null,false,false,true,"0",null]
   ["albums","title","1043","3","0",false,false,false,false,"1","-1",null,null,false,false,true,"0",null]
   ["albums","created_at","1184","4","0",false,false,false,false,"1","-1",null,null,false,false,true,"0",null]
-  ["albums","amount","1700","5","0",false,false,false,false,"1","-1",null,null,false,false,true,"0",null]
-  ["albums","info","3802","6","0",false,false,false,false,"1","-1",null,null,false,false,true,"0",null]
   ["albums_by_title","singer_id","20","1","0",true,false,false,false,"1","-1",null,null,false,false,true,"0",null]
   ["albums_by_title","title","1043","2","0",false,false,false,false,"1","-1",null,null,false,false,true,"0",null]
   ["events","event_id","1043","1","0",true,false,false,false,"1","-1",null,null,false,false,true,"0",null]
@@ -333,6 +328,8 @@ expect:
   ["singers","updated","1184","10","0",false,false,false,false,"1","-1",null,null,false,false,true,"0",null]
   ["singers","tags","1015","11","1",false,false,false,false,"1","-1",null,null,false,false,true,"0",null]
   ["singers","nums","1016","12","1",false,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["singers","amount","1700","13","0",false,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["singers","info","3802","14","0",false,false,false,false,"1","-1",null,null,false,false,true,"0",null]
   ["singers_by_first","first_name","1043","1","0",false,false,false,false,"1","-1",null,null,false,false,true,"0",null]
   ["singers_by_first","score","701","3","0",false,false,false,false,"1","-1",null,null,false,false,true,"0",null]
   ["singers_by_last","last_name","1043","1","0",true,false,false,false,"1","-1",null,null,false,false,true,"0",null]
@@ -387,7 +384,7 @@ query:
 expect:
   columns: relname STRING, adnum INT64, adbin STRING, ?column? BOOL
   ["singers","4","((first_name || ' '::text) || last_name)",true]
-  ["singers","5","'2'::bigint",true]
+  ["singers","5","(2.5)::double precision",true]
   ["singers","7","true",true]
 expect@spanner:
   same
@@ -561,9 +558,9 @@ query:
   SELECT c.oid, c.relname, c.relkind, c.relnatts FROM pg_catalog.pg_class c WHERE c.oid >= 100000 AND substr(c.relname, 1, 4) <> 'IDX_' ORDER BY c.oid
 expect:
   columns: oid PG_OID, relname STRING, relkind STRING, relnatts INT64
-  ["100001","singers","r","13"]
+  ["100001","singers","r","15"]
   ["100006","PK_singers","i","1"]
-  ["100009","albums","r","6"]
+  ["100009","albums","r","4"]
   ["100012","PK_albums","i","2"]
   ["100014","songs","r","4"]
   ["100018","PK_songs","i","3"]
@@ -584,9 +581,9 @@ expect:
   ["100052","seq2","S",null]
 expect@spanner:
   columns: oid PG_OID, relname STRING, relkind STRING, relnatts INT64
-  ["100000","singers","r","13"]
+  ["100000","singers","r","15"]
   ["100001","PK_singers","i","1"]
-  ["100008","albums","r","6"]
+  ["100008","albums","r","4"]
   ["100010","PK_albums","i","2"]
   ["100013","songs","r","4"]
   ["100014","PK_songs","i","3"]
@@ -610,14 +607,14 @@ query:
 expect:
   columns: oid PG_OID, relname STRING, adnum INT64, adbin STRING
   ["100002","singers","4","((first_name || ' '::text) || last_name)"]
-  ["100003","singers","5","'2'::bigint"]
+  ["100003","singers","5","(2.5)::double precision"]
   ["100004","singers","7","true"]
   ["100044","extra","2","'x'::text"]
   ["100048","extra","3","'2'::bigint"]
 expect@spanner:
   columns: oid PG_OID, relname STRING, adnum INT64, adbin STRING
   ["100005","singers","4","((first_name || ' '::text) || last_name)"]
-  ["100006","singers","5","'2'::bigint"]
+  ["100006","singers","5","(2.5)::double precision"]
   ["100007","singers","7","true"]
   ["100046","extra","2","'x'::text"]
   ["100047","extra","3","'2'::bigint"]
@@ -627,13 +624,17 @@ expect:
   columns: relname STRING, attname STRING, attnum INT64
   ["singer_names","singer_id","1"]
   ["singer_names","last_name","2"]
-  ["singers","nickname","13"]
+  ["singers","amount","13"]
+  ["singers","info","14"]
+  ["singers","nickname","15"]
   ["singers_by_first","first_name","1"]
 expect@spanner:
   columns: relname STRING, attname STRING, attnum INT64
   ["singer_names","singer_id","1"]
   ["singer_names","last_name","2"]
-  ["singers","nickname","15"]
+  ["singers","amount","13"]
+  ["singers","info","14"]
+  ["singers","nickname","17"]
   ["singers_by_first","first_name","1"]
 query:
   SELECT c.relname, s.seqstart FROM pg_catalog.pg_sequence s JOIN pg_catalog.pg_class c ON c.oid = s.seqrelid ORDER BY c.relname

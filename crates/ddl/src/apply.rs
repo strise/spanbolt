@@ -1858,7 +1858,10 @@ impl Schema {
                     .retain(|f| !f.name.eq_ignore_ascii_case(name));
                 t.checks.retain(|c| !c.name.eq_ignore_ascii_case(name));
             }
-            AlterTable::SetOnDelete(o) => {
+            AlterTable::SetOnDelete {
+                on_delete,
+                explicit,
+            } => {
                 let Some(il) = &t.interleave else {
                     return Err(inv(format!(
                         "Cannot SET ON DELETE on table {tname} that does not have an INTERLEAVE clause."
@@ -1870,7 +1873,8 @@ impl Schema {
                     )));
                 }
                 if let Some(il) = self.table_mut(&k)?.interleave.as_mut() {
-                    il.on_delete = o.clone();
+                    il.on_delete = on_delete.clone();
+                    il.on_delete_explicit = *explicit;
                 }
             }
             AlterTable::AddRowDeletionPolicy(r) => {

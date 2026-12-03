@@ -163,6 +163,9 @@ pub enum OnDelete {
 pub struct Interleave {
     pub parent: String,
     pub on_delete: OnDelete,
+    /// A statement spelt out the ON DELETE action. Production's PostgreSQL GetDatabaseDdl
+    /// leaves out a NO ACTION that a table only got by default.
+    pub on_delete_explicit: bool,
     /// `INTERLEAVE IN` (no PARENT): no parent-row existence requirement.
     pub in_parent: bool,
 }
@@ -445,7 +448,12 @@ pub enum AlterTable {
     DropConstraint {
         name: String,
     },
-    SetOnDelete(OnDelete),
+    /// `SET ON DELETE`, or PostgreSQL's `SET INTERLEAVE IN PARENT` on the same parent, where
+    /// the action may be left out (`explicit: false`, NO ACTION).
+    SetOnDelete {
+        on_delete: OnDelete,
+        explicit: bool,
+    },
     AddRowDeletionPolicy(RowDeletionPolicy),
     ReplaceRowDeletionPolicy(RowDeletionPolicy),
     DropRowDeletionPolicy,

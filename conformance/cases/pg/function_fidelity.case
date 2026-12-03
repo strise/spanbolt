@@ -1,0 +1,524 @@
+# Follow-up to #230: casts from text read from a table, jsonb parse errors (nlohmann's words and
+# position), the jsonb_array_elements table function, jsonb_build_object, jsonb ||, ILIKE and
+# to_char's L. Production differs from the emulator in most of them: its own numeric parser,
+# jsonb_build_object normalised, || left operand first, ILIKE under Unicode simple case folding,
+# `$` for L, and jsonb_array_elements over a column of the same FROM (a lateral join), which the
+# emulator's translator refuses.
+dialect: postgresql
+schema:
+  CREATE TABLE ff_items (
+    id bigint NOT NULL,
+    label character varying,
+    doc jsonb,
+    amount numeric,
+    ratio double precision,
+    PRIMARY KEY (id)
+  )
+insert ff_items cols=id,label,doc,amount,ratio:
+  [1, "  3.75  ", "{\"kind\": \"box\", \"sizes\": [4, \"L\", null]}", "9876.543", 9876.543]
+  [2, "qux", "[7, \"eight\", {\"n\": 9}]", "-0.25", -0.25]
+  [3, "41.20", "\"plain\"", "NaN", "NaN"]
+  [4, "", "{\"sizes\": []}", "0", 0.0]
+  [5, "ÅSE Øvre", null, null, null]
+  [6, "{\"open\": 1", null, null, null]
+  [7, "[4, 5,]", null, null, null]
+  [8, "tru", null, null, null]
+  [9, "-x", null, null, null]
+  [10, "[1.]", null, null, null]
+  [11, "{\"a\": 1}}", null, null, null]
+  [12, "{1: 2}", null, null, null]
+  [13, "[1,\n 2,\n x]", null, null, null]
+  [14, "[\"abc", null, null, null]
+  [15, "[1 2]", null, null, null]
+  [16, "{\"a\" 1}", null, null, null]
+  [17, "   ", null, null, null]
+  [18, "[1]x", null, null, null]
+  [19, "[\"a\\qb\"]", null, null, null]
+  [20, "[2e+]", null, null, null]
+  [21, "{\"a\": [{\"b\": nul}]}", null, null, null]
+
+case text_to_numeric_padded
+query:
+  SELECT label::numeric FROM ff_items WHERE id = 1
+expect:
+  columns: label PG_NUMERIC
+  ["3.75"]
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: invalidCharacter found in 3.75
+
+case text_to_numeric_clean
+query:
+  SELECT label::numeric, label::numeric(6,1) FROM ff_items WHERE id = 3
+expect:
+  columns: label PG_NUMERIC, label PG_NUMERIC
+  ["41.20","41.2"]
+expect@spanner:
+  same
+
+case text_to_numeric_letters
+query:
+  SELECT label::numeric FROM ff_items WHERE id = 2
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid input syntax for type numeric: "qux"
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: invalidCharacter q found in qux
+
+case text_to_numeric_empty
+query:
+  SELECT label::numeric FROM ff_items WHERE id = 4
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid input syntax for type numeric: ""
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: NUMERIC string is empty
+
+case text_to_numeric_typmod_padded
+query:
+  SELECT label::numeric(8,2) FROM ff_items WHERE id = 1
+expect:
+  columns: label PG_NUMERIC
+  ["3.75"]
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: invalidCharacter found in 3.75
+
+case text_to_jsonb_letters
+query:
+  SELECT label::jsonb FROM ff_items WHERE id = 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing user input JSON : [json.exception.parse_error.101] parse error at line 1, column 1: syntax error while parsing value - invalid literal; last read: 'q'
+expect@spanner:
+  same
+
+case text_to_jsonb_unterminated_object
+query:
+  SELECT label::jsonb FROM ff_items WHERE id = 6
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing user input JSON : [json.exception.parse_error.101] parse error at line 1, column 11: syntax error while parsing object - unexpected end of input; expected '}'
+expect@spanner:
+  same
+
+case text_to_jsonb_trailing_comma
+query:
+  SELECT label::jsonb FROM ff_items WHERE id = 7
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing user input JSON : [json.exception.parse_error.101] parse error at line 1, column 7: syntax error while parsing value - unexpected ']'; expected '[', '{', or a literal
+expect@spanner:
+  same
+
+case text_to_jsonb_partial_literal
+query:
+  SELECT label::jsonb FROM ff_items WHERE id = 8
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing user input JSON : [json.exception.parse_error.101] parse error at line 1, column 4: syntax error while parsing value - invalid literal; last read: 'tru'
+expect@spanner:
+  same
+
+case text_to_jsonb_empty
+query:
+  SELECT label::jsonb FROM ff_items WHERE id = 4
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing user input JSON : [json.exception.parse_error.101] parse error at line 1, column 1: attempting to parse an empty input; check that your input string or stream contains the expected JSON
+expect@spanner:
+  same
+
+case text_to_jsonb_padded_number
+query:
+  SELECT label::jsonb FROM ff_items WHERE id = 1
+expect:
+  columns: label PG_JSONB
+  ["3.75"]
+expect@spanner:
+  same
+
+case array_elements_literal
+query:
+  SELECT * FROM jsonb_array_elements('[1, "two", null]'::jsonb)
+expect:
+  columns: jsonb_array_elements PG_JSONB
+  ["\"two\""]
+  ["1"]
+  ["null"]
+expect@spanner:
+  same
+
+case array_elements_alias
+query:
+  SELECT e.value, e.value -> 'n' FROM jsonb_array_elements('[{"n": 1}, {"n": "x"}, 3]'::jsonb) AS e
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] column e.value does not exist
+expect@spanner:
+  same
+
+case array_elements_object
+query:
+  SELECT * FROM jsonb_array_elements('{"a": 1}'::jsonb)
+expect:
+  error: INVALID_ARGUMENT
+  message: GetSerializedArrayElements can only be called on a JSONB array
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot extract elements from an object.
+
+case array_elements_scalar
+query:
+  SELECT * FROM jsonb_array_elements('5'::jsonb)
+expect:
+  error: INVALID_ARGUMENT
+  message: GetSerializedArrayElements can only be called on a JSONB array
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot extract elements from a scalar.
+
+case array_elements_null_and_empty
+query:
+  SELECT count(*) FROM jsonb_array_elements(NULL::jsonb)
+expect:
+  error: INTERNAL
+  message: GOOGLESQL_RET_CHECK failure (third_party/spanner_pg/catalog/jsonb_array_elements_table_valued_function.cc:123) output_columns.size() == 1 (0 vs. 1)
+expect@spanner:
+  columns: count INT64
+  ["0"]
+
+case array_elements_param
+query:
+  SELECT value FROM jsonb_array_elements($1)
+params:
+  @p1 PG_JSONB = "[true, {\"z\": 0}]"
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] column "value" does not exist
+expect@spanner:
+  same
+
+case array_elements_lateral
+query:
+  SELECT i.id, s FROM ff_items i, jsonb_array_elements(i.doc -> 'sizes') s ORDER BY i.id
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  columns: id INT64, s PG_JSONB
+  ["1","4"]
+  ["1","\"L\""]
+  ["1","null"]
+
+case array_elements_lateral_cross_join
+query:
+  SELECT i.id, s FROM ff_items i CROSS JOIN LATERAL jsonb_array_elements(i.doc -> 'sizes') AS s ORDER BY i.id
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  columns: id INT64, s PG_JSONB
+  ["1","4"]
+  ["1","\"L\""]
+  ["1","null"]
+
+case array_elements_lateral_left_join
+query:
+  SELECT i.id, s FROM ff_items i LEFT JOIN LATERAL jsonb_array_elements(i.doc -> 'sizes') AS s ON true WHERE i.id <= 4 ORDER BY i.id
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  columns: id INT64, s PG_JSONB
+  ["1","4"]
+  ["1","\"L\""]
+  ["1","null"]
+  ["2",null]
+  ["3",null]
+  ["4",null]
+
+case array_elements_in_subquery
+query:
+  SELECT id, (SELECT count(*) FROM jsonb_array_elements(doc) x) FROM ff_items WHERE id = 2
+expect:
+  error: INTERNAL
+  message: GOOGLESQL_RET_CHECK failure (third_party/spanner_pg/catalog/jsonb_array_elements_table_valued_function.cc:123) output_columns.size() == 1 (0 vs. 1)
+expect@spanner:
+  columns: id INT64, count INT64
+  ["2","3"]
+
+case array_elements_of_column
+query:
+  SELECT x FROM ff_items, jsonb_array_elements('[10, 20]'::jsonb) x WHERE id = 3
+expect:
+  columns: x PG_JSONB
+  ["10"]
+  ["20"]
+expect@spanner:
+  same
+
+case array_elements_text
+query:
+  SELECT * FROM jsonb_array_elements_text('["a", 1]'::jsonb)
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function jsonb_array_elements_text(jsonb) is not supported
+expect@spanner:
+  same
+
+case build_object_duplicate_keys
+query:
+  SELECT jsonb_build_object('m', 1, 'k', 'v', 'z', NULL::bigint, 'm', 2)
+expect:
+  columns: jsonb_build_object PG_JSONB
+  ["{\"m\": 1, \"k\": \"v\", \"z\": null, \"m\": 2}"]
+expect@spanner:
+  columns: jsonb_build_object PG_JSONB
+  ["{\"k\": \"v\", \"m\": 2, \"z\": null}"]
+
+case build_object_key_order
+query:
+  SELECT jsonb_build_object('bb', 1, 'a', 2, 'ccc', 3, 'b', 4)
+expect:
+  columns: jsonb_build_object PG_JSONB
+  ["{\"bb\": 1, \"a\": 2, \"ccc\": 3, \"b\": 4}"]
+expect@spanner:
+  columns: jsonb_build_object PG_JSONB
+  ["{\"a\": 2, \"b\": 4, \"bb\": 1, \"ccc\": 3}"]
+
+case build_object_columns
+query:
+  SELECT id, jsonb_build_object('lbl', label, 'n', amount, 'lbl', id) FROM ff_items WHERE id IN (1, 2) ORDER BY id
+expect:
+  columns: id INT64, jsonb_build_object PG_JSONB
+  ["1","{\"lbl\": \"  3.75  \", \"n\": 9876.543, \"lbl\": 1}"]
+  ["2","{\"lbl\": \"qux\", \"n\": -0.25, \"lbl\": 2}"]
+expect@spanner:
+  columns: id INT64, jsonb_build_object PG_JSONB
+  ["1","{\"n\": 9876.543, \"lbl\": 1}"]
+  ["2","{\"n\": -0.25, \"lbl\": 2}"]
+
+case concat_scalar_and_object
+query:
+  SELECT '[5, 6]'::jsonb || '7'::jsonb, '{"q": 1}'::jsonb || '[2]'::jsonb, '"t"'::jsonb || '8'::jsonb, '[1]'::jsonb || '{"w": 0}'::jsonb, '3'::jsonb || '[4]'::jsonb
+expect:
+  columns: ?column? PG_JSONB, ?column? PG_JSONB, ?column? PG_JSONB, ?column? PG_JSONB, ?column? PG_JSONB
+  ["[5, 6, 7]","[2, {\"q\": 1}]","[\"t\", 8]","[1, {\"w\": 0}]","[4, 3]"]
+expect@spanner:
+  columns: ?column? PG_JSONB, ?column? PG_JSONB, ?column? PG_JSONB, ?column? PG_JSONB, ?column? PG_JSONB
+  ["[5, 6, 7]","[{\"q\": 1}, 2]","[\"t\", 8]","[1, {\"w\": 0}]","[3, 4]"]
+
+case concat_columns
+query:
+  SELECT id, doc || '0'::jsonb, '0'::jsonb || doc FROM ff_items WHERE id IN (2, 3) ORDER BY id
+expect:
+  columns: id INT64, ?column? PG_JSONB, ?column? PG_JSONB
+  ["2","[7, \"eight\", {\"n\": 9}, 0]","[7, \"eight\", {\"n\": 9}, 0]"]
+  ["3","[\"plain\", 0]","[0, \"plain\"]"]
+expect@spanner:
+  columns: id INT64, ?column? PG_JSONB, ?column? PG_JSONB
+  ["2","[7, \"eight\", {\"n\": 9}, 0]","[0, 7, \"eight\", {\"n\": 9}]"]
+  ["3","[\"plain\", 0]","[0, \"plain\"]"]
+
+case concat_objects
+query:
+  SELECT '{"a": 1, "b": 2}'::jsonb || '{"b": 3, "c": 4}'::jsonb, '{}'::jsonb || '{}'::jsonb, '[]'::jsonb || '[]'::jsonb
+expect:
+  columns: ?column? PG_JSONB, ?column? PG_JSONB, ?column? PG_JSONB
+  ["{\"a\": 1, \"b\": 3, \"c\": 4}","{}","[]"]
+expect@spanner:
+  same
+
+case ilike_unicode
+query:
+  SELECT 'ÆØÅ' ILIKE 'æøå', 'æøå' ILIKE 'ÆØÅ', 'ÉCOLE' ILIKE 'é%', 'ΣΑΣ' ILIKE 'σας', 'Straße' ILIKE 'STRASSE', 'ÆØÅ' LIKE 'æøå'
+expect:
+  columns: ?column? BOOL, ?column? BOOL, ?column? BOOL, ?column? BOOL, ?column? BOOL, ?column? BOOL
+  [false,false,false,false,false,false]
+expect@spanner:
+  columns: ?column? BOOL, ?column? BOOL, ?column? BOOL, ?column? BOOL, ?column? BOOL, ?column? BOOL
+  [true,true,true,true,false,false]
+
+case ilike_unicode_column
+query:
+  SELECT id, label ILIKE 'åse%', label NOT ILIKE '%ØVRE', label ILIKE '_se ø%' FROM ff_items WHERE id = 5
+expect:
+  columns: id INT64, ?column? BOOL, ?column? BOOL, ?column? BOOL
+  ["5",false,false,false]
+expect@spanner:
+  columns: id INT64, ?column? BOOL, ?column? BOOL, ?column? BOOL
+  ["5",true,false,true]
+
+case to_char_currency
+query:
+  SELECT id, to_char(amount, 'L9G999D99'), to_char(ratio, 'L9G999D99') FROM ff_items WHERE id <= 3 ORDER BY id
+expect:
+  columns: id INT64, to_char STRING, to_char STRING
+  ["1","  9,876.54","  9,876.54"]
+  ["2","      -.25","      -.25"]
+  ["3","    NaN","    NaN"]
+expect@spanner:
+  columns: id INT64, to_char STRING, to_char STRING
+  ["1","$ 9,876.54","$ 9,876.54"]
+  ["2","$     -.25","$     -.25"]
+  ["3","$   NaN","$   NaN"]
+
+case to_char_currency_variants
+query:
+  SELECT to_char(42::bigint, 'L999'), to_char(42::bigint, '999L'), to_char(-7.5::numeric, 'FML99D9'), to_char(3.5::float8, 'LL9D9')
+expect:
+  columns: to_char STRING, to_char STRING, to_char STRING, to_char STRING
+  ["   42","  42 "," -7.5","   3.5"]
+expect@spanner:
+  columns: to_char STRING, to_char STRING, to_char STRING, to_char STRING
+  ["$  42","  42$","$-7.5","$$ 3.5"]
+
+case text_to_jsonb_bad_numbers
+query:
+  SELECT id, label::jsonb FROM ff_items WHERE id = 9
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing user input JSON : [json.exception.parse_error.101] parse error at line 1, column 2: syntax error while parsing value - invalid number; expected digit after '-'; last read: '-x'
+expect@spanner:
+  same
+
+case text_to_jsonb_bad_fraction
+query:
+  SELECT label::jsonb FROM ff_items WHERE id = 10
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing user input JSON : [json.exception.parse_error.101] parse error at line 1, column 4: syntax error while parsing value - invalid number; expected digit after '.'; last read: '1.]'
+expect@spanner:
+  same
+
+case text_to_jsonb_trailing_brace
+query:
+  SELECT label::jsonb FROM ff_items WHERE id = 11
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing user input JSON : [json.exception.parse_error.101] parse error at line 1, column 9: syntax error while parsing value - unexpected '}'; expected end of input
+expect@spanner:
+  same
+
+case text_to_jsonb_number_key
+query:
+  SELECT label::jsonb FROM ff_items WHERE id = 12
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing user input JSON : [json.exception.parse_error.101] parse error at line 1, column 2: syntax error while parsing object key - unexpected number literal; expected string literal
+expect@spanner:
+  same
+
+case text_to_jsonb_multiline
+query:
+  SELECT label::jsonb FROM ff_items WHERE id = 13
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing user input JSON : [json.exception.parse_error.101] parse error at line 3, column 2: syntax error while parsing value - invalid literal; last read: '2,<U+000A> x'
+expect@spanner:
+  same
+
+case text_to_jsonb_open_string
+query:
+  SELECT label::jsonb FROM ff_items WHERE id = 14
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing user input JSON : [json.exception.parse_error.101] parse error at line 1, column 6: syntax error while parsing value - invalid string: missing closing quote; last read: '"abc'
+expect@spanner:
+  same
+
+case text_to_jsonb_missing_comma
+query:
+  SELECT label::jsonb FROM ff_items WHERE id = 15
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing user input JSON : [json.exception.parse_error.101] parse error at line 1, column 4: syntax error while parsing array - unexpected number literal; expected ']'
+expect@spanner:
+  same
+
+case text_to_jsonb_missing_colon
+query:
+  SELECT label::jsonb FROM ff_items WHERE id = 16
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing user input JSON : [json.exception.parse_error.101] parse error at line 1, column 6: syntax error while parsing object separator - unexpected number literal; expected ':'
+expect@spanner:
+  same
+
+case text_to_jsonb_blank
+query:
+  SELECT label::jsonb FROM ff_items WHERE id = 17
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing user input JSON : [json.exception.parse_error.101] parse error at line 1, column 4: syntax error while parsing value - unexpected end of input; expected '[', '{', or a literal
+expect@spanner:
+  same
+
+case text_to_jsonb_after_close
+query:
+  SELECT label::jsonb FROM ff_items WHERE id = 18
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing user input JSON : [json.exception.parse_error.101] parse error at line 1, column 4: syntax error while parsing value - invalid literal; last read: '1]x'; expected end of input
+expect@spanner:
+  same
+
+case text_to_jsonb_bad_escape
+query:
+  SELECT label::jsonb FROM ff_items WHERE id = 19
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing user input JSON : [json.exception.parse_error.101] parse error at line 1, column 5: syntax error while parsing value - invalid string: forbidden character after backslash; last read: '"a\q'
+expect@spanner:
+  same
+
+case text_to_jsonb_bad_exponent
+query:
+  SELECT label::jsonb FROM ff_items WHERE id = 20
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing user input JSON : [json.exception.parse_error.101] parse error at line 1, column 5: syntax error while parsing value - invalid number; expected digit after exponent sign; last read: '2e+]'
+expect@spanner:
+  same
+
+case text_to_jsonb_nested_open
+query:
+  SELECT label::jsonb FROM ff_items WHERE id = 21
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing user input JSON : [json.exception.parse_error.101] parse error at line 1, column 17: syntax error while parsing value - invalid literal; last read: '"b": nul}'
+expect@spanner:
+  same
+
+case ilike_folding_edges
+query:
+  SELECT 'K' ILIKE 'k', 'ı' ILIKE 'I', 'ſ' ILIKE 'S', 'İ' ILIKE 'i', 'ϐ' ILIKE 'Β', 'ǅ' ILIKE 'ǆ', 'ﬀ' ILIKE 'FF', 'ᲀ' ILIKE 'В'
+expect:
+  columns: ?column? BOOL, ?column? BOOL, ?column? BOOL, ?column? BOOL, ?column? BOOL, ?column? BOOL, ?column? BOOL, ?column? BOOL
+  [true,false,false,false,false,false,false,false]
+expect@spanner:
+  columns: ?column? BOOL, ?column? BOOL, ?column? BOOL, ?column? BOOL, ?column? BOOL, ?column? BOOL, ?column? BOOL, ?column? BOOL
+  [true,false,true,false,true,true,false,true]
+
+case ilike_escapes_and_wildcards
+query:
+  SELECT 'A_B' ILIKE 'a\_b', 'AxB' ILIKE 'a\_b', 'ÅÄ%' ILIKE 'åä\%', 'Ø' ILIKE '_', 'ØØ' ILIKE '_', '' ILIKE '%', NULL::text ILIKE 'a', 'ÆBLE' NOT ILIKE 'æble'
+expect:
+  columns: ?column? BOOL, ?column? BOOL, ?column? BOOL, ?column? BOOL, ?column? BOOL, ?column? BOOL, ?column? BOOL, ?column? BOOL
+  [true,false,false,false,false,true,null,true]
+expect@spanner:
+  columns: ?column? BOOL, ?column? BOOL, ?column? BOOL, ?column? BOOL, ?column? BOOL, ?column? BOOL, ?column? BOOL, ?column? BOOL
+  [true,false,true,true,false,true,null,false]
+
+case to_char_currency_lowercase
+query:
+  SELECT to_char(1.5::numeric, 'l9D9'), to_char(12::bigint, '99PL'), to_char(-12::bigint, 'S99L'), to_char(5::bigint, '"L"9L'), to_char(5::bigint, '\"L9')
+expect:
+  columns: to_char STRING, to_char STRING, to_char STRING, to_char STRING, to_char STRING
+  ["  1.5"," 12+","-12 ","L 5 ","\"  5"]
+expect@spanner:
+  columns: to_char STRING, to_char STRING, to_char STRING, to_char STRING, to_char STRING
+  ["$ 1.5"," 12+","-12$","L 5$","\"$ 5"]

@@ -11,9 +11,9 @@
     "aggregate": {
       "error": 0,
       "fail": 0,
-      "pass": 59,
+      "pass": 77,
       "skipped": 0,
-      "total": 59,
+      "total": 77,
       "unimplemented": 0
     },
     "api": {
@@ -56,6 +56,14 @@
       "total": 6,
       "unimplemented": 0
     },
+    "catalog": {
+      "error": 0,
+      "fail": 6,
+      "pass": 23,
+      "skipped": 0,
+      "total": 29,
+      "unimplemented": 0
+    },
     "change_stream": {
       "error": 0,
       "fail": 0,
@@ -90,10 +98,10 @@
     },
     "ddl": {
       "error": 0,
-      "fail": 12,
-      "pass": 750,
+      "fail": 11,
+      "pass": 763,
       "skipped": 1,
-      "total": 770,
+      "total": 782,
       "unimplemented": 7
     },
     "diverges-from-emulator": {
@@ -314,11 +322,11 @@
     },
     "pg": {
       "error": 0,
-      "fail": 7,
-      "pass": 663,
+      "fail": 14,
+      "pass": 760,
       "skipped": 0,
-      "total": 672,
-      "unimplemented": 2
+      "total": 774,
+      "unimplemented": 0
     },
     "pg-ddl": {
       "error": 0,
@@ -360,6 +368,14 @@
       "total": 30,
       "unimplemented": 0
     },
+    "pgadapter": {
+      "error": 0,
+      "fail": 1,
+      "pass": 4,
+      "skipped": 0,
+      "total": 5,
+      "unimplemented": 0
+    },
     "pipe": {
       "error": 0,
       "fail": 0,
@@ -374,6 +390,14 @@
       "pass": 114,
       "skipped": 0,
       "total": 114,
+      "unimplemented": 0
+    },
+    "query": {
+      "error": 0,
+      "fail": 0,
+      "pass": 15,
+      "skipped": 0,
+      "total": 15,
       "unimplemented": 0
     },
     "read": {
@@ -427,9 +451,9 @@
     "sql": {
       "error": 0,
       "fail": 46,
-      "pass": 4292,
+      "pass": 4289,
       "skipped": 4,
-      "total": 4366,
+      "total": 4363,
       "unimplemented": 24
     },
     "string": {
@@ -7913,6 +7937,141 @@
     },
     {
       "detail": null,
+      "name": "pg/avg_float/running_mean_last_digit",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "query"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/avg_float/values_in_another_order",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "query"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/avg_float/negative_zero",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "query"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/avg_float/cancellation",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "query"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/avg_float/real_wider_than_float32",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "query"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/avg_float/overflow",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "query"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/avg_float/values_in_a_third_order",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "query"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/avg_float/grouped",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "query"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/avg_float/real_cast_to_double",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "query"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/avg_float/negative_values",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "query"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/avg_float/infinity_then_finite",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "query"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/avg_float/two_infinities",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "query"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/avg_float/opposite_infinities",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "query"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/avg_float/opposite_extremes",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "query"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/avg_float/nan",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "query"
+      ]
+    },
+    {
+      "detail": null,
       "name": "pg/catalog_numeric_jsonb/columns",
       "status": "pass",
       "tags": [
@@ -8068,9 +8227,9 @@
       ]
     },
     {
-      "detail": "line 96:\n  statements:\n    - CREATE TABLE p (\n    id bigint NOT NULL,\n    name character varying(10),\n    score bigint,\n    t timestamp with time zone,\n    PRIMARY KEY(id)\n  )\n      CREATE TABLE c (\n    id bigint NOT NULL,\n    cid bigint NOT NULL,\n    PRIMARY KEY(id, cid)\n  ) INTERLEAVE IN PARENT p ON DELETE NO ACTION\n    + CREATE TABLE p (\n    id bigint NOT NULL,\n    name character varying(10),\n    score bigint,\n    t timestamp with time zone,\n    PRIMARY KEY(id)\n  )\n      CREATE TABLE c (\n    id bigint NOT NULL,\n    cid bigint NOT NULL,\n    PRIMARY KEY(id, cid)\n  ) INTERLEAVE IN PARENT p",
+      "detail": null,
       "name": "pg/ddl_alter/interleave_on_delete",
-      "status": "fail",
+      "status": "pass",
       "tags": [
         "pg",
         "ddl"
@@ -8552,6 +8711,51 @@
     {
       "detail": null,
       "name": "pg/ddl_indexes/where_other_than_is_not_null",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_interleave_on_delete/create_table",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_interleave_on_delete/set_on_delete_no_action",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_interleave_on_delete/set_on_delete_cascade_then_no_action",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_interleave_on_delete/set_interleave_without_on_delete",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_interleave_on_delete/set_interleave_no_action_on_implicit",
       "status": "pass",
       "tags": [
         "pg",
@@ -9746,6 +9950,398 @@
       ]
     },
     {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_numeric_padded",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_numeric_clean",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_numeric_letters",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_numeric_empty",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_numeric_typmod_padded",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_jsonb_letters",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_jsonb_unterminated_object",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_jsonb_trailing_comma",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_jsonb_partial_literal",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_jsonb_empty",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_jsonb_padded_number",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/array_elements_literal",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/array_elements_alias",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/array_elements_object",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/array_elements_scalar",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/array_elements_null_and_empty",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/array_elements_param",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": "line 205:\n  status: expected OK, got INVALID_ARGUMENT\n  columns:\n    - id INT64, s PG_JSONB\n    + (none)\n  rows (ordered): expected 3, got 0\n    - [\"1\",\"4\"]\n    - [\"1\",\"\\\"L\\\"\"]\n    - [\"1\",\"null\"]",
+      "name": "pg/function_fidelity/array_elements_lateral",
+      "status": "fail",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": "line 217:\n  status: expected OK, got INVALID_ARGUMENT\n  columns:\n    - id INT64, s PG_JSONB\n    + (none)\n  rows (ordered): expected 3, got 0\n    - [\"1\",\"4\"]\n    - [\"1\",\"\\\"L\\\"\"]\n    - [\"1\",\"null\"]",
+      "name": "pg/function_fidelity/array_elements_lateral_cross_join",
+      "status": "fail",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": "line 229:\n  status: expected OK, got INVALID_ARGUMENT\n  columns:\n    - id INT64, s PG_JSONB\n    + (none)\n  rows (ordered): expected 6, got 0\n    - [\"1\",\"4\"]\n    - [\"1\",\"\\\"L\\\"\"]\n    - [\"1\",\"null\"]\n    - [\"2\",null]\n    - [\"3\",null]\n    - [\"4\",null]",
+      "name": "pg/function_fidelity/array_elements_lateral_left_join",
+      "status": "fail",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/array_elements_in_subquery",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/array_elements_of_column",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/array_elements_text",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/build_object_duplicate_keys",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/build_object_key_order",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/build_object_columns",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/concat_scalar_and_object",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/concat_columns",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/concat_objects",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/ilike_unicode",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/ilike_unicode_column",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/to_char_currency",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/to_char_currency_variants",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_jsonb_bad_numbers",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_jsonb_bad_fraction",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_jsonb_trailing_brace",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_jsonb_number_key",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_jsonb_multiline",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_jsonb_open_string",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_jsonb_missing_comma",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_jsonb_missing_colon",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_jsonb_blank",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_jsonb_after_close",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_jsonb_bad_escape",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_jsonb_bad_exponent",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_jsonb_nested_open",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/ilike_folding_edges",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/ilike_escapes_and_wildcards",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/to_char_currency_lowercase",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
       "detail": "line 22:\n  rows (ordered): expected 9, got 9\n    - [\"crew\",\"roadies\",\"IDX_roadies_band_id_8148C81699398C20\",\"INDEX\",\"NO\",\"NO\",\"YES\"]\n    + [\"crew\",\"roadies\",\"IDX_roadies_band_id_9EE739230029A036\",\"INDEX\",\"NO\",\"NO\",\"YES\"]\n    - [\"crew\",\"roadies\",\"IDX_roadies_band_name_0FA5C883F5AE00B8\",\"INDEX\",\"NO\",\"NO\",\"YES\"]\n    + [\"crew\",\"roadies\",\"IDX_roadies_band_name_4A0B6EECD9DE9F28\",\"INDEX\",\"NO\",\"NO\",\"YES\"]\n    - [\"crew\",\"tours\",\"IDX_tours_band_id_N_FC451B64116BF856\",\"INDEX\",\"NO\",\"YES\",\"YES\"]\n    + [\"crew\",\"tours\",\"IDX_tours_band_id_N_03DD59D7E75AB543\",\"INDEX\",\"NO\",\"YES\",\"YES\"]\n    - [\"public\",\"bands\",\"IDX_bands_band_name_U_866E1F4567AA71A0\",\"INDEX\",\"YES\",\"NO\",\"YES\"]\n    + [\"public\",\"bands\",\"IDX_bands_band_name_U_AEC0F79B53900688\",\"INDEX\",\"YES\",\"NO\",\"YES\"]\n    - [\"public\",\"bands\",\"IDX_bands_tag_U_E5279DD591320C70\",\"INDEX\",\"YES\",\"YES\",\"YES\"]\n    + [\"public\",\"bands\",\"IDX_bands_tag_U_80EBEBF5FB914EE6\",\"INDEX\",\"YES\",\"YES\",\"YES\"]\n    - [\"public\",\"followers\",\"IDX_followers_band_tag_N_DEE453E63B465BF6\",\"INDEX\",\"NO\",\"YES\",\"YES\"]\n    + [\"public\",\"followers\",\"IDX_followers_band_tag_N_08C9F87A692E45B0\",\"INDEX\",\"NO\",\"YES\",\"YES\"]\n    - [\"public\",\"grid\",\"IDX_grid_px_py_N_99BDB043C09EAE9F\",\"INDEX\",\"NO\",\"YES\",\"YES\"]\n    + [\"public\",\"grid\",\"IDX_grid_px_py_N_BB29C7C22C37B4F4\",\"INDEX\",\"NO\",\"YES\",\"YES\"]\n    - [\"public\",\"stops\",\"IDX_stops_tour_id_56F6A51823893882\",\"INDEX\",\"NO\",\"NO\",\"YES\"]\n    + [\"public\",\"stops\",\"IDX_stops_tour_id_5E9AB2B2072E39BA\",\"INDEX\",\"NO\",\"NO\",\"YES\"]\n    - [\"public\",\"tours\",\"IDX_tours_band_id_N_EEE52F35D2DD0803\",\"INDEX\",\"NO\",\"YES\",\"YES\"]\n    + [\"public\",\"tours\",\"IDX_tours_band_id_N_0D1EA8A593441C12\",\"INDEX\",\"NO\",\"YES\",\"YES\"]",
       "name": "pg/generated_names/managed_indexes",
       "status": "fail",
@@ -9793,6 +10389,279 @@
         "pg",
         "information_schema",
         "pg_catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/after_ddl/add_and_drop_column",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/after_ddl/alter_column_type_and_nullability",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/after_ddl/create_and_drop_index",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/after_ddl/create_and_drop_table",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/after_ddl/add_and_drop_foreign_key_and_check",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/after_ddl/replace_and_drop_view",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/after_ddl/alter_and_drop_sequence",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/pgadapter/connect_database_options",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog",
+        "pgadapter"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/pgadapter/psql_dt_and_d",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog",
+        "pgadapter"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/pgadapter/psql_d_table",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog",
+        "pgadapter"
+      ]
+    },
+    {
+      "detail": "line 208:\n  rows (unordered): expected 4, got 4\n    - [\"<any>\",\"public\",\"concerts\",\"IDX_concerts_singer_id_N_E69EF1394455F7E2\",\"INDEX\",\"\",\"NO\",\"YES\",\"READ_WRITE\",\"YES\"]\n    + [\"k7f316x1271\",\"public\",\"concerts\",\"IDX_concerts_singer_id_N_E92CCCE963BE681C\",\"INDEX\",\"\",\"NO\",\"YES\",\"READ_WRITE\",\"YES\"]",
+      "name": "pg/holdout_pg_catalog/pgadapter/psql_di_and_dn",
+      "status": "fail",
+      "tags": [
+        "pg",
+        "catalog",
+        "pgadapter"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/pgadapter/drop_cascade_lookups",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog",
+        "pgadapter"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/relations/information_schema_shapes_schema_objects",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/relations/information_schema_shapes_constraints_and_options",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/relations/pg_catalog_shapes_tables",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/relations/pg_catalog_shapes_views",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/relations/information_schema_relations_not_served",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/relations/system_relations_listed",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/relations/information_schema_columns_of_catalog_views",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/relations/pg_type_builtin_types",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/schema_rows/information_schema_tables_public",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/schema_rows/information_schema_columns_public",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": "line 100:\n  rows (ordered): expected 7, got 7\n      [\"albums\",\"PRIMARY_KEY\",\"PRIMARY_KEY\",\"\",\"YES\",\"NO\",null,\"NO\",null]\n      [\"albums\",\"albums_by_title\",\"INDEX\",\"singers\",\"NO\",\"NO\",\"READ_WRITE\",\"NO\",null]\n    - [\"concerts\",\"IDX_concerts_singer_id_N_E69EF1394455F7E2\",\"INDEX\",\"\",\"NO\",\"YES\",\"READ_WRITE\",\"YES\",\"singer_id IS NOT NULL\"]\n    + [\"concerts\",\"IDX_concerts_singer_id_N_E92CCCE963BE681C\",\"INDEX\",\"\",\"NO\",\"YES\",\"READ_WRITE\",\"YES\",\"singer_id IS NOT NULL\"]\n      [\"concerts\",\"PRIMARY_KEY\",\"PRIMARY_KEY\",\"\",\"YES\",\"NO\",null,\"NO\",null]\n      [\"concerts\",\"concerts_by_venue\",\"INDEX\",\"\",\"NO\",\"NO\",\"READ_WRITE\",\"NO\",\"venue IS NOT NULL\"]\n      [\"singers\",\"PRIMARY_KEY\",\"PRIMARY_KEY\",\"\",\"YES\",\"NO\",null,\"NO\",null]\n      [\"singers\",\"singers_by_name\",\"INDEX\",\"\",\"YES\",\"NO\",\"READ_WRITE\",\"NO\",\"first_name IS NOT NULL AND last_name IS NOT NULL\"]\nline 123:\n  rows (ordered): expected 11, got 11\n      [\"albums\",\"PRIMARY_KEY\",\"PRIMARY_KEY\",\"album_id\",\"2\",\"ASC\",\"NO\",\"bigint\"]\n      [\"albums\",\"PRIMARY_KEY\",\"PRIMARY_KEY\",\"singer_id\",\"1\",\"ASC\",\"NO\",\"bigint\"]\n      [\"albums\",\"albums_by_title\",\"INDEX\",\"released\",null,null,\"YES\",\"date\"]\n      [\"albums\",\"albums_by_title\",\"INDEX\",\"singer_id\",\"1\",\"ASC\",\"NO\",\"bigint\"]\n      [\"albums\",\"albums_by_title\",\"INDEX\",\"title\",\"2\",\"DESC\",\"YES\",\"character varying\"]\n    - [\"concerts\",\"IDX_concerts_singer_id_N_E69EF1394455F7E2\",\"INDEX\",\"singer_id\",\"1\",\"ASC NULLS FIRST\",\"NO\",\"bigint\"]\n    + [\"concerts\",\"IDX_concerts_singer_id_N_E92CCCE963BE681C\",\"INDEX\",\"singer_id\",\"1\",\"ASC NULLS FIRST\",\"NO\",\"bigint\"]\n      [\"concerts\",\"PRIMARY_KEY\",\"PRIMARY_KEY\",\"concert_id\",\"1\",\"ASC\",\"NO\",\"bigint\"]\n      [\"concerts\",\"concerts_by_venue\",\"INDEX\",\"venue\",\"1\",\"ASC\",\"NO\",\"character varying(50)\"]\n      [\"singers\",\"PRIMARY_KEY\",\"PRIMARY_KEY\",\"singer_id\",\"1\",\"ASC\",\"NO\",\"bigint\"]\n      [\"singers\",\"singers_by_name\",\"INDEX\",\"first_name\",\"2\",\"ASC\",\"NO\",\"character varying(100)\"]\n      [\"singers\",\"singers_by_name\",\"INDEX\",\"last_name\",\"1\",\"ASC\",\"NO\",\"character varying\"]",
+      "name": "pg/holdout_pg_catalog/schema_rows/information_schema_indexes_public",
+      "status": "fail",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/schema_rows/information_schema_constraints_public",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_catalog/schema_rows/information_schema_views_and_sequences",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": "line 280:\n  rows (ordered): expected 12, got 12\n    - [\"IDX_concerts_singer_id_N_E69EF1394455F7E2\",\"i\",\"1\",\"p\",false,\"0\",null]\n    + [\"IDX_concerts_singer_id_N_E92CCCE963BE681C\",\"i\",\"1\",\"p\",false,\"0\",null]\n      [\"PK_albums\",\"i\",\"2\",\"p\",false,\"0\",null]\n      [\"PK_concerts\",\"i\",\"1\",\"p\",false,\"0\",null]\n      [\"PK_singers\",\"i\",\"1\",\"p\",false,\"0\",null]\n      [\"albums\",\"r\",\"4\",\"p\",true,\"0\",null]\n      [\"albums_by_title\",\"i\",\"3\",\"p\",false,\"0\",null]\n      [\"concerts\",\"r\",\"3\",\"p\",true,\"0\",null]\n      [\"concerts_by_venue\",\"i\",\"1\",\"p\",false,\"0\",null]\n      [\"singer_names\",\"v\",\"3\",\"p\",false,\"0\",null]\n      [\"singers\",\"r\",\"13\",\"p\",true,\"1\",null]\n      [\"singers_by_name\",\"i\",\"2\",\"p\",false,\"0\",null]\n      [\"ticket_ids\",\"S\",null,\"p\",false,\"0\",null]",
+      "name": "pg/holdout_pg_catalog/schema_rows/pg_class_and_namespace_public",
+      "status": "fail",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": "line 333:\n  rows (ordered): expected 34, got 34\n    - [\"IDX_concerts_singer_id_N_E69EF1394455F7E2\",\"singer_id\",\"1\",\"int8\",\"20\",null,true,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n    + [\"IDX_concerts_singer_id_N_E92CCCE963BE681C\",\"singer_id\",\"1\",\"int8\",\"20\",null,true,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"PK_albums\",\"singer_id\",\"1\",\"int8\",\"20\",null,true,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"PK_albums\",\"album_id\",\"2\",\"int8\",\"20\",null,true,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"PK_concerts\",\"concert_id\",\"1\",\"int8\",\"20\",null,true,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"PK_singers\",\"singer_id\",\"1\",\"int8\",\"20\",null,true,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"albums\",\"singer_id\",\"1\",\"int8\",\"20\",null,true,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"albums\",\"album_id\",\"2\",\"int8\",\"20\",null,true,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"albums\",\"title\",\"3\",\"varchar\",\"1043\",null,false,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"albums\",\"released\",\"4\",\"date\",\"1082\",null,false,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"albums_by_title\",\"singer_id\",\"1\",\"int8\",\"20\",null,true,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"albums_by_title\",\"title\",\"2\",\"varchar\",\"1043\",null,false,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"albums_by_title\",\"released\",\"4\",\"date\",\"1082\",null,false,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"concerts\",\"concert_id\",\"1\",\"int8\",\"20\",null,true,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"concerts\",\"singer_id\",\"2\",\"int8\",\"20\",null,false,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"concerts\",\"venue\",\"3\",\"varchar\",\"1043\",null,false,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"concerts_by_venue\",\"venue\",\"1\",\"varchar\",\"1043\",null,true,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"singer_names\",\"singer_id\",\"1\",\"int8\",\"20\",null,false,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"singer_names\",\"first_name\",\"2\",\"varchar\",\"1043\",null,false,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"singer_names\",\"last_name\",\"3\",\"varchar\",\"1043\",null,false,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"singers\",\"singer_id\",\"1\",\"int8\",\"20\",null,true,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"singers\",\"first_name\",\"2\",\"varchar\",\"1043\",null,false,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"singers\",\"last_name\",\"3\",\"varchar\",\"1043\",null,true,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"singers\",\"full_name\",\"4\",\"varchar\",\"1043\",null,false,false,\"s\",false,\"\\u0000\",null,\"0\"]\n      [\"singers\",\"rating\",\"5\",\"numeric\",\"1700\",null,false,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"singers\",\"info\",\"6\",\"jsonb\",\"3802\",null,false,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"singers\",\"active\",\"7\",\"bool\",\"16\",null,false,true,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"singers\",\"born\",\"8\",\"date\",\"1082\",null,false,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"singers\",\"created\",\"9\",\"timestamptz\",\"1184\",null,false,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"singers\",\"photo\",\"10\",\"bytea\",\"17\",null,false,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"singers\",\"score\",\"11\",\"float8\",\"701\",null,false,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"singers\",\"score4\",\"12\",\"float4\",\"700\",null,false,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"singers\",\"tags\",\"13\",\"_varchar\",\"1015\",null,false,false,\"\\u0000\",false,\"\\u0000\",null,\"1\"]\n      [\"singers_by_name\",\"last_name\",\"1\",\"varchar\",\"1043\",null,true,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]\n      [\"singers_by_name\",\"first_name\",\"2\",\"varchar\",\"1043\",null,true,false,\"\\u0000\",false,\"\\u0000\",null,\"0\"]",
+      "name": "pg/holdout_pg_catalog/schema_rows/pg_attribute_public",
+      "status": "fail",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": "line 427:\n  rows (ordered): expected 7, got 7\n      [\"PK_albums\",\"albums\",\"2\",\"2\",true,true,[\"1\",\"2\"],true,null]\n      [\"albums_by_title\",\"albums\",\"3\",\"2\",false,false,[\"1\",\"3\",\"4\"],true,null]\n    - [\"IDX_concerts_singer_id_N_E69EF1394455F7E2\",\"concerts\",\"1\",\"1\",false,false,[\"2\"],true,null]\n    + [\"IDX_concerts_singer_id_N_E92CCCE963BE681C\",\"concerts\",\"1\",\"1\",false,false,[\"2\"],true,null]\n      [\"PK_concerts\",\"concerts\",\"1\",\"1\",true,true,[\"1\"],true,null]\n      [\"concerts_by_venue\",\"concerts\",\"1\",\"1\",false,false,[\"3\"],true,null]\n      [\"PK_singers\",\"singers\",\"1\",\"1\",true,true,[\"1\"],true,null]\n      [\"singers_by_name\",\"singers\",\"2\",\"2\",true,false,[\"3\",\"2\"],true,null]",
+      "name": "pg/holdout_pg_catalog/schema_rows/pg_index_and_constraint_public",
+      "status": "fail",
+      "tags": [
+        "pg",
+        "catalog"
+      ]
+    },
+    {
+      "detail": "line 499:\n  rows (ordered): expected 7, got 7\n      [\"public\",\"albums\",\"PK_albums\",null,null]\n      [\"public\",\"albums\",\"albums_by_title\",null,null]\n    - [\"public\",\"concerts\",\"IDX_concerts_singer_id_N_E69EF1394455F7E2\",null,null]\n    + [\"public\",\"concerts\",\"IDX_concerts_singer_id_N_E92CCCE963BE681C\",null,null]\n      [\"public\",\"concerts\",\"PK_concerts\",null,null]\n      [\"public\",\"concerts\",\"concerts_by_venue\",null,null]\n      [\"public\",\"singers\",\"PK_singers\",null,null]\n      [\"public\",\"singers\",\"singers_by_name\",null,null]",
+      "name": "pg/holdout_pg_catalog/schema_rows/pg_catalog_views_public",
+      "status": "fail",
+      "tags": [
+        "pg",
+        "catalog"
       ]
     },
     {
@@ -10649,22 +11518,6 @@
     },
     {
       "detail": null,
-      "name": "pg/information_schema_numeric_jsonb/columns",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/information_schema_numeric_jsonb/index_columns",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
       "name": "pg/jsonb/read_all",
       "status": "pass",
       "tags": [
@@ -10792,17 +11645,17 @@
       ]
     },
     {
-      "detail": "line 182: UNIMPLEMENTED: Queries containing a ORDER BY clause on column with Type jsonb are not supported",
+      "detail": null,
       "name": "pg/jsonb/order_by_jsonb",
-      "status": "unimplemented",
+      "status": "pass",
       "tags": [
         "pg"
       ]
     },
     {
-      "detail": "line 196: UNIMPLEMENTED: Postgres function jsonb_eq(jsonb, jsonb) is not supported",
+      "detail": null,
       "name": "pg/jsonb/equality",
-      "status": "unimplemented",
+      "status": "pass",
       "tags": [
         "pg"
       ]
@@ -10874,6 +11727,206 @@
     {
       "detail": null,
       "name": "pg/jsonb/storing_in_index",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/order_by",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/order_by_desc",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/order_by_nulls_first",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/order_by_field",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/less_than",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/greater_than",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/less_or_equal",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/greater_or_equal",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/not_equal",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/equal_numbers_by_value",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/equal_nested_numbers",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/equal_objects",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/equal_parameter",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/between",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/is_distinct_from",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/is_not_distinct_from",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/in_list",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/in_subquery",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/join_on_equal",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/distinct",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/distinct_count",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/count_distinct",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/count_values",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/group_by",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/jsonb_compare/union",
       "status": "pass",
       "tags": [
         "pg"
@@ -12185,158 +13238,6 @@
     },
     {
       "detail": null,
-      "name": "pg/plan_mode/select_where_param",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/plan_mode/select_untyped_param",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/plan_mode/select_cast_and_untyped",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/plan_mode/select_types",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/plan_mode/select_any_array",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/plan_mode/select_limit_offset",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/plan_mode/select_ten_params",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/plan_mode/select_no_params",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/plan_mode/select_declared_param",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/plan_mode/select_declared_and_undeclared",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/plan_mode/select_bad_sql",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/plan_mode/insert_plan_changes_nothing",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/plan_mode/insert_literal_plan_changes_nothing",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/plan_mode/update_returning_plan",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/plan_mode/delete_plan_in_transaction",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/plan_mode/normal_typed_params",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/plan_mode/normal_untyped_param",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/plan_mode/normal_typed_and_untyped",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/plan_mode/normal_dml_untyped",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
       "name": "pg/query/pk_equality",
       "status": "pass",
       "tags": [
@@ -12488,9 +13389,9 @@
       ]
     },
     {
-      "detail": "line 245:\n  rows (unordered): expected 1, got 1\n    - [4.0,1.3333333333333335,0.0,2.5]\n    + [4.0,1.3333333333333333,0.0,2.5]",
+      "detail": null,
       "name": "pg/query/aggregates_real",
-      "status": "fail",
+      "status": "pass",
       "tags": [
         "pg"
       ]
@@ -14576,6 +15477,168 @@
       "tags": [
         "sql",
         "array"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/avg_float/running_mean_last_digit",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "aggregate"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/avg_float/values_in_another_order",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "aggregate"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/avg_float/negative_zero",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "aggregate"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/avg_float/cancellation",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "aggregate"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/avg_float/real_wider_than_float32",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "aggregate"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/avg_float/values_in_a_third_order",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "aggregate"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/avg_float/overflow",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "aggregate"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/avg_float/grouped",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "aggregate"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/avg_float/negative_values",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "aggregate"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/avg_float/infinity_then_finite",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "aggregate"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/avg_float/two_infinities",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "aggregate"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/avg_float/opposite_infinities",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "aggregate"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/avg_float/opposite_extremes",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "aggregate"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/avg_float/nan",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "aggregate"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/avg_float/int64",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "aggregate"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/avg_float/int64_column",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "aggregate"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/avg_float/int64_overflow",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "aggregate"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/avg_float/array_order",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "aggregate"
       ]
     },
     {
@@ -45205,174 +46268,6 @@
     },
     {
       "detail": null,
-      "name": "sql/plan_mode/select_where_param",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/select_untyped_param",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/select_arithmetic_and_untyped",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/select_types",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/select_in_unnest",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/select_array_function",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/select_struct_field_of_untyped",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/select_limit_offset",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/select_param_name_case",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/select_no_params",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/select_declared_param",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/select_declared_and_undeclared",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/select_bad_sql",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/insert_plan_changes_nothing",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/insert_literal_plan_changes_nothing",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/update_then_return_plan",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/delete_plan_in_transaction",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/normal_typed_params",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/normal_untyped_param",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/normal_typed_and_untyped",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/plan_mode/normal_dml_untyped",
-      "status": "pass",
-      "tags": [
-        "sql"
-      ]
-    },
-    {
-      "detail": null,
       "name": "sql/prod_fidelity/window_rank_dense_rank",
       "status": "pass",
       "tags": [
@@ -56272,14 +57167,14 @@
       ]
     }
   ],
-  "target": "127.0.0.1:65429",
+  "target": "127.0.0.1:63919",
   "totals": {
     "error": 0,
-    "fail": 74,
-    "pass": 6057,
+    "fail": 81,
+    "pass": 6151,
     "skipped": 24,
-    "total": 6188,
-    "unimplemented": 33
+    "total": 6287,
+    "unimplemented": 31
   },
   "unimplemented": "skip"
 }

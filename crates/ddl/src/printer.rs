@@ -884,7 +884,7 @@ fn alter_table_sql(table: &str, action: &AlterTable) -> String {
         AlterTable::AddForeignKey(fk) => format!("ADD {}", fk_sql(fk)),
         AlterTable::AddCheck(c) => format!("ADD {}", check_sql(c)),
         AlterTable::DropConstraint { name } => format!("DROP CONSTRAINT {}", q(name)),
-        AlterTable::SetOnDelete(o) => format!("SET {}", on_delete_sql(o)),
+        AlterTable::SetOnDelete { on_delete, .. } => format!("SET {}", on_delete_sql(on_delete)),
         AlterTable::AddRowDeletionPolicy(r) => format!("ADD {}", rdp_sql(r)),
         AlterTable::ReplaceRowDeletionPolicy(r) => format!("REPLACE {}", rdp_sql(r)),
         AlterTable::DropRowDeletionPolicy => "DROP ROW DELETION POLICY".to_string(),

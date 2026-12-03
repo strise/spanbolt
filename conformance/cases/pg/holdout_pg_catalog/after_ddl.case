@@ -1,0 +1,447 @@
+# #231: information_schema and pg_catalog follow the schema through ALTER and DROP on a
+# PostgreSQL database.
+dialect: postgresql
+tags: catalog ddl
+schema:
+  CREATE TABLE singers (
+    singer_id bigint NOT NULL,
+    name character varying(100),
+    PRIMARY KEY (singer_id)
+  );
+  CREATE TABLE albums (
+    album_id bigint NOT NULL,
+    singer_id bigint,
+    title text,
+    PRIMARY KEY (album_id)
+  )
+
+case add_and_drop_column
+ddl:
+  ALTER TABLE singers ADD COLUMN rating numeric;
+  ALTER TABLE singers ADD COLUMN active boolean DEFAULT false
+query:
+  SELECT column_name, ordinal_position, column_default, is_nullable, data_type, spanner_type
+  FROM information_schema.columns
+  WHERE table_schema = 'public' AND table_name = 'singers'
+  ORDER BY ordinal_position
+expect:
+  columns: column_name STRING, ordinal_position INT64, column_default STRING, is_nullable STRING, data_type STRING, spanner_type STRING
+  ["singer_id","1",null,"NO","bigint","bigint"]
+  ["name","2",null,"YES","character varying","character varying(100)"]
+  ["rating","3",null,"YES","numeric","numeric"]
+  ["active","4","false","YES","boolean","boolean"]
+expect@spanner:
+  same
+query:
+  SELECT a.attname, a.attnum, t.typname, a.attnotnull, a.atthasdef
+  FROM pg_catalog.pg_attribute a
+  JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+  JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
+  WHERE c.relname = 'singers'
+  ORDER BY a.attnum
+expect:
+  columns: attname STRING, attnum INT64, typname STRING, attnotnull BOOL, atthasdef BOOL
+  ["singer_id","1","int8",true,false]
+  ["name","2","varchar",false,false]
+  ["rating","3","numeric",false,false]
+  ["active","4","bool",false,true]
+expect@spanner:
+  same
+ddl:
+  ALTER TABLE singers DROP COLUMN rating
+query:
+  SELECT column_name, ordinal_position, column_default, data_type
+  FROM information_schema.columns
+  WHERE table_schema = 'public' AND table_name = 'singers'
+  ORDER BY ordinal_position
+expect:
+  columns: column_name STRING, ordinal_position INT64, column_default STRING, data_type STRING
+  ["singer_id","1",null,"bigint"]
+  ["name","2",null,"character varying"]
+  ["active","3","false","boolean"]
+expect@spanner:
+  columns: column_name STRING, ordinal_position INT64, column_default STRING, data_type STRING
+  ["singer_id","1",null,"bigint"]
+  ["name","2",null,"character varying"]
+  ["active","4","false","boolean"]
+query:
+  SELECT a.attname, a.attnum
+  FROM pg_catalog.pg_attribute a
+  JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+  WHERE c.relname = 'singers'
+  ORDER BY a.attnum
+expect:
+  columns: attname STRING, attnum INT64
+  ["singer_id","1"]
+  ["name","2"]
+  ["active","3"]
+expect@spanner:
+  columns: attname STRING, attnum INT64
+  ["singer_id","1"]
+  ["name","2"]
+  ["active","4"]
+query:
+  SELECT c.relname, c.relnatts FROM pg_catalog.pg_class c WHERE c.relname = 'singers'
+expect:
+  columns: relname STRING, relnatts INT64
+  ["singers","3"]
+expect@spanner:
+  same
+
+case alter_column_type_and_nullability
+ddl:
+  ALTER TABLE singers ALTER COLUMN name TYPE character varying(200);
+  ALTER TABLE singers ALTER COLUMN name SET NOT NULL
+query:
+  SELECT column_name, is_nullable, data_type, character_maximum_length, spanner_type
+  FROM information_schema.columns
+  WHERE table_schema = 'public' AND table_name = 'singers'
+  ORDER BY ordinal_position
+expect:
+  columns: column_name STRING, is_nullable STRING, data_type STRING, character_maximum_length INT64, spanner_type STRING
+  ["singer_id","NO","bigint",null,"bigint"]
+  ["name","NO","character varying","200","character varying(200)"]
+expect@spanner:
+  same
+query:
+  SELECT constraint_name, check_clause
+  FROM information_schema.check_constraints
+  WHERE constraint_schema = 'public'
+  ORDER BY constraint_name
+expect:
+  columns: constraint_name STRING, check_clause STRING
+  ["CK_IS_NOT_NULL_albums_album_id","album_id IS NOT NULL"]
+  ["CK_IS_NOT_NULL_singers_name","name IS NOT NULL"]
+  ["CK_IS_NOT_NULL_singers_singer_id","singer_id IS NOT NULL"]
+expect@spanner:
+  same
+ddl:
+  ALTER TABLE singers ALTER COLUMN name DROP NOT NULL
+query:
+  SELECT column_name, is_nullable
+  FROM information_schema.columns
+  WHERE table_schema = 'public' AND table_name = 'singers'
+  ORDER BY ordinal_position
+expect:
+  columns: column_name STRING, is_nullable STRING
+  ["singer_id","NO"]
+  ["name","YES"]
+expect@spanner:
+  same
+query:
+  SELECT a.attname, a.attnotnull
+  FROM pg_catalog.pg_attribute a
+  JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+  WHERE c.relname = 'singers'
+  ORDER BY a.attnum
+expect:
+  columns: attname STRING, attnotnull BOOL
+  ["singer_id",true]
+  ["name",false]
+expect@spanner:
+  same
+
+case create_and_drop_index
+ddl:
+  CREATE INDEX albums_by_title ON albums (title);
+  CREATE UNIQUE INDEX singers_by_name ON singers (name)
+query:
+  SELECT table_name, index_name, index_type, is_unique, index_state
+  FROM information_schema.indexes
+  WHERE table_schema = 'public'
+  ORDER BY table_name, index_name
+expect:
+  columns: table_name STRING, index_name STRING, index_type STRING, is_unique STRING, index_state STRING
+  ["albums","PRIMARY_KEY","PRIMARY_KEY","YES",null]
+  ["albums","albums_by_title","INDEX","NO","READ_WRITE"]
+  ["singers","PRIMARY_KEY","PRIMARY_KEY","YES",null]
+  ["singers","singers_by_name","INDEX","YES","READ_WRITE"]
+expect@spanner:
+  same
+query:
+  SELECT c.relname, c.relkind
+  FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = 'public'
+  ORDER BY c.relname
+expect:
+  columns: relname STRING, relkind STRING
+  ["PK_albums","i"]
+  ["PK_singers","i"]
+  ["albums","r"]
+  ["albums_by_title","i"]
+  ["singers","r"]
+  ["singers_by_name","i"]
+expect@spanner:
+  same
+query:
+  SELECT tablename, indexname FROM pg_catalog.pg_indexes WHERE schemaname = 'public' ORDER BY tablename, indexname
+expect:
+  columns: tablename STRING, indexname STRING
+  ["albums","PK_albums"]
+  ["albums","albums_by_title"]
+  ["singers","PK_singers"]
+  ["singers","singers_by_name"]
+expect@spanner:
+  same
+ddl:
+  DROP INDEX albums_by_title
+query:
+  SELECT table_name, index_name
+  FROM information_schema.indexes
+  WHERE table_schema = 'public'
+  ORDER BY table_name, index_name
+expect:
+  columns: table_name STRING, index_name STRING
+  ["albums","PRIMARY_KEY"]
+  ["singers","PRIMARY_KEY"]
+  ["singers","singers_by_name"]
+expect@spanner:
+  same
+query:
+  SELECT ic.relname, tc.relname, i.indisunique
+  FROM pg_catalog.pg_index i
+  JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid
+  JOIN pg_catalog.pg_class tc ON tc.oid = i.indrelid
+  WHERE NOT i.indisprimary
+  ORDER BY 1
+expect:
+  columns: relname STRING, relname STRING, indisunique BOOL
+  ["singers_by_name","singers",true]
+expect@spanner:
+  same
+
+case create_and_drop_table
+ddl:
+  CREATE TABLE tracks (
+    track_id bigint NOT NULL,
+    album_id bigint NOT NULL,
+    length_s real,
+    PRIMARY KEY (track_id)
+  )
+query:
+  SELECT table_name, table_type FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name
+expect:
+  columns: table_name STRING, table_type STRING
+  ["albums","BASE TABLE"]
+  ["singers","BASE TABLE"]
+  ["tracks","BASE TABLE"]
+expect@spanner:
+  same
+query:
+  SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname = 'public' ORDER BY tablename
+expect:
+  columns: tablename STRING
+  ["albums"]
+  ["singers"]
+  ["tracks"]
+expect@spanner:
+  same
+ddl:
+  DROP TABLE albums
+query:
+  SELECT table_name, table_type FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name
+expect:
+  columns: table_name STRING, table_type STRING
+  ["singers","BASE TABLE"]
+  ["tracks","BASE TABLE"]
+expect@spanner:
+  same
+query:
+  SELECT c.relname, c.relkind
+  FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = 'public'
+  ORDER BY c.relname
+expect:
+  columns: relname STRING, relkind STRING
+  ["PK_singers","i"]
+  ["PK_tracks","i"]
+  ["singers","r"]
+  ["tracks","r"]
+expect@spanner:
+  same
+query:
+  SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public' ORDER BY table_name, ordinal_position
+expect:
+  columns: table_name STRING, column_name STRING
+  ["singers","singer_id"]
+  ["singers","name"]
+  ["tracks","track_id"]
+  ["tracks","album_id"]
+  ["tracks","length_s"]
+expect@spanner:
+  same
+
+case add_and_drop_foreign_key_and_check
+ddl:
+  ALTER TABLE albums ADD CONSTRAINT fk_albums_singers FOREIGN KEY (singer_id) REFERENCES singers (singer_id) ON DELETE CASCADE;
+  ALTER TABLE albums ADD CONSTRAINT title_not_empty CHECK (length(title) > 0)
+query:
+  SELECT table_name, constraint_name, constraint_type
+  FROM information_schema.table_constraints
+  WHERE table_schema = 'public' AND constraint_type IN ('FOREIGN KEY', 'CHECK') AND constraint_name NOT LIKE 'CK_IS_NOT_NULL_%'
+  ORDER BY constraint_name
+expect:
+  columns: table_name STRING, constraint_name STRING, constraint_type STRING
+  ["albums","fk_albums_singers","FOREIGN KEY"]
+  ["albums","title_not_empty","CHECK"]
+expect@spanner:
+  same
+query:
+  SELECT constraint_name, unique_constraint_name, update_rule, delete_rule
+  FROM information_schema.referential_constraints
+  ORDER BY constraint_name
+expect:
+  columns: constraint_name STRING, unique_constraint_name STRING, update_rule STRING, delete_rule STRING
+  ["fk_albums_singers","PK_singers","NO ACTION","CASCADE"]
+expect@spanner:
+  same
+query:
+  SELECT co.conname, co.contype, co.confdeltype, co.conkey, co.confkey
+  FROM pg_catalog.pg_constraint co
+  JOIN pg_catalog.pg_class c ON c.oid = co.conrelid
+  WHERE c.relname = 'albums'
+  ORDER BY co.conname
+expect:
+  columns: conname STRING, contype STRING, confdeltype STRING, conkey ARRAY<INT64>, confkey ARRAY<INT64>
+  ["PK_albums","p"," ",["1"],null]
+  ["fk_albums_singers","f","c",["2"],["1"]]
+  ["title_not_empty","c"," ",["3"],null]
+expect@spanner:
+  same
+ddl:
+  ALTER TABLE albums DROP CONSTRAINT fk_albums_singers;
+  ALTER TABLE albums DROP CONSTRAINT title_not_empty
+query:
+  SELECT table_name, constraint_name, constraint_type
+  FROM information_schema.table_constraints
+  WHERE table_schema = 'public'
+  ORDER BY table_name, constraint_name
+expect:
+  columns: table_name STRING, constraint_name STRING, constraint_type STRING
+  ["albums","CK_IS_NOT_NULL_albums_album_id","CHECK"]
+  ["albums","PK_albums","PRIMARY KEY"]
+  ["singers","CK_IS_NOT_NULL_singers_singer_id","CHECK"]
+  ["singers","PK_singers","PRIMARY KEY"]
+expect@spanner:
+  same
+query:
+  SELECT count(*) FROM information_schema.referential_constraints
+expect:
+  columns: count INT64
+  ["0"]
+expect@spanner:
+  same
+query:
+  SELECT co.conname, co.contype
+  FROM pg_catalog.pg_constraint co
+  JOIN pg_catalog.pg_class c ON c.oid = co.conrelid
+  WHERE c.relname = 'albums'
+  ORDER BY co.conname
+expect:
+  columns: conname STRING, contype STRING
+  ["PK_albums","p"]
+expect@spanner:
+  same
+
+case replace_and_drop_view
+ddl:
+  CREATE VIEW singer_names SQL SECURITY INVOKER AS SELECT s.singer_id, s.name FROM singers s
+query:
+  SELECT table_name, view_definition FROM information_schema.views WHERE table_schema = 'public'
+expect:
+  columns: table_name STRING, view_definition STRING
+  ["singer_names","SELECT singer_id, name FROM singers s"]
+expect@spanner:
+  same
+ddl:
+  CREATE OR REPLACE VIEW singer_names SQL SECURITY INVOKER AS SELECT s.name FROM singers s WHERE s.name IS NOT NULL
+query:
+  SELECT table_name, view_definition FROM information_schema.views WHERE table_schema = 'public'
+expect:
+  columns: table_name STRING, view_definition STRING
+  ["singer_names","SELECT name FROM singers s WHERE (name IS NOT NULL)"]
+expect@spanner:
+  same
+query:
+  SELECT viewname, definition FROM pg_catalog.pg_views WHERE schemaname = 'public'
+expect:
+  columns: viewname STRING, definition STRING
+  ["singer_names","SELECT name FROM singers s WHERE (name IS NOT NULL)"]
+expect@spanner:
+  same
+query:
+  SELECT table_name, column_name, ordinal_position FROM information_schema.columns WHERE table_name = 'singer_names' ORDER BY ordinal_position
+expect:
+  columns: table_name STRING, column_name STRING, ordinal_position INT64
+  ["singer_names","name","1"]
+expect@spanner:
+  same
+ddl:
+  DROP VIEW singer_names
+query:
+  SELECT count(*) FROM information_schema.views WHERE table_schema = 'public'
+expect:
+  columns: count INT64
+  ["0"]
+expect@spanner:
+  same
+query:
+  SELECT count(*) FROM pg_catalog.pg_class WHERE relname = 'singer_names'
+expect:
+  columns: count INT64
+  ["0"]
+expect@spanner:
+  same
+
+case alter_and_drop_sequence
+ddl:
+  CREATE SEQUENCE order_ids BIT_REVERSED_POSITIVE
+query:
+  SELECT sequence_name, sequence_kind, skip_range_min, skip_range_max, counter_start_value
+  FROM information_schema.sequences
+expect:
+  columns: sequence_name STRING, sequence_kind STRING, skip_range_min INT64, skip_range_max INT64, counter_start_value INT64
+  ["order_ids","bit_reversed_positive",null,null,"1"]
+expect@spanner:
+  same
+ddl:
+  ALTER SEQUENCE order_ids SKIP RANGE 100 200;
+  ALTER SEQUENCE order_ids RESTART COUNTER WITH 7
+query:
+  SELECT sequence_name, sequence_kind, skip_range_min, skip_range_max, counter_start_value
+  FROM information_schema.sequences
+expect:
+  columns: sequence_name STRING, sequence_kind STRING, skip_range_min INT64, skip_range_max INT64, counter_start_value INT64
+  ["order_ids","bit_reversed_positive","100","200","7"]
+expect@spanner:
+  same
+query:
+  SELECT sequencename, start_value FROM pg_catalog.pg_sequences
+expect:
+  columns: sequencename STRING, start_value INT64
+  ["order_ids","7"]
+expect@spanner:
+  same
+query:
+  SELECT c.relname, c.relkind FROM pg_catalog.pg_class c WHERE c.relkind = 'S'
+expect:
+  columns: relname STRING, relkind STRING
+  ["order_ids","S"]
+expect@spanner:
+  same
+ddl:
+  DROP SEQUENCE order_ids
+query:
+  SELECT count(*) FROM information_schema.sequences
+expect:
+  columns: count INT64
+  ["0"]
+expect@spanner:
+  same
+query:
+  SELECT count(*) FROM pg_catalog.pg_sequences
+expect:
+  columns: count INT64
+  ["0"]
+expect@spanner:
+  same

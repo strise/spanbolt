@@ -63,9 +63,204 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
                 _ => Err(Error::internal("bad pg.quote_ident input")),
             }))
         }
+        // Cloud Spanner normalises the object like any jsonb: keys sorted, the last of duplicates
+        // kept. The emulator's evaluator keeps them as written.
+        "pg.jsonb_build_object" if !sig.emulator_compat => {
+            let build = evaluator(sig)?;
+            Some(crate::func::f(move |cx, a| match build(cx, a)? {
+                Value::PgJsonb(j) => pg_jsonb::normalize(&j)
+                    .map(|n| Value::PgJsonb(n.into()))
+                    .map_err(|_| Error::internal("jsonb_build_object built invalid jsonb")),
+                v => Ok(v),
+            }))
+        }
+        // The emulator puts a non-array right operand's array first (`3 || [4]` is `[4, 3]`).
+        "pg.jsonb_concat" if !sig.emulator_compat => Some(strict(|a| match a {
+            [Value::PgJsonb(l), Value::PgJsonb(r)] => pg_jsonb::concat(l, r)
+                .map(|j| Value::PgJsonb(j.into()))
+                .map_err(|_| Error::internal("bad pg.jsonb_concat input")),
+            _ => Err(Error::internal("bad pg.jsonb_concat input")),
+        })),
+        // Cloud Spanner folds case per character (Unicode simple case folding); the emulator's
+        // evaluator matches bytes and folds ASCII only.
+        "pg.ilike" | "pg.not_ilike" if !sig.emulator_compat => {
+            let negate = sig.name == "pg.not_ilike";
+            // A pattern ending in the escape character is PostgreSQL's error.
+            let emulator = evaluator(sig)?;
+            Some(crate::func::f(move |cx, a| match a {
+                [Value::String(t), Value::String(p)] => match ilike(t, p) {
+                    Some(m) => Ok(Value::Bool(m != negate)),
+                    None => emulator(cx, a),
+                },
+                _ => emulator(cx, a),
+            }))
+        }
+        // `L` is the currency symbol of spanner_pg's en_US.UTF-8 locale, which the shim only has
+        // where the host has that locale: `$` in Cloud Spanner, a space in the emulator's image.
+        "pg.to_char"
+            if matches!(
+                sig.args.first(),
+                Some(Type::Int64 | Type::Float64 | Type::Float32 | Type::PgNumeric)
+            ) =>
+        {
+            let to_char = evaluator(sig)?;
+            let symbol = if sig.emulator_compat { " " } else { "$" };
+            Some(crate::func::f(move |cx, a| match a {
+                [n, Value::String(f)] if f.contains(['L', 'l']) => {
+                    let f = Value::string(&currency_format(f, symbol));
+                    to_char(cx, &[n.clone(), f])
+                }
+                _ => to_char(cx, a),
+            }))
+        }
         name if name.starts_with("pg.") => evaluator(sig),
         _ => None,
     }
+}
+
+/// formatting.c's number format keywords in its table order; the first that matches wins.
+const NUM_KEYWORDS: &[&str] = &[
+    ",", ".", "0", "9", "B", "C", "D", "EEEE", "FM", "G", "L", "MI", "PL", "PR", "RN", "SG", "SP",
+    "S", "TH", "V", "b", "c", "d", "eeee", "fm", "g", "l", "mi", "pl", "pr", "rn", "sg", "sp", "s",
+    "th", "v",
+];
+
+/// A number format with each `L` (currency symbol) keyword replaced by `symbol` as a quoted
+/// literal, which to_char copies to the output as it would the symbol. Tokenised as
+/// formatting.c's `parse_format` does, so `PL`, `"L"` and a backslash-quoted `"` keep their
+/// meaning.
+fn currency_format(format: &str, symbol: &str) -> String {
+    let mut out = String::with_capacity(format.len() + 4);
+    let mut rest = format;
+    while let Some(c) = rest.chars().next() {
+        if let Some(k) = NUM_KEYWORDS.iter().find(|k| rest.starts_with(**k)) {
+            if *k == "L" || *k == "l" {
+                out.push('"');
+                out.push_str(symbol);
+                out.push('"');
+            } else {
+                out.push_str(k);
+            }
+            rest = &rest[k.len()..];
+            continue;
+        }
+        let len = match c {
+            // A quoted literal runs to the next unescaped quote.
+            '"' => {
+                let mut chars = rest.char_indices().skip(1);
+                let mut end = rest.len();
+                while let Some((i, c)) = chars.next() {
+                    match c {
+                        '"' => {
+                            end = i + 1;
+                            break;
+                        }
+                        '\\' => {
+                            chars.next();
+                        }
+                        _ => {}
+                    }
+                }
+                end
+            }
+            '\\' if rest[1..].starts_with('"') => 2,
+            c => c.len_utf8(),
+        };
+        out.push_str(&rest[..len]);
+        rest = &rest[len..];
+    }
+    out
+}
+
+/// Cloud Spanner's ILIKE: `%` any run, `_` one character, a backslash escapes the next, compared under
+/// simple case folding. `None` when the pattern ends with the escape character.
+fn ilike(text: &str, pattern: &str) -> Option<bool> {
+    enum P {
+        Any,
+        One,
+        Char(char),
+    }
+    let mut pat = Vec::new();
+    let mut chars = pattern.chars();
+    while let Some(c) = chars.next() {
+        pat.push(match c {
+            '%' => P::Any,
+            '_' => P::One,
+            '\\' => P::Char(fold_case(chars.next()?)),
+            c => P::Char(fold_case(c)),
+        });
+    }
+    let text: Vec<char> = text.chars().map(fold_case).collect();
+    // Wildcard matching, backtracking to the last `%`.
+    let (mut t, mut p) = (0, 0);
+    let mut star: Option<(usize, usize)> = None;
+    while t < text.len() {
+        match pat.get(p) {
+            Some(P::Any) => {
+                star = Some((p, t));
+                p += 1;
+                continue;
+            }
+            Some(P::One) => {
+                t += 1;
+                p += 1;
+                continue;
+            }
+            Some(P::Char(c)) if *c == text[t] => {
+                t += 1;
+                p += 1;
+                continue;
+            }
+            _ => {}
+        }
+        let Some((sp, st)) = star else {
+            return Some(false);
+        };
+        star = Some((sp, st + 1));
+        p = sp + 1;
+        t = st + 1;
+    }
+    Some(pat[p..].iter().all(|x| matches!(x, P::Any)))
+}
+
+/// Unicode simple case folding (CaseFolding.txt, statuses C and S): the lowercase letter, except
+/// where folding differs from lowercasing (Cherokee folds to capitals; `ſ`, `ς`, `ϐ`, ... fold to
+/// their ordinary forms).
+fn fold_case(c: char) -> char {
+    let cp = u32::from(c);
+    let folded = match cp {
+        0x13A0..=0x13F5 => cp,
+        0x13F8..=0x13FD => cp - 8,
+        0xAB70..=0xABBF => cp - 0xAB70 + 0x13A0,
+        0x00B5 => 0x03BC,
+        0x017F => 0x0073,
+        0x0345 | 0x1FBE => 0x03B9,
+        0x03C2 => 0x03C3,
+        0x03D0 => 0x03B2,
+        0x03D1 => 0x03B8,
+        0x03D5 => 0x03C6,
+        0x03D6 => 0x03C0,
+        0x03F0 => 0x03BA,
+        0x03F1 => 0x03C1,
+        0x03F5 => 0x03B5,
+        0x1C80 => 0x0432,
+        0x1C81 => 0x0434,
+        0x1C82 => 0x043E,
+        0x1C83 => 0x0441,
+        0x1C84 | 0x1C85 => 0x0442,
+        0x1C86 => 0x044A,
+        0x1C87 => 0x0463,
+        0x1C88 => 0xA64B,
+        0x1E9B => 0x1E61,
+        _ => {
+            let mut lower = c.to_lowercase();
+            return match (lower.next(), lower.next()) {
+                (Some(l), None) => l,
+                _ => c,
+            };
+        }
+    };
+    char::from_u32(folded).unwrap_or(c)
 }
 
 /// PostgreSQL's GREATEST/LEAST over numerics: NULLs are skipped, NaN is above every number.
@@ -438,7 +633,11 @@ fn cast_to_numeric(a: &[Value], emulator: bool) -> Result<Value> {
         Value::Int64(i) => PgNumeric::from_i128(i128::from(*i)),
         Value::Float64(x) => float_to_numeric(*x, 15, emulator)?,
         Value::Float32(x) => float_to_numeric(f64::from(*x), 6, emulator)?,
-        Value::String(s) => parse_numeric(s)?,
+        Value::String(s) => match pg_numeric::prod_parse_error(s) {
+            // Production parses text with its own parser first (no surrounding spaces).
+            Some(m) if !emulator => return Err(Error::new(Code::OutOfRange, m)),
+            _ => parse_numeric(s)?,
+        },
         Value::PgNumeric(n) => n.clone(),
         v => {
             return Err(Error::internal(format!(
@@ -585,8 +784,7 @@ fn numeric_to_float(n: &PgNumeric, kind: &str) -> Result<f64> {
     }
 }
 
-/// `string_to_pg_jsonb_conv`. The emulator's message for invalid JSON is nlohmann's, which this
-/// parser doesn't reproduce word for word.
+/// `string_to_pg_jsonb_conv`. Invalid JSON gets nlohmann's message, which both oracles report.
 fn jsonb(s: &str) -> Result<String> {
     pg_jsonb::normalize(s).map_err(|e| match e {
         pg_jsonb::ParseError::NulCharacter => Error::invalid_argument(
@@ -596,7 +794,9 @@ fn jsonb(s: &str) -> Result<String> {
             "Error parsing user input JSON : number out of range: {s}"
         )),
         pg_jsonb::ParseError::Syntax => Error::invalid_argument(format!(
-            "Error parsing user input JSON : syntax error while parsing value: {s}"
+            "Error parsing user input JSON : {}",
+            crate::nlohmann::parse_error(s)
+                .unwrap_or_else(|| format!("syntax error while parsing value: {s}"))
         )),
     })
 }
@@ -866,5 +1066,58 @@ mod production_tests {
         assert_eq!(quote_identifier("select"), "\"select\"");
         assert_eq!(quote_identifier("abort"), "abort");
         assert_eq!(quote_identifier(""), "\"\"");
+    }
+}
+
+#[cfg(test)]
+mod function_fidelity_tests {
+    use super::{currency_format, fold_case, ilike};
+
+    #[test]
+    fn replaces_only_the_currency_keyword() {
+        for (format, want) in [
+            ("L9G999D99", "\"$\"9G999D99"),
+            ("l9D9", "\"$\"9D9"),
+            ("99PL", "99PL"),
+            ("S99L", "S99\"$\""),
+            ("\"L\"9L", "\"L\"9\"$\""),
+            ("\\\"L9", "\\\"\"$\"9"),
+            ("\"a\\\"L\"L", "\"a\\\"L\"\"$\""),
+            ("FMæL", "FMæ\"$\""),
+            ("SPL", "SP\"$\""),
+        ] {
+            assert_eq!(currency_format(format, "$"), want, "{format}");
+        }
+    }
+
+    /// Recorded from production (`conformance/cases/pg/function_fidelity.case`).
+    #[test]
+    fn ilike_folds_case_simply() {
+        for (text, pattern, want) in [
+            ("ÆØÅ", "æøå", Some(true)),
+            ("ΣΑΣ", "σας", Some(true)),
+            ("Straße", "STRASSE", Some(false)),
+            ("\u{212A}", "k", Some(true)),
+            ("ı", "I", Some(false)),
+            ("ſ", "S", Some(true)),
+            ("İ", "i", Some(false)),
+            ("ϐ", "Β", Some(true)),
+            ("ﬀ", "FF", Some(false)),
+            ("ᲀ", "В", Some(true)),
+            ("A_B", "a\\_b", Some(true)),
+            ("AxB", "a\\_b", Some(false)),
+            ("ÅÄ%", "åä\\%", Some(true)),
+            ("Ø", "_", Some(true)),
+            ("ØØ", "_", Some(false)),
+            ("", "%", Some(true)),
+            ("ÅSE Øvre", "_se ø%", Some(true)),
+            ("ÅSE Øvre", "%ØVRE", Some(true)),
+            ("abcabd", "%ab_", Some(true)),
+            ("abc", "abc\\", None),
+        ] {
+            assert_eq!(ilike(text, pattern), want, "{text} ILIKE {pattern}");
+        }
+        assert_eq!(fold_case('Ꭰ'), 'Ꭰ');
+        assert_eq!(fold_case('ꭰ'), 'Ꭰ');
     }
 }

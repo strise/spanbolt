@@ -26,6 +26,7 @@ mod graph_exec;
 mod info_schema;
 mod limits;
 mod literal;
+mod nlohmann;
 mod ops;
 mod pg_catalog;
 pub mod pg_ddl;

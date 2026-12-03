@@ -79,3 +79,98 @@ expect:
   message: <ANALYZE> statement is not supported.
 expect@spanner:
   ok
+
+case retention_below_range
+ddl:
+  ALTER DATABASE "<dbid>" SET spanner.version_retention_period = '2d'
+ddl:
+  ALTER DATABASE "<dbid>" SET spanner.version_retention_period = '30m'
+expect:
+  ok
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Option must be a value in the range [`1h`, `7d`].
+get_database
+expect:
+  columns: version_retention_period STRING
+  [""]
+expect@spanner:
+  columns: version_retention_period STRING
+  ["2d"]
+get_ddl
+expect:
+  statements:
+  "ALTER DATABASE <dbid> SET \"spanner.version_retention_period\" = '30m'"
+expect@spanner:
+  statements:
+  "ALTER DATABASE \"<dbid>\" SET \"spanner.version_retention_period\" = '2d'"
+
+case optimizer_options
+schema:
+  CREATE TABLE t (id bigint PRIMARY KEY)
+ddl:
+  ALTER DATABASE "<dbid>" SET spanner.optimizer_version = 5
+expect:
+  error: FAILED_PRECONDITION
+  message: Invalid Alter Database Option: optimizer_version. Supported options are witness_location, default_leader, and score_version.
+expect@spanner:
+  ok
+ddl:
+  ALTER DATABASE "<dbid>" SET spanner.optimizer_statistics_package = 'nonexistent_pkg'
+expect:
+  error: FAILED_PRECONDITION
+  message: Invalid Alter Database Option: optimizer_statistics_package. Supported options are witness_location, default_leader, and score_version.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Optimizer statistics package not found: nonexistent_pkg.
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  PRIMARY KEY(id)\n)"
+expect@spanner:
+  statements:
+  "ALTER DATABASE \"<dbid>\" SET \"spanner.optimizer_version\" = 5"
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  PRIMARY KEY(id)\n)"
+
+case reset_retention
+schema:
+  CREATE TABLE t (id bigint PRIMARY KEY)
+ddl:
+  ALTER DATABASE "<dbid>" SET spanner.version_retention_period = '3d'
+ddl:
+  ALTER DATABASE "<dbid>" RESET spanner.version_retention_period
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  PRIMARY KEY(id)\n)"
+  "ALTER DATABASE <dbid> SET \"spanner.version_retention_period\" = ''"
+expect@spanner:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  PRIMARY KEY(id)\n)"
+get_database
+expect:
+  columns: version_retention_period STRING
+  [""]
+expect@spanner:
+  columns: version_retention_period STRING
+  ["1h"]
+
+case reset_time_zone
+ddl:
+  ALTER DATABASE "<dbid>" SET spanner.default_time_zone = 'Europe/Oslo'
+ddl:
+  ALTER DATABASE "<dbid>" RESET spanner.default_time_zone
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "ALTER DATABASE <dbid> SET \"spanner.default_time_zone\" = ''"
+expect@spanner:
+  statements:

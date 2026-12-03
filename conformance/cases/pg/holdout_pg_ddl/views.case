@@ -1,0 +1,105 @@
+# PostgreSQL CREATE/REPLACE/DROP VIEW (#227), with GetDatabaseDdl after each change.
+dialect: postgresql
+tags: pg-ddl
+schema:
+  CREATE TABLE singers (
+    singer_id bigint NOT NULL,
+    first_name text,
+    last_name text,
+    rating double precision,
+    PRIMARY KEY (singer_id)
+  )
+
+case create_replace_drop_view
+ddl:
+  CREATE VIEW singer_names SQL SECURITY INVOKER AS SELECT s.singer_id, s.first_name FROM singers s
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE singers (\n  singer_id bigint NOT NULL,\n  first_name character varying,\n  last_name character varying,\n  rating double precision,\n  PRIMARY KEY(singer_id)\n)"
+  "CREATE VIEW singer_names WITH (security_invoker) AS SELECT singer_id, first_name FROM singers s"
+expect@spanner:
+  same
+ddl:
+  CREATE OR REPLACE VIEW singer_names SQL SECURITY INVOKER AS SELECT s.singer_id, s.first_name || ' ' || s.last_name AS full_name FROM singers s WHERE s.rating > 1
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE singers (\n  singer_id bigint NOT NULL,\n  first_name character varying,\n  last_name character varying,\n  rating double precision,\n  PRIMARY KEY(singer_id)\n)"
+  "CREATE VIEW singer_names WITH (security_invoker) AS SELECT singer_id, ((first_name || ' '::text) || last_name) AS full_name FROM singers s WHERE (rating > ('1'::bigint)::double precision)"
+expect@spanner:
+  same
+ddl:
+  DROP VIEW singer_names
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE singers (\n  singer_id bigint NOT NULL,\n  first_name character varying,\n  last_name character varying,\n  rating double precision,\n  PRIMARY KEY(singer_id)\n)"
+expect@spanner:
+  same
+
+case view_errors
+ddl:
+  CREATE VIEW no_security AS SELECT singer_id FROM singers
+expect:
+  ok
+expect@spanner:
+  same
+ddl:
+  CREATE VIEW bad_table SQL SECURITY INVOKER AS SELECT x FROM no_such_table
+expect:
+  error: INVALID_ARGUMENT
+  message: Error analyzing the definition of view `bad_table`: relation "no_such_table" does not exist
+expect@spanner:
+  same
+ddl:
+  CREATE VIEW v SQL SECURITY INVOKER AS SELECT singer_id FROM singers
+expect:
+  ok
+expect@spanner:
+  same
+ddl:
+  ALTER TABLE singers DROP COLUMN first_name
+expect:
+  ok
+expect@spanner:
+  same
+ddl:
+  DROP TABLE singers
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot drop TABLE `singers` on which there are dependent views: no_security.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot drop TABLE `singers` on which there are dependent views: `no_security`, `v`.
+ddl:
+  DROP VIEW no_such_view
+expect:
+  error: NOT_FOUND
+  message: View not found: no_such_view
+expect@spanner:
+  error: NOT_FOUND
+  message: VIEW not found: no_such_view
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE singers (\n  singer_id bigint NOT NULL,\n  last_name character varying,\n  rating double precision,\n  PRIMARY KEY(singer_id)\n)"
+  "CREATE VIEW no_security WITH (security_invoker) AS SELECT singer_id FROM singers"
+  "CREATE VIEW v WITH (security_invoker) AS SELECT singer_id FROM singers"
+expect@spanner:
+  statements:
+  "CREATE TABLE singers (\n  singer_id bigint NOT NULL,\n  last_name character varying,\n  rating double precision,\n  PRIMARY KEY(singer_id)\n)"
+  "CREATE VIEW no_security  AS SELECT singer_id FROM singers"
+  "CREATE VIEW v WITH (security_invoker) AS SELECT singer_id FROM singers"

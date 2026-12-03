@@ -1,0 +1,295 @@
+# PostgreSQL CREATE/ALTER/DROP TABLE (#227), with GetDatabaseDdl after each change.
+dialect: postgresql
+tags: pg-ddl
+
+case create_table_all_types
+ddl:
+  CREATE TABLE all_types (
+    id bigint NOT NULL,
+    i8 int8,
+    b boolean,
+    by bytea,
+    d date,
+    f8 double precision,
+    f4 real,
+    j jsonb,
+    n numeric,
+    s character varying,
+    s10 varchar(10),
+    t text,
+    ts timestamp with time zone,
+    tz timestamptz,
+    ct spanner.commit_timestamp,
+    a_i bigint[],
+    a_s varchar(20)[],
+    a_n numeric[],
+    a_j jsonb[],
+    PRIMARY KEY (id)
+  )
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE all_types (\n  id bigint NOT NULL,\n  i8 bigint,\n  b boolean,\n  by bytea,\n  d date,\n  f8 double precision,\n  f4 real,\n  j jsonb,\n  n numeric,\n  s character varying,\n  s10 character varying(10),\n  t character varying,\n  ts timestamp with time zone,\n  tz timestamp with time zone,\n  ct spanner.commit_timestamp,\n  a_i bigint[],\n  a_s character varying(20)[],\n  a_n numeric[],\n  a_j jsonb[],\n  PRIMARY KEY(id)\n)"
+expect@spanner:
+  same
+
+case defaults_generated_checks
+ddl:
+  CREATE TABLE accounts (
+    id bigint NOT NULL,
+    balance numeric DEFAULT 0,
+    status varchar(10) NOT NULL DEFAULT 'open',
+    created timestamptz DEFAULT CURRENT_TIMESTAMP,
+    name text,
+    upper_name text GENERATED ALWAYS AS (upper(name)) STORED,
+    CONSTRAINT balance_non_negative CHECK (balance >= 0),
+    CHECK (length(status) > 0),
+    PRIMARY KEY (id)
+  )
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the default value of column `accounts`.`balance`: Expected type PG.NUMERIC; found INT64 [at 1:1]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error parsing default value expression \'0\' from column \'balance\' in table \'accounts\': Expected type PG.NUMERIC; found INT64 [at 1:1]
+ddl:
+  CREATE TABLE accounts (
+    id bigint NOT NULL,
+    balance numeric DEFAULT '0'::numeric,
+    status varchar(10) NOT NULL DEFAULT 'open',
+    created timestamptz DEFAULT CURRENT_TIMESTAMP,
+    name text,
+    upper_name text GENERATED ALWAYS AS (upper(name)) STORED,
+    CONSTRAINT balance_non_negative CHECK (balance >= 0),
+    CHECK (length(status) > 0),
+    PRIMARY KEY (id)
+  )
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE accounts (\n  id bigint NOT NULL,\n  balance numeric DEFAULT '0'::numeric,\n  status character varying(10) DEFAULT 'open'::text NOT NULL,\n  created timestamp with time zone DEFAULT CURRENT_TIMESTAMP,\n  name character varying,\n  upper_name character varying GENERATED ALWAYS AS (upper(name)) STORED,\n  PRIMARY KEY(id),\n  CHECK((length(status) > '0'::bigint)),\n  CONSTRAINT balance_non_negative CHECK((balance >= ('0'::bigint)::numeric))\n)"
+expect@spanner:
+  statements:
+  "CREATE TABLE accounts (\n  id bigint NOT NULL,\n  balance numeric DEFAULT '0'::numeric,\n  status character varying(10) DEFAULT 'open'::text NOT NULL,\n  created timestamp with time zone DEFAULT CURRENT_TIMESTAMP,\n  name character varying,\n  upper_name character varying GENERATED ALWAYS AS (upper(name)) STORED,\n  PRIMARY KEY(id),\n  CONSTRAINT balance_non_negative CHECK((balance >= ('0'::bigint)::numeric)),\n  CHECK((length(status) > '0'::bigint))\n)"
+
+case interleave_and_foreign_keys
+ddl:
+  CREATE TABLE singers (
+    singer_id bigint NOT NULL,
+    name text,
+    PRIMARY KEY (singer_id)
+  );
+  CREATE TABLE albums (
+    singer_id bigint NOT NULL,
+    album_id bigint NOT NULL,
+    title text,
+    PRIMARY KEY (singer_id, album_id)
+  ) INTERLEAVE IN PARENT singers ON DELETE CASCADE;
+  CREATE TABLE songs (
+    singer_id bigint NOT NULL,
+    album_id bigint NOT NULL,
+    song_id bigint NOT NULL,
+    PRIMARY KEY (singer_id, album_id, song_id)
+  ) INTERLEAVE IN albums;
+  CREATE TABLE concerts (
+    concert_id bigint NOT NULL,
+    singer_id bigint,
+    PRIMARY KEY (concert_id),
+    CONSTRAINT fk_concert_singer FOREIGN KEY (singer_id) REFERENCES singers (singer_id) ON DELETE CASCADE
+  )
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE singers (\n  singer_id bigint NOT NULL,\n  name character varying,\n  PRIMARY KEY(singer_id)\n)"
+  "CREATE TABLE albums (\n  singer_id bigint NOT NULL,\n  album_id bigint NOT NULL,\n  title character varying,\n  PRIMARY KEY(singer_id, album_id)\n) INTERLEAVE IN PARENT singers ON DELETE CASCADE"
+  "CREATE TABLE songs (\n  singer_id bigint NOT NULL,\n  album_id bigint NOT NULL,\n  song_id bigint NOT NULL,\n  PRIMARY KEY(singer_id, album_id, song_id)\n) INTERLEAVE IN albums"
+  "CREATE TABLE concerts (\n  concert_id bigint NOT NULL,\n  singer_id bigint,\n  PRIMARY KEY(concert_id),\n  CONSTRAINT fk_concert_singer FOREIGN KEY (singer_id) REFERENCES singers(singer_id) ON DELETE CASCADE\n)"
+expect@spanner:
+  statements:
+  "CREATE TABLE concerts (\n  concert_id bigint NOT NULL,\n  singer_id bigint,\n  PRIMARY KEY(concert_id)\n)"
+  "CREATE TABLE singers (\n  singer_id bigint NOT NULL,\n  name character varying,\n  PRIMARY KEY(singer_id)\n)"
+  "ALTER TABLE concerts ADD CONSTRAINT fk_concert_singer FOREIGN KEY (singer_id) REFERENCES singers(singer_id) ON DELETE CASCADE"
+  "CREATE TABLE albums (\n  singer_id bigint NOT NULL,\n  album_id bigint NOT NULL,\n  title character varying,\n  PRIMARY KEY(singer_id, album_id)\n) INTERLEAVE IN PARENT singers ON DELETE CASCADE"
+  "CREATE TABLE songs (\n  singer_id bigint NOT NULL,\n  album_id bigint NOT NULL,\n  song_id bigint NOT NULL,\n  PRIMARY KEY(singer_id, album_id, song_id)\n) INTERLEAVE IN albums"
+ddl:
+  DROP TABLE singers
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot drop table singers with interleaved tables: albums.
+expect@spanner:
+  same
+
+case alter_table_columns
+schema:
+  CREATE TABLE t (
+    id bigint NOT NULL,
+    a varchar(10),
+    b bigint NOT NULL,
+    c text,
+    PRIMARY KEY (id)
+  )
+ddl:
+  ALTER TABLE t ADD COLUMN d jsonb
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a character varying(10),\n  b bigint NOT NULL,\n  c character varying,\n  d jsonb,\n  PRIMARY KEY(id)\n)"
+expect@spanner:
+  same
+ddl:
+  ALTER TABLE t ALTER COLUMN a TYPE varchar(100)
+expect:
+  ok
+expect@spanner:
+  same
+ddl:
+  ALTER TABLE t ALTER COLUMN b DROP NOT NULL;
+  ALTER TABLE t ALTER COLUMN c SET DEFAULT 'x'
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a character varying(100),\n  b bigint,\n  c character varying DEFAULT 'x'::text,\n  d jsonb,\n  PRIMARY KEY(id)\n)"
+expect@spanner:
+  same
+ddl:
+  ALTER TABLE t ALTER COLUMN c DROP DEFAULT;
+  ALTER TABLE t DROP COLUMN d
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a character varying(100),\n  b bigint,\n  c character varying,\n  PRIMARY KEY(id)\n)"
+expect@spanner:
+  same
+
+case alter_table_constraints_and_ttl
+schema:
+  CREATE TABLE parent (
+    id bigint NOT NULL,
+    PRIMARY KEY (id)
+  );
+  CREATE TABLE child (
+    id bigint NOT NULL,
+    parent_id bigint,
+    qty bigint,
+    expires timestamptz,
+    PRIMARY KEY (id)
+  )
+ddl:
+  ALTER TABLE child ADD CONSTRAINT fk_child_parent FOREIGN KEY (parent_id) REFERENCES parent (id);
+  ALTER TABLE child ADD CONSTRAINT qty_positive CHECK (qty > 0);
+  ALTER TABLE child ADD TTL INTERVAL '5 days' ON expires
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE parent (\n  id bigint NOT NULL,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE child (\n  id bigint NOT NULL,\n  parent_id bigint,\n  qty bigint,\n  expires timestamp with time zone,\n  PRIMARY KEY(id),\n  CONSTRAINT fk_child_parent FOREIGN KEY (parent_id) REFERENCES parent(id),\n  CONSTRAINT qty_positive CHECK((qty > '0'::bigint))\n) TTL INTERVAL '5 DAYS' ON expires"
+expect@spanner:
+  statements:
+  "CREATE TABLE child (\n  id bigint NOT NULL,\n  parent_id bigint,\n  qty bigint,\n  expires timestamp with time zone,\n  PRIMARY KEY(id),\n  CONSTRAINT qty_positive CHECK((qty > '0'::bigint))\n) TTL INTERVAL '5 DAYS' ON expires"
+  "CREATE TABLE parent (\n  id bigint NOT NULL,\n  PRIMARY KEY(id)\n)"
+  "ALTER TABLE child ADD CONSTRAINT fk_child_parent FOREIGN KEY (parent_id) REFERENCES parent(id)"
+ddl:
+  ALTER TABLE child ALTER TTL INTERVAL '10 days' ON expires
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE parent (\n  id bigint NOT NULL,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE child (\n  id bigint NOT NULL,\n  parent_id bigint,\n  qty bigint,\n  expires timestamp with time zone,\n  PRIMARY KEY(id),\n  CONSTRAINT fk_child_parent FOREIGN KEY (parent_id) REFERENCES parent(id),\n  CONSTRAINT qty_positive CHECK((qty > '0'::bigint))\n) TTL INTERVAL '1 WEEKS 3 DAYS' ON expires"
+expect@spanner:
+  statements:
+  "CREATE TABLE child (\n  id bigint NOT NULL,\n  parent_id bigint,\n  qty bigint,\n  expires timestamp with time zone,\n  PRIMARY KEY(id),\n  CONSTRAINT qty_positive CHECK((qty > '0'::bigint))\n) TTL INTERVAL '1 WEEKS 3 DAYS' ON expires"
+  "CREATE TABLE parent (\n  id bigint NOT NULL,\n  PRIMARY KEY(id)\n)"
+  "ALTER TABLE child ADD CONSTRAINT fk_child_parent FOREIGN KEY (parent_id) REFERENCES parent(id)"
+ddl:
+  ALTER TABLE child DROP CONSTRAINT fk_child_parent;
+  ALTER TABLE child DROP CONSTRAINT qty_positive;
+  ALTER TABLE child DROP TTL
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE parent (\n  id bigint NOT NULL,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE child (\n  id bigint NOT NULL,\n  parent_id bigint,\n  qty bigint,\n  expires timestamp with time zone,\n  PRIMARY KEY(id)\n)"
+expect@spanner:
+  statements:
+  "CREATE TABLE child (\n  id bigint NOT NULL,\n  parent_id bigint,\n  qty bigint,\n  expires timestamp with time zone,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE parent (\n  id bigint NOT NULL,\n  PRIMARY KEY(id)\n)"
+
+case rename_and_drop_table
+schema:
+  CREATE TABLE old_name (
+    id bigint NOT NULL,
+    v text,
+    PRIMARY KEY (id)
+  );
+  CREATE TABLE other (
+    id bigint NOT NULL,
+    PRIMARY KEY (id)
+  )
+ddl:
+  ALTER TABLE old_name RENAME TO new_name
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE new_name (\n  id bigint NOT NULL,\n  v character varying,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE other (\n  id bigint NOT NULL,\n  PRIMARY KEY(id)\n)"
+expect@spanner:
+  same
+ddl:
+  DROP TABLE other
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE new_name (\n  id bigint NOT NULL,\n  v character varying,\n  PRIMARY KEY(id)\n)"
+expect@spanner:
+  same
+ddl:
+  DROP TABLE old_name
+expect:
+  error: NOT_FOUND
+  message: Table not found: old_name
+expect@spanner:
+  same

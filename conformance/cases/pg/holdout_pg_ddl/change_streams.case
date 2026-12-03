@@ -1,0 +1,150 @@
+# PostgreSQL CREATE/ALTER/DROP CHANGE STREAM (#227), with GetDatabaseDdl after each change.
+dialect: postgresql
+tags: pg-ddl
+schema:
+  CREATE TABLE singers (
+    singer_id bigint NOT NULL,
+    first_name text,
+    last_name text,
+    PRIMARY KEY (singer_id)
+  );
+  CREATE TABLE albums (
+    album_id bigint NOT NULL,
+    title text,
+    PRIMARY KEY (album_id)
+  )
+
+case create_alter_drop_change_stream
+ddl:
+  CREATE CHANGE STREAM everything FOR ALL;
+  CREATE CHANGE STREAM some_columns FOR singers (first_name), albums WITH (retention_period = '36h', value_capture_type = 'NEW_VALUES')
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE singers (\n  singer_id bigint NOT NULL,\n  first_name character varying,\n  last_name character varying,\n  PRIMARY KEY(singer_id)\n)"
+  "CREATE TABLE albums (\n  album_id bigint NOT NULL,\n  title character varying,\n  PRIMARY KEY(album_id)\n)"
+  "CREATE CHANGE STREAM everything\nFOR ALL"
+  "CREATE CHANGE STREAM some_columns\nFOR singers(first_name), albums\nWITH (value_capture_type = 'NEW_VALUES', retention_period = '36h')"
+expect@spanner:
+  statements:
+  "CREATE TABLE albums (\n  album_id bigint NOT NULL,\n  title character varying,\n  PRIMARY KEY(album_id)\n)"
+  "CREATE TABLE singers (\n  singer_id bigint NOT NULL,\n  first_name character varying,\n  last_name character varying,\n  PRIMARY KEY(singer_id)\n)"
+  "CREATE CHANGE STREAM everything\nFOR ALL"
+  "CREATE CHANGE STREAM some_columns\nFOR singers(first_name), albums\nWITH (value_capture_type = 'NEW_VALUES', retention_period = '36h')"
+ddl:
+  ALTER CHANGE STREAM some_columns SET FOR singers (first_name, last_name);
+  ALTER CHANGE STREAM some_columns SET (retention_period = '2d')
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE singers (\n  singer_id bigint NOT NULL,\n  first_name character varying,\n  last_name character varying,\n  PRIMARY KEY(singer_id)\n)"
+  "CREATE TABLE albums (\n  album_id bigint NOT NULL,\n  title character varying,\n  PRIMARY KEY(album_id)\n)"
+  "CREATE CHANGE STREAM everything\nFOR ALL"
+  "CREATE CHANGE STREAM some_columns\nFOR singers(first_name, last_name)\nWITH (value_capture_type = 'NEW_VALUES', retention_period = '2d')"
+expect@spanner:
+  statements:
+  "CREATE TABLE albums (\n  album_id bigint NOT NULL,\n  title character varying,\n  PRIMARY KEY(album_id)\n)"
+  "CREATE TABLE singers (\n  singer_id bigint NOT NULL,\n  first_name character varying,\n  last_name character varying,\n  PRIMARY KEY(singer_id)\n)"
+  "CREATE CHANGE STREAM everything\nFOR ALL"
+  "CREATE CHANGE STREAM some_columns\nFOR singers(first_name, last_name)\nWITH (value_capture_type = 'NEW_VALUES', retention_period = '2d')"
+ddl:
+  ALTER CHANGE STREAM some_columns RESET (retention_period);
+  ALTER CHANGE STREAM everything DROP FOR ALL
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE singers (\n  singer_id bigint NOT NULL,\n  first_name character varying,\n  last_name character varying,\n  PRIMARY KEY(singer_id)\n)"
+  "CREATE TABLE albums (\n  album_id bigint NOT NULL,\n  title character varying,\n  PRIMARY KEY(album_id)\n)"
+  "CREATE CHANGE STREAM everything"
+  "CREATE CHANGE STREAM some_columns\nFOR singers(first_name, last_name)\nWITH (value_capture_type = 'NEW_VALUES', retention_period = '2d')"
+expect@spanner:
+  statements:
+  "CREATE TABLE albums (\n  album_id bigint NOT NULL,\n  title character varying,\n  PRIMARY KEY(album_id)\n)"
+  "CREATE TABLE singers (\n  singer_id bigint NOT NULL,\n  first_name character varying,\n  last_name character varying,\n  PRIMARY KEY(singer_id)\n)"
+  "CREATE CHANGE STREAM everything"
+  "CREATE CHANGE STREAM some_columns\nFOR singers(first_name, last_name)\nWITH (value_capture_type = 'NEW_VALUES')"
+ddl:
+  DROP CHANGE STREAM everything;
+  DROP CHANGE STREAM some_columns
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE singers (\n  singer_id bigint NOT NULL,\n  first_name character varying,\n  last_name character varying,\n  PRIMARY KEY(singer_id)\n)"
+  "CREATE TABLE albums (\n  album_id bigint NOT NULL,\n  title character varying,\n  PRIMARY KEY(album_id)\n)"
+expect@spanner:
+  statements:
+  "CREATE TABLE albums (\n  album_id bigint NOT NULL,\n  title character varying,\n  PRIMARY KEY(album_id)\n)"
+  "CREATE TABLE singers (\n  singer_id bigint NOT NULL,\n  first_name character varying,\n  last_name character varying,\n  PRIMARY KEY(singer_id)\n)"
+
+case change_stream_errors
+ddl:
+  CREATE CHANGE STREAM bad FOR no_such_table
+expect:
+  error: FAILED_PRECONDITION
+  message: Change Stream bad cannot track no_such_table because either Change Streams do not track database objects of this type, or this Table does not exist.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Change Stream bad cannot track no_such_table because either Change Streams do not track database objects of this type, or this Table does not exist.
+ddl:
+  CREATE CHANGE STREAM bad_option FOR ALL WITH (no_such_option = 'x')
+expect:
+  error: INVALID_ARGUMENT
+  message: Invalid change stream option 'no_such_option' in <CREATE CHANGE STREAM> statement.
+expect@spanner:
+  same
+ddl:
+  CREATE CHANGE STREAM bad_retention FOR ALL WITH (retention_period = '100d')
+expect:
+  error: FAILED_PRECONDITION
+  message: Invalid retention_period: 100d. Change Streams retention period must be a value in the range [24h, 7d].
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: ChangeStream bad_retention has invalid retention_period option: 100d. Change Streams retention period must be a value in the range [24h, 30d]
+ddl:
+  CREATE CHANGE STREAM tracked FOR singers (first_name)
+expect:
+  ok
+expect@spanner:
+  same
+ddl:
+  ALTER TABLE singers DROP COLUMN first_name
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot drop column singers.first_name . Column singers.first_name is tracked by 1 Change Stream: tracked. Columns explicitly tracked by a Change Stream cannot be dropped. Please alter the Change Stream to stop tracking the column before dropping the column.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot drop column singers.first_name. Column first_name is tracked by 1 Change Stream: tracked. Columns explicitly tracked by a Change Stream cannot be dropped. Please alter the Change Stream to stop tracking the column before dropping the column.
+ddl:
+  DROP CHANGE STREAM no_such_stream
+expect:
+  error: NOT_FOUND
+  message: Change Stream not found: no_such_stream
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE singers (\n  singer_id bigint NOT NULL,\n  first_name character varying,\n  last_name character varying,\n  PRIMARY KEY(singer_id)\n)"
+  "CREATE TABLE albums (\n  album_id bigint NOT NULL,\n  title character varying,\n  PRIMARY KEY(album_id)\n)"
+  "CREATE CHANGE STREAM tracked\nFOR singers(first_name)"
+expect@spanner:
+  statements:
+  "CREATE TABLE albums (\n  album_id bigint NOT NULL,\n  title character varying,\n  PRIMARY KEY(album_id)\n)"
+  "CREATE TABLE singers (\n  singer_id bigint NOT NULL,\n  first_name character varying,\n  last_name character varying,\n  PRIMARY KEY(singer_id)\n)"
+  "CREATE CHANGE STREAM tracked\nFOR singers(first_name)"

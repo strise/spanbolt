@@ -110,6 +110,12 @@ gsql_result gsql_analyze_view(const gsql_catalog* catalog, const char* sql,
                               size_t sql_len, const char* exact_json,
                               size_t exact_len);
 
+// Spike #225: translates one PostgreSQL-dialect statement to a GoogleSQL
+// resolved AST with the Cloud Spanner emulator's translator (spanner_pg).
+// Same result as gsql_analyze. No parameters yet.
+gsql_result gsql_pg_analyze(const gsql_catalog* catalog, const char* sql,
+                            size_t sql_len);
+
 void gsql_buf_free(gsql_buf buf);
 
 #ifdef __cplusplus

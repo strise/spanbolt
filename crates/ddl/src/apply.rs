@@ -1214,6 +1214,43 @@ impl Schema {
         backquoted(&found)
     }
 
+    /// Rejects dropping the sequence with key `k` while a column's DEFAULT reads it. The
+    /// emulator names the first such column (tables in creation order); Spanner names them all.
+    fn check_sequence_dependents(&self, k: &str, compat: bool) -> R<()> {
+        let mut columns = Vec::new();
+        for (kind, table) in &self.creation_order {
+            let Some(t) = self
+                .tables
+                .get(table)
+                .filter(|_| *kind == ObjectKind::Table)
+            else {
+                continue;
+            };
+            for c in &t.columns {
+                let reads = c.generated.is_none()
+                    && c.default
+                        .as_deref()
+                        .is_some_and(|d| sequences_read(d).iter().any(|s| key(s) == k));
+                if reads {
+                    columns.push(format!("{}.{}", t.name, c.name));
+                }
+            }
+        }
+        let Some(first) = columns.first() else {
+            return Ok(());
+        };
+        let name = self.sequences.get(k).map_or(k, |s| s.name.as_str());
+        Err(pre(if compat {
+            format!("Cannot drop SEQUENCE `{name}` on which there is a dependent column: {first}.")
+        } else {
+            columns.sort();
+            format!(
+                "Cannot drop SEQUENCE `{name}` on which there are dependent columns: {}.",
+                columns.join(", ")
+            )
+        }))
+    }
+
     fn drop_table(&mut self, name: &str, if_exists: bool, compat: bool) -> R<()> {
         let Some(k) = self.table_key_exact(name) else {
             return if if_exists {
@@ -1278,15 +1315,10 @@ impl Schema {
                 count_streams(&streams)
             )));
         }
-        let views: Vec<&str> = self
-            .views
-            .values()
-            .filter(|v| sql_mentions(&v.sql, &t.name))
-            .map(|v| v.name.as_str())
-            .collect();
-        if !views.is_empty() {
+        // The emulator names the first view created over the table; Spanner names them all.
+        if let Some(first) = self.views_using(&t.name).first() {
             let list = if compat {
-                views.join(", ")
+                first.name.clone()
             } else {
                 self.dependent_views(&t.name)
             };
@@ -2950,6 +2982,7 @@ impl Schema {
                         "{subject} does not have a valid sequence kind. Please specify the sequence kind explicitly or set the database option `default_sequence_kind`."
                     )));
                 }
+                check_skip_range(sequence, compat)?;
                 self.sequences.insert(k.clone(), sequence.clone());
                 self.push_order(ObjectKind::Sequence, k);
             }
@@ -2957,7 +2990,10 @@ impl Schema {
                 let Some(seq) = self.sequences.get_mut(&key(name)) else {
                     return Err(DdlError::NotFound(format!("Sequence not found: {name}")));
                 };
-                merge_options(&mut seq.options, options);
+                let mut altered = seq.clone();
+                merge_options(&mut altered.options, options);
+                check_skip_range(&altered, compat)?;
+                *seq = altered;
             }
             Statement::DropSequence { name, if_exists } => {
                 let k = key(name);
@@ -2967,12 +3003,14 @@ impl Schema {
                 if !compat && !exact && !*if_exists && self.sequences.contains_key(&k) {
                     return Err(DdlError::NotFound(name.clone()));
                 }
-                if !(exact || compat) || self.sequences.remove(&k).is_none() {
+                if !(exact || compat) || !self.sequences.contains_key(&k) {
                     if *if_exists {
                         return Ok(());
                     }
                     return Err(DdlError::NotFound(format!("Sequence not found: {name}")));
                 }
+                self.check_sequence_dependents(&k, compat)?;
+                self.sequences.remove(&k);
                 self.drop_order(ObjectKind::Sequence, &k);
             }
             Statement::CreateView { view, or_replace } => {
@@ -3197,6 +3235,63 @@ fn type_change_ok(old: &ColumnType, new: &ColumnType) -> bool {
         (Array(a), Array(b)) => type_change_ok(a, b),
         (a, b) => a == b,
     }
+}
+
+/// The sequences `expr` reads with `GET_NEXT_SEQUENCE_VALUE`: `SEQUENCE name` in GoogleSQL, or
+/// the name as a string, as PostgreSQL's `nextval('name')` translates.
+fn sequences_read(expr: &str) -> Vec<String> {
+    let Ok(toks) = tokenize(expr) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (i, t) in toks.iter().enumerate() {
+        let is_call = matches!(&t.tok, Tok::Ident(w) if w.eq_ignore_ascii_case("GET_NEXT_SEQUENCE_VALUE"))
+            && matches!(toks.get(i + 1).map(|t| &t.tok), Some(Tok::Sym("(")));
+        if !is_call {
+            continue;
+        }
+        match toks.get(i + 2).map(|t| &t.tok) {
+            Some(Tok::Str(name)) => out.push(name.clone()),
+            Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("SEQUENCE") => {
+                let mut path = Vec::new();
+                for t in &toks[i + 3..] {
+                    match &t.tok {
+                        Tok::Ident(p) | Tok::QuotedIdent(p) => path.push(p.as_str()),
+                        Tok::Sym(".") => {}
+                        _ => break,
+                    }
+                }
+                out.push(path.join("."));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// A sequence's skip range must not be reversed.
+fn check_skip_range(seq: &Sequence, compat: bool) -> R<()> {
+    let get = |k: &str| {
+        seq.options
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(k))
+            .and_then(|(_, v)| v.trim().parse::<i64>().ok())
+    };
+    let (Some(min), Some(max)) = (get("skip_range_min"), get("skip_range_max")) else {
+        return Ok(());
+    };
+    if min <= max {
+        return Ok(());
+    }
+    let rule = "`skip_range_min` has to be lesser than or equal to `skip_range_max`";
+    Err(pre(if compat {
+        rule.to_string()
+    } else {
+        format!(
+            "Sequence {} has invalid skip_range_min option: {min}. {rule}.",
+            seq.name
+        )
+    }))
 }
 
 fn merge_options(into: &mut Vec<(String, String)>, from: &[(String, String)]) {

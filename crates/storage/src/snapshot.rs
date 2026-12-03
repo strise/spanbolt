@@ -205,7 +205,7 @@ pub fn read_from<R: Read>(mut r: R) -> Result<Vec<InstanceImage>> {
                     }
                     key_vals.clear();
                     key_vals.extend(tm.pk.iter().map(|&c| row[c].clone()));
-                    let key = encode_key(&key_vals, &tm.pk_desc)?;
+                    let key = encode_key(&key_vals, &tm.pk_order)?;
                     map.insert(Arc::from(key), Row::from(row));
                 }
                 state.tables.set(tid, map);

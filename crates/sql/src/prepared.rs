@@ -32,6 +32,8 @@ pub struct Prepared {
     pub for_update: bool,
     /// Calls `GET_NEXT_SEQUENCE_VALUE`.
     pub draws_sequence: bool,
+    /// A PostgreSQL statement (parameter names follow `engine::param_name`).
+    pub pg: bool,
 }
 
 /// GET_NEXT_SEQUENCE_VALUE outside a read-write transaction.

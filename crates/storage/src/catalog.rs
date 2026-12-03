@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use spanbolt_ddl::{ColumnType, Generated, OnDelete, Schema};
+use spanbolt_ddl::{ColumnType, Generated, OnDelete, Schema, SortOrder};
 
 use crate::error::{Error, Result};
 use crate::state::Target;
@@ -56,7 +56,7 @@ pub struct TableMeta {
     by_name: HashMap<String, usize>,
     /// Column positions of the primary key, in key order.
     pub pk: Vec<usize>,
-    pub pk_desc: Vec<bool>,
+    pub pk_order: Vec<SortOrder>,
     /// `INTERLEAVE IN PARENT`: the parent row must exist.
     pub parent: Option<TableId>,
     pub children: Vec<ChildRef>,
@@ -174,7 +174,7 @@ pub struct IndexMeta {
     pub table: TableId,
     /// Table column positions of the index key.
     pub key: Vec<usize>,
-    pub key_desc: Vec<bool>,
+    pub key_order: Vec<SortOrder>,
     pub unique: bool,
     pub null_filtered: bool,
     /// Nullable table columns whose NULL leaves a row out of the index: every key column of a
@@ -195,7 +195,7 @@ pub struct Lookup {
     pub target: Target,
     /// Column positions in the looked-up table, in lookup-key order.
     pub cols: Vec<usize>,
-    pub desc: Vec<bool>,
+    pub order: Vec<SortOrder>,
     /// The columns are the whole primary key: an exact point lookup.
     pub point: bool,
     /// Positions in the *other* table of the foreign key that supply each lookup value.
@@ -329,7 +329,7 @@ impl Catalog {
                 })
                 .collect();
             let mut pk = Vec::with_capacity(t.primary_key.len());
-            let mut pk_desc = Vec::with_capacity(t.primary_key.len());
+            let mut pk_order = Vec::with_capacity(t.primary_key.len());
             for kp in &t.primary_key {
                 let col = by_name
                     .get(&kp.column.to_ascii_lowercase())
@@ -341,7 +341,7 @@ impl Catalog {
                         ))
                     })?;
                 pk.push(col);
-                pk_desc.push(kp.order.is_desc());
+                pk_order.push(kp.order);
             }
             let checks: Vec<CheckMeta> = t
                 .checks
@@ -364,7 +364,7 @@ impl Catalog {
                 columns,
                 by_name,
                 pk,
-                pk_desc,
+                pk_order,
                 parent: None,
                 children: Vec::new(),
                 indexes: Vec::new(),
@@ -411,10 +411,10 @@ impl Catalog {
                 })
             };
             let mut key = Vec::with_capacity(ix.key.len());
-            let mut key_desc = Vec::with_capacity(ix.key.len());
+            let mut key_order = Vec::with_capacity(ix.key.len());
             for kp in &ix.key {
                 key.push(col(&kp.column)?);
-                key_desc.push(kp.order.is_desc());
+                key_order.push(kp.order);
             }
             let mut null_filter: Vec<usize> = Vec::new();
             if ix.null_filtered {
@@ -454,7 +454,7 @@ impl Catalog {
                 name: ix.name.clone(),
                 table,
                 key,
-                key_desc,
+                key_order,
                 unique: ix.unique,
                 null_filtered: ix.null_filtered,
                 null_filter,
@@ -513,10 +513,10 @@ impl Catalog {
     fn lookup(&mut self, t: TableId, cols: &[usize], other: &[usize], fk: &str) -> Lookup {
         let n = cols.len();
         let same_set = |key: &[usize]| key.len() >= n && cols.iter().all(|c| key[..n].contains(c));
-        let make = |target: Target, key: &[usize], desc: &[bool], point: bool| Lookup {
+        let make = |target: Target, key: &[usize], order: &[SortOrder], point: bool| Lookup {
             target,
             cols: key[..n].to_vec(),
-            desc: desc[..n].to_vec(),
+            order: order[..n].to_vec(),
             point,
             from_other: key[..n]
                 .iter()
@@ -525,12 +525,12 @@ impl Catalog {
         };
         let tm = &self.tables[t];
         if same_set(&tm.pk) {
-            return make(Target::Table(t), &tm.pk, &tm.pk_desc, tm.pk.len() == n);
+            return make(Target::Table(t), &tm.pk, &tm.pk_order, tm.pk.len() == n);
         }
         for &ix in &tm.indexes {
             let im = &self.indexes[ix];
             if same_set(&im.key) && im.null_filter.iter().all(|c| cols.contains(c)) {
-                return make(Target::Index(ix), &im.key, &im.key_desc, false);
+                return make(Target::Index(ix), &im.key, &im.key_order, false);
             }
         }
         let key = cols.to_vec();
@@ -544,7 +544,7 @@ impl Catalog {
             name,
             table: t,
             key: key.clone(),
-            key_desc: vec![false; n],
+            key_order: vec![SortOrder::Asc; n],
             unique: false,
             null_filtered: true,
             null_filter: key
@@ -557,7 +557,7 @@ impl Catalog {
             managed: true,
         });
         self.tables[t].indexes.push(id);
-        make(Target::Index(id), &key, &vec![false; n], false)
+        make(Target::Index(id), &key, &vec![SortOrder::Asc; n], false)
     }
 }
 

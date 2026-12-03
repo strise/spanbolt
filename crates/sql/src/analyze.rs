@@ -47,6 +47,9 @@ pub fn statement(
     sequences: Option<&spanbolt_ddl::Schema>,
 ) -> Result<AnyResolvedStatementProto> {
     crate::limits::check_query_string(sql)?;
+    if cat.schema.dialect == spanbolt_ddl::Dialect::PostgreSql {
+        return crate::pg_query::statement(cat, sql, params);
+    }
     let rewritten = crate::seq_calls::rewrite(sql);
     let (text, params) = match &rewritten {
         Some(r) => (r.sql.as_str(), declare_markers(params, &r.calls)),

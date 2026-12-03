@@ -209,7 +209,7 @@ Comparison rules:
 | `mutations` | NOT NULL, duplicate keys, missing interleave parents, cascade / NO ACTION deletes, unique indexes, foreign keys, CHECK, generated columns, defaults, mutation order within a commit, key ordering. |
 | `read` | Read API key sets, ranges with every open/closed combination, index reads (NULL_FILTERED, DESC, STORING), limits. |
 | `txn` | Visibility of buffered mutations, read-your-writes DML, rollback, read-only transactions, stale reads with every timestamp bound. |
-| `pg` | PostgreSQL-dialect databases (`dialect: postgresql`). spanbolt reports them `UNIMPLEMENTED` until it supports the dialect (#215). |
+| `pg` | PostgreSQL-dialect databases (`dialect: postgresql`): queries (joins, aggregates, NULLS FIRST/LAST, LIMIT/OFFSET, subqueries, CTEs, `$n` parameters, double precision with NaN), DML with RETURNING, batch and partitioned DML, mutations and the Read API. Cases on types or functions spanbolt doesn't support yet (#215) report `UNIMPLEMENTED`. |
 | `sql` | Query shapes taken from real application code, against small synthetic schemas: joins, aggregates, UNNEST/arrays, subqueries, CTEs, set operations, expressions, strings, dates, JSON, hashing, hints and NULL_FILTERED errors, DML, batch and partitioned DML, INFORMATION_SCHEMA, SEARCH. |
 
 Cases marked `skip:` say why. The concurrent read-write transaction cases are skipped because the

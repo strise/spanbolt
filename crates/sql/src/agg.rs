@@ -21,6 +21,17 @@ pub enum AggKind {
     Avg,
     Min,
     Max,
+    /// PostgreSQL's MIN over double and real (`pg.min`): NaN sorts above every number, so it is
+    /// the minimum only when every input is NaN.
+    PgMin,
+    /// PostgreSQL's SUM and AVG over double and real (`pg.sum`, `pg.avg`): additions that
+    /// overflow finite inputs fail, and AVG(real) adds in double. Over bigint they return PG
+    /// NUMERIC, which the planner rejects by type.
+    PgSum,
+    PgAvg,
+    /// Production's `pg.avg` over double and real: the sum divided by the count, but a sum of
+    /// finite inputs that overflows gives their running mean rather than an error.
+    PgMean,
     ArrayAgg,
     ArrayConcatAgg,
     StringAgg,
@@ -44,6 +55,9 @@ impl AggKind {
             "avg" => AggKind::Avg,
             "min" => AggKind::Min,
             "max" => AggKind::Max,
+            "pg.sum" => AggKind::PgSum,
+            "pg.avg" => AggKind::PgAvg,
+            "pg.min" => AggKind::PgMin,
             "array_agg" => AggKind::ArrayAgg,
             "array_concat_agg" => AggKind::ArrayConcatAgg,
             "string_agg" => AggKind::StringAgg,
@@ -100,6 +114,11 @@ enum Fold {
     AvgNumeric(Result<i128>, i64),
     /// AVG over everything else: f64 sum and count of non-NULL inputs.
     AvgFloat(f64, i64),
+    /// `pg.sum` / `pg.avg`: the running sum (or the first overflow), the count of inputs and
+    /// whether it is `pg.avg`.
+    PgSum(Result<Option<Value>>, i64, bool),
+    /// `PgMean`: the f64 sum, the running mean and the count of inputs.
+    PgMean(f64, f64, i64),
     /// MIN / MAX: the best value so far; a NaN sticks once seen.
     MinMax(Option<Value>),
     Logical(Option<bool>),
@@ -120,7 +139,11 @@ impl Acc {
             AggKind::Sum => Fold::Sum(Ok(None)),
             AggKind::Avg if matches!(spec.ret, Type::Numeric) => Fold::AvgNumeric(Ok(0), 0),
             AggKind::Avg => Fold::AvgFloat(0.0, 0),
-            AggKind::Min | AggKind::Max => Fold::MinMax(None),
+            AggKind::Min | AggKind::Max | AggKind::PgMin => Fold::MinMax(None),
+            AggKind::PgSum | AggKind::PgAvg => {
+                Fold::PgSum(Ok(None), 0, spec.kind == AggKind::PgAvg)
+            }
+            AggKind::PgMean => Fold::PgMean(0.0, 0.0, 0),
             AggKind::LogicalAnd | AggKind::LogicalOr => Fold::Logical(None),
             AggKind::AnyValue => Fold::AnyValue(None),
             AggKind::BitAnd | AggKind::BitOr | AggKind::BitXor => Fold::Bit(None),
@@ -142,6 +165,13 @@ fn step(kind: AggKind, f: &mut Fold, v: Value) {
                 *acc = sum_step(cur.take(), v).map(Some);
             }
         }
+        Fold::PgSum(acc, n, avg) => {
+            *n += 1;
+            if let Ok(cur) = acc {
+                *acc = pg_sum_step(cur.take(), v, *avg).map(Some);
+            }
+        }
+        Fold::PgMean(s, m, n) => pg_mean_step(s, m, n, &v),
         Fold::AvgNumeric(s, n) => {
             *n += 1;
             if let (Ok(cur), Value::Numeric(x)) = (&*s, &v) {
@@ -158,6 +188,11 @@ fn step(kind: AggKind, f: &mut Fold, v: Value) {
                 Value::Float32(f) => f as f64,
                 _ => 0.0,
             };
+        }
+        Fold::MinMax(best) if kind == AggKind::PgMin => {
+            if best.as_ref().is_none_or(|b| pg_less(&v, b)) {
+                *best = Some(v);
+            }
         }
         Fold::MinMax(best) => {
             if best.as_ref().is_some_and(is_nan) {
@@ -205,6 +240,16 @@ fn step(kind: AggKind, f: &mut Fold, v: Value) {
     }
 }
 
+/// PostgreSQL's order of doubles and reals: NaN above every number, -0 equal to 0.
+fn pg_less(a: &Value, b: &Value) -> bool {
+    let key = |v: &Value| match v {
+        Value::Float64(f) => crate::func_pg::map_double_to_int(*f),
+        Value::Float32(f) => crate::func_pg::map_double_to_int(f64::from(*f)),
+        _ => 0,
+    };
+    key(a) < key(b)
+}
+
 fn is_nan(v: &Value) -> bool {
     matches!(v, Value::Float64(f) if f.is_nan()) || matches!(v, Value::Float32(f) if f.is_nan())
 }
@@ -213,6 +258,8 @@ fn finish_fold(f: Fold) -> Result<Value> {
     Ok(match f {
         Fold::Count(n) => Value::Int64(n),
         Fold::Sum(acc) => acc?.unwrap_or(Value::Null),
+        Fold::PgSum(acc, n, avg) => pg_finish(acc?, n, avg)?,
+        Fold::PgMean(s, m, n) => pg_mean_finish(s, m, n),
         Fold::AvgNumeric(s, n) => {
             if n == 0 {
                 return Ok(Value::Null);
@@ -343,9 +390,31 @@ fn finish(cx: &Cx, env: &Env, spec: &AggSpec, acc: Acc) -> Result<Value> {
             Value::Int64(vals().filter(|v| matches!(v, Value::Bool(true))).count() as i64)
         }
         AggKind::Sum => sum(vals())?,
+        AggKind::PgSum | AggKind::PgAvg => {
+            let avg = spec.kind == AggKind::PgAvg;
+            let mut acc = None;
+            for v in vals() {
+                acc = Some(pg_sum_step(acc, v.clone(), avg)?);
+            }
+            pg_finish(acc, rows.len() as i64, avg)?
+        }
+        AggKind::PgMean => {
+            let (mut s, mut m, mut n) = (0.0, 0.0, 0);
+            for v in vals() {
+                pg_mean_step(&mut s, &mut m, &mut n, v);
+            }
+            pg_mean_finish(s, m, n)
+        }
         AggKind::Avg => avg(vals(), &spec.ret)?,
         AggKind::StddevSamp => agg_variance::finish(Stat::StddevSamp, vals()),
         AggKind::VarSamp => agg_variance::finish(Stat::VarSamp, vals()),
+        AggKind::PgMin => vals()
+            .fold(None, |best: Option<&Value>, v| match best {
+                Some(b) if !pg_less(v, b) => Some(b),
+                _ => Some(v),
+            })
+            .cloned()
+            .unwrap_or(Value::Null),
         AggKind::Min | AggKind::Max => {
             let mut best: Option<&Value> = None;
             for v in vals() {
@@ -470,6 +539,48 @@ fn sum<'v>(vals: impl Iterator<Item = &'v Value>) -> Result<Value> {
         acc = Some(sum_step(acc, v.clone())?);
     }
     Ok(acc.unwrap_or(Value::Null))
+}
+
+/// One addition of the emulator's `pg.sum` / `pg.avg` evaluator (googlesql's checked `Add`).
+/// AVG adds reals in double.
+fn pg_sum_step(acc: Option<Value>, v: Value, avg: bool) -> Result<Value> {
+    let v = match v {
+        Value::Float32(x) if avg => Value::Float64(f64::from(x)),
+        v => v,
+    };
+    match acc {
+        None => Ok(v),
+        Some(a) => crate::func_pg::add(&a, &v),
+    }
+}
+
+/// `pg.avg` divides the sum by the count; `pg.sum` returns it.
+fn pg_finish(acc: Option<Value>, n: i64, avg: bool) -> Result<Value> {
+    Ok(match acc {
+        Some(Value::Float64(s)) if avg => Value::Float64(s / n as f64),
+        Some(v) => v,
+        None => Value::Null,
+    })
+}
+
+fn pg_mean_step(sum: &mut f64, mean: &mut f64, n: &mut i64, v: &Value) {
+    let x = match *v {
+        Value::Float64(x) => x,
+        Value::Float32(x) => f64::from(x),
+        _ => return,
+    };
+    *n += 1;
+    *sum += x;
+    *mean += (x - *mean) / *n as f64;
+}
+
+fn pg_mean_finish(sum: f64, mean: f64, n: i64) -> Value {
+    match n {
+        0 => Value::Null,
+        // Only finite inputs that overflowed the sum leave a finite mean beside an infinite sum.
+        _ if !sum.is_finite() && mean.is_finite() => Value::Float64(mean),
+        _ => Value::Float64(sum / n as f64),
+    }
 }
 
 fn sum_step(acc: Option<Value>, v: Value) -> Result<Value> {

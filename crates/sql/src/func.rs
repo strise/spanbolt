@@ -59,6 +59,7 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
         .or_else(|| crate::func_hash::lookup(sig))
         .or_else(|| crate::func_net::lookup(sig))
         .or_else(|| crate::search::lookup(sig))
+        .or_else(|| crate::func_pg::lookup(sig))
 }
 
 pub const NUMERIC_MAX: i128 = 99_999_999_999_999_999_999_999_999_999_999_999_999;

@@ -2,7 +2,8 @@
 //!
 //! Each key part is a tag byte (`0x01` NULL, `0x02` value) followed by a prefix-free payload.
 //! DESC parts invert every byte of the part, so NULLs sort first ascending and last descending,
-//! as in Spanner. No part ever starts with `0xFF`, which makes `prefix ++ [0xFF]` an upper bound for
+//! as in GoogleSQL. PostgreSQL's orders (ascending NULLS LAST, DESC NULLS FIRST) tag NULL `0x03`,
+//! above every value before the inversion. No part ever starts with `0xFF`, which makes `prefix ++ [0xFF]` an upper bound for
 //! every key that extends `prefix`.
 
 use std::ops::Bound;
@@ -10,18 +11,22 @@ use std::sync::Arc;
 
 use crate::error::{Error, Result};
 use crate::value::Value;
+pub use spanbolt_ddl::SortOrder;
 
 /// Encoded key bytes: table primary keys and index entry keys.
 pub type Key = Arc<[u8]>;
 
 const TAG_NULL: u8 = 0x01;
 const TAG_VALUE: u8 = 0x02;
+const TAG_NULL_HIGH: u8 = 0x03;
 const PREFIX_END: u8 = 0xFF;
 
 /// Appends one encoded key part to `buf`. Fails for types that cannot be key columns.
-pub fn encode_part(buf: &mut Vec<u8>, v: &Value, desc: bool) -> Result<()> {
+pub fn encode_part(buf: &mut Vec<u8>, v: &Value, order: SortOrder) -> Result<()> {
     let start = buf.len();
+    let desc = order.is_desc();
     match v {
+        Value::Null if order.nulls_last() != desc => buf.push(TAG_NULL_HIGH),
         Value::Null => buf.push(TAG_NULL),
         Value::Bool(b) => buf.extend_from_slice(&[TAG_VALUE, *b as u8]),
         Value::Int64(i) => {
@@ -118,11 +123,11 @@ fn f32_key(f: f32) -> u32 {
     }
 }
 
-/// Encodes a full or partial key. `desc[i]` is the order of part `i`.
-pub fn encode_key(values: &[Value], desc: &[bool]) -> Result<Vec<u8>> {
+/// Encodes a full or partial key. `order[i]` is the order of part `i`.
+pub fn encode_key(values: &[Value], order: &[SortOrder]) -> Result<Vec<u8>> {
     let mut buf = Vec::with_capacity(values.len() * 10);
-    for (v, d) in values.iter().zip(desc) {
-        encode_part(&mut buf, v, *d)?;
+    for (v, o) in values.iter().zip(order) {
+        encode_part(&mut buf, v, *o)?;
     }
     Ok(buf)
 }
@@ -226,7 +231,12 @@ pub enum PointMode {
 }
 
 /// Encodes a `KeySet` into sorted, non-overlapping spans. `name` is used in error messages.
-pub fn encode_keyset(ks: &KeySet, desc: &[bool], mode: PointMode, name: &str) -> Result<Vec<Span>> {
+pub fn encode_keyset(
+    ks: &KeySet,
+    order: &[SortOrder],
+    mode: PointMode,
+    name: &str,
+) -> Result<Vec<Span>> {
     if ks.all {
         return Ok(vec![Span::Range {
             lo: Arc::from(&[][..]),
@@ -235,10 +245,10 @@ pub fn encode_keyset(ks: &KeySet, desc: &[bool], mode: PointMode, name: &str) ->
     }
     let mut spans = Vec::with_capacity(ks.keys.len() + ks.ranges.len());
     for k in &ks.keys {
-        if k.len() != desc.len() {
-            return Err(wrong_parts(name, desc.len(), k.len()));
+        if k.len() != order.len() {
+            return Err(wrong_parts(name, order.len(), k.len()));
         }
-        let enc = encode_key(k, desc)?;
+        let enc = encode_key(k, order)?;
         match mode {
             PointMode::Exact => spans.push(Span::Point(Arc::from(enc))),
             PointMode::Prefix => {
@@ -251,14 +261,14 @@ pub fn encode_keyset(ks: &KeySet, desc: &[bool], mode: PointMode, name: &str) ->
         }
     }
     for r in &ks.ranges {
-        if r.start.len() > desc.len() {
-            return Err(wrong_parts(name, desc.len(), r.start.len()));
+        if r.start.len() > order.len() {
+            return Err(wrong_parts(name, order.len(), r.start.len()));
         }
-        if r.end.len() > desc.len() {
-            return Err(wrong_parts(name, desc.len(), r.end.len()));
+        if r.end.len() > order.len() {
+            return Err(wrong_parts(name, order.len(), r.end.len()));
         }
-        let s = encode_key(&r.start, desc)?;
-        let e = encode_key(&r.end, desc)?;
+        let s = encode_key(&r.start, order)?;
+        let e = encode_key(&r.end, order)?;
         let lo = if r.start_closed { s } else { prefix_end(&s) };
         let hi = if r.end_closed { prefix_end(&e) } else { e };
         if lo < hi {
@@ -331,7 +341,12 @@ mod tests {
 
     fn enc(v: &Value, desc: bool) -> Vec<u8> {
         let mut b = Vec::new();
-        encode_part(&mut b, v, desc).unwrap_or_default();
+        let order = if desc {
+            SortOrder::Desc
+        } else {
+            SortOrder::Asc
+        };
+        encode_part(&mut b, v, order).unwrap_or_default();
         b
     }
 
@@ -430,7 +445,7 @@ mod tests {
 
     #[test]
     fn composite_keys_sort_part_by_part() {
-        let desc = [false, true];
+        let desc = [SortOrder::Asc, SortOrder::Desc];
         let keys = [
             vec![Value::Int64(1), Value::string("b")],
             vec![Value::Int64(1), Value::string("a")],
@@ -445,16 +460,34 @@ mod tests {
             assert!(w[0] < w[1]);
         }
         // A string part never lets a longer first part interleave with the next part.
-        let a =
-            encode_key(&[Value::string("a"), Value::Int64(9)], &[false, false]).unwrap_or_default();
-        let b = encode_key(&[Value::string("ab"), Value::Int64(0)], &[false, false])
+        let a = encode_key(&[Value::string("a"), Value::Int64(9)], &[SortOrder::Asc; 2])
             .unwrap_or_default();
+        let b = encode_key(
+            &[Value::string("ab"), Value::Int64(0)],
+            &[SortOrder::Asc; 2],
+        )
+        .unwrap_or_default();
         assert!(a < b);
     }
 
     #[test]
+    fn postgresql_orders_put_nulls_at_the_other_end() {
+        let key = |v: Value, o: SortOrder| encode_key(&[v], &[o]).unwrap_or_default();
+        let (null, one, two) = (Value::Null, Value::Int64(1), Value::Int64(2));
+        let asc = SortOrder::AscNullsLast;
+        assert!(key(one.clone(), asc) < key(two.clone(), asc));
+        assert!(key(two.clone(), asc) < key(null.clone(), asc));
+        let desc = SortOrder::DescNullsFirst;
+        assert!(key(null.clone(), desc) < key(two.clone(), desc));
+        assert!(key(two, desc) < key(one, desc));
+        for o in [asc, desc] {
+            assert!(key(null.clone(), o)[0] != 0xFF);
+        }
+    }
+
+    #[test]
     fn prefix_ranges() {
-        let desc = [false, false];
+        let desc = [SortOrder::Asc; 2];
         let ks = KeySet {
             ranges: vec![KeyRange {
                 start: vec![Value::Int64(1)],
@@ -490,7 +523,7 @@ mod tests {
 
     #[test]
     fn keyset_merges_and_dedups() {
-        let desc = [false];
+        let desc = [SortOrder::Asc];
         let ks = KeySet {
             keys: vec![
                 vec![Value::Int64(5)],

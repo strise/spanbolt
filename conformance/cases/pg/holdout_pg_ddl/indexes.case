@@ -1,0 +1,143 @@
+# PostgreSQL CREATE/ALTER/DROP INDEX (#227), with GetDatabaseDdl after each change.
+dialect: postgresql
+tags: pg-ddl
+schema:
+  CREATE TABLE singers (
+    singer_id bigint NOT NULL,
+    first_name text,
+    last_name varchar(100),
+    rating double precision,
+    PRIMARY KEY (singer_id)
+  );
+  CREATE TABLE albums (
+    singer_id bigint NOT NULL,
+    album_id bigint NOT NULL,
+    title text,
+    released date,
+    PRIMARY KEY (singer_id, album_id)
+  ) INTERLEAVE IN PARENT singers ON DELETE CASCADE
+
+case index_variants
+ddl:
+  CREATE UNIQUE INDEX singers_by_last_name ON singers (last_name DESC, first_name);
+  CREATE INDEX singers_by_rating ON singers (rating) INCLUDE (first_name, last_name);
+  CREATE INDEX albums_by_title ON albums (singer_id, title) INTERLEAVE IN singers;
+  CREATE INDEX albums_by_released ON albums (released) WHERE released IS NOT NULL
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE singers (\n  singer_id bigint NOT NULL,\n  first_name character varying,\n  last_name character varying(100),\n  rating double precision,\n  PRIMARY KEY(singer_id)\n)"
+  "CREATE TABLE albums (\n  singer_id bigint NOT NULL,\n  album_id bigint NOT NULL,\n  title character varying,\n  released date,\n  PRIMARY KEY(singer_id, album_id)\n) INTERLEAVE IN PARENT singers ON DELETE CASCADE"
+  "CREATE INDEX albums_by_released ON albums (released) WHERE (released IS NOT NULL)"
+  "CREATE INDEX albums_by_title ON albums (singer_id, title) INTERLEAVE IN singers"
+  "CREATE UNIQUE INDEX singers_by_last_name ON singers (last_name DESC, first_name) WHERE (first_name IS NOT NULL AND last_name IS NOT NULL)"
+  "CREATE INDEX singers_by_rating ON singers (rating) INCLUDE (first_name, last_name)"
+expect@spanner:
+  statements:
+  "CREATE TABLE singers (\n  singer_id bigint NOT NULL,\n  first_name character varying,\n  last_name character varying(100),\n  rating double precision,\n  PRIMARY KEY(singer_id)\n)"
+  "CREATE UNIQUE INDEX singers_by_last_name ON singers (last_name DESC, first_name) WHERE (first_name IS NOT NULL AND last_name IS NOT NULL)"
+  "CREATE INDEX singers_by_rating ON singers (rating) INCLUDE (first_name, last_name)"
+  "CREATE TABLE albums (\n  singer_id bigint NOT NULL,\n  album_id bigint NOT NULL,\n  title character varying,\n  released date,\n  PRIMARY KEY(singer_id, album_id)\n) INTERLEAVE IN PARENT singers ON DELETE CASCADE"
+  "CREATE INDEX albums_by_released ON albums (released) WHERE (released IS NOT NULL)"
+  "CREATE INDEX albums_by_title ON albums (singer_id, title) INTERLEAVE IN singers"
+
+case alter_and_drop_index
+ddl:
+  CREATE INDEX singers_by_first ON singers (first_name)
+expect:
+  ok
+expect@spanner:
+  same
+ddl:
+  ALTER INDEX singers_by_first ADD INCLUDE COLUMN rating
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE singers (\n  singer_id bigint NOT NULL,\n  first_name character varying,\n  last_name character varying(100),\n  rating double precision,\n  PRIMARY KEY(singer_id)\n)"
+  "CREATE TABLE albums (\n  singer_id bigint NOT NULL,\n  album_id bigint NOT NULL,\n  title character varying,\n  released date,\n  PRIMARY KEY(singer_id, album_id)\n) INTERLEAVE IN PARENT singers ON DELETE CASCADE"
+  "CREATE INDEX singers_by_first ON singers (first_name) INCLUDE (rating)"
+expect@spanner:
+  statements:
+  "CREATE TABLE singers (\n  singer_id bigint NOT NULL,\n  first_name character varying,\n  last_name character varying(100),\n  rating double precision,\n  PRIMARY KEY(singer_id)\n)"
+  "CREATE INDEX singers_by_first ON singers (first_name) INCLUDE (rating)"
+  "CREATE TABLE albums (\n  singer_id bigint NOT NULL,\n  album_id bigint NOT NULL,\n  title character varying,\n  released date,\n  PRIMARY KEY(singer_id, album_id)\n) INTERLEAVE IN PARENT singers ON DELETE CASCADE"
+ddl:
+  ALTER INDEX singers_by_first DROP INCLUDE COLUMN rating
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE singers (\n  singer_id bigint NOT NULL,\n  first_name character varying,\n  last_name character varying(100),\n  rating double precision,\n  PRIMARY KEY(singer_id)\n)"
+  "CREATE TABLE albums (\n  singer_id bigint NOT NULL,\n  album_id bigint NOT NULL,\n  title character varying,\n  released date,\n  PRIMARY KEY(singer_id, album_id)\n) INTERLEAVE IN PARENT singers ON DELETE CASCADE"
+  "CREATE INDEX singers_by_first ON singers (first_name)"
+expect@spanner:
+  statements:
+  "CREATE TABLE singers (\n  singer_id bigint NOT NULL,\n  first_name character varying,\n  last_name character varying(100),\n  rating double precision,\n  PRIMARY KEY(singer_id)\n)"
+  "CREATE INDEX singers_by_first ON singers (first_name)"
+  "CREATE TABLE albums (\n  singer_id bigint NOT NULL,\n  album_id bigint NOT NULL,\n  title character varying,\n  released date,\n  PRIMARY KEY(singer_id, album_id)\n) INTERLEAVE IN PARENT singers ON DELETE CASCADE"
+ddl:
+  DROP INDEX singers_by_first
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE singers (\n  singer_id bigint NOT NULL,\n  first_name character varying,\n  last_name character varying(100),\n  rating double precision,\n  PRIMARY KEY(singer_id)\n)"
+  "CREATE TABLE albums (\n  singer_id bigint NOT NULL,\n  album_id bigint NOT NULL,\n  title character varying,\n  released date,\n  PRIMARY KEY(singer_id, album_id)\n) INTERLEAVE IN PARENT singers ON DELETE CASCADE"
+expect@spanner:
+  same
+
+case index_errors
+ddl:
+  CREATE INDEX no_such_column_idx ON singers (no_such_column)
+expect:
+  error: INVALID_ARGUMENT
+  message: Index no_such_column_idx specifies key column no_such_column which does not exist in the index's base table.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Index no_such_column_idx specifies key column no_such_column which does not exist in the index's base table.
+ddl:
+  CREATE INDEX bad_include ON singers (first_name) INCLUDE (singer_id)
+expect:
+  error: FAILED_PRECONDITION
+  message: Index bad_include specifies stored column singer_id which is a key of table singers.
+expect@spanner:
+  same
+ddl:
+  DROP INDEX no_such_index
+expect:
+  error: NOT_FOUND
+  message: Index not found: no_such_index
+expect@spanner:
+  same
+ddl:
+  CREATE INDEX dup ON singers (first_name);
+  CREATE INDEX dup ON singers (last_name)
+expect:
+  error: FAILED_PRECONDITION
+  message: Duplicate name in schema: dup.
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE singers (\n  singer_id bigint NOT NULL,\n  first_name character varying,\n  last_name character varying(100),\n  rating double precision,\n  PRIMARY KEY(singer_id)\n)"
+  "CREATE TABLE albums (\n  singer_id bigint NOT NULL,\n  album_id bigint NOT NULL,\n  title character varying,\n  released date,\n  PRIMARY KEY(singer_id, album_id)\n) INTERLEAVE IN PARENT singers ON DELETE CASCADE"
+expect@spanner:
+  statements:
+  "CREATE TABLE singers (\n  singer_id bigint NOT NULL,\n  first_name character varying,\n  last_name character varying(100),\n  rating double precision,\n  PRIMARY KEY(singer_id)\n)"
+  "CREATE INDEX dup ON singers (first_name)"
+  "CREATE TABLE albums (\n  singer_id bigint NOT NULL,\n  album_id bigint NOT NULL,\n  title character varying,\n  released date,\n  PRIMARY KEY(singer_id, album_id)\n) INTERLEAVE IN PARENT singers ON DELETE CASCADE"

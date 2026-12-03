@@ -599,7 +599,7 @@ impl Engine {
             );
         }
         let params_json = serde_json::to_string(&decl).unwrap_or_else(|_| "{}".into());
-        let p = self.prepare_sql(cat, st.sql, params_json)?;
+        let p = self.prepare_sql(cat, st.sql, params_json, true)?;
         if let Some(e) = &p.needs_optimizer_version
             && !st.optimizer_version
         {
@@ -617,23 +617,33 @@ impl Engine {
     }
 
     /// Prepares `sql` with parameter types given as the shim's JSON (`{"name": "TYPE"}`).
+    /// `check_sequences`: the sequences the statement calls must be in the catalog's schema (not
+    /// for schema expressions, whose catalog lacks them; DDL checked their names).
     pub(crate) fn prepare_sql(
         &self,
         cat: &SqlCatalog,
         sql: &str,
         params_json: String,
+        check_sequences: bool,
     ) -> Result<Arc<Prepared>> {
         let key = (sql.to_string(), params_json);
         if let Some(p) = cat.cached(&key) {
             return Ok(p);
         }
-        let p = Arc::new(self.plan(cat, sql, &key.1)?);
+        let p = Arc::new(self.plan(cat, sql, &key.1, check_sequences)?);
         cat.store(key, p.clone());
         Ok(p)
     }
 
-    fn plan(&self, cat: &SqlCatalog, sql: &str, params_json: &str) -> Result<Prepared> {
-        let stmt = crate::analyze::statement(cat, sql, params_json)?;
+    fn plan(
+        &self,
+        cat: &SqlCatalog,
+        sql: &str,
+        params_json: &str,
+        check_sequences: bool,
+    ) -> Result<Prepared> {
+        let sequences = check_sequences.then_some(&*cat.schema);
+        let stmt = crate::analyze::statement(cat, sql, params_json, sequences)?;
         let mut planner = Planner::new(cat, self.opts);
         match stmt.node {
             Some(StmtNode::ResolvedQueryStmtNode(q)) => {
@@ -743,6 +753,7 @@ impl Engine {
                     reads_info_schema: planner.reads_info_schema,
                     needs_optimizer_version,
                     for_update: planner.for_update,
+                    draws_sequence: planner.draws_sequence,
                     pg: cat.schema.dialect == spanbolt_ddl::Dialect::PostgreSql,
                 })
             }
@@ -761,6 +772,7 @@ impl Engine {
                     reads_info_schema: planner.reads_info_schema,
                     needs_optimizer_version,
                     for_update: planner.for_update,
+                    draws_sequence: planner.draws_sequence,
                     pg: cat.schema.dialect == spanbolt_ddl::Dialect::PostgreSql,
                 })
             }
@@ -865,6 +877,7 @@ impl Engine {
                 t.check_expired()?;
                 let params = self.bind(&p, &st)?;
                 self.run_query(
+                    db,
                     &cat,
                     &state,
                     &p,
@@ -884,6 +897,7 @@ impl Engine {
                 let params = self.bind(&p, &st)?;
                 match &p.body {
                     Body::Query { .. } => self.run_query(
+                        db,
                         &cat,
                         &state,
                         &p,
@@ -945,6 +959,7 @@ impl Engine {
     #[allow(clippy::too_many_arguments)]
     fn run_query(
         &self,
+        db: &Database,
         cat: &SqlCatalog,
         state: &DbState,
         p: &Prepared,
@@ -962,6 +977,7 @@ impl Engine {
         if mode == QueryMode::Plan {
             return Ok(Some(stats(None)));
         }
+        let draws = db.draws();
         let cx = Cx {
             state,
             cat,
@@ -970,6 +986,7 @@ impl Engine {
             rw,
             with: RefCell::new(Vec::new()),
             memo: RefCell::new(HashMap::new()),
+            seq: spanbolt_storage::sequence::SeqCx::new(&state.schema, Some(&draws)),
         };
         for r in op.open(&cx, &Env::EMPTY)? {
             let r = r?;

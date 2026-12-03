@@ -484,6 +484,7 @@ fn snapshot_round_trip() {
             name: "db".into(),
             commit_ts: Timestamp { secs: 5, nanos: 6 },
             state: Arc::new(st.clone()),
+            sequences: vec![("#identity:t.id".into(), 3), ("seq".into(), i64::MAX)],
         }],
     };
     let mut buf = Vec::new();
@@ -504,7 +505,40 @@ fn snapshot_round_trip() {
     for i in 0..st.catalog.indexes.len() {
         assert_eq!(st.index_entries(i), db.state.index_entries(i));
     }
+    assert_eq!(db.sequences, img.databases[0].sequences);
     assert!(snapshot::read_from(&b"SPANBOLTgarbage"[..]).is_err());
+}
+
+/// A format 3 file (before sequence counters) loads, its databases without counters. Version 4
+/// only appends the counters to each database, so a version 4 file without any, with its version
+/// set back to 3 and its one database's empty counter list cut off, is a version 3 file.
+#[test]
+fn snapshot_version_3_loads_without_counters() {
+    let st = seeded();
+    let img = snapshot::InstanceImage {
+        name: "projects/p/instances/i".into(),
+        databases: vec![snapshot::DatabaseImage {
+            name: "db".into(),
+            commit_ts: Timestamp { secs: 1, nanos: 0 },
+            state: Arc::new(st.clone()),
+            sequences: Vec::new(),
+        }],
+        ..Default::default()
+    };
+    let mut buf = Vec::new();
+    snapshot::write_to(&mut buf, std::slice::from_ref(&img)).unwrap_or_else(|e| panic!("{e}"));
+    let mut data = zstd::decode_all(&buf[8..]).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!((data[0], data.last().copied()), (4, Some(0)));
+    data[0] = 3;
+    data.pop();
+    let mut v3 = b"SPANBOLT".to_vec();
+    v3.extend(zstd::encode_all(&data[..], 3).unwrap_or_else(|e| panic!("{e}")));
+    let loaded = snapshot::read_from(&v3[..]).unwrap_or_else(|e| panic!("{e}"));
+    let db = &loaded[0].databases[0];
+    assert!(db.sequences.is_empty());
+    for t in 0..st.catalog.tables.len() {
+        assert_eq!(st.rows(t), db.state.rows(t));
+    }
 }
 
 /// A snapshot keeps what `--emulator-compat` prints and production's form loses: change streams
@@ -526,6 +560,7 @@ fn snapshot_keeps_emulator_order() {
             name: "db".into(),
             commit_ts: Timestamp { secs: 1, nanos: 0 },
             state: Arc::new(st.clone()),
+            sequences: Vec::new(),
         }],
         ..Default::default()
     };
@@ -736,6 +771,7 @@ fn snapshot_keeps_the_proto_bundle() {
             name: "db".into(),
             commit_ts: Timestamp { secs: 1, nanos: 0 },
             state: Arc::new(st.clone()),
+            sequences: Vec::new(),
         }],
         ..Default::default()
     };

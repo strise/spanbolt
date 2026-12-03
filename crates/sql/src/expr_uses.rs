@@ -21,6 +21,10 @@ const NON_DETERMINISTIC: &[&str] = &[
     "rand",
 ];
 
+/// A `GET_NEXT_SEQUENCE_VALUE` call (a marker parameter, `crate::seq_calls`), by the name
+/// [`Uses::non_deterministic`] gives it.
+pub(crate) const GET_NEXT_SEQUENCE_VALUE: &str = "get_next_sequence_value";
+
 #[derive(Default)]
 pub(crate) struct Uses {
     /// Full names (`GoogleSQL:rand`) of the functions called, in the order they appear.
@@ -28,6 +32,8 @@ pub(crate) struct Uses {
     pub subquery: bool,
     /// Positions of the row's columns the expression reads (outside subqueries).
     pub columns: Vec<usize>,
+    /// Calls `GET_NEXT_SEQUENCE_VALUE`.
+    pub draws_sequence: bool,
 }
 
 impl Uses {
@@ -50,6 +56,9 @@ impl Uses {
 
     /// The first non-deterministic function called, by its bare name (`current_timestamp`).
     pub fn non_deterministic(&self) -> Option<&str> {
+        if self.draws_sequence {
+            return Some(GET_NEXT_SEQUENCE_VALUE);
+        }
         self.functions
             .iter()
             .map(|f| f.rsplit_once(':').map_or(f.as_str(), |(_, n)| n))
@@ -75,6 +84,13 @@ impl Uses {
                 }
             }
             E::ResolvedSubqueryExprNode(_) => self.subquery = true,
+            E::ResolvedParameterNode(p) => {
+                if let Some((crate::seq_calls::SeqFn::Next, _)) =
+                    p.name.as_deref().and_then(crate::seq_calls::parse_marker)
+                {
+                    self.draws_sequence = true;
+                }
+            }
             E::ResolvedGetStructFieldNode(g) => {
                 match g.expr.as_deref().and_then(|x| x.node.as_ref()) {
                     Some(E::ResolvedColumnRefNode(_)) => {

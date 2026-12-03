@@ -679,6 +679,7 @@ fn keyed_rows(
     mut rows: Vec<Vec<Value>>,
     defaults: Vec<(usize, usize)>,
     now: Timestamp,
+    seq: &spanbolt_storage::sequence::SeqCx,
 ) -> Result<KeyedRows> {
     use spanbolt_storage::expr::{compute_row, mentions};
     let fillable = |c: usize| tm.columns[c].default.is_some() || tm.columns[c].identity;
@@ -735,9 +736,14 @@ fn keyed_rows(
                 supplied[c] = true;
             }
         }
-        compute_row(tm, &mut full, now, &|c| needed[c] && !supplied[c], &|c| {
-            needed[c]
-        })?;
+        compute_row(
+            tm,
+            &mut full,
+            now,
+            &|c| needed[c] && !supplied[c],
+            &|c| needed[c],
+            seq,
+        )?;
         for &i in defaulted.iter().filter(|&&i| needed[columns[i]]) {
             row[i] = full[columns[i]].clone();
         }
@@ -787,6 +793,7 @@ pub fn execute(
 ) -> Result<pb::ResultSet> {
     let state = rw.current_state()?;
     let tm = state.catalog.table(d.table).clone();
+    let draws = rw.database().draws();
     let cx = Cx {
         state: &state,
         cat,
@@ -795,6 +802,7 @@ pub fn execute(
         rw: Some(rw),
         with: RefCell::new(Vec::new()),
         memo: RefCell::new(HashMap::new()),
+        seq: spanbolt_storage::sequence::SeqCx::new(&state.schema, Some(&draws)),
     };
     // THEN RETURN can't read a column the transaction (this statement included) wrote with
     // PENDING_COMMIT_TIMESTAMP().
@@ -858,7 +866,7 @@ pub fn execute(
                 rows,
                 keys,
                 defaults,
-            } = keyed_rows(&tm, columns, rows, defaults, now)?;
+            } = keyed_rows(&tm, columns, rows, defaults, now, &cx.seq)?;
             let columns = &columns;
             let mut seen: HashSet<Vec<u8>> = HashSet::new();
             let index_keys =

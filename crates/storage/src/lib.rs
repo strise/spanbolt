@@ -8,6 +8,7 @@ pub mod json_number;
 pub mod key;
 pub mod pending;
 pub mod pg;
+pub mod sequence;
 pub mod snapshot;
 pub mod state;
 pub mod testing;

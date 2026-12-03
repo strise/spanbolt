@@ -1265,6 +1265,7 @@ impl<'c> Planner<'c> {
                         input: inp.op,
                         limit,
                         offset,
+                        emulator: self.opts.emulator_compat,
                     }),
                     layout: inp.layout,
                 })

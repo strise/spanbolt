@@ -648,6 +648,90 @@ fn prod_messages_follow_production_spanner() {
     assert!(next.prod_messages);
 }
 
+#[test]
+fn prod_messages_for_missing_rows() {
+    let mut st = seeded();
+    st.prod_messages = true;
+    let fail = |muts: &[Mutation]| {
+        apply(&st, muts)
+            .err()
+            .unwrap_or_else(|| panic!("expected an error"))
+    };
+    // A child without its parent.
+    let child = write(
+        &st,
+        WriteKind::Insert,
+        "Albums",
+        &["SingerId", "AlbumId"],
+        vec![row(vec![s("7"), s("1")])],
+    );
+    let err = fail(std::slice::from_ref(&child));
+    assert_eq!(err.code, Code::NotFound);
+    assert_eq!(
+        err.message,
+        "Parent row for row [7,1] in table Albums is missing. Row cannot be written."
+    );
+    // Updating a missing row: plain, and when a written column feeds an index.
+    let update = |cols: &[&str], vals: Vec<prost_types::Value>| {
+        write(&st, WriteKind::Update, "Singers", cols, vec![row(vals)])
+    };
+    let err = fail(&[update(&["SingerId"], vec![s("7")])]);
+    assert_eq!(err.code, Code::NotFound);
+    assert_eq!(
+        err.message,
+        "Row [7] in table Singers is missing. Row cannot be updated."
+    );
+    let err = fail(&[update(&["SingerId", "Email"], vec![s("7"), s("z@x")])]);
+    assert_eq!(err.code, Code::NotFound);
+    assert_eq!(
+        err.message,
+        "Index updates failed because no existing data was found for Singers[7]"
+    );
+    // A later Insert of the row an earlier mutation required.
+    let parent = write(
+        &st,
+        WriteKind::Insert,
+        "Singers",
+        &["SingerId"],
+        vec![row(vec![s("7")])],
+    );
+    let mut w = Writer::new(
+        &st,
+        Timestamp {
+            secs: 1_700_000_000,
+            nanos: 0,
+        },
+    );
+    assert!(w.apply(&child).is_err());
+    let err = w
+        .required_then_inserted(std::slice::from_ref(&parent))
+        .unwrap_or_else(|| panic!("expected the ordering error"));
+    assert_eq!(err.code, Code::InvalidArgument);
+    assert!(
+        err.message.starts_with(
+            "Inserting row [7] to table Singers requires that the row not already exist"
+        ),
+        "{}",
+        err.message
+    );
+    let mut w = Writer::new(
+        &st,
+        Timestamp {
+            secs: 1_700_000_000,
+            nanos: 0,
+        },
+    );
+    assert!(w.apply(&update(&["SingerId"], vec![s("7")])).is_err());
+    let err = w
+        .required_then_inserted(std::slice::from_ref(&parent))
+        .unwrap_or_else(|| panic!("expected the ordering error"));
+    assert_eq!(err.code, Code::InvalidArgument);
+    assert_eq!(
+        err.message,
+        "Row [7] in Singers was already inserted in this transaction."
+    );
+}
+
 /// Package `m`: message `Info { optional Genre genre = 1; }` and enum `Genre { A = 0; B = 2; }`.
 fn music_descriptors() -> Arc<Vec<u8>> {
     use prost::Message;

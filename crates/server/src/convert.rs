@@ -167,9 +167,10 @@ fn prod_value_error(
     ))
 }
 
-/// Production Spanner's error for a write whose BYTES, PROTO or ENUM value doesn't decode (`e` is
-/// the emulator-worded one): `Invalid value for column C in table T: Expected ENUM.` Other types keep
-/// `e`. Only runs on a failed write.
+/// Production Spanner's error for a write whose value doesn't decode as its column's type (`e` is
+/// the emulator-worded one): `Invalid value for column C in table T: Expected BOOL.`, naming the
+/// element type for an ARRAY column. A NUMERIC or JSON string that doesn't parse gets its parser's
+/// error instead. Only runs on a failed write.
 pub fn prod_write_error(
     cat: &spanbolt_storage::Catalog,
     w: &pb::mutation::Write,
@@ -187,19 +188,70 @@ pub fn prod_write_error(
             if spanbolt_storage::wire::decode(v, &cm.ty).is_ok() {
                 continue;
             }
-            let expected = match cm.ty {
-                ColumnType::Bytes(_) => "Base64 encoded BYTES",
-                ColumnType::Proto(_) => "Base64 encoded PROTO",
-                ColumnType::Enum(_) => "ENUM",
-                _ => return e,
-            };
-            return spanbolt_storage::Error::failed_precondition(format!(
-                "Invalid value for column {} in table {}: Expected {expected}.",
-                cm.name, tm.name
-            ));
+            return prod_decode_error(v, &cm.ty, &cm.name, &tm.name).unwrap_or(e);
         }
     }
     e
+}
+
+/// Production Spanner's error for `v`, which doesn't decode as `ty`; `None` keeps the emulator's.
+fn prod_decode_error(
+    v: &prost_types::Value,
+    ty: &ColumnType,
+    column: &str,
+    table: &str,
+) -> Option<spanbolt_storage::Error> {
+    use prost_types::value::Kind;
+    use spanbolt_storage::error::{Code, Error};
+    match (ty, &v.kind) {
+        (ColumnType::Numeric, Some(Kind::StringValue(s))) => {
+            return numeric_parse_error(s)
+                .map(|d| Error::new(Code::OutOfRange, format!("Invalid NUMERIC value: {d}")));
+        }
+        (ColumnType::Json, Some(Kind::StringValue(s))) => {
+            return json_parse_error(s)
+                .map(|d| Error::new(Code::OutOfRange, format!("Error parsing JSON: {d}")));
+        }
+        // The commit timestamp in a column that doesn't allow it has its own error.
+        (ColumnType::Timestamp, Some(Kind::StringValue(s)))
+            if s == "spanner.commit_timestamp()" =>
+        {
+            return None;
+        }
+        _ => {}
+    }
+    let elem = match ty {
+        ColumnType::Array(t) => t.as_ref(),
+        t => t,
+    };
+    let expected = match elem {
+        ColumnType::Bytes(_) => "Base64 encoded BYTES".to_string(),
+        ColumnType::Proto(_) => "Base64 encoded PROTO".to_string(),
+        ColumnType::Enum(_) => "ENUM".to_string(),
+        ColumnType::Bool
+        | ColumnType::Int64
+        | ColumnType::Float32
+        | ColumnType::Float64
+        | ColumnType::Date
+        | ColumnType::Timestamp => spanbolt_storage::value::type_name(elem),
+        _ => return None,
+    };
+    Some(Error::failed_precondition(format!(
+        "Invalid value for column {column} in table {table}: Expected {expected}."
+    )))
+}
+
+/// Why production Spanner's JSON parser rejects `s` (nlohmann's message), with the SQL engine.
+fn json_parse_error(s: &str) -> Option<String> {
+    #[cfg(feature = "googlesql")]
+    {
+        spanbolt_sql::json_parse_error(s)
+    }
+    #[cfg(not(feature = "googlesql"))]
+    {
+        let _ = s;
+        None
+    }
 }
 
 /// Production Spanner's error for a write of a JSON number that its JSON type can't hold exactly,

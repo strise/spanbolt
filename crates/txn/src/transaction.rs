@@ -89,10 +89,20 @@ impl ReadWriteTxn {
         }
     }
 
+    /// Like [`Self::active`] for a read or a query: production Spanner (`prod`) still serves
+    /// them in a transaction a failed DML statement invalidated.
+    fn readable(inner: &Inner, prod: bool) -> Result<()> {
+        match inner.status {
+            Status::Invalid if prod => Ok(()),
+            _ => Self::active(inner),
+        }
+    }
+
     /// Records a failed DML statement. Constraint errors invalidate the transaction, as in
-    /// production Spanner and the emulator: later reads, queries and the commit return that
-    /// error, so nothing the transaction wrote is committed. Other errors (analysis, runtime)
-    /// leave the transaction usable.
+    /// production Spanner and the emulator: later DML and the commit return that error, so
+    /// nothing the transaction wrote is committed. The emulator fails later reads and queries
+    /// with it too; production serves them. Other errors (analysis, runtime) leave the
+    /// transaction usable.
     pub fn dml_failed(&self, e: &Error) {
         if !e.constraint {
             return;
@@ -122,8 +132,8 @@ impl ReadWriteTxn {
         resolve: impl FnOnce(&Catalog) -> Result<(Target, KeySet)>,
     ) -> Result<ReadView> {
         let mut inner = self.inner.lock();
-        Self::active(&inner)?;
         let (state, ts) = self.view(&mut inner);
+        Self::readable(&inner, state.prod_messages)?;
         let (target, keys) = resolve(&state.catalog)?;
         let spans = state.spans(target, &keys)?;
         inner.reads.record(target, &spans);
@@ -140,6 +150,20 @@ impl ReadWriteTxn {
         let mut inner = self.inner.lock();
         Self::active(&inner)?;
         Ok(self.view(&mut inner).0)
+    }
+
+    /// [`Self::current_state`] for a statement that may be a query, which production serves
+    /// after a failed DML statement; check [`Self::check_active`] before running DML on it.
+    pub fn query_state(&self) -> Result<Arc<DbState>> {
+        let mut inner = self.inner.lock();
+        let state = self.view(&mut inner).0;
+        Self::readable(&inner, state.prod_messages)?;
+        Ok(state)
+    }
+
+    /// Fails as DML on this transaction would: committed, rolled back, aborted or invalidated.
+    pub fn check_active(&self) -> Result<()> {
+        Self::active(&self.inner.lock())
     }
 
     pub fn record_read(&self, target: Target, spans: &[Span]) {

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use spanbolt_ddl::{AlterIndex, AlterTable, DataCheck, Dialect, Schema, Statement};
+use spanbolt_ddl::{AlterIndex, AlterTable, DataCheck, Dialect, OnDelete, Schema, Statement};
 use spanbolt_proto::database_admin as da;
 use spanbolt_proto::database_admin::database_admin_server::DatabaseAdmin;
 use spanbolt_proto::google::iam::v1 as iam;
@@ -120,7 +120,9 @@ fn validate_exprs(
     emulator_compat: bool,
 ) -> Result<(), Status> {
     use spanbolt_storage::expr::ExprKind;
-    let parenthesized = schema.dialect == Dialect::GoogleSql;
+    // Cloud Spanner reports a PostgreSQL definition's errors as the GoogleSQL ones; the emulator
+    // analyses the translation bare.
+    let parenthesized = schema.dialect == Dialect::GoogleSql || !emulator_compat;
     let (table, only): (&str, Option<&str>) = match stmt {
         Statement::Opaque {
             object,
@@ -399,13 +401,18 @@ fn apply_pg_schema(
 ) -> Result<Vec<DataCheck>, Status> {
     let ddl = |e: spanbolt_ddl::DdlError| to_status(e.into());
     let pg = spanbolt_storage::pg::pg_ddl().map_err(to_status)?;
-    let stmt = pg.statement(schema, sql).map_err(to_status)?;
+    let stmt = pg
+        .statement(schema, sql, emulator_compat)
+        .map_err(to_status)?;
     let checks = schema.data_checks(&stmt);
     reject_not_null_without_default(&stmt, &checks)?;
     if emulator_compat {
         schema.apply_emulator_compat(&stmt).map_err(ddl)?;
     } else {
-        schema.apply(&stmt).map_err(ddl)?;
+        reject_ttl_over_no_action(schema, &stmt)?;
+        schema
+            .apply(&stmt)
+            .map_err(|e| production_pg_error(&stmt, ddl(e)))?;
     }
     // spanner_pg has accepted the expressions; what the engine can't analyse yet (`pg.*`
     // functions, #230) waits for their evaluation.
@@ -415,6 +422,54 @@ fn apply_pg_schema(
     }
     check_index_determinism(schema, &stmt)?;
     Ok(checks)
+}
+
+/// Cloud Spanner refuses a TTL on a table with an interleaved descendant that doesn't cascade
+/// deletes (checked for PostgreSQL databases).
+fn reject_ttl_over_no_action(schema: &Schema, stmt: &Statement) -> Result<(), Status> {
+    let Statement::AlterTable {
+        table,
+        action: AlterTable::AddRowDeletionPolicy(_) | AlterTable::ReplaceRowDeletionPolicy(_),
+        ..
+    } = stmt
+    else {
+        return Ok(());
+    };
+    let Some(root) = schema.table(table) else {
+        return Ok(());
+    };
+    let mut parents = vec![root.name.clone()];
+    while let Some(parent) = parents.pop() {
+        for t in schema.tables.values() {
+            let Some(il) = t
+                .interleave
+                .as_ref()
+                .filter(|il| il.parent.eq_ignore_ascii_case(&parent))
+            else {
+                continue;
+            };
+            if il.in_parent && il.on_delete == OnDelete::NoAction {
+                return Err(Status::invalid_argument(format!(
+                    "Cannot create row deletion policy on {} because there is a descendant Table {} with ON DELETE NO ACTION.",
+                    root.name, t.name
+                )));
+            }
+            parents.push(t.name.clone());
+        }
+    }
+    Ok(())
+}
+
+/// Cloud Spanner's wording for a PostgreSQL DROP of a sequence or view that doesn't exist.
+fn production_pg_error(stmt: &Statement, e: Status) -> Status {
+    if e.code() != tonic::Code::NotFound {
+        return e;
+    }
+    match stmt {
+        Statement::DropSequence { name, .. } => Status::not_found(name.clone()),
+        Statement::DropView { name, .. } => Status::not_found(format!("VIEW not found: {name}")),
+        _ => e,
+    }
 }
 
 /// The column `stmt` drops or alters, when a view of `schema` names its table.

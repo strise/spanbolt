@@ -17,7 +17,10 @@ pub use parser::{
     parse_statement_emulator_compat, quote_ident, quote_path, quote_string,
 };
 pub use printer::print_statement;
-pub use retention::{DEFAULT_VERSION_RETENTION, VERSION_RETENTION_PERIOD};
+pub use retention::{
+    DEFAULT_VERSION_RETENTION, RANGE_ERROR as RETENTION_RANGE_ERROR, VERSION_RETENTION_PERIOD,
+    in_production_range as retention_in_production_range,
+};
 pub use schema::*;
 
 #[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]

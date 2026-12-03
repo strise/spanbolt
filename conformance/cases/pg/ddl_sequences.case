@@ -77,3 +77,89 @@ expect:
 expect@spanner:
   error: NOT_FOUND
   message: nope
+
+case drop_sequence_used_by_default
+ddl:
+  CREATE SEQUENCE item_seq BIT_REVERSED_POSITIVE;
+  CREATE TABLE items (id bigint DEFAULT nextval('item_seq') PRIMARY KEY, v text)
+ddl:
+  DROP SEQUENCE item_seq
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot drop SEQUENCE `item_seq` on which there is a dependent column: items.id.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot drop SEQUENCE `item_seq` on which there are dependent columns: items.id.
+get_ddl
+expect:
+  statements:
+  "CREATE SEQUENCE item_seq BIT_REVERSED_POSITIVE START COUNTER WITH 1"
+  "CREATE TABLE items (\n  id bigint DEFAULT nextval('item_seq'::text) NOT NULL,\n  v character varying,\n  PRIMARY KEY(id)\n)"
+expect@spanner:
+  same
+
+case drop_sequence_used_by_two_defaults
+ddl:
+  CREATE SEQUENCE item_seq BIT_REVERSED_POSITIVE;
+  CREATE TABLE items (id bigint DEFAULT nextval('item_seq') PRIMARY KEY, v text);
+  CREATE TABLE others (id bigint PRIMARY KEY, n bigint DEFAULT nextval('item_seq'))
+ddl:
+  DROP SEQUENCE item_seq
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot drop SEQUENCE `item_seq` on which there is a dependent column: items.id.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot drop SEQUENCE `item_seq` on which there are dependent columns: items.id, others.n.
+
+case drop_sequence_after_default_dropped
+ddl:
+  CREATE SEQUENCE item_seq BIT_REVERSED_POSITIVE;
+  CREATE TABLE items (id bigint PRIMARY KEY, n bigint DEFAULT nextval('item_seq'))
+ddl:
+  ALTER TABLE items ALTER COLUMN n DROP DEFAULT
+ddl:
+  DROP SEQUENCE item_seq
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE items (\n  id bigint NOT NULL,\n  n bigint,\n  PRIMARY KEY(id)\n)"
+expect@spanner:
+  same
+
+case skip_range_reversed
+ddl:
+  CREATE SEQUENCE s BIT_REVERSED_POSITIVE SKIP RANGE 10 1
+expect:
+  error: FAILED_PRECONDITION
+  message: `skip_range_min` has to be lesser than or equal to `skip_range_max`
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Sequence s has invalid skip_range_min option: 10. `skip_range_min` has to be lesser than or equal to `skip_range_max`.
+get_ddl
+expect:
+  statements:
+expect@spanner:
+  same
+
+case alter_skip_range_reversed
+ddl:
+  CREATE SEQUENCE s BIT_REVERSED_POSITIVE
+ddl:
+  ALTER SEQUENCE s SKIP RANGE 10 1
+expect:
+  error: FAILED_PRECONDITION
+  message: `skip_range_min` has to be lesser than or equal to `skip_range_max`
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Sequence s has invalid skip_range_min option: 10. `skip_range_min` has to be lesser than or equal to `skip_range_max`.
+get_ddl
+expect:
+  statements:
+  "CREATE SEQUENCE s BIT_REVERSED_POSITIVE START COUNTER WITH 1"
+expect@spanner:
+  same

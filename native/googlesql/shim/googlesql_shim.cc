@@ -299,10 +299,8 @@ absl::StatusOr<const googlesql::Type*> ColumnType(const std::string& name) {
   }
   const googlesql::Type* type = nullptr;
   // The PostgreSQL dialect's extended types.
-  if (name == "PG.NUMERIC") {
-    type = spanbolt::pg::NumericType();
-  } else if (name == "PG.JSONB") {
-    type = spanbolt::pg::JsonbType();
+  if (const googlesql::Type* pg = spanbolt::pg::ExtendedType(name)) {
+    type = pg;
   } else if (name == kFileDescriptorSetType) {
     // INFORMATION_SCHEMA.SCHEMATA.PROTO_BUNDLE, the one PROTO column. Made
     // directly: Spanner's language options name no proto types, so the
@@ -475,8 +473,12 @@ absl::Status AddParameters(const gsql_catalog& cat,
       options.set_allow_undeclared_parameters(true);
       continue;
     }
-    auto type = ParseType(type_name.get<std::string>(), cat.options,
-                          cat.catalog.get(), factory);
+    // The PostgreSQL dialect's extended types have no GoogleSQL type name.
+    const std::string& text = type_name.get_ref<const std::string&>();
+    absl::StatusOr<const googlesql::Type*> type = spanbolt::pg::ExtendedType(text);
+    if (*type == nullptr) {
+      type = ParseType(text, cat.options, cat.catalog.get(), factory);
+    }
     if (!type.ok()) return type.status();
     absl::Status s = options.AddQueryParameter(name, *type);
     if (!s.ok()) return s;
@@ -962,6 +964,25 @@ gsql_result gsql_pg_print_ddl(const uint8_t* statements, size_t len) {
       statements == nullptr
           ? std::string()
           : std::string(reinterpret_cast<const char*>(statements), len));
+  if (!result.ok()) return Error(result.status());
+  return gsql_result{0, CopyBytes(*result), gsql_buf{nullptr, 0}};
+}
+
+gsql_result gsql_pg_translate_expression(const gsql_catalog* catalog,
+                                         const char* table, size_t table_len,
+                                         const char* expression,
+                                         size_t expression_len) {
+  absl::StatusOr<std::string> result = spanbolt::pg::TranslateExpression(
+      std::string(expression, expression_len), std::string(table, table_len),
+      catalog->tables.get(), catalog->options);
+  if (!result.ok()) return Error(result.status());
+  return gsql_result{0, CopyBytes(*result), gsql_buf{nullptr, 0}};
+}
+
+gsql_result gsql_pg_translate_view(const gsql_catalog* catalog,
+                                   const char* query, size_t query_len) {
+  absl::StatusOr<std::string> result = spanbolt::pg::TranslateView(
+      std::string(query, query_len), catalog->tables.get(), catalog->options);
   if (!result.ok()) return Error(result.status());
   return gsql_result{0, CopyBytes(*result), gsql_buf{nullptr, 0}};
 }

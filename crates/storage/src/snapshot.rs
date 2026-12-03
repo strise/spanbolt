@@ -3,7 +3,8 @@
 //! Layout: `MAGIC`, then a zstd stream of: format version, instances, and per database its schema
 //! (GetDatabaseDdl statements, `Schema::to_ddl_snapshot`; from version 2 preceded by its proto
 //! bundle, whose descriptors the statements don't carry) and each table's rows keyed by column
-//! name (so column order changes stay loadable).
+//! name (so column order changes stay loadable). From version 3 a dialect byte comes first; a
+//! PostgreSQL schema is the bytes of [`crate::pg::PgDdl::encode`] instead of bundle and statements.
 //! Indexes are rebuilt on load.
 
 use std::io::{Read, Write};
@@ -11,16 +12,18 @@ use std::path::Path;
 use std::sync::Arc;
 
 use spanbolt_ddl::protos::ProtoKind;
-use spanbolt_ddl::{ProtoBundle, Schema, Statement};
+use spanbolt_ddl::{Dialect, ProtoBundle, Schema, Statement};
 
 use crate::error::{Error, Result};
 use crate::key::encode_key;
 use crate::state::{DbState, Row, RowMap};
-use crate::value::{Date, Interval, Numeric, Timestamp, Value};
+use crate::value::{Date, Interval, Numeric, PgNumeric, Timestamp, Value};
 
 const MAGIC: &[u8; 8] = b"SPANBOLT";
-/// Version 2 added the proto bundle; version 1 files still load.
-const FORMAT_VERSION: u32 = 2;
+/// Version 2 added the proto bundle, version 3 the database dialect, version 4 PostgreSQL's
+/// numeric and jsonb values (tags 16 and 17); older files still load (as GoogleSQL databases
+/// before version 3).
+const FORMAT_VERSION: u32 = 4;
 
 #[derive(Debug, Clone, Default)]
 pub struct InstanceImage {
@@ -84,8 +87,17 @@ pub fn write_to<W: Write>(mut w: W, instances: &[InstanceImage]) -> Result<()> {
             e.str(&db.name);
             e.i64(db.commit_ts.secs);
             e.u32(db.commit_ts.nanos);
-            e.bundle(db.state.schema.proto_bundle.as_ref());
-            e.strs(&db.state.schema.to_ddl_snapshot());
+            match db.state.schema.dialect {
+                Dialect::GoogleSql => {
+                    e.byte(0);
+                    e.bundle(db.state.schema.proto_bundle.as_ref());
+                    e.strs(&db.state.schema.to_ddl_snapshot());
+                }
+                Dialect::PostgreSql => {
+                    e.byte(1);
+                    e.bytes(&crate::pg::pg_ddl()?.encode(&db.state.schema));
+                }
+            }
             let cat = &db.state.catalog;
             e.len(cat.tables.len());
             for (t, tm) in cat.tables.iter().enumerate() {
@@ -126,7 +138,7 @@ pub fn read_from<R: Read>(mut r: R) -> Result<Vec<InstanceImage>> {
         .map_err(|_| corrupt())?;
     let mut d = Dec { buf: &data, pos: 0 };
     let version = d.u32()?;
-    if version != 1 && version != FORMAT_VERSION {
+    if !(1..=FORMAT_VERSION).contains(&version) {
         return Err(Error::failed_precondition(format!(
             "Unsupported snapshot format version {version}"
         )));
@@ -149,8 +161,18 @@ pub fn read_from<R: Read>(mut r: R) -> Result<Vec<InstanceImage>> {
                 secs: d.i64()?,
                 nanos: d.u32()?,
             };
-            let bundle = if version >= 2 { d.bundle()? } else { None };
-            let sch = schema_with_bundle(bundle, &d.strs()?)?;
+            let dialect = if version >= 3 { d.byte()? } else { 0 };
+            let sch = match dialect {
+                0 => {
+                    let bundle = if version >= 2 { d.bundle()? } else { None };
+                    schema_with_bundle(bundle, &d.strs()?)?
+                }
+                1 => {
+                    let codec = crate::pg::pg_ddl()?;
+                    codec.decode(d.bytes()?)?
+                }
+                _ => return Err(corrupt()),
+            };
             let mut state = DbState::new(sch)?;
             for _ in 0..d.len()? {
                 let tname = d.str()?;
@@ -175,7 +197,7 @@ pub fn read_from<R: Read>(mut r: R) -> Result<Vec<InstanceImage>> {
                     }
                     key_vals.clear();
                     key_vals.extend(tm.pk.iter().map(|&c| row[c].clone()));
-                    let key = encode_key(&key_vals, &tm.pk_desc)?;
+                    let key = encode_key(&key_vals, &tm.pk_order)?;
                     map.insert(Arc::from(key), Row::from(row));
                 }
                 state.tables.set(tid, map);
@@ -206,6 +228,9 @@ impl Enc {
     }
     fn len(&mut self, n: usize) {
         self.varint(n as u64);
+    }
+    fn byte(&mut self, b: u8) {
+        self.buf.push(b);
     }
     fn u32(&mut self, v: u32) {
         self.varint(v as u64);
@@ -313,6 +338,14 @@ impl Enc {
             Value::TokenList(b) => {
                 self.buf.push(13);
                 self.bytes(b);
+            }
+            Value::PgNumeric(n) => {
+                self.buf.push(16);
+                self.str(n.as_str());
+            }
+            Value::PgJsonb(s) => {
+                self.buf.push(17);
+                self.str(s);
             }
             Value::Array(items) | Value::Struct(items) => {
                 self.buf
@@ -459,6 +492,12 @@ impl Dec<'_> {
                     Value::Struct(Arc::from(items))
                 }
             }
+            16 => Value::PgNumeric(PgNumeric::from_normalized(Arc::from(
+                std::str::from_utf8(self.bytes()?).map_err(|_| corrupt())?,
+            ))),
+            17 => Value::PgJsonb(Arc::from(
+                std::str::from_utf8(self.bytes()?).map_err(|_| corrupt())?,
+            )),
             _ => return Err(corrupt()),
         })
     }

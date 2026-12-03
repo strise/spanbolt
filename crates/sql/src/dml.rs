@@ -867,7 +867,7 @@ pub fn execute(
             let mut kept_cells = Vec::new();
             let mut kept_defaults: Vec<Vec<usize>> = Vec::new();
             for (r, (row, key)) in rows.into_iter().zip(keys).enumerate() {
-                let enc = encode_key(&key, &tm.pk_desc)?;
+                let enc = encode_key(&key, &tm.pk_order)?;
                 let repeated = seen.contains(&enc);
                 let exists = repeated || state.tables[d.table].get(&enc[..]).is_some();
                 if exists && *mode == WriteKind::Insert {
@@ -1019,7 +1019,7 @@ pub fn execute(
         if !keys_after.is_empty() {
             let after = rw.current_state()?;
             for (key, action) in keys_after {
-                let enc = encode_key(&key, &tm.pk_desc)?;
+                let enc = encode_key(&key, &tm.pk_order)?;
                 if let Some(row) = after.tables[d.table].get(&enc[..]) {
                     affected.push((row.to_vec(), action));
                 }

@@ -46,8 +46,15 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
             Type::Int64 | Type::Float64 | Type::Float32 | Type::Numeric
         )
     };
-    let core_ok =
-        !matches!(sig.name, "$add" | "$subtract" | "$unary_minus") || sig.args.iter().all(numeric);
+    // Arithmetic on PostgreSQL's numeric is #230's: until then it is UNIMPLEMENTED (no match).
+    let arithmetic = matches!(
+        sig.name,
+        "$add" | "$subtract" | "$multiply" | "$divide" | "$unary_minus"
+    );
+    let pg_numeric = arithmetic && sig.args.iter().any(|t| matches!(t, Type::PgNumeric));
+    let core_ok = !pg_numeric
+        && (!matches!(sig.name, "$add" | "$subtract" | "$unary_minus")
+            || sig.args.iter().all(numeric));
     core_ok
         .then(|| core(sig))
         .flatten()
@@ -59,6 +66,7 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
         .or_else(|| crate::func_hash::lookup(sig))
         .or_else(|| crate::func_net::lookup(sig))
         .or_else(|| crate::search::lookup(sig))
+        .or_else(|| crate::func_pg::lookup(sig))
 }
 
 pub const NUMERIC_MAX: i128 = 99_999_999_999_999_999_999_999_999_999_999_999_999;

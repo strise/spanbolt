@@ -13,12 +13,14 @@
 #include "googlesql/base/ret_check.h"
 #include "googlesql/base/status_macros.h"
 #include "googlesql/public/analyzer_output.h"
+#include "googlesql/public/simple_catalog.h"
 #include "googlesql/public/types/type_factory.h"
 #include "googlesql/resolved_ast/resolved_ast.h"
 #include "googlesql/resolved_ast/resolved_ast.pb.h"
 #include "nlohmann/json.hpp"
 #include "third_party/spanner_pg/datatypes/extended/pg_jsonb_type.h"
 #include "third_party/spanner_pg/datatypes/extended/pg_numeric_type.h"
+#include "third_party/spanner_pg/datatypes/extended/pg_oid_type.h"
 #include "third_party/spanner_pg/ddl/ddl_translator.h"
 #include "third_party/spanner_pg/ddl/pg_to_spanner_ddl_translator.h"
 #include "third_party/spanner_pg/ddl/spangres_direct_schema_printer_impl.h"
@@ -136,6 +138,93 @@ absl::StatusOr<std::string> PrintDdlImpl(const std::string& statements) {
   return out.dump();
 }
 
+// The emulator's MapSpangresDDLErrorToSpannerError
+// (backend/schema/updater/schema_updater.cc).
+absl::Status MapDdlError(const absl::Status& status) {
+  switch (status.code()) {
+    case absl::StatusCode::kOk:
+      return status;
+    case absl::StatusCode::kFailedPrecondition:
+    case absl::StatusCode::kUnimplemented:
+    case absl::StatusCode::kInvalidArgument:
+    case absl::StatusCode::kNotFound:
+    case absl::StatusCode::kOutOfRange:
+      return absl::InvalidArgumentError(status.message());
+    default:
+      return absl::UnavailableError(
+          "Error processing PostgreSQL DDL statements, retry may succeed.");
+  }
+}
+
+std::string TranslationJson(
+    const postgres_translator::interfaces::ExpressionTranslateResult& r) {
+  nlohmann::json out = {{"pg", r.original_postgresql_expression},
+                        {"googlesql", r.translated_googlesql_expression}};
+  return out.dump();
+}
+
+absl::StatusOr<std::string> TranslateExpressionImpl(
+    const std::string& expression, const std::string& table_name,
+    googlesql::Catalog* tables, googlesql::AnalyzerOptions options) {
+  // The emulator translates over a catalog of just the table, in a nested
+  // catalog for a named schema.
+  std::vector<std::string> path;
+  std::string schema_part;
+  if (auto dot = table_name.rfind('.'); dot != std::string::npos) {
+    schema_part = table_name.substr(0, dot);
+    path = {schema_part, table_name.substr(dot + 1)};
+  } else {
+    path = {table_name};
+  }
+  const googlesql::Table* table = nullptr;
+  GOOGLESQL_RETURN_IF_ERROR(tables->FindTable(path, &table));
+  googlesql::SimpleCatalog catalog("pg simple catalog");
+  if (schema_part.empty()) {
+    catalog.AddTable(table);
+  } else {
+    catalog.MakeOwnedSimpleCatalog(schema_part)->AddTable(table);
+  }
+  googlesql::TypeFactory call_factory;
+  options.CreateDefaultArenasIfNotSet();
+  GOOGLESQL_ASSIGN_OR_RETURN(
+      std::unique_ptr<postgres_translator::interfaces::PGArena> arena,
+      MemoryContextPGArena::Init(nullptr));
+  absl::StatusOr<postgres_translator::interfaces::ExpressionTranslateResult>
+      result = postgres_translator::spangres::TranslateTableLevelExpression(
+          expression, table_name, catalog, options, &call_factory,
+          std::make_unique<FunctionCatalog>(SharedTypes()),
+          /*table_in_named_catalog=*/true);
+  if (!result.ok()) return MapDdlError(result.status());
+  return TranslationJson(*result);
+}
+
+absl::StatusOr<std::string> TranslateViewImpl(
+    const std::string& query, googlesql::EnumerableCatalog* tables,
+    googlesql::AnalyzerOptions options) {
+  // The emulator's MakeGoogleSqlAnalyzerOptionsForViewsAndFunctions
+  // (backend/query/analyzer_options.cc).
+  googlesql::LanguageOptions language = options.language();
+  language.EnableLanguageFeature(googlesql::FEATURE_NULLS_FIRST_LAST_IN_ORDER_BY);
+  language.SetSupportedStatementKinds({
+      googlesql::RESOLVED_CREATE_VIEW_STMT,
+      googlesql::RESOLVED_CREATE_FUNCTION_STMT,
+  });
+  language.set_name_resolution_mode(googlesql::NAME_RESOLUTION_STRICT);
+  options.set_language(language);
+  options.set_prune_unused_columns(true);
+  options.CreateDefaultArenasIfNotSet();
+  googlesql::TypeFactory call_factory;
+  GOOGLESQL_ASSIGN_OR_RETURN(
+      std::unique_ptr<postgres_translator::interfaces::PGArena> arena,
+      MemoryContextPGArena::Init(nullptr));
+  absl::StatusOr<postgres_translator::interfaces::ExpressionTranslateResult>
+      result = postgres_translator::spangres::TranslateQueryInView(
+          query, *tables, options, &call_factory,
+          std::make_unique<FunctionCatalog>(SharedTypes()));
+  if (!result.ok()) return MapDdlError(result.status());
+  return TranslationJson(*result);
+}
+
 // spanner_pg turns PostgreSQL's ereport into a C++ exception and catches it
 // around every PostgreSQL call. Anything else escaping must not unwind into
 // Rust.
@@ -152,12 +241,15 @@ absl::StatusOr<std::string> Guarded(F f) {
 
 }  // namespace
 
-const googlesql::Type* NumericType() {
-  return postgres_translator::spangres::datatypes::GetPgNumericType();
-}
-
-const googlesql::Type* JsonbType() {
-  return postgres_translator::spangres::datatypes::GetPgJsonbType();
+const googlesql::Type* ExtendedType(const std::string& name) {
+  namespace dt = postgres_translator::spangres::datatypes;
+  if (name == "PG.NUMERIC") return dt::GetPgNumericType();
+  if (name == "PG.JSONB") return dt::GetPgJsonbType();
+  if (name == "PG.OID") return dt::GetPgOidType();
+  if (name == "ARRAY<PG.NUMERIC>") return dt::GetPgNumericArrayType();
+  if (name == "ARRAY<PG.JSONB>") return dt::GetPgJsonbArrayType();
+  if (name == "ARRAY<PG.OID>") return dt::GetPgOidArrayType();
+  return nullptr;
 }
 
 absl::StatusOr<std::string> Analyze(const std::string& sql,
@@ -195,6 +287,22 @@ absl::StatusOr<std::string> TranslateDdl(const std::string& sql) {
 
 absl::StatusOr<std::string> PrintDdl(const std::string& statements) {
   return Guarded([&] { return PrintDdlImpl(statements); });
+}
+
+absl::StatusOr<std::string> TranslateExpression(
+    const std::string& expression, const std::string& table,
+    googlesql::Catalog* tables, googlesql::AnalyzerOptions options) {
+  return Guarded([&] {
+    return TranslateExpressionImpl(expression, table, tables,
+                                   std::move(options));
+  });
+}
+
+absl::StatusOr<std::string> TranslateView(const std::string& query,
+                                          googlesql::EnumerableCatalog* tables,
+                                          googlesql::AnalyzerOptions options) {
+  return Guarded(
+      [&] { return TranslateViewImpl(query, tables, std::move(options)); });
 }
 
 }  // namespace spanbolt::pg

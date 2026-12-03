@@ -56,9 +56,11 @@ suite and the conformance cases exercise.
   `WHERE`/`FILTER`, `RETURN`, `NEXT`, `FOR`, `OPTIONAL MATCH`, bounded quantified paths and
   `LABELS`. Path variables, `ANY`/`SHORTEST` search, `SIMPLE` paths and graph elements in results
   or `TO_JSON` are not supported.
-- PostgreSQL-dialect databases are not supported: `CreateDatabase` with
-  `database_dialect = POSTGRESQL` returns `UNIMPLEMENTED`, so PGAdapter doesn't work. The
-  emulator has had them since 1.5.12.
+- PostgreSQL-dialect databases ([#215](https://github.com/strise/spanbolt/issues/215)): DDL,
+  mutations, the Read API, and queries and DML over `bigint`, `double precision`, `real`,
+  `boolean`, `text`/`varchar`, `bytea`, `date` and `timestamptz`. Not yet supported, and so
+  `UNIMPLEMENTED`: `numeric`, `jsonb` and `oid` values, most PostgreSQL functions (`ILIKE`,
+  `EXTRACT`, `to_char`, ...), and `information_schema` / `pg_catalog`.
 - Not supported: `APPROX_*` distance functions with `options`, backups, IAM policies, the
   emulator's own command-line flags (see below for what to use instead), change stream reads (`READ_<stream>`), sequence values
   (`GET_NEXT_SEQUENCE_VALUE`; sequences themselves are stored), `ListDatabaseRoles`, and these

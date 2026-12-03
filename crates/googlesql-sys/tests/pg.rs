@@ -10,7 +10,8 @@ const CATALOG: &str = r#"{"tables":[
    "primary_key":[0]},
   {"name":"prices","columns":[{"name":"id","type":"INT64"},
                               {"name":"amount","type":"PG.NUMERIC"},
-                              {"name":"doc","type":"PG.JSONB"}],
+                              {"name":"doc","type":"PG.JSONB"},
+                              {"name":"amounts","type":"ARRAY<PG.NUMERIC>"}],
    "primary_key":[0]}]}"#;
 
 fn catalog() -> Catalog {
@@ -63,21 +64,24 @@ fn query_errors_are_the_emulators_status() {
     assert!(missing.message.contains("nope"), "{missing}");
 }
 
-/// #229 picks a wire form for extended type values; until then their literals fail.
+/// Literals of the extended types serialize as their normalized text; parameters of them (and of
+/// PG.OID, which only exists as one) are declared by spanbolt's type names.
 #[test]
-fn pg_numeric_literals_do_not_serialize_yet() {
+fn pg_extended_types_translate() {
     let catalog = catalog();
     catalog
-        .analyze_pg("SELECT amount, doc FROM prices", "")
+        .analyze_pg("SELECT amount, doc, amounts FROM prices", "")
         .expect("columns of extended types");
     let literal = catalog
-        .analyze_pg("SELECT amount FROM prices WHERE amount > 1.5", "")
-        .unwrap_err();
-    assert_eq!(literal.code, 3, "{literal}");
-    assert_eq!(
-        literal.message,
-        "PG.NUMERIC does not support serializing value content."
-    );
+        .analyze_pg("SELECT amount FROM prices WHERE amount > 1.50", "")
+        .expect("NUMERIC literal");
+    assert!(format!("{literal:?}").contains(r#"StringValue("1.50")"#));
+    catalog
+        .analyze_pg(
+            "SELECT $1::numeric, $2::jsonb, $3::oid, $4::jsonb[]",
+            r#"{"p1":"PG.NUMERIC","p2":"PG.JSONB","p3":"PG.OID","p4":"ARRAY<PG.JSONB>"}"#,
+        )
+        .expect("parameters of extended types");
 }
 
 #[test]
@@ -206,4 +210,31 @@ fn bench_pg_latency() {
             (threads * n) as f64 / t.elapsed().as_secs_f64()
         );
     }
+}
+
+#[test]
+fn expressions_translate_as_the_emulator_keeps_them() {
+    let catalog = catalog();
+    let t = catalog
+        .pg_translate_expression("users", "id > 0 and name <> ''")
+        .expect("translate");
+    assert_eq!(t.pg, "((id > '0'::bigint) AND (name <> ''::text))");
+    assert!(!t.googlesql.is_empty(), "{t:?}");
+    let missing = catalog
+        .pg_translate_expression("users", "nope > 1")
+        .unwrap_err();
+    assert_eq!(missing.code, 3, "{missing}");
+    assert!(missing.message.contains("nope"), "{missing}");
+}
+
+#[test]
+fn views_translate_as_the_emulator_keeps_them() {
+    let t = catalog()
+        .pg_translate_view("SELECT id, upper(name) AS n FROM users WHERE score > 1")
+        .expect("translate");
+    assert_eq!(
+        t.pg,
+        "SELECT id, upper(name) AS n FROM users WHERE (score > ('1'::bigint)::double precision)"
+    );
+    assert!(t.googlesql.contains("users"), "{t:?}");
 }

@@ -151,11 +151,11 @@ impl DbState {
         match target {
             Target::Table(t) => {
                 let tm = self.catalog.table(t);
-                encode_keyset(ks, &tm.pk_desc, PointMode::Exact, &tm.name)
+                encode_keyset(ks, &tm.pk_order, PointMode::Exact, &tm.name)
             }
             Target::Index(i) => {
                 let im = self.catalog.index(i);
-                encode_keyset(ks, &im.key_desc, PointMode::Prefix, &im.name)
+                encode_keyset(ks, &im.key_order, PointMode::Prefix, &im.name)
             }
         }
     }
@@ -293,7 +293,7 @@ impl DbState {
 
     /// Whether `lookup` finds a row for `values` (in lookup-key order).
     fn lookup_hit(&self, lookup: &Lookup, values: &[Value]) -> Result<bool> {
-        let enc = encode_key(values, &lookup.desc)?;
+        let enc = encode_key(values, &lookup.order)?;
         let map = self.map(lookup.target);
         if lookup.point {
             return Ok(map.get(&enc[..]).is_some());
@@ -443,7 +443,7 @@ impl DbState {
                 .collect();
             if same_layout
                 && converted.is_empty()
-                && old.pk_desc == tm.pk_desc
+                && old.pk_order == tm.pk_order
                 && old.pk.len() == tm.pk.len()
             {
                 tables.push_back(self.tables[old_id].clone());
@@ -493,7 +493,7 @@ impl DbState {
                         .iter()
                         .map(|&c| new_row[c].clone())
                         .collect::<Vec<_>>(),
-                    &tm.pk_desc,
+                    &tm.pk_order,
                 )?;
                 map.insert(Arc::from(key), new_row);
             }
@@ -515,7 +515,7 @@ impl DbState {
                     && o.unique == im.unique
                     && o.null_filtered == im.null_filtered
                     && names(ot, &o.null_filter) == names(nt, &im.null_filter)
-                    && o.key_desc == im.key_desc
+                    && o.key_order == im.key_order
                     && names(ot, &o.entry_columns) == names(nt, &im.entry_columns)
                     && names(ot, &o.key) == names(nt, &im.key)
                     && self.tables[o.table].ptr_eq(&state.tables[im.table])
@@ -710,8 +710,8 @@ fn index_key(
     if im.null_filter.iter().any(|&c| row[c].is_null()) {
         return Ok(None);
     }
-    for (&c, &desc) in im.key.iter().zip(&im.key_desc) {
-        encode_part(buf, &row[c], desc)?;
+    for (&c, &order) in im.key.iter().zip(&im.key_order) {
+        encode_part(buf, &row[c], order)?;
     }
     let n = buf.len();
     buf.extend_from_slice(table_key);
@@ -1315,13 +1315,13 @@ impl Writer {
             computed_row = Some(row);
         }
         self.buf.clear();
-        for ((kp, &desc), &c) in key_pos.iter().zip(&tm.pk_desc).zip(&tm.pk) {
+        for ((kp, &order), &c) in key_pos.iter().zip(&tm.pk_order).zip(&tm.pk) {
             let v = match (kp, &computed_row) {
                 (Some(p), _) => &values[*p],
                 (None, Some(row)) => &row[c],
                 (None, None) => &Value::Null,
             };
-            encode_part(&mut self.buf, v, desc)?;
+            encode_part(&mut self.buf, v, order)?;
         }
         let prod = self.state.prod_messages;
         let size: usize = key_pos
@@ -1512,8 +1512,8 @@ impl Writer {
         let pm = self.state.catalog.table(parent);
         let n = pm.pk.len();
         let mut buf = Vec::with_capacity(32);
-        for (&c, &desc) in tm.pk[..n].iter().zip(&tm.pk_desc[..n]) {
-            encode_part(&mut buf, &row[c], desc)?;
+        for (&c, &order) in tm.pk[..n].iter().zip(&tm.pk_order[..n]) {
+            encode_part(&mut buf, &row[c], order)?;
         }
         if self.state.tables[parent].get(&buf[..]).is_some() {
             return Ok(());
@@ -1633,7 +1633,7 @@ impl Writer {
             if self.state.lookup_hit(&f.parent_lookup, &parent_vals)? {
                 continue;
             }
-            let prefix = encode_key(&vals, &f.child_lookup.desc)?;
+            let prefix = encode_key(&vals, &f.child_lookup.order)?;
             let end = prefix_end(&prefix);
             let bounds = (
                 std::ops::Bound::Included(&prefix[..]),
@@ -1659,7 +1659,7 @@ impl Writer {
                                     .map_or(Value::Null, |p| entry[p].clone())
                             })
                             .collect();
-                        out.push(Arc::from(encode_key(&pk, &ct.pk_desc)?));
+                        out.push(Arc::from(encode_key(&pk, &ct.pk_order)?));
                     }
                     out
                 }

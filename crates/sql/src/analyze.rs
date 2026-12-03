@@ -40,6 +40,9 @@ pub(crate) fn map_error(e: googlesql_sys::AnalyzeError) -> Error {
 /// Analyses one statement and checks it against Spanner's query size limits.
 pub fn statement(cat: &SqlCatalog, sql: &str, params: &str) -> Result<AnyResolvedStatementProto> {
     crate::limits::check_query_string(sql)?;
+    if cat.schema.dialect == spanbolt_ddl::Dialect::PostgreSql {
+        return crate::pg_query::statement(cat, sql, params);
+    }
     let bytes = cat.gsql.analyze_raw(sql, params).map_err(|e| {
         let e = unsupported(cat, map_error(e));
         if cat.emulator_compat {

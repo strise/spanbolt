@@ -127,6 +127,13 @@ pub fn from_proto(t: &TypeProto) -> Result<Type> {
         Some(TypeKind::TypeGraphElement) => {
             Type::Struct(vec![(Some("$graph_element".into()), Type::Int64)])
         }
+        // PostgreSQL's NUMERIC, JSONB and OID.
+        Some(TypeKind::TypeExtended) => match t.extended_type_name.as_deref() {
+            Some("PG.NUMERIC") => Type::PgNumeric,
+            Some("PG.JSONB") => Type::PgJsonb,
+            Some("PG.OID") => Type::PgOid,
+            _ => return Err(extended_type(t)),
+        },
         other => {
             return Err(unimplemented(format!(
                 "Type {}",
@@ -134,6 +141,16 @@ pub fn from_proto(t: &TypeProto) -> Result<Type> {
             )));
         }
     })
+}
+
+/// UNIMPLEMENTED for a value of a PostgreSQL-only type.
+pub fn extended_type(t: &TypeProto) -> Error {
+    let name = t.extended_type_name.as_deref().unwrap_or("");
+    let pg = match name.strip_prefix("PG.") {
+        Some(n) => n.to_ascii_lowercase(),
+        None => return unimplemented(format!("Type {name}")),
+    };
+    unimplemented(format!("The PostgreSQL {pg} type"))
 }
 
 /// Whether a value of type `t` holds graph elements or paths.
@@ -161,6 +178,11 @@ pub fn spanner_type(t: &Type) -> pb::Type {
         code: c as i32,
         ..Default::default()
     };
+    let annotated = |c: C, a: pb::TypeAnnotationCode| pb::Type {
+        code: c as i32,
+        type_annotation: a as i32,
+        ..Default::default()
+    };
     match t {
         Type::Bool => code(C::Bool),
         Type::Int64 => code(C::Int64),
@@ -174,6 +196,10 @@ pub fn spanner_type(t: &Type) -> pb::Type {
         Type::Json => code(C::Json),
         Type::Interval => code(C::Interval),
         Type::Uuid => code(C::Uuid),
+        // PostgreSQL's types: a type code plus an annotation.
+        Type::PgNumeric => annotated(C::Numeric, pb::TypeAnnotationCode::PgNumeric),
+        Type::PgJsonb => annotated(C::Json, pb::TypeAnnotationCode::PgJsonb),
+        Type::PgOid => annotated(C::Int64, pb::TypeAnnotationCode::PgOid),
         Type::Proto(name) => pb::Type {
             code: C::Proto as i32,
             proto_type_fqn: name.clone(),
@@ -209,6 +235,18 @@ pub fn spanner_type(t: &Type) -> pb::Type {
 pub fn from_spanner(t: &pb::Type) -> Result<Type> {
     use pb::TypeCode as C;
     let code = C::try_from(t.code).unwrap_or(C::Unspecified);
+    let annotation = pb::TypeAnnotationCode::try_from(t.type_annotation)
+        .unwrap_or(pb::TypeAnnotationCode::Unspecified);
+    Ok(match (code, annotation) {
+        (C::Numeric, pb::TypeAnnotationCode::PgNumeric) => Type::PgNumeric,
+        (C::Json, pb::TypeAnnotationCode::PgJsonb) => Type::PgJsonb,
+        (C::Int64, pb::TypeAnnotationCode::PgOid) => Type::PgOid,
+        (code, _) => from_spanner_code(t, code)?,
+    })
+}
+
+fn from_spanner_code(t: &pb::Type, code: pb::TypeCode) -> Result<Type> {
+    use pb::TypeCode as C;
     Ok(match code {
         C::Bool => Type::Bool,
         C::Int64 => Type::Int64,
@@ -275,6 +313,9 @@ pub fn gsql_name(t: &Type) -> String {
         Type::Interval => "INTERVAL".into(),
         Type::Uuid => "UUID".into(),
         Type::TokenList => "TOKENLIST".into(),
+        Type::PgNumeric => "PG.NUMERIC".into(),
+        Type::PgJsonb => "PG.JSONB".into(),
+        Type::PgOid => "PG.OID".into(),
         // The shim resolves these against the bundle (and PROTO_BUNDLE's type by name).
         Type::Proto(name) => format!("PROTO<{name}>"),
         Type::Enum(name) => format!("ENUM<{name}>"),

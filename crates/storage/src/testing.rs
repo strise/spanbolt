@@ -16,6 +16,7 @@ pub fn col(name: &str, ty: ColumnType) -> Column {
         hidden: false,
         vector_length: None,
         locality_group: None,
+        origin: None,
     }
 }
 

@@ -186,6 +186,9 @@ fn base_type_name(ty: &ColumnType) -> &'static str {
         ColumnType::Struct(_) => "STRUCT",
         ColumnType::Proto(_) => "PROTO",
         ColumnType::Enum(_) => "ENUM",
+        ColumnType::PgNumeric => "PG.NUMERIC",
+        ColumnType::PgJsonb => "PG.JSONB",
+        ColumnType::PgOid => "PG.OID",
     }
 }
 
@@ -199,7 +202,13 @@ fn same_base(a: &ColumnType, b: &ColumnType) -> bool {
 fn not_keyable(ty: &ColumnType) -> bool {
     matches!(
         ty,
-        ColumnType::Array(_) | ColumnType::Json | ColumnType::TokenList | ColumnType::Struct(_)
+        ColumnType::Array(_)
+            | ColumnType::Json
+            | ColumnType::TokenList
+            | ColumnType::Struct(_)
+            | ColumnType::PgNumeric
+            | ColumnType::PgJsonb
+            | ColumnType::PgOid
     )
 }
 
@@ -629,7 +638,7 @@ impl Schema {
     }
 
     /// The table (or synonym) spelled exactly `name`.
-    fn table_exact(&self, name: &str) -> Option<&Table> {
+    pub fn table_exact(&self, name: &str) -> Option<&Table> {
         self.table_key_exact(name).and_then(|k| self.tables.get(&k))
     }
 
@@ -1015,11 +1024,7 @@ impl Schema {
                 )));
             }
             if pk.order != child_part.order {
-                let o = if pk.order == SortOrder::Desc {
-                    "DESC"
-                } else {
-                    "ASC"
-                };
+                let o = if pk.order.is_desc() { "DESC" } else { "ASC" };
                 return Err(pre(format!(
                     "Table {} references parent key column {} with incorrect order {o}.",
                     t.name, pk.column
@@ -3057,6 +3062,7 @@ impl Schema {
                 }
                 self.database_name = Some(name.clone());
                 merge_options(&mut self.options, options);
+                self.last_options.clone_from(options);
             }
             Statement::CreateLocalityGroup {
                 group,
@@ -3374,7 +3380,8 @@ fn check_change_stream_options(cs: &ChangeStream, compat: bool) -> R<()> {
 }
 
 /// A string option literal's value; `None` for NULL and other literals.
-fn unquote(v: &str) -> Option<String> {
+/// The value of a string literal (`'x'`, `"x"`, raw or triple-quoted); `None` for anything else.
+pub fn unquote(v: &str) -> Option<String> {
     match tokenize(v).ok()?.first().map(|t| &t.tok) {
         Some(Tok::Str(s)) => Some(s.clone()),
         _ => None,

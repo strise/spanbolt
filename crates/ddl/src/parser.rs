@@ -628,6 +628,7 @@ impl<'a> Parser<'a> {
                     name,
                     sql,
                     sql_security_invoker,
+                    origin: None,
                 },
                 or_replace,
             });
@@ -759,6 +760,7 @@ impl<'a> Parser<'a> {
                 hidden: true,
                 vector_length: None,
                 locality_group: None,
+                origin: None,
             });
             table.primary_key = vec![KeyPart {
                 column: ROWID_COLUMN.into(),
@@ -853,6 +855,7 @@ impl<'a> Parser<'a> {
                 name,
                 expr,
                 generated_name,
+                origin: None,
             }));
         }
         self.expect_kw("FOREIGN")?;
@@ -911,6 +914,7 @@ impl<'a> Parser<'a> {
             hidden: false,
             vector_length,
             locality_group: None,
+            origin: None,
         };
         // ON UPDATE can't follow HIDDEN or OPTIONS.
         let mut options_seen = false;
@@ -1860,7 +1864,7 @@ fn is_plain_ident(s: &str) -> bool {
 }
 
 /// How GetDatabaseDdl prints a filtered index's WHERE clause (without `WHERE`).
-pub(crate) fn null_filter_sql(cols: &[String]) -> String {
+pub fn null_filter_sql(cols: &[String]) -> String {
     cols.iter()
         .map(|c| format!("{} IS NOT NULL", quote_ident(c)))
         .collect::<Vec<_>>()

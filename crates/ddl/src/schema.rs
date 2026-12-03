@@ -48,12 +48,44 @@ pub enum ColumnType {
     Proto(String),
     /// An ENUM of the proto bundle, by its full name.
     Enum(String),
+    /// PostgreSQL's `numeric`: arbitrary precision with `NaN` (PostgreSQL-dialect databases).
+    PgNumeric,
+    /// PostgreSQL's `jsonb`.
+    PgJsonb,
+    /// PostgreSQL's `oid`: only a query and parameter type, never a column's.
+    PgOid,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum SortOrder {
+    /// Ascending, NULLs first (GoogleSQL's only ascending order).
+    #[default]
     Asc,
+    /// Descending, NULLs last.
     Desc,
+    /// PostgreSQL's ascending order: NULLs last.
+    AscNullsLast,
+    /// PostgreSQL's `DESC NULLS FIRST`.
+    DescNullsFirst,
+}
+
+impl SortOrder {
+    pub fn is_desc(&self) -> bool {
+        matches!(self, SortOrder::Desc | SortOrder::DescNullsFirst)
+    }
+
+    /// NULLs sort after every value in this order.
+    pub fn nulls_last(&self) -> bool {
+        matches!(self, SortOrder::Desc | SortOrder::AscNullsLast)
+    }
+}
+
+/// The SQL dialect of a database, chosen when it is created.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Dialect {
+    #[default]
+    GoogleSql,
+    PostgreSql,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,6 +148,9 @@ pub struct Column {
     pub vector_length: Option<u64>,
     /// `OPTIONS (locality_group = '...')`.
     pub locality_group: Option<String>,
+    /// PostgreSQL databases: the DEFAULT or generated expression as PostgreSQL text, deparsed
+    /// the way the emulator keeps it. `default` or `generated` hold its GoogleSQL translation.
+    pub origin: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,6 +191,9 @@ pub struct CheckConstraint {
     /// Declared without `CONSTRAINT name`: `name` is generated when the statement is applied
     /// (empty until then) and is not printed.
     pub generated_name: bool,
+    /// PostgreSQL databases: the expression as deparsed PostgreSQL text; `expr` is its GoogleSQL
+    /// translation.
+    pub origin: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -257,6 +295,9 @@ pub struct View {
     pub name: String,
     pub sql: String,
     pub sql_security_invoker: bool,
+    /// PostgreSQL databases: the query as deparsed PostgreSQL text; `sql` is its GoogleSQL
+    /// translation.
+    pub origin: Option<String>,
 }
 
 /// One parsed DDL statement.
@@ -461,6 +502,10 @@ pub struct Schema {
     /// Fine-grained access control privileges, one per role, object and privilege (and column),
     /// in grant order. Roles are `ROLE` objects in `opaque`.
     pub grants: Vec<Grant>,
+    pub dialect: Dialect,
+    /// The options the last `ALTER DATABASE` set: the emulator's GetDatabaseDdl for a PostgreSQL
+    /// database prints only those.
+    pub last_options: Vec<(String, String)>,
 }
 
 /// Roles every database has. They are not stored and GetDatabaseDdl leaves them out.

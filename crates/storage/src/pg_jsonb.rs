@@ -1,0 +1,412 @@
+//! PostgreSQL's `jsonb` (PostgreSQL-dialect databases), normalised as the emulator's
+//! `ParseJsonb` (spanner_pg `datatypes/common/jsonb`) does: an RFC 8259 document; object keys
+//! sorted by length, then bytewise, the last of duplicate keys kept; numbers printed by
+//! PostgreSQL's `numeric_out` (`1.50` stays `1.50`, `1e2` is `100`) with at most 4932 digits
+//! before the point; `", "` and `": "` separators; strings with only `"`, `\` and control
+//! characters escaped. `\u0000` is refused, as PostgreSQL's text can't hold it.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+use crate::pg_numeric::PgNumeric;
+
+/// Spanner's limit on digits before the point in a jsonb number.
+pub const MAX_WHOLE_DIGITS: usize = 4932;
+/// Deeper documents are refused rather than recursed into.
+const MAX_DEPTH: usize = 1000;
+
+/// Why text is not jsonb.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ParseError {
+    Syntax,
+    /// `\u0000` in a string or key.
+    NulCharacter,
+    /// A number with more than [`MAX_WHOLE_DIGITS`] digits before the point.
+    NumberTooLarge,
+}
+
+/// The normalised text of a jsonb document.
+pub fn normalize(s: &str) -> Result<String, ParseError> {
+    let mut p = Parser {
+        b: s.as_bytes(),
+        i: 0,
+    };
+    p.ws();
+    let v = p.value(0)?;
+    p.ws();
+    if p.i != p.b.len() {
+        return Err(ParseError::Syntax);
+    }
+    let mut out = String::with_capacity(s.len());
+    v.print(&mut out);
+    Ok(out)
+}
+
+enum Node {
+    Null,
+    Bool(bool),
+    /// Normalised number text.
+    Number(String),
+    String(String),
+    Array(Vec<Node>),
+    Object(BTreeMap<Key, Node>),
+}
+
+/// An object key in PostgreSQL's jsonb order: shorter first, then bytewise.
+#[derive(PartialEq, Eq)]
+struct Key(String);
+
+impl Ord for Key {
+    fn cmp(&self, other: &Key) -> std::cmp::Ordering {
+        self.0
+            .len()
+            .cmp(&other.0.len())
+            .then_with(|| self.0.as_bytes().cmp(other.0.as_bytes()))
+    }
+}
+
+impl PartialOrd for Key {
+    fn partial_cmp(&self, other: &Key) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Node {
+    fn print(&self, out: &mut String) {
+        match self {
+            Node::Null => out.push_str("null"),
+            Node::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+            Node::Number(n) => out.push_str(n),
+            Node::String(s) => print_string(s, out),
+            Node::Array(items) => {
+                out.push('[');
+                for (i, v) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push_str(", ");
+                    }
+                    v.print(out);
+                }
+                out.push(']');
+            }
+            Node::Object(members) => {
+                out.push('{');
+                for (i, (k, v)) in members.iter().enumerate() {
+                    if i > 0 {
+                        out.push_str(", ");
+                    }
+                    print_string(&k.0, out);
+                    out.push_str(": ");
+                    v.print(out);
+                }
+                out.push('}');
+            }
+        }
+    }
+}
+
+/// nlohmann's `dump` without `ensure_ascii`.
+pub fn print_string(s: &str, out: &mut String) {
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+struct Parser<'a> {
+    b: &'a [u8],
+    i: usize,
+}
+
+impl Parser<'_> {
+    fn peek(&self) -> u8 {
+        self.b.get(self.i).copied().unwrap_or(0)
+    }
+
+    fn ws(&mut self) {
+        while matches!(self.peek(), b' ' | b'\t' | b'\n' | b'\r') {
+            self.i += 1;
+        }
+    }
+
+    fn lit(&mut self, word: &str, node: Node) -> Result<Node, ParseError> {
+        if self.b[self.i..].starts_with(word.as_bytes()) {
+            self.i += word.len();
+            Ok(node)
+        } else {
+            Err(ParseError::Syntax)
+        }
+    }
+
+    fn value(&mut self, depth: usize) -> Result<Node, ParseError> {
+        if depth > MAX_DEPTH {
+            return Err(ParseError::Syntax);
+        }
+        match self.peek() {
+            b'n' => self.lit("null", Node::Null),
+            b't' => self.lit("true", Node::Bool(true)),
+            b'f' => self.lit("false", Node::Bool(false)),
+            b'"' => Ok(Node::String(self.string()?)),
+            b'-' | b'0'..=b'9' => self.number(),
+            b'[' => {
+                self.i += 1;
+                self.ws();
+                let mut items = Vec::new();
+                if self.peek() == b']' {
+                    self.i += 1;
+                    return Ok(Node::Array(items));
+                }
+                loop {
+                    self.ws();
+                    items.push(self.value(depth + 1)?);
+                    self.ws();
+                    match self.peek() {
+                        b',' => self.i += 1,
+                        b']' => {
+                            self.i += 1;
+                            return Ok(Node::Array(items));
+                        }
+                        _ => return Err(ParseError::Syntax),
+                    }
+                }
+            }
+            b'{' => {
+                self.i += 1;
+                self.ws();
+                let mut members = BTreeMap::new();
+                if self.peek() == b'}' {
+                    self.i += 1;
+                    return Ok(Node::Object(members));
+                }
+                loop {
+                    self.ws();
+                    if self.peek() != b'"' {
+                        return Err(ParseError::Syntax);
+                    }
+                    let k = self.string()?;
+                    self.ws();
+                    if self.peek() != b':' {
+                        return Err(ParseError::Syntax);
+                    }
+                    self.i += 1;
+                    self.ws();
+                    let v = self.value(depth + 1)?;
+                    // The last of duplicate keys wins.
+                    members.insert(Key(k), v);
+                    self.ws();
+                    match self.peek() {
+                        b',' => self.i += 1,
+                        b'}' => {
+                            self.i += 1;
+                            return Ok(Node::Object(members));
+                        }
+                        _ => return Err(ParseError::Syntax),
+                    }
+                }
+            }
+            _ => Err(ParseError::Syntax),
+        }
+    }
+
+    fn number(&mut self) -> Result<Node, ParseError> {
+        let start = self.i;
+        if self.peek() == b'-' {
+            self.i += 1;
+        }
+        match self.peek() {
+            b'0' => self.i += 1,
+            b'1'..=b'9' => {
+                while self.peek().is_ascii_digit() {
+                    self.i += 1;
+                }
+            }
+            _ => return Err(ParseError::Syntax),
+        }
+        let mut integer = true;
+        if self.peek() == b'.' {
+            integer = false;
+            self.i += 1;
+            if !self.peek().is_ascii_digit() {
+                return Err(ParseError::Syntax);
+            }
+            while self.peek().is_ascii_digit() {
+                self.i += 1;
+            }
+        }
+        if matches!(self.peek(), b'e' | b'E') {
+            integer = false;
+            self.i += 1;
+            if matches!(self.peek(), b'+' | b'-') {
+                self.i += 1;
+            }
+            if !self.peek().is_ascii_digit() {
+                return Err(ParseError::Syntax);
+            }
+            while self.peek().is_ascii_digit() {
+                self.i += 1;
+            }
+        }
+        // ASCII only, so this slice is on char boundaries.
+        let text = std::str::from_utf8(&self.b[start..self.i]).map_err(|_| ParseError::Syntax)?;
+        // nlohmann keeps an integer that fits in int64/uint64 as an integer (`-0` is 0); others
+        // go through PostgreSQL's numeric.
+        if integer {
+            if let Ok(v) = text.parse::<i64>() {
+                return Ok(Node::Number(v.to_string()));
+            }
+            if let Ok(v) = text.parse::<u64>() {
+                return Ok(Node::Number(v.to_string()));
+            }
+        }
+        let n = PgNumeric::parse(text).map_err(|_| ParseError::NumberTooLarge)?;
+        let s = n.as_str();
+        let whole = s.trim_start_matches('-').split('.').next().unwrap_or("");
+        if whole.len() > MAX_WHOLE_DIGITS {
+            return Err(ParseError::NumberTooLarge);
+        }
+        Ok(Node::Number(s.to_string()))
+    }
+
+    fn hex4(&mut self) -> Result<u32, ParseError> {
+        let h = self.b.get(self.i..self.i + 4).ok_or(ParseError::Syntax)?;
+        let h = std::str::from_utf8(h).map_err(|_| ParseError::Syntax)?;
+        if !h.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return Err(ParseError::Syntax);
+        }
+        self.i += 4;
+        u32::from_str_radix(h, 16).map_err(|_| ParseError::Syntax)
+    }
+
+    fn string(&mut self) -> Result<String, ParseError> {
+        self.i += 1; // the opening quote
+        let mut out = String::new();
+        loop {
+            let start = self.i;
+            while !matches!(self.peek(), b'"' | b'\\') && self.peek() >= 0x20 {
+                self.i += 1;
+            }
+            // Invalid UTF-8 is a syntax error, as in nlohmann's lexer.
+            out.push_str(
+                std::str::from_utf8(&self.b[start..self.i]).map_err(|_| ParseError::Syntax)?,
+            );
+            match self.peek() {
+                b'"' => {
+                    self.i += 1;
+                    return Ok(out);
+                }
+                b'\\' => {
+                    self.i += 1;
+                    let e = self.peek();
+                    self.i += 1;
+                    match e {
+                        b'"' => out.push('"'),
+                        b'\\' => out.push('\\'),
+                        b'/' => out.push('/'),
+                        b'b' => out.push('\u{8}'),
+                        b'f' => out.push('\u{c}'),
+                        b'n' => out.push('\n'),
+                        b'r' => out.push('\r'),
+                        b't' => out.push('\t'),
+                        b'u' => {
+                            let hi = self.hex4()?;
+                            let cp = if (0xD800..0xDC00).contains(&hi) {
+                                if self.b.get(self.i..self.i + 2) != Some(b"\\u") {
+                                    return Err(ParseError::Syntax);
+                                }
+                                self.i += 2;
+                                let lo = self.hex4()?;
+                                if !(0xDC00..0xE000).contains(&lo) {
+                                    return Err(ParseError::Syntax);
+                                }
+                                0x10000 + ((hi - 0xD800) << 10) + (lo - 0xDC00)
+                            } else if (0xDC00..0xE000).contains(&hi) {
+                                return Err(ParseError::Syntax);
+                            } else {
+                                hi
+                            };
+                            if cp == 0 {
+                                return Err(ParseError::NulCharacter);
+                            }
+                            out.push(char::from_u32(cp).ok_or(ParseError::Syntax)?);
+                        }
+                        _ => return Err(ParseError::Syntax),
+                    }
+                }
+                // End of input or an unescaped control character.
+                _ => return Err(ParseError::Syntax),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_like_the_emulator() {
+        for (input, want) in [
+            (r#"{"b":1,"a":2}"#, r#"{"a": 2, "b": 1}"#),
+            (r#"{"aa":1,"b":2}"#, r#"{"b": 2, "aa": 1}"#),
+            (r#"{"a":1,"a":2}"#, r#"{"a": 2}"#),
+            (
+                r#" [1, 2.50, -0, 1e2, 1.5E-3, -0.0] "#,
+                "[1, 2.50, 0, 100, 0.0015, 0.0]",
+            ),
+            (r#"{}"#, "{}"),
+            (r#"[]"#, "[]"),
+            (r#""aé\n\"/""#, "\"aé\\n\\\"/\""),
+            (r#""\u0001\u001f\u007f""#, "\"\\u0001\\u001f\u{7f}\""),
+            (r#""😀""#, "\"😀\""),
+            ("null", "null"),
+            ("true", "true"),
+            (
+                "123456789012345678901234567890",
+                "123456789012345678901234567890",
+            ),
+            ("18446744073709551615", "18446744073709551615"),
+            (
+                r#"{"x":{"z":[true,false,null],"y":"s"}}"#,
+                r#"{"x": {"y": "s", "z": [true, false, null]}}"#,
+            ),
+        ] {
+            assert_eq!(normalize(input).as_deref(), Ok(want), "{input}");
+        }
+        for bad in [
+            "",
+            "{",
+            "[1,]",
+            "{\"a\"}",
+            "01",
+            "1.",
+            ".5",
+            "+1",
+            "'a'",
+            "nul",
+            "[1] x",
+            "\"\t\"",
+            "NaN",
+            r#""\ud800""#,
+        ] {
+            assert_eq!(normalize(bad), Err(ParseError::Syntax), "{bad:?}");
+        }
+        assert_eq!(normalize(r#""a\u0000""#), Err(ParseError::NulCharacter));
+        assert_eq!(
+            normalize(&format!("1{}.5", "0".repeat(MAX_WHOLE_DIGITS))),
+            Err(ParseError::NumberTooLarge)
+        );
+        assert!(normalize(&format!("1{}.5", "0".repeat(MAX_WHOLE_DIGITS - 1))).is_ok());
+    }
+}

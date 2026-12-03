@@ -2,7 +2,7 @@
 
 `libgooglesql_shim` links the Cloud Spanner emulator's PostgreSQL translator
 (`third_party/spanner_pg`, "Spangres", Apache-2.0, with PostgreSQL's parser and catalog under the
-PostgreSQL License). It is always compiled in. The shim exposes it through three C entry points
+PostgreSQL License). It is always compiled in. The shim exposes it through five C entry points
 (`shim/googlesql_shim.h`, implemented in `shim/pg.cc`):
 
 | Entry point | What it does | The emulator's counterpart |
@@ -10,11 +10,13 @@ PostgreSQL License). It is always compiled in. The shim exposes it through three
 | `gsql_pg_analyze` | One PostgreSQL query or DML statement over a catalog, to the same `AnyResolvedStatementProto` that `gsql_analyze` returns. `$1` is the parameter `p1` | `AnalyzePostgreSQL`, `MapSpangresQueryErrorToSpannerError` (`backend/query/query_engine_util.cc`) |
 | `gsql_pg_translate_ddl` | One PostgreSQL DDL statement to a serialized `google.spanner.emulator.backend.ddl.DDLStatement` | `ParseDDLByDialect` (`backend/schema/updater/schema_updater.cc`) |
 | `gsql_pg_print_ddl` | A serialized `DDLStatementList` to PostgreSQL DDL, a JSON array of statements | `PrintDDLStatements` (`backend/schema/printer/print_ddl.cc`) |
+| `gsql_pg_translate_expression` | A DEFAULT, CHECK or generated-column expression over one catalog table, to JSON `{"pg", "googlesql"}`: the deparsed PostgreSQL text the emulator stores and prints, and its GoogleSQL translation | `TranslateTableLevelExpression` (`backend/schema/updater/schema_updater.cc` via `AnalyzePostgreSQLExpression`) |
+| `gsql_pg_translate_view` | A view's query over a catalog, to the same JSON | `TranslateQueryInView` (`backend/schema/updater/schema_updater.cc`) |
 
 Errors carry the emulator's status codes and messages. The DDL proto is the emulator's
 `backend/schema/ddl/operations.proto`; the build writes its descriptor set to
 `bazel-bin/ddl_operations.fds`, the archives carry it as `bin/ddl_operations.fds`, and
-`googlesql-sys` generates Rust types from it. `//:pg_test` covers the three entry points through
+`googlesql-sys` generates Rust types from it. `//:pg_test` covers the entry points through
 the C ABI.
 
 ## Where things live
@@ -31,6 +33,9 @@ the C ABI.
   - Points spanner_pg's `//backend` dependencies at `emulator_backend`.
   - Path fixes for running the codegen from another repository.
   - macOS support for PostgreSQL's port headers (`pg_config.h`, `strlcpy`, no `-lrt`).
+  - `PG.NUMERIC` and `PG.JSONB` serialize a value as its normalized text in `string_value`, so a
+    resolved AST holding a literal of either type (`1.5` is NUMERIC in PostgreSQL) serializes. The
+    emulator never serializes one. Deserializing stays unsupported.
 - `patches/googlesql_pg.patch`:
   - Opens googlesql's `googlesql_implementation` package group, which spanner_pg's internal
     dependencies need.
@@ -50,10 +55,12 @@ the C ABI.
 
 ## Known gaps
 
-- Literals of extended types do not serialize into the resolved AST proto. GoogleSQL has no wire
-  form for extended type values, so `SELECT ... WHERE amount > 1.5` fails with INVALID_ARGUMENT
-  "PG.NUMERIC does not support serializing value content.". Columns and parameters of PG.NUMERIC
-  and PG.JSONB work. #229 picks the wire form.
+- GoogleSQL has no wire form for values of extended types, so the patch gives `PG.NUMERIC` and
+  `PG.JSONB` one: the normalized text in `ValueProto.string_value`, with the type as
+  `TYPE_EXTENDED` and `extended_type_name` `PG.NUMERIC` / `PG.JSONB`. The Rust planner folds
+  `pg.cast_to_{double,float,int64,string}` of a NUMERIC literal (`score > 1.5`, `VALUES (1.5)` into
+  a double column) the way the emulator evaluates it; any other use of a NUMERIC or JSONB value is
+  UNIMPLEMENTED until #229.
 - Every translation calls `SetLatestSchema` on spanner_pg's process-wide system catalog, with the
   schema its function catalog carries. Ours carries none (`nullptr`), so concurrent translations
   against different databases don't interfere. If database state is ever needed (default time

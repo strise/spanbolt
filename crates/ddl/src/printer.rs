@@ -20,6 +20,10 @@ pub(crate) fn type_sql_in(ty: &ColumnType, production: bool) -> String {
         ColumnType::Interval => "INTERVAL".into(),
         ColumnType::Uuid => "UUID".into(),
         ColumnType::TokenList => "TOKENLIST".into(),
+        // PostgreSQL-dialect types: their schemas print through spanner_pg, never here.
+        ColumnType::PgNumeric => "PG.NUMERIC".into(),
+        ColumnType::PgJsonb => "PG.JSONB".into(),
+        ColumnType::PgOid => "PG.OID".into(),
         ColumnType::Proto(name) | ColumnType::Enum(name) if production => name.clone(),
         ColumnType::Proto(name) | ColumnType::Enum(name) => format!("`{name}`"),
         ColumnType::Array(t) => format!("ARRAY<{}>", type_sql(t)),
@@ -43,9 +47,12 @@ fn len(n: Option<u64>) -> String {
 fn key_sql(parts: &[KeyPart]) -> String {
     parts
         .iter()
-        .map(|k| match k.order {
-            SortOrder::Asc => crate::parser::quote_ident(&k.column),
-            SortOrder::Desc => format!("{} DESC", crate::parser::quote_ident(&k.column)),
+        .map(|k| {
+            if k.order.is_desc() {
+                format!("{} DESC", crate::parser::quote_ident(&k.column))
+            } else {
+                crate::parser::quote_ident(&k.column)
+            }
         })
         .collect::<Vec<_>>()
         .join(", ")
@@ -575,7 +582,7 @@ impl Schema {
     /// The keys of the schemas, sequences or views in the order production's GetDatabaseDdl
     /// lists them: by name, byte order (`Zeta` before `alpha`), and views after the views they
     /// select from (a depth-first walk in name order).
-    fn production_order(&self, kind: ObjectKind) -> Vec<&str> {
+    pub fn production_order(&self, kind: ObjectKind) -> Vec<&str> {
         let mut named: Vec<(&str, &str)> = match kind {
             ObjectKind::Schema => self
                 .schemas
@@ -640,7 +647,9 @@ impl Schema {
     /// keys to tables listed before it (or to itself) stay in its `CREATE TABLE`, by name; the
     /// others become `ALTER TABLE ... ADD` right after the referenced table's `CREATE TABLE`, by
     /// constraint name (`conformance/cases/ddl/object_order.case`).
-    fn tables_ddl_production(&self, out: &mut Vec<String>, access: bool) {
+    /// The tables in production's GetDatabaseDdl order: top-level tables by name, each followed
+    /// by its interleaved children (depth first, by name).
+    pub fn production_table_order(&self) -> Vec<&Table> {
         let mut children: std::collections::HashMap<String, Vec<&Table>> =
             std::collections::HashMap::new();
         let mut roots = Vec::new();
@@ -657,12 +666,23 @@ impl Schema {
         for c in children.values_mut() {
             c.sort_by(|a, b| a.name.cmp(&b.name));
         }
+        let mut out = Vec::with_capacity(self.tables.len());
+        let mut stack: Vec<&Table> = roots.into_iter().rev().collect();
+        while let Some(t) = stack.pop() {
+            out.push(t);
+            if let Some(c) = children.get(&t.name.to_ascii_lowercase()) {
+                stack.extend(c.iter().rev());
+            }
+        }
+        out
+    }
+
+    fn tables_ddl_production(&self, out: &mut Vec<String>, access: bool) {
         let mut printed = std::collections::HashSet::new();
         // Foreign keys waiting for the table they reference, by its lowercase name.
         let mut deferred: std::collections::HashMap<String, Vec<(&Table, &ForeignKey)>> =
             std::collections::HashMap::new();
-        let mut stack: Vec<&Table> = roots.into_iter().rev().collect();
-        while let Some(t) = stack.pop() {
+        for t in self.production_table_order() {
             let lower = t.name.to_ascii_lowercase();
             printed.insert(lower.clone());
             let mut inline = Vec::new();
@@ -687,9 +707,6 @@ impl Schema {
                 }
             }
             self.table_tail_ddl(t, out, access);
-            if let Some(c) = children.get(&lower) {
-                stack.extend(c.iter().rev());
-            }
         }
     }
 

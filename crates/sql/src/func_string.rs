@@ -1044,6 +1044,9 @@ fn value_text(v: &Value, literal: bool) -> Result<String> {
                 t
             }
         }
+        Value::PgNumeric(_) | Value::PgJsonb(_) => {
+            return Err(crate::types::unimplemented("FORMAT of a PostgreSQL value"));
+        }
         Value::Json(j) => {
             if literal {
                 format!("JSON {}", string_literal(j))

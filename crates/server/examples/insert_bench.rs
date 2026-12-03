@@ -187,7 +187,11 @@ fn map_only(state: &DbState, muts: &[Mutation]) -> Result<(Duration, Duration), 
     for m in muts {
         if let Mutation::Write { rows, .. } = m {
             let mut buf = Vec::new();
-            spanbolt_storage::key::encode_part(&mut buf, &rows[0][0], false)?;
+            spanbolt_storage::key::encode_part(
+                &mut buf,
+                &rows[0][0],
+                spanbolt_storage::key::SortOrder::Asc,
+            )?;
             keys.push(Arc::from(&buf[..]));
         }
     }

@@ -91,9 +91,9 @@
     "ddl": {
       "error": 0,
       "fail": 12,
-      "pass": 720,
+      "pass": 725,
       "skipped": 1,
-      "total": 745,
+      "total": 750,
       "unimplemented": 12
     },
     "diverges-from-emulator": {
@@ -307,9 +307,9 @@
     "pg": {
       "error": 0,
       "fail": 1,
-      "pass": 79,
+      "pass": 84,
       "skipped": 0,
-      "total": 86,
+      "total": 91,
       "unimplemented": 6
     },
     "pipe": {
@@ -50250,15 +50250,60 @@
         "pg",
         "ddl"
       ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_tables/foreign_key_added_cascade_parent_created_first",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_tables/foreign_key_added_parent_created_first",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_tables/foreign_key_added_to_table_created_later_sorting_first",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_tables/foreign_key_inline_cascade_parent_created_first",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_tables/foreign_key_inline_parent_created_first",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
     }
   ],
   "target": "127.0.0.1:57367",
   "totals": {
     "error": 0,
     "fail": 68,
-    "pass": 5355,
+    "pass": 5360,
     "skipped": 24,
-    "total": 5489,
+    "total": 5494,
     "unimplemented": 42
   },
   "unimplemented": "skip"

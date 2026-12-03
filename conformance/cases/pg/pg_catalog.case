@@ -1,0 +1,669 @@
+# PostgreSQL databases' pg_catalog relations with oid columns (#231): the system rows an empty
+# database has, the rows of schema objects joined on their oids, and the oids themselves, which
+# the emulator and Cloud Spanner hand out from 100000 in different orders. Row order means nothing
+# in either, so every query sorts. Names Spanner generates for unnamed constraints and managed
+# indexes are left out: Cloud Spanner's fingerprints differ from the emulator's.
+# The schema's expressions avoid float comparisons and casts, and its numeric and jsonb columns sit
+# in a table without expressions: spanbolt's DDL validation rejects their spanner_pg translations
+# (PG.MAP_DOUBLE_TO_INT, PG.CAST_TO_DOUBLE, PG.NUMERIC and PG.JSONB row types) for now.
+dialect: postgresql
+schema:
+  CREATE SCHEMA sch1;
+  CREATE TABLE singers (
+    singer_id bigint NOT NULL PRIMARY KEY,
+    first_name varchar(1024),
+    last_name varchar NOT NULL,
+    full_name varchar GENERATED ALWAYS AS (first_name || ' ' || last_name) STORED,
+    score float8 DEFAULT 2,
+    ratio float4,
+    active bool DEFAULT true,
+    data bytea,
+    born date,
+    updated timestamptz,
+    tags varchar[],
+    nums bigint[],
+    CONSTRAINT ck_score CHECK (score IS NOT NULL),
+    CONSTRAINT ck_name CHECK (length(last_name) > 0)
+  );
+  CREATE TABLE albums (
+    singer_id bigint NOT NULL,
+    album_id bigint NOT NULL,
+    title varchar(200),
+    created_at spanner.commit_timestamp,
+    amount numeric,
+    info jsonb,
+    PRIMARY KEY (singer_id, album_id)
+  ) INTERLEAVE IN PARENT singers ON DELETE CASCADE;
+  CREATE TABLE songs (
+    singer_id bigint NOT NULL,
+    album_id bigint NOT NULL,
+    track_id bigint NOT NULL,
+    name text,
+    PRIMARY KEY (singer_id, album_id, track_id)
+  ) INTERLEAVE IN albums;
+  CREATE TABLE venues (
+    venue_id bigint PRIMARY KEY,
+    singer_id bigint,
+    name varchar(100),
+    expires timestamptz,
+    CONSTRAINT fk_venue_singer FOREIGN KEY (singer_id) REFERENCES singers (singer_id) ON DELETE CASCADE,
+    FOREIGN KEY (name) REFERENCES singers (last_name)
+  ) TTL INTERVAL '5 days' ON expires;
+  CREATE TABLE sch1.events (
+    event_id varchar(36) PRIMARY KEY,
+    venue_id bigint CONSTRAINT fk_event_singer REFERENCES singers (singer_id),
+    happened timestamptz NOT NULL
+  );
+  CREATE UNIQUE INDEX singers_by_last ON singers (last_name DESC);
+  CREATE INDEX singers_by_first ON singers (first_name NULLS FIRST) INCLUDE (score);
+  CREATE INDEX albums_by_title ON albums (singer_id, title) INTERLEAVE IN singers;
+  CREATE INDEX venues_by_name ON venues (name) WHERE name IS NOT NULL;
+  CREATE INDEX events_by_venue ON sch1.events (venue_id);
+  CREATE VIEW singer_names SQL SECURITY INVOKER AS SELECT singer_id, first_name FROM singers;
+  CREATE SEQUENCE seq1 BIT_REVERSED_POSITIVE SKIP RANGE 1 1000 START COUNTER WITH 50;
+  CREATE CHANGE STREAM cs_all FOR ALL;
+  CREATE CHANGE STREAM cs_some FOR singers (first_name, score), venues WITH (retention_period = '36h', value_capture_type = 'NEW_VALUES')
+
+case access_methods
+query:
+  SELECT oid, amname, amtype FROM pg_catalog.pg_am ORDER BY oid
+expect:
+  columns: oid PG_OID, amname STRING, amtype STRING
+  ["75001","spanner_default","t"]
+  ["75002","spanner_default","i"]
+expect@spanner:
+  same
+
+case collations
+query:
+  SELECT oid, collname, collnamespace, collowner, collprovider, collisdeterministic, collencoding, collcollate, collctype FROM pg_catalog.pg_collation ORDER BY oid
+expect:
+  columns: oid PG_OID, collname STRING, collnamespace PG_OID, collowner PG_OID, collprovider STRING, collisdeterministic BOOL, collencoding INT64, collcollate STRING, collctype STRING
+  ["100","default","11",null,"d",true,"-1",null,null]
+  ["950","C","11",null,"c",true,"-1",null,null]
+expect@spanner:
+  same
+
+case types
+query:
+  SELECT oid, typname, typnamespace, typlen, typbyval, typtype, typcategory, typispreferred, typisdefined, typdelim, typrelid, typelem, typarray, typalign, typstorage, typnotnull FROM pg_catalog.pg_type ORDER BY oid
+expect:
+  columns: oid PG_OID, typname STRING, typnamespace PG_OID, typlen INT64, typbyval BOOL, typtype STRING, typcategory STRING, typispreferred BOOL, typisdefined BOOL, typdelim STRING, typrelid PG_OID, typelem PG_OID, typarray PG_OID, typalign STRING, typstorage STRING, typnotnull BOOL
+  ["16","bool","11","1",true,"b","B",true,true,",","0","0","1000",null,null,null]
+  ["17","bytea","11","-1",false,"b","U",false,true,",","0","0","1001",null,null,null]
+  ["20","int8","11","8",true,"b","N",false,true,",","0","0","1016",null,null,null]
+  ["25","text","11","-1",false,"b","S",true,true,",","0","0","1009",null,null,null]
+  ["26","oid","11","4",true,"b","N",true,true,",","0","0","1028",null,null,null]
+  ["700","float4","11","4",true,"b","N",false,true,",","0","0","1021",null,null,null]
+  ["701","float8","11","8",true,"b","N",true,true,",","0","0","1022",null,null,null]
+  ["1000","_bool","11","-1",false,"b","A",false,true,",","0","16","0",null,null,null]
+  ["1001","_bytea","11","-1",false,"b","A",false,true,",","0","17","0",null,null,null]
+  ["1009","_text","11","-1",false,"b","A",false,true,",","0","25","0",null,null,null]
+  ["1015","_varchar","11","-1",false,"b","A",false,true,",","0","1043","0",null,null,null]
+  ["1016","_int8","11","-1",false,"b","A",false,true,",","0","20","0",null,null,null]
+  ["1021","_float4","11","-1",false,"b","A",false,true,",","0","700","0",null,null,null]
+  ["1022","_float8","11","-1",false,"b","A",false,true,",","0","701","0",null,null,null]
+  ["1028","_oid","11","-1",false,"b","A",false,true,",","0","26","0",null,null,null]
+  ["1043","varchar","11","-1",false,"b","S",false,true,",","0","0","1015",null,null,null]
+  ["1082","date","11","4",true,"b","D",false,true,",","0","0","1182",null,null,null]
+  ["1182","_date","11","-1",false,"b","A",false,true,",","0","1082","0",null,null,null]
+  ["1184","timestamptz","11","8",true,"b","D",true,true,",","0","0","1185",null,null,null]
+  ["1185","_timestamptz","11","-1",false,"b","A",false,true,",","0","1184","0",null,null,null]
+  ["1186","interval","11","16",false,"b","T",true,true,",","0","0","1187",null,null,null]
+  ["1187","_interval","11","-1",false,"b","A",false,true,",","0","1186","0",null,null,null]
+  ["1231","_numeric","11","-1",false,"b","A",false,true,",","0","1700","0",null,null,null]
+  ["1700","numeric","11","-1",false,"b","N",false,true,",","0","0","1231",null,null,null]
+  ["2276","any","11","4",true,"p","P",false,true,",","0","0","0",null,null,null]
+  ["2277","anyarray","11","-1",false,"p","P",false,true,",","0","0","0",null,null,null]
+  ["2283","anyelement","11","4",true,"p","P",false,true,",","0","0","0",null,null,null]
+  ["2776","anynonarray","11","4",true,"p","P",false,true,",","0","0","0",null,null,null]
+  ["2950","uuid","11","16",false,"b","U",false,true,",","0","0","2951",null,null,null]
+  ["2951","_uuid","11","-1",false,"b","A",false,true,",","0","2950","0",null,null,null]
+  ["3802","jsonb","11","-1",false,"b","U",false,true,",","0","0","3807",null,null,null]
+  ["3807","_jsonb","11","-1",false,"b","A",false,true,",","0","3802","0",null,null,null]
+  ["5078","anycompatiblearray","11","-1",false,"p","P",false,true,",","0","0","0",null,null,null]
+  ["50001","tokenlist","11","-1",false,"b","X",false,true,",","0","0","50002",null,null,null]
+  ["50002","_tokenlist","11","-1",false,"b","A",false,true,",","0","50001","0",null,null,null]
+expect@spanner:
+  columns: oid PG_OID, typname STRING, typnamespace PG_OID, typlen INT64, typbyval BOOL, typtype STRING, typcategory STRING, typispreferred BOOL, typisdefined BOOL, typdelim STRING, typrelid PG_OID, typelem PG_OID, typarray PG_OID, typalign STRING, typstorage STRING, typnotnull BOOL
+  ["16","bool","11","1",true,"b","B",true,true,",","0","0","1000",null,null,null]
+  ["17","bytea","11","-1",false,"b","U",false,true,",","0","0","1001",null,null,null]
+  ["20","int8","11","8",true,"b","N",false,true,",","0","0","1016",null,null,null]
+  ["25","text","11","-1",false,"b","S",true,true,",","0","0","1009",null,null,null]
+  ["26","oid","11","4",true,"b","N",true,true,",","0","0","1028",null,null,null]
+  ["700","float4","11","4",true,"b","N",false,true,",","0","0","1021",null,null,null]
+  ["701","float8","11","8",true,"b","N",true,true,",","0","0","1022",null,null,null]
+  ["1000","_bool","11","-1",false,"b","A",false,true,",","0","16","0",null,null,null]
+  ["1001","_bytea","11","-1",false,"b","A",false,true,",","0","17","0",null,null,null]
+  ["1009","_text","11","-1",false,"b","A",false,true,",","0","25","0",null,null,null]
+  ["1015","_varchar","11","-1",false,"b","A",false,true,",","0","1043","0",null,null,null]
+  ["1016","_int8","11","-1",false,"b","A",false,true,",","0","20","0",null,null,null]
+  ["1021","_float4","11","-1",false,"b","A",false,true,",","0","700","0",null,null,null]
+  ["1022","_float8","11","-1",false,"b","A",false,true,",","0","701","0",null,null,null]
+  ["1028","_oid","11","-1",false,"b","A",false,true,",","0","26","0",null,null,null]
+  ["1043","varchar","11","-1",false,"b","S",false,true,",","0","0","1015",null,null,null]
+  ["1082","date","11","4",true,"b","D",false,true,",","0","0","1182",null,null,null]
+  ["1182","_date","11","-1",false,"b","A",false,true,",","0","1082","0",null,null,null]
+  ["1184","timestamptz","11","8",true,"b","D",true,true,",","0","0","1185",null,null,null]
+  ["1185","_timestamptz","11","-1",false,"b","A",false,true,",","0","1184","0",null,null,null]
+  ["1186","interval","11","16",false,"b","T",true,true,",","0","0","1187",null,null,null]
+  ["1187","_interval","11","-1",false,"b","A",false,true,",","0","1186","0",null,null,null]
+  ["1231","_numeric","11","-1",false,"b","A",false,true,",","0","1700","0",null,null,null]
+  ["1700","numeric","11","-1",false,"b","N",false,true,",","0","0","1231",null,null,null]
+  ["2276","any","11","4",true,"p","P",false,true,",","0","0","0",null,null,null]
+  ["2277","anyarray","11","-1",false,"p","P",false,true,",","0","0","0",null,null,null]
+  ["2283","anyelement","11","4",true,"p","P",false,true,",","0","0","0",null,null,null]
+  ["2776","anynonarray","11","4",true,"p","P",false,true,",","0","0","0",null,null,null]
+  ["2950","uuid","11","16",false,"b","U",false,true,",","0","0","2951",null,null,null]
+  ["2951","_uuid","11","-1",false,"b","A",false,true,",","0","2950","0",null,null,null]
+  ["3802","jsonb","11","-1",false,"b","U",false,true,",","0","0","3807",null,null,null]
+  ["3807","_jsonb","11","-1",false,"b","A",false,true,",","0","3802","0",null,null,null]
+  ["5078","anycompatiblearray","11","-1",false,"p","P",false,true,",","0","0","0",null,null,null]
+  ["50001","tokenlist","50000","-1",false,"b","X",false,true,",","0","0","50002",null,null,null]
+  ["50002","_tokenlist","50000","-1",false,"b","A",false,true,",","0","50001","0",null,null,null]
+
+case namespaces
+query:
+  SELECT oid, nspname, nspowner FROM pg_catalog.pg_namespace ORDER BY nspname
+expect:
+  columns: oid PG_OID, nspname STRING, nspowner PG_OID
+  ["75003","information_schema",null]
+  ["11","pg_catalog",null]
+  ["2200","public",null]
+  ["100000","sch1",null]
+  ["50000","spanner",null]
+  ["75004","spanner_sys",null]
+expect@spanner:
+  columns: oid PG_OID, nspname STRING, nspowner PG_OID
+  ["50080","ai",null]
+  ["50088","hll_count",null]
+  ["75003","information_schema",null]
+  ["11","pg_catalog",null]
+  ["2200","public",null]
+  ["100040","sch1",null]
+  ["50000","spanner",null]
+  ["75004","spanner_sys",null]
+
+case oids
+query:
+  SELECT c.oid, c.relname, c.relkind FROM pg_catalog.pg_class c WHERE c.oid >= 100000 AND substr(c.relname, 1, 4) <> 'IDX_' ORDER BY c.oid
+expect:
+  columns: oid PG_OID, relname STRING, relkind STRING
+  ["100001","singers","r"]
+  ["100006","PK_singers","i"]
+  ["100009","albums","r"]
+  ["100012","PK_albums","i"]
+  ["100014","songs","r"]
+  ["100018","PK_songs","i"]
+  ["100019","venues","r"]
+  ["100021","PK_venues","i"]
+  ["100027","events","r"]
+  ["100029","PK_events","i"]
+  ["100032","singers_by_last","i"]
+  ["100033","singers_by_first","i"]
+  ["100034","albums_by_title","i"]
+  ["100035","venues_by_name","i"]
+  ["100036","events_by_venue","i"]
+  ["100037","singer_names","v"]
+  ["100038","seq1","S"]
+expect@spanner:
+  columns: oid PG_OID, relname STRING, relkind STRING
+  ["100000","singers","r"]
+  ["100001","PK_singers","i"]
+  ["100008","albums","r"]
+  ["100010","PK_albums","i"]
+  ["100013","songs","r"]
+  ["100014","PK_songs","i"]
+  ["100018","venues","r"]
+  ["100019","PK_venues","i"]
+  ["100023","events","r"]
+  ["100024","PK_events","i"]
+  ["100030","singers_by_last","i"]
+  ["100031","singers_by_first","i"]
+  ["100032","albums_by_title","i"]
+  ["100035","venues_by_name","i"]
+  ["100037","events_by_venue","i"]
+  ["100038","seq1","S"]
+  ["100039","singer_names","v"]
+
+case classes
+query:
+  SELECT c.relname, n.nspname, c.relkind, c.relam, c.relhasindex, c.relnatts, c.relchecks, c.relpersistence, c.relispopulated, c.reltype, c.relowner FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE c.oid >= 100000 AND substr(c.relname, 1, 4) <> 'IDX_' ORDER BY n.nspname, c.relname
+expect:
+  columns: relname STRING, nspname STRING, relkind STRING, relam PG_OID, relhasindex BOOL, relnatts INT64, relchecks INT64, relpersistence STRING, relispopulated BOOL, reltype PG_OID, relowner PG_OID
+  ["PK_albums","public","i","75002",false,"2","0","p",true,null,null]
+  ["PK_singers","public","i","75002",false,"1","0","p",true,null,null]
+  ["PK_songs","public","i","75002",false,"3","0","p",true,null,null]
+  ["PK_venues","public","i","75002",false,"1","0","p",true,null,null]
+  ["albums","public","r","75001",true,"6","0","p",true,null,null]
+  ["albums_by_title","public","i","75002",false,"2","0","p",true,null,null]
+  ["seq1","public","S","0",false,null,"0","p",true,null,null]
+  ["singer_names","public","v","0",false,"2","0","p",true,null,null]
+  ["singers","public","r","75001",true,"12","2","p",true,null,null]
+  ["singers_by_first","public","i","75002",false,"2","0","p",true,null,null]
+  ["singers_by_last","public","i","75002",false,"1","0","p",true,null,null]
+  ["songs","public","r","75001",false,"4","0","p",true,null,null]
+  ["venues","public","r","75001",true,"4","0","p",true,null,null]
+  ["venues_by_name","public","i","75002",false,"1","0","p",true,null,null]
+  ["PK_events","sch1","i","75002",false,"1","0","p",true,null,null]
+  ["events","sch1","r","75001",true,"3","0","p",true,null,null]
+  ["events_by_venue","sch1","i","75002",false,"1","0","p",true,null,null]
+expect@spanner:
+  same
+
+case managed_index_classes
+query:
+  SELECT t.relname, i.relkind, i.relam, i.relnatts, x.indisunique, x.indkey FROM pg_catalog.pg_class i JOIN pg_catalog.pg_index x ON x.indexrelid = i.oid JOIN pg_catalog.pg_class t ON t.oid = x.indrelid WHERE substr(i.relname, 1, 4) = 'IDX_' ORDER BY t.relname, x.indkey[1]
+expect:
+  columns: relname STRING, relkind STRING, relam PG_OID, relnatts INT64, indisunique BOOL, indkey ARRAY<INT64>
+  ["events","i","75002","1",false,["2"]]
+  ["singers","i","75002","1",true,["3"]]
+  ["venues","i","75002","1",false,["2"]]
+  ["venues","i","75002","1",false,["3"]]
+expect@spanner:
+  same
+
+case system_classes
+query:
+  SELECT n.nspname, c.relkind, c.relam, count(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE c.oid < 100000 GROUP BY n.nspname, c.relkind, c.relam ORDER BY n.nspname, c.relkind
+expect:
+  columns: nspname STRING, relkind STRING, relam PG_OID, count INT64
+  ["information_schema","v","0","37"]
+  ["pg_catalog","r","75001","16"]
+  ["pg_catalog","v","0","19"]
+  ["spanner_sys","v","0","36"]
+expect@spanner:
+  columns: nspname STRING, relkind STRING, relam PG_OID, count INT64
+  ["information_schema","v","0","41"]
+  ["pg_catalog","r","75001","16"]
+  ["pg_catalog","v","0","19"]
+  ["spanner_sys","v","0","50"]
+
+case system_class_rows
+query:
+  SELECT oid, relname, relkind, relnatts FROM pg_catalog.pg_class WHERE relname IN ('pg_class', 'pg_namespace', 'pg_attribute', 'pg_type', 'pg_tables', 'tables', 'columns') ORDER BY oid
+expect:
+  columns: oid PG_OID, relname STRING, relkind STRING, relnatts INT64
+  ["1247","pg_type","r","23"]
+  ["1249","pg_attribute","r","24"]
+  ["1259","pg_class","r","32"]
+  ["2615","pg_namespace","r","3"]
+  ["75034","pg_tables","v","8"]
+  ["75043","columns","v","53"]
+  ["75056","tables","v","17"]
+expect@spanner:
+  same
+
+case attributes
+query:
+  SELECT c.relname, a.attname, a.atttypid, a.attnum, a.attndims, a.attnotnull, a.atthasdef, a.attidentity = 'd' AS identity, a.attgenerated = 's' AS generated, length(a.attcompression) AS compression, a.attcacheoff, a.attlen, a.atttypmod, a.atthasmissing, a.attisdropped, a.attislocal, a.attinhcount, a.attcollation FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid = a.attrelid WHERE c.oid >= 100000 AND substr(c.relname, 1, 4) <> 'IDX_' ORDER BY c.relname, a.attnum
+expect:
+  columns: relname STRING, attname STRING, atttypid PG_OID, attnum INT64, attndims INT64, attnotnull BOOL, atthasdef BOOL, identity BOOL, generated BOOL, compression INT64, attcacheoff INT64, attlen INT64, atttypmod INT64, atthasmissing BOOL, attisdropped BOOL, attislocal BOOL, attinhcount INT64, attcollation PG_OID
+  ["PK_albums","singer_id","20","1","0",true,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["PK_albums","album_id","20","2","0",true,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["PK_events","event_id","1043","1","0",true,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["PK_singers","singer_id","20","1","0",true,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["PK_songs","singer_id","20","1","0",true,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["PK_songs","album_id","20","2","0",true,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["PK_songs","track_id","20","3","0",true,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["PK_venues","venue_id","20","1","0",true,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["albums","singer_id","20","1","0",true,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["albums","album_id","20","2","0",true,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["albums","title","1043","3","0",false,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["albums","created_at","1184","4","0",false,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["albums","amount","1700","5","0",false,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["albums","info","3802","6","0",false,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["albums_by_title","singer_id","20","1","0",true,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["albums_by_title","title","1043","2","0",false,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["events","event_id","1043","1","0",true,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["events","venue_id","20","2","0",false,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["events","happened","1184","3","0",true,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["events_by_venue","venue_id","20","1","0",false,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["singer_names","singer_id","20","1","0",false,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["singer_names","first_name","1043","2","0",false,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["singers","singer_id","20","1","0",true,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["singers","first_name","1043","2","0",false,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["singers","last_name","1043","3","0",true,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["singers","full_name","1043","4","0",false,false,false,true,"1","-1",null,null,false,false,true,"0",null]
+  ["singers","score","701","5","0",false,true,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["singers","ratio","700","6","0",false,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["singers","active","16","7","0",false,true,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["singers","data","17","8","0",false,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["singers","born","1082","9","0",false,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["singers","updated","1184","10","0",false,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["singers","tags","1015","11","1",false,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["singers","nums","1016","12","1",false,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["singers_by_first","first_name","1043","1","0",false,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["singers_by_first","score","701","3","0",false,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["singers_by_last","last_name","1043","1","0",true,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["songs","singer_id","20","1","0",true,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["songs","album_id","20","2","0",true,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["songs","track_id","20","3","0",true,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["songs","name","1043","4","0",false,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["venues","venue_id","20","1","0",true,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["venues","singer_id","20","2","0",false,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["venues","name","1043","3","0",false,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["venues","expires","1184","4","0",false,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+  ["venues_by_name","name","1043","1","0",true,false,false,false,"1","-1",null,null,false,false,true,"0",null]
+expect@spanner:
+  same
+
+case managed_index_attributes
+query:
+  SELECT t.relname, a.attname, a.attnum, a.attnotnull FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_index x ON x.indexrelid = a.attrelid JOIN pg_catalog.pg_class i ON i.oid = x.indexrelid JOIN pg_catalog.pg_class t ON t.oid = x.indrelid WHERE substr(i.relname, 1, 4) = 'IDX_' ORDER BY t.relname, a.attname
+expect:
+  columns: relname STRING, attname STRING, attnum INT64, attnotnull BOOL
+  ["events","venue_id","1",true]
+  ["singers","last_name","1",true]
+  ["venues","name","1",true]
+  ["venues","singer_id","1",true]
+expect@spanner:
+  same
+
+case system_attributes
+query:
+  SELECT count(*), count(DISTINCT attrelid), min(attrelid) < 100000 FROM pg_catalog.pg_attribute WHERE attrelid < 100000
+expect:
+  columns: count INT64, count INT64, ?column? BOOL
+  ["0","0",null]
+expect@spanner:
+  columns: count INT64, count INT64, ?column? BOOL
+  ["1354","126",true]
+
+case system_attribute_rows
+query:
+  SELECT c.relname, a.attname, a.atttypid, a.attnum, a.attndims, a.attnotnull FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid = a.attrelid WHERE c.relname = 'pg_namespace' ORDER BY a.attnum
+expect:
+  columns: relname STRING, attname STRING, atttypid PG_OID, attnum INT64, attndims INT64, attnotnull BOOL
+expect@spanner:
+  columns: relname STRING, attname STRING, atttypid PG_OID, attnum INT64, attndims INT64, attnotnull BOOL
+  ["pg_namespace","oid","26","1","0",false]
+  ["pg_namespace","nspname","1043","2","0",false]
+  ["pg_namespace","nspowner","26","3","0",false]
+
+case defaults
+query:
+  SELECT c.relname, d.adnum, d.adbin, d.oid > c.oid FROM pg_catalog.pg_attrdef d JOIN pg_catalog.pg_class c ON c.oid = d.adrelid ORDER BY c.relname, d.adnum
+expect:
+  columns: relname STRING, adnum INT64, adbin STRING, ?column? BOOL
+  ["singers","4","((first_name || ' '::text) || last_name)",true]
+  ["singers","5","'2'::bigint",true]
+  ["singers","7","true",true]
+expect@spanner:
+  same
+
+case constraints
+query:
+  SELECT t.relname, CASE WHEN substr(k.conname, 1, 3) IN ('CK_', 'FK_') OR k.conname LIKE 'sch1.FK_%' THEN '<generated>' ELSE k.conname END AS name, n.nspname, k.contype, k.convalidated, f.relname AS referenced, k.confrelid = 0 AS no_ref, k.confupdtype, k.confdeltype, k.conkey, k.confkey, k.condeferrable, k.conindid FROM pg_catalog.pg_constraint k JOIN pg_catalog.pg_class t ON t.oid = k.conrelid JOIN pg_catalog.pg_namespace n ON n.oid = k.connamespace LEFT JOIN pg_catalog.pg_class f ON f.oid = k.confrelid ORDER BY t.relname, k.contype, k.conkey[1]
+expect:
+  columns: relname STRING, name STRING, nspname STRING, contype STRING, convalidated BOOL, referenced STRING, no_ref BOOL, confupdtype STRING, confdeltype STRING, conkey ARRAY<INT64>, confkey ARRAY<INT64>, condeferrable BOOL, conindid PG_OID
+  ["albums","PK_albums","public","p",true,null,true," "," ",["1","2"],null,null,null]
+  ["events","fk_event_singer","sch1","f",true,"singers",false," ","a",["2"],["1"],null,null]
+  ["events","PK_events","sch1","p",true,null,true," "," ",["1"],null,null,null]
+  ["singers","ck_name","public","c",true,null,true," "," ",["3"],null,null,null]
+  ["singers","ck_score","public","c",true,null,true," "," ",["5"],null,null,null]
+  ["singers","PK_singers","public","p",true,null,true," "," ",["1"],null,null,null]
+  ["songs","PK_songs","public","p",true,null,true," "," ",["1","2","3"],null,null,null]
+  ["venues","fk_venue_singer","public","f",true,"singers",false," ","c",["2"],["1"],null,null]
+  ["venues","<generated>","public","f",true,"singers",false," ","a",["3"],["3"],null,null]
+  ["venues","PK_venues","public","p",true,null,true," "," ",["1"],null,null,null]
+expect@spanner:
+  columns: relname STRING, name STRING, nspname STRING, contype STRING, convalidated BOOL, referenced STRING, no_ref BOOL, confupdtype STRING, confdeltype STRING, conkey ARRAY<INT64>, confkey ARRAY<INT64>, condeferrable BOOL, conindid PG_OID
+  ["albums","PK_albums","public","p",true,null,true," "," ",["1","2"],null,null,null]
+  ["events","fk_event_singer","sch1","f",true,"singers",false,"a","a",["2"],["1"],null,null]
+  ["events","PK_events","sch1","p",true,null,true," "," ",["1"],null,null,null]
+  ["singers","ck_name","public","c",true,null,true," "," ",["3"],null,null,null]
+  ["singers","ck_score","public","c",true,null,true," "," ",["5"],null,null,null]
+  ["singers","PK_singers","public","p",true,null,true," "," ",["1"],null,null,null]
+  ["songs","PK_songs","public","p",true,null,true," "," ",["1","2","3"],null,null,null]
+  ["venues","fk_venue_singer","public","f",true,"singers",false,"a","c",["2"],["1"],null,null]
+  ["venues","<generated>","public","f",true,"singers",false,"a","a",["3"],["3"],null,null]
+  ["venues","PK_venues","public","p",true,null,true," "," ",["1"],null,null,null]
+
+case indexes
+query:
+  SELECT t.relname AS tab, i.relname AS idx, x.indnatts, x.indnkeyatts, x.indisunique, x.indisprimary, x.indisexclusion, x.indisclustered, x.indisvalid, x.indcheckxmin, x.indisready, x.indislive, x.indisreplident, x.indkey, x.indimmediate FROM pg_catalog.pg_index x JOIN pg_catalog.pg_class i ON i.oid = x.indexrelid JOIN pg_catalog.pg_class t ON t.oid = x.indrelid WHERE substr(i.relname, 1, 4) <> 'IDX_' ORDER BY t.relname, i.relname
+expect:
+  columns: tab STRING, idx STRING, indnatts INT64, indnkeyatts INT64, indisunique BOOL, indisprimary BOOL, indisexclusion BOOL, indisclustered BOOL, indisvalid BOOL, indcheckxmin BOOL, indisready BOOL, indislive BOOL, indisreplident BOOL, indkey ARRAY<INT64>, indimmediate BOOL
+  ["albums","PK_albums","2","2",true,true,false,false,true,false,true,true,false,["1","2"],null]
+  ["albums","albums_by_title","2","2",false,false,false,false,true,false,true,true,false,["1","3"],null]
+  ["events","PK_events","1","1",true,true,false,false,true,false,true,true,false,["1"],null]
+  ["events","events_by_venue","1","1",false,false,false,false,true,false,true,true,false,["2"],null]
+  ["singers","PK_singers","1","1",true,true,false,false,true,false,true,true,false,["1"],null]
+  ["singers","singers_by_first","2","1",false,false,false,false,true,false,true,true,false,["2","5"],null]
+  ["singers","singers_by_last","1","1",true,false,false,false,true,false,true,true,false,["3"],null]
+  ["songs","PK_songs","3","3",true,true,false,false,true,false,true,true,false,["1","2","3"],null]
+  ["venues","PK_venues","1","1",true,true,false,false,true,false,true,true,false,["1"],null]
+  ["venues","venues_by_name","1","1",false,false,false,false,true,false,true,true,false,["3"],null]
+expect@spanner:
+  same
+
+case sequences
+query:
+  SELECT c.relname, s.seqtypid, s.seqstart, s.seqincrement, s.seqmax, s.seqmin, s.seqcache, s.seqcycle FROM pg_catalog.pg_sequence s JOIN pg_catalog.pg_class c ON c.oid = s.seqrelid
+expect:
+  columns: relname STRING, seqtypid PG_OID, seqstart INT64, seqincrement INT64, seqmax INT64, seqmin INT64, seqcache INT64, seqcycle BOOL
+  ["seq1","20","50",null,null,null,"1000",false]
+expect@spanner:
+  same
+
+case change_stream_functions
+query:
+  SELECT p.proname, n.nspname, p.prolang, p.provariadic, p.prokind, p.proretset, p.pronargs, p.pronargdefaults, p.prorettype, p.proargtypes, p.proargnames, p.prosqlbody FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace WHERE p.oid >= 100000 ORDER BY p.proname
+expect:
+  columns: proname STRING, nspname STRING, prolang PG_OID, provariadic PG_OID, prokind STRING, proretset BOOL, pronargs INT64, pronargdefaults INT64, prorettype PG_OID, proargtypes ARRAY<PG_OID>, proargnames ARRAY<STRING>, prosqlbody STRING
+  ["read_json_cs_all","public",null,"0","f",true,"5","0","3802",["1184","1184","25","20","1009"],null,null]
+  ["read_json_cs_some","public",null,"0","f",true,"5","0","3802",["1184","1184","25","20","1009"],null,null]
+expect@spanner:
+  columns: proname STRING, nspname STRING, prolang PG_OID, provariadic PG_OID, prokind STRING, proretset BOOL, pronargs INT64, pronargdefaults INT64, prorettype PG_OID, proargtypes ARRAY<PG_OID>, proargnames ARRAY<STRING>, prosqlbody STRING
+  ["read_json_cs_all","public","12","0","f",true,"5","4","3802",["1184","1184","25","20","1009"],["start_timestamp","end_timestamp","partition_token","heartbeat_milliseconds","read_options"],null]
+  ["read_json_cs_some","public","12","0","f",true,"5","4","3802",["1184","1184","25","20","1009"],["start_timestamp","end_timestamp","partition_token","heartbeat_milliseconds","read_options"],null]
+
+case builtin_functions
+query:
+  SELECT p.oid, p.proname, p.pronamespace, p.prokind, p.proretset, p.pronargs, p.prorettype, p.proargtypes FROM pg_catalog.pg_proc p WHERE p.proname IN ('lower', 'concat', 'array_length', 'jsonb_array_elements') ORDER BY p.oid, p.pronamespace, p.pronargs, p.proargtypes[1], p.proargtypes[2]
+expect:
+  columns: oid PG_OID, proname STRING, pronamespace PG_OID, prokind STRING, proretset BOOL, pronargs INT64, prorettype PG_OID, proargtypes ARRAY<PG_OID>
+  ["870","lower","11","f",false,"1","25",["25"]]
+  ["2176","array_length","11","f",false,"2","20",["2277","20"]]
+  ["2176","array_length","11","f",false,"2","20",["2277","20"]]
+  ["2176","array_length","11","f",false,"2","20",["2277","20"]]
+  ["2176","array_length","11","f",false,"2","20",["2277","20"]]
+  ["2176","array_length","11","f",false,"2","20",["2277","20"]]
+  ["2176","array_length","11","f",false,"2","20",["2277","20"]]
+  ["2176","array_length","11","f",false,"2","20",["2277","20"]]
+  ["2176","array_length","11","f",false,"2","20",["2277","20"]]
+  ["2176","array_length","11","f",false,"2","20",["2277","20"]]
+  ["2176","array_length","11","f",false,"2","20",["2277","20"]]
+  ["2176","array_length","11","f",false,"2","20",["2277","20"]]
+  ["2176","array_length","11","f",false,"2","20",["2277","20"]]
+  ["2176","array_length","11","f",false,"2","20",["2277","20"]]
+  ["2176","array_length","11","f",false,"2","20",["2277","20"]]
+  ["3058","concat","11","f",false,"1","25",["2276"]]
+  ["3219","jsonb_array_elements","11","f",true,"1","3802",["3802"]]
+expect@spanner:
+  columns: oid PG_OID, proname STRING, pronamespace PG_OID, prokind STRING, proretset BOOL, pronargs INT64, prorettype PG_OID, proargtypes ARRAY<PG_OID>
+  ["870","lower","11","f",false,"1","25",["25"]]
+  ["2176","array_length","11","f",false,"2","20",["2277","20"]]
+  ["3058","concat","11","f",false,"1","25",["2276"]]
+  ["3219","jsonb_array_elements","11","f",true,"1","3802",["3802"]]
+
+case empty_relations
+query:
+  SELECT (SELECT count(*) FROM pg_catalog.pg_description) AS description, (SELECT count(*) FROM pg_catalog.pg_enum) AS enum, (SELECT count(*) FROM pg_catalog.pg_extension) AS extension, (SELECT count(*) FROM pg_catalog.pg_language) AS language, (SELECT count(*) FROM pg_catalog.pg_range) AS range, (SELECT count(*) FROM pg_catalog.pg_roles) AS roles
+expect:
+  columns: description INT64, enum INT64, extension INT64, language INT64, range INT64, roles INT64
+  ["0","0","0","0","0","0"]
+expect@spanner:
+  same
+
+case oid_columns
+query:
+  SELECT oid, relnamespace FROM pg_catalog.pg_class WHERE relname = 'pg_type'
+expect:
+  columns: oid PG_OID, relnamespace PG_OID
+  ["1247","11"]
+expect@spanner:
+  same
+query:
+  SELECT c.relname FROM pg_catalog.pg_class c WHERE c.relnamespace = 11 AND c.relname = 'pg_class'
+expect:
+  columns: relname STRING
+  ["pg_class"]
+expect@spanner:
+  same
+query:
+  SELECT a.attname FROM pg_catalog.pg_attribute a WHERE a.attrelid = (SELECT oid FROM pg_catalog.pg_class WHERE relname = 'singers') AND a.attnum = 2
+expect:
+  columns: attname STRING
+  ["first_name"]
+expect@spanner:
+  same
+
+case psql_list_tables
+query:
+  SELECT n.nspname AS schema, c.relname AS name, CASE c.relkind WHEN 'r' THEN 'table' WHEN 'v' THEN 'view' WHEN 'i' THEN 'index' WHEN 'S' THEN 'sequence' END AS type FROM pg_catalog.pg_class c LEFT JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r', 'p', 'v', 'S') AND n.nspname <> 'pg_catalog' AND n.nspname <> 'information_schema' AND n.nspname <> 'spanner_sys' ORDER BY 1, 2
+expect:
+  columns: schema STRING, name STRING, type STRING
+  ["public","albums","table"]
+  ["public","seq1","sequence"]
+  ["public","singer_names","view"]
+  ["public","singers","table"]
+  ["public","songs","table"]
+  ["public","venues","table"]
+  ["sch1","events","table"]
+expect@spanner:
+  same
+
+case psql_describe_table
+query:
+  SELECT a.attname, a.atttypid, a.attnotnull, a.attnum FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid = a.attrelid JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE c.relname = 'venues' AND n.nspname = 'public' AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum
+expect:
+  columns: attname STRING, atttypid PG_OID, attnotnull BOOL, attnum INT64
+  ["venue_id","20",true,"1"]
+  ["singer_id","20",false,"2"]
+  ["name","1043",false,"3"]
+  ["expires","1184",false,"4"]
+expect@spanner:
+  same
+
+case oids_after_ddl
+ddl:
+  CREATE TABLE extra (id bigint PRIMARY KEY, label varchar(10) NOT NULL DEFAULT 'x', n bigint DEFAULT 1);
+  ALTER TABLE extra ALTER COLUMN n SET DEFAULT 2;
+  CREATE INDEX extra_by_label ON extra (label);
+  DROP INDEX singers_by_first;
+  CREATE INDEX singers_by_first ON singers (first_name);
+  CREATE OR REPLACE VIEW singer_names SQL SECURITY INVOKER AS SELECT singer_id, last_name FROM singers;
+  CREATE SEQUENCE seq2 BIT_REVERSED_POSITIVE;
+  ALTER TABLE singers ADD COLUMN nickname text
+query:
+  SELECT c.oid, c.relname, c.relkind, c.relnatts FROM pg_catalog.pg_class c WHERE c.oid >= 100000 AND substr(c.relname, 1, 4) <> 'IDX_' ORDER BY c.oid
+expect:
+  columns: oid PG_OID, relname STRING, relkind STRING, relnatts INT64
+  ["100001","singers","r","13"]
+  ["100006","PK_singers","i","1"]
+  ["100009","albums","r","6"]
+  ["100012","PK_albums","i","2"]
+  ["100014","songs","r","4"]
+  ["100018","PK_songs","i","3"]
+  ["100019","venues","r","4"]
+  ["100021","PK_venues","i","1"]
+  ["100027","events","r","3"]
+  ["100029","PK_events","i","1"]
+  ["100032","singers_by_last","i","1"]
+  ["100034","albums_by_title","i","2"]
+  ["100035","venues_by_name","i","1"]
+  ["100036","events_by_venue","i","1"]
+  ["100037","singer_names","v","2"]
+  ["100038","seq1","S",null]
+  ["100043","extra","r","3"]
+  ["100047","PK_extra","i","1"]
+  ["100049","extra_by_label","i","1"]
+  ["100050","singers_by_first","i","1"]
+  ["100052","seq2","S",null]
+expect@spanner:
+  columns: oid PG_OID, relname STRING, relkind STRING, relnatts INT64
+  ["100000","singers","r","13"]
+  ["100001","PK_singers","i","1"]
+  ["100008","albums","r","6"]
+  ["100010","PK_albums","i","2"]
+  ["100013","songs","r","4"]
+  ["100014","PK_songs","i","3"]
+  ["100018","venues","r","4"]
+  ["100019","PK_venues","i","1"]
+  ["100023","events","r","3"]
+  ["100024","PK_events","i","1"]
+  ["100030","singers_by_last","i","1"]
+  ["100032","albums_by_title","i","2"]
+  ["100035","venues_by_name","i","1"]
+  ["100037","events_by_venue","i","1"]
+  ["100038","seq1","S",null]
+  ["100043","extra","r","3"]
+  ["100044","PK_extra","i","1"]
+  ["100048","singers_by_first","i","1"]
+  ["100049","extra_by_label","i","1"]
+  ["100050","seq2","S",null]
+  ["100051","singer_names","v","2"]
+query:
+  SELECT d.oid, c.relname, d.adnum, d.adbin FROM pg_catalog.pg_attrdef d JOIN pg_catalog.pg_class c ON c.oid = d.adrelid ORDER BY d.oid
+expect:
+  columns: oid PG_OID, relname STRING, adnum INT64, adbin STRING
+  ["100002","singers","4","((first_name || ' '::text) || last_name)"]
+  ["100003","singers","5","'2'::bigint"]
+  ["100004","singers","7","true"]
+  ["100044","extra","2","'x'::text"]
+  ["100048","extra","3","'2'::bigint"]
+expect@spanner:
+  columns: oid PG_OID, relname STRING, adnum INT64, adbin STRING
+  ["100005","singers","4","((first_name || ' '::text) || last_name)"]
+  ["100006","singers","5","'2'::bigint"]
+  ["100007","singers","7","true"]
+  ["100046","extra","2","'x'::text"]
+  ["100047","extra","3","'2'::bigint"]
+query:
+  SELECT c.relname, a.attname, a.attnum FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid = a.attrelid WHERE c.relname IN ('singer_names', 'singers_by_first') OR (c.relname = 'singers' AND a.attnum > 12) ORDER BY c.relname, a.attnum
+expect:
+  columns: relname STRING, attname STRING, attnum INT64
+  ["singer_names","singer_id","1"]
+  ["singer_names","last_name","2"]
+  ["singers","nickname","13"]
+  ["singers_by_first","first_name","1"]
+expect@spanner:
+  columns: relname STRING, attname STRING, attnum INT64
+  ["singer_names","singer_id","1"]
+  ["singer_names","last_name","2"]
+  ["singers","nickname","15"]
+  ["singers_by_first","first_name","1"]
+query:
+  SELECT c.relname, s.seqstart FROM pg_catalog.pg_sequence s JOIN pg_catalog.pg_class c ON c.oid = s.seqrelid ORDER BY c.relname
+expect:
+  columns: relname STRING, seqstart INT64
+  ["seq1","50"]
+  ["seq2","1"]
+expect@spanner:
+  same
+
+case oids_after_drop
+ddl:
+  DROP TABLE songs;
+  DROP SEQUENCE seq1;
+  CREATE TABLE songs (singer_id bigint NOT NULL, album_id bigint NOT NULL, track_id bigint NOT NULL, PRIMARY KEY (singer_id, album_id, track_id)) INTERLEAVE IN PARENT albums
+query:
+  SELECT c.oid, c.relname, c.relkind FROM pg_catalog.pg_class c WHERE c.oid >= 100000 AND (c.relname IN ('songs', 'PK_songs', 'seq1') OR c.relkind = 'S') ORDER BY c.oid
+expect:
+  columns: oid PG_OID, relname STRING, relkind STRING
+  ["100043","songs","r"]
+  ["100047","PK_songs","i"]
+expect@spanner:
+  columns: oid PG_OID, relname STRING, relkind STRING
+  ["100043","songs","r"]
+  ["100045","PK_songs","i"]
+query:
+  SELECT k.oid, k.conname, k.contype FROM pg_catalog.pg_constraint k JOIN pg_catalog.pg_class t ON t.oid = k.conrelid WHERE t.relname = 'songs'
+expect:
+  columns: oid PG_OID, conname STRING, contype STRING
+  ["100044","PK_songs","p"]
+expect@spanner:
+  columns: oid PG_OID, conname STRING, contype STRING
+  ["100046","PK_songs","p"]

@@ -91,9 +91,9 @@
     "ddl": {
       "error": 0,
       "fail": 8,
-      "pass": 739,
+      "pass": 725,
       "skipped": 10,
-      "total": 764,
+      "total": 750,
       "unimplemented": 7
     },
     "diverges-from-emulator": {
@@ -107,10 +107,18 @@
     "dml": {
       "error": 0,
       "fail": 5,
-      "pass": 155,
+      "pass": 237,
       "skipped": 0,
-      "total": 162,
+      "total": 244,
       "unimplemented": 2
+    },
+    "errors": {
+      "error": 0,
+      "fail": 0,
+      "pass": 82,
+      "skipped": 0,
+      "total": 82,
+      "unimplemented": 0
     },
     "expression": {
       "error": 0,
@@ -235,9 +243,9 @@
     "mutations": {
       "error": 0,
       "fail": 0,
-      "pass": 182,
+      "pass": 222,
       "skipped": 0,
-      "total": 182,
+      "total": 222,
       "unimplemented": 0
     },
     "net": {
@@ -307,9 +315,33 @@
     "pg": {
       "error": 0,
       "fail": 0,
-      "pass": 431,
+      "pass": 495,
       "skipped": 1,
-      "total": 432,
+      "total": 497,
+      "unimplemented": 1
+    },
+    "pg_dml": {
+      "error": 0,
+      "fail": 0,
+      "pass": 10,
+      "skipped": 0,
+      "total": 10,
+      "unimplemented": 0
+    },
+    "pg_errors": {
+      "error": 0,
+      "fail": 0,
+      "pass": 6,
+      "skipped": 0,
+      "total": 6,
+      "unimplemented": 0
+    },
+    "pg_queries": {
+      "error": 0,
+      "fail": 0,
+      "pass": 30,
+      "skipped": 0,
+      "total": 30,
       "unimplemented": 0
     },
     "pipe": {
@@ -793,30 +825,6 @@
       "tags": [
         "ddl",
         "change_stream"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "ddl/check_type/unnamed",
-      "status": "pass",
-      "tags": [
-        "ddl"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "ddl/check_type/named",
-      "status": "pass",
-      "tags": [
-        "ddl"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "ddl/check_type/add_check",
-      "status": "pass",
-      "tags": [
-        "ddl"
       ]
     },
     {
@@ -6531,6 +6539,406 @@
     },
     {
       "detail": null,
+      "name": "mutations/dml_error_wording/dml_insert_duplicate",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/dml_error_wording/batch_update_then_insert_duplicate",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/dml_error_wording/dml_insert_duplicate_in_statement",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/dml_error_wording/dml_insert_duplicate_in_transaction",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/dml_error_wording/dml_update_key_column",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/dml_error_wording/dml_update_key_column_no_match",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/dml_error_wording/dml_insert_missing_parent",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/dml_error_wording/mutation_insert_duplicate",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/dml_error_wording/mutation_update_missing_row",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/dml_error_wording/mutation_update_missing_row_indexed",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/dml_error_wording/mutation_insert_missing_parent",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/dml_error_wording/mutation_bool_from_string",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/dml_error_wording/mutation_bool_from_number",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/dml_error_wording/limit_negative_param",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/dml_error_wording/offset_negative_param",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/dml_error_wording/limit_null_param",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/dml_error_wording/offset_null_param",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/dml_error_wording/limit_negative_literal",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/dml_error_wording/offset_negative_literal",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/dml_error_wording/limit_and_offset_negative_params",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/dml_error_wording/dml_update_key_column_same_value",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/dml_error_wording/dml_update_key_column_to_itself",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/dml_error_wording/mutation_update_missing_row_unindexed_columns",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/dml_error_wording/mutation_int64_from_string",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/dml_error_wording/mutation_float64_from_string",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/dml_error_wording/mutation_date_bad",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/dml_error_wording/mutation_timestamp_bad",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/dml_error_wording/mutation_string_from_number",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/dml_error_wording/mutation_int64_key_from_string",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/dml_error_wording/mutation_update_missing_row_storing_column",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/dml_error_wording/mutation_update_missing_row_key_only",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/dml_error_wording/mutation_float32_from_string",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/dml_error_wording/mutation_numeric_bad",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/dml_error_wording/mutation_json_bad",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/dml_error_wording/mutation_array_element_bad",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/dml_error_wording/mutation_array_from_scalar",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/dml_error_wording/dml_insert_duplicate_in_statement_then_commit",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/dml_error_wording/commit_update_then_insert_same_row",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/dml_error_wording/commit_child_then_insert_or_update_parent",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/dml_error_wording/commit_child_then_parent_then_missing_row",
+      "status": "pass",
+      "tags": [
+        "mutations",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
       "name": "mutations/error_wording/duplicate_composite_key",
       "status": "pass",
       "tags": [
@@ -7425,126 +7833,6 @@
     },
     {
       "detail": null,
-      "name": "pg/arrays/length_and_upper",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/arrays/overlap_contains_contained",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/arrays/slice",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/arrays/least_greatest",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/arrays/least_greatest_numeric",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/datetime/extract",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/datetime/date_trunc",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/datetime/date_trunc_bad_unit",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/datetime/date_bin",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/datetime/timestamp_interval_arithmetic",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/datetime/date_arithmetic",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/datetime/casts",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/datetime/cast_to_text",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/datetime/bad_timestamp",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/datetime/justify",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
       "name": "pg/ddl_alter/add_and_drop_columns",
       "status": "pass",
       "tags": [
@@ -7789,105 +8077,6 @@
     {
       "detail": null,
       "name": "pg/ddl_database/reset_time_zone",
-      "status": "pass",
-      "tags": [
-        "pg",
-        "ddl"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/ddl_expressions/default_text_for_bigint",
-      "status": "pass",
-      "tags": [
-        "pg",
-        "ddl"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/ddl_expressions/default_reads_column",
-      "status": "pass",
-      "tags": [
-        "pg",
-        "ddl"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/ddl_expressions/check_not_boolean",
-      "status": "pass",
-      "tags": [
-        "pg",
-        "ddl"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/ddl_expressions/set_default_wrong_type",
-      "status": "pass",
-      "tags": [
-        "pg",
-        "ddl"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/ddl_expressions/pg_functions_accepted",
-      "status": "pass",
-      "tags": [
-        "pg",
-        "ddl"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/ddl_expressions/numeric_column_with_default",
-      "status": "pass",
-      "tags": [
-        "pg",
-        "ddl"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/ddl_expressions/check_on_numeric_rejects_row",
-      "status": "pass",
-      "tags": [
-        "pg",
-        "ddl"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/ddl_expressions/float_default_numeric_literal",
-      "status": "pass",
-      "tags": [
-        "pg",
-        "ddl"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/ddl_expressions/float_default_cast_literal",
-      "status": "pass",
-      "tags": [
-        "pg",
-        "ddl"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/ddl_expressions/float_check",
-      "status": "pass",
-      "tags": [
-        "pg",
-        "ddl"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/ddl_expressions/jsonb_column_with_check",
       "status": "pass",
       "tags": [
         "pg",
@@ -8673,7 +8862,713 @@
     },
     {
       "detail": null,
-      "name": "pg/formatting/to_char_numbers",
+      "name": "pg/error_wording/dml_insert_duplicate",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording/batch_update_then_insert_duplicate",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording/dml_insert_duplicate_in_statement",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording/dml_insert_duplicate_in_transaction",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording/dml_update_key_column",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording/dml_update_key_column_no_match",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording/dml_insert_missing_parent",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording/mutation_insert_duplicate",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording/mutation_update_missing_row",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording/mutation_update_missing_row_indexed",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording/mutation_insert_missing_parent",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording/mutation_bool_from_string",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording/mutation_bool_from_number",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording/limit_negative_param",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording/offset_negative_param",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording/limit_null_param",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording/offset_null_param",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording/limit_negative_literal",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording/offset_negative_literal",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording/offset_negative_param_with_limit",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording/offset_null_param_with_limit",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording/limit_and_offset_negative_params",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording/dml_update_key_column_same_value",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording/dml_update_key_column_to_itself",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording/mutation_update_missing_row_unindexed_columns",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording/mutation_int64_from_string",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording/mutation_float64_from_string",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording/mutation_date_bad",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording/mutation_timestamp_bad",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording/mutation_string_from_number",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording/mutation_int64_key_from_string",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording/mutation_update_missing_row_storing_column",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording/mutation_update_missing_row_key_only",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording/mutation_float32_from_string",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording/mutation_array_element_bad",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording/mutation_array_from_scalar",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording/dml_insert_duplicate_in_statement_then_commit",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording/commit_update_then_insert_same_row",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording/commit_child_then_insert_or_update_parent",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording/commit_child_then_parent_then_missing_row",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording_numeric/mutation_numeric_bad",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/error_wording_numeric/mutation_json_bad",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "dml",
+        "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/aggregates/group_by_aggregates",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/aggregates/having_distinct_and_bool_aggregates",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/aggregates/aggregate_over_left_join",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/aggregates/subqueries",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/aggregates/derived_tables_and_ctes",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/aggregates/distinct_case_coalesce",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/dml/insert_returning_all_types",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_dml"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/dml/insert_multi_row_and_select",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_dml"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/dml/update_returning",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_dml"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/dml/delete_returning",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_dml"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/dml/dml_without_returning",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_dml"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/dml/dml_in_transaction",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_dml"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/dml/batch_dml_all_ok",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_dml"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/dml/batch_dml_stops_at_error",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_dml"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/dml/partitioned_dml",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_dml"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/dml/mutations_then_sql",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_dml"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/errors/unknown_columns",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/errors/type_mismatches",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/errors/insert_constraint_errors",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/errors/dml_statement_errors",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/errors/partitioned_dml_returning",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/errors/negative_limit",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/select/all_plain_types",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/select/identifiers_and_expressions",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/select/joins",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/select/order_by_nulls",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/select/order_by_text_and_bytea",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/select/limit_offset",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/select/params_of_each_plain_type",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/select/key_and_index_lookups",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/information_schema/pgadapter_connect",
       "status": "pass",
       "tags": [
         "pg"
@@ -8681,7 +9576,7 @@
     },
     {
       "detail": null,
-      "name": "pg/formatting/to_char_columns",
+      "name": "pg/information_schema/database_options",
       "status": "pass",
       "tags": [
         "pg"
@@ -8689,7 +9584,7 @@
     },
     {
       "detail": null,
-      "name": "pg/formatting/to_char_timestamp_patterns",
+      "name": "pg/information_schema/one_catalog",
       "status": "pass",
       "tags": [
         "pg"
@@ -8697,7 +9592,7 @@
     },
     {
       "detail": null,
-      "name": "pg/formatting/to_char_interval",
+      "name": "pg/information_schema/schemata",
       "status": "pass",
       "tags": [
         "pg"
@@ -8705,7 +9600,7 @@
     },
     {
       "detail": null,
-      "name": "pg/formatting/to_number",
+      "name": "pg/information_schema/tables",
       "status": "pass",
       "tags": [
         "pg"
@@ -8713,7 +9608,7 @@
     },
     {
       "detail": null,
-      "name": "pg/formatting/to_number_bad_format",
+      "name": "pg/information_schema/system_views_listed",
       "status": "pass",
       "tags": [
         "pg"
@@ -8721,7 +9616,7 @@
     },
     {
       "detail": null,
-      "name": "pg/formatting/to_date",
+      "name": "pg/information_schema/columns",
       "status": "pass",
       "tags": [
         "pg"
@@ -8729,7 +9624,7 @@
     },
     {
       "detail": null,
-      "name": "pg/formatting/to_date_out_of_range",
+      "name": "pg/information_schema/system_columns",
       "status": "pass",
       "tags": [
         "pg"
@@ -8737,7 +9632,7 @@
     },
     {
       "detail": null,
-      "name": "pg/formatting/to_timestamp",
+      "name": "pg/information_schema/columns_by_table_name",
       "status": "pass",
       "tags": [
         "pg"
@@ -8745,7 +9640,223 @@
     },
     {
       "detail": null,
-      "name": "pg/formatting/to_timestamp_bad_input",
+      "name": "pg/information_schema/indexes",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/information_schema/managed_indexes",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/information_schema/index_columns",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/information_schema/table_constraints",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/information_schema/check_constraints",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/information_schema/key_column_usage",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/information_schema/constraint_column_usage",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/information_schema/constraint_table_usage",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/information_schema/referential_constraints",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/information_schema/column_column_usage",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/information_schema/column_options",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/information_schema/views",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/information_schema/sequences",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/information_schema/change_streams",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/information_schema/change_stream_tables",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/information_schema/change_stream_columns",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/information_schema/change_stream_options",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/information_schema/placements",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/information_schema/pg_tables",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/information_schema/pg_indexes",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/information_schema/pg_views",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/information_schema/pg_views_system",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/information_schema/pg_sequences",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/information_schema/pg_settings",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/information_schema/empty_pg_catalog_views",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/information_schema/routines",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/information_schema/after_ddl",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/information_schema/ordinal_after_add_column",
       "status": "pass",
       "tags": [
         "pg"
@@ -8962,38 +10073,6 @@
     {
       "detail": null,
       "name": "pg/jsonb/storing_in_index",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/jsonb_functions/field_access",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/jsonb_functions/containment_and_existence",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/jsonb_functions/concat_and_delete",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/jsonb_functions/delete_index",
       "status": "pass",
       "tags": [
         "pg"
@@ -9593,142 +10672,6 @@
     },
     {
       "detail": null,
-      "name": "pg/numeric_math/add_subtract_multiply",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/numeric_math/divide",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/numeric_math/divide_by_zero",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/numeric_math/modulo_and_div",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/numeric_math/modulo_by_zero",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/numeric_math/abs_ceil_floor_trunc",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/numeric_math/round_unsupported",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/numeric_math/nan_arithmetic",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/numeric_math/numeric_overflow",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/numeric_math/mixed_with_bigint",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/numeric_math/numeric_params",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/numeric_math/double_arithmetic",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/numeric_math/double_overflow",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/numeric_math/double_divide_by_zero",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/numeric_math/real_arithmetic",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/numeric_math/real_overflow",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/numeric_math/sum_avg_numeric",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
       "name": "pg/oid/literals",
       "status": "pass",
       "tags": [
@@ -9809,7 +10752,7 @@
     },
     {
       "detail": null,
-      "name": "pg/oid_functions/casts",
+      "name": "pg/pg_catalog/access_methods",
       "status": "pass",
       "tags": [
         "pg"
@@ -9817,7 +10760,191 @@
     },
     {
       "detail": null,
-      "name": "pg/oid_functions/out_of_range",
+      "name": "pg/pg_catalog/collations",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/pg_catalog/types",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/pg_catalog/namespaces",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/pg_catalog/oids",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/pg_catalog/classes",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/pg_catalog/managed_index_classes",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/pg_catalog/system_classes",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/pg_catalog/system_class_rows",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/pg_catalog/attributes",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/pg_catalog/managed_index_attributes",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/pg_catalog/system_attributes",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/pg_catalog/system_attribute_rows",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/pg_catalog/defaults",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/pg_catalog/constraints",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/pg_catalog/indexes",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/pg_catalog/sequences",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/pg_catalog/change_stream_functions",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/pg_catalog/builtin_functions",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/pg_catalog/empty_relations",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/pg_catalog/oid_columns",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/pg_catalog/psql_list_tables",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/pg_catalog/psql_describe_table",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/pg_catalog/oids_after_ddl",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/pg_catalog/oids_after_drop",
       "status": "pass",
       "tags": [
         "pg"
@@ -10416,9 +11543,9 @@
       ]
     },
     {
-      "detail": null,
+      "detail": "line 811: UNIMPLEMENTED: Function PG.ILIKE is not supported by spanbolt yet.",
       "name": "pg/query/ilike",
-      "status": "pass",
+      "status": "unimplemented",
       "tags": [
         "pg"
       ]
@@ -10586,62 +11713,6 @@
     {
       "detail": null,
       "name": "pg/read/mutation_then_query_in_transaction",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/regexp/regex_match_operators",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/regexp/regexp_match",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/regexp/regexp_split_to_array",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/regexp/substring_pattern",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/regexp/invalid_regex",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/regexp/ilike",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/regexp/quote_ident",
       "status": "pass",
       "tags": [
         "pg"
@@ -10987,30 +12058,6 @@
       "tags": [
         "pg",
         "sequence"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/time_zone/default_is_los_angeles",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/time_zone/database_time_zone",
-      "status": "pass",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/time_zone/utc",
-      "status": "pass",
-      "tags": [
-        "pg"
       ]
     },
     {
@@ -12441,7 +13488,7 @@
       ]
     },
     {
-      "detail": "line 259:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-12-03T20:26:48.080449Z\"]",
+      "detail": "line 259:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-12-03T21:04:02.272479Z\"]",
       "name": "sql/commit_timestamp_columns/add_column_on_update",
       "status": "fail",
       "tags": [
@@ -12651,7 +13698,7 @@
       ]
     },
     {
-      "detail": "line 558:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-12-03T20:26:48.085598Z\"]",
+      "detail": "line 558:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-12-03T21:04:02.278411Z\"]",
       "name": "sql/commit_timestamp_columns/add_column_default_pending",
       "status": "fail",
       "tags": [
@@ -12671,7 +13718,7 @@
       ]
     },
     {
-      "detail": "line 12:\n  status: expected FAILED_PRECONDITION, got OK\nline 19:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-12-03T20:26:48.086767Z\"]",
+      "detail": "line 12:\n  status: expected FAILED_PRECONDITION, got OK\nline 19:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-12-03T21:04:02.279248Z\"]",
       "name": "sql/commit_timestamp_generated_key/mutation_insert",
       "status": "fail",
       "tags": [
@@ -12680,7 +13727,7 @@
       ]
     },
     {
-      "detail": "line 28:\n  status: expected FAILED_PRECONDITION, got OK\nline 35:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-12-03T20:26:48.086868Z\"]",
+      "detail": "line 28:\n  status: expected FAILED_PRECONDITION, got OK\nline 35:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-12-03T21:04:02.279109Z\"]",
       "name": "sql/commit_timestamp_generated_key/mutation_insert_or_update",
       "status": "fail",
       "tags": [
@@ -53547,14 +54594,14 @@
       ]
     }
   ],
-  "target": "127.0.0.1:57797",
+  "target": "127.0.0.1:50466",
   "totals": {
     "error": 0,
     "fail": 30,
-    "pass": 5819,
+    "pass": 5920,
     "skipped": 22,
-    "total": 5887,
-    "unimplemented": 16
+    "total": 5989,
+    "unimplemented": 17
   },
   "unimplemented": "skip"
 }

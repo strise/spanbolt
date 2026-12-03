@@ -759,7 +759,7 @@ fn entry_pk(im: &IndexMeta, tm: &TableMeta, entry: &[Value]) -> Vec<Value> {
 }
 
 /// A key as production Spanner prints it in constraint errors: `[10,1]`.
-fn prod_key(values: &[Value]) -> String {
+pub fn prod_key(values: &[Value]) -> String {
     format!("[{}]", prod_key_parts(values).join(","))
 }
 
@@ -1010,6 +1010,9 @@ pub struct Writer {
     pending: Vec<(TableId, usize)>,
     /// Writes from DML: the emulator checks their NULLs in the table's column order.
     dml: bool,
+    /// With `prod_messages`: the row a failed write needed to exist, and whether it was the
+    /// written row's parent (else the row an update wrote), for [`Writer::required_then_inserted`].
+    missing: Option<(TableId, Vec<Value>, bool)>,
     /// Where DEFAULTs and identity columns draw sequence values from.
     draws: Option<crate::sequence::Draws>,
 }
@@ -1027,6 +1030,7 @@ impl Writer {
             mutations: 0,
             dml: false,
             pending: Vec::new(),
+            missing: None,
             draws: None,
         }
     }
@@ -1234,6 +1238,51 @@ impl Writer {
         Ok(())
     }
 
+    /// Production Spanner's error when `later`, the mutations after one that failed because a
+    /// row it needed was missing, insert that row: `Insert(child); Insert(row)` requires the row
+    /// before inserting it, and after `Update(row)` the row counts as written by the transaction.
+    /// `None` keeps the failed mutation's error.
+    pub fn required_then_inserted(&self, later: &[Mutation]) -> Option<Error> {
+        let (table, key, parent) = self.missing.as_ref()?;
+        let tm = self.state.catalog.table(*table);
+        let inserted = later.iter().any(|m| match m {
+            Mutation::Write {
+                kind: WriteKind::Insert,
+                table: t,
+                columns,
+                rows,
+                ..
+            } if t == table => {
+                let pos: Option<Vec<usize>> = tm
+                    .pk
+                    .iter()
+                    .map(|k| columns.iter().position(|c| c == k))
+                    .collect();
+                pos.is_some_and(|pos| {
+                    rows.iter()
+                        .any(|r| pos.iter().map(|&p| &r[p]).eq(key.iter()))
+                })
+            }
+            _ => false,
+        });
+        inserted.then(|| {
+            if !parent {
+                return Error::invalid_argument(format!(
+                    "Row {} in {} was already inserted in this transaction.",
+                    prod_key(key),
+                    tm.name
+                ));
+            }
+            Error::invalid_argument(format!(
+                "Inserting row {} to table {} requires that the row not already exist, but other \
+                 mutations in the transaction require that row to exist. For example: \
+                 Update(row); Insert(row) or Update(child_of_row); Insert(row).",
+                prod_key(key),
+                tm.name
+            ))
+        })
+    }
+
     pub fn apply(&mut self, m: &Mutation) -> Result<()> {
         match m {
             Mutation::Write {
@@ -1393,14 +1442,7 @@ impl Writer {
         match kind {
             WriteKind::Update => {
                 let Some(old) = existing else {
-                    return Err(Error::constraint(
-                        Code::NotFound,
-                        format!(
-                            "Table {}: Row {} not found.",
-                            tm.name,
-                            row_key_debug(tm, key_pos, values)
-                        ),
-                    ));
+                    return Err(self.missing_row(tm, t, columns, key_pos, values));
                 };
                 let mut new_row = old.to_vec();
                 for (v, &c) in values.iter().zip(columns) {
@@ -1514,6 +1556,56 @@ impl Writer {
         }
     }
 
+    /// An update of a row that doesn't exist. Cloud Spanner words it by what the write would
+    /// change: an index entry when a written non-key column is in one of the table's indexes
+    /// (key or STORING), else the row.
+    fn missing_row(
+        &mut self,
+        tm: &TableMeta,
+        t: TableId,
+        columns: &[usize],
+        key_pos: &[Option<usize>],
+        values: &[Value],
+    ) -> Error {
+        if !self.state.prod_messages {
+            return Error::constraint(
+                Code::NotFound,
+                format!(
+                    "Table {}: Row {} not found.",
+                    tm.name,
+                    row_key_debug(tm, key_pos, values)
+                ),
+            );
+        }
+        let key: Vec<Value> = key_pos
+            .iter()
+            .map(|p| p.map_or(Value::Null, |p| values[p].clone()))
+            .collect();
+        self.missing = Some((t, key.clone(), false));
+        let catalog = &self.state.catalog;
+        let indexed = columns.iter().any(|&c| {
+            !tm.is_key_column(c)
+                && tm
+                    .indexes
+                    .iter()
+                    .any(|&ix| catalog.index(ix).entry_columns.contains(&c))
+        });
+        let message = if indexed {
+            format!(
+                "Index updates failed because no existing data was found for {}{}",
+                tm.name,
+                prod_key(&key)
+            )
+        } else {
+            format!(
+                "Row {} in table {} is missing. Row cannot be updated.",
+                prod_key(&key),
+                tm.name
+            )
+        };
+        Error::constraint(Code::NotFound, message)
+    }
+
     fn check_value(&self, tm: &TableMeta, c: usize, v: &Value) -> Result<()> {
         let cm = &tm.columns[c];
         match v {
@@ -1577,6 +1669,21 @@ impl Writer {
         }
         if self.state.tables[parent].get(&buf[..]).is_some() {
             return Ok(());
+        }
+        if self.state.prod_messages {
+            self.missing = Some((
+                parent,
+                tm.pk[..n].iter().map(|&c| row[c].clone()).collect(),
+                true,
+            ));
+            return Err(Error::constraint(
+                Code::NotFound,
+                format!(
+                    "Parent row for row {} in table {} is missing. Row cannot be written.",
+                    prod_key(&pk_values(tm, row)),
+                    tm.name
+                ),
+            ));
         }
         let vals: Vec<Value> = tm.pk[..n].iter().map(|&c| row[c].clone()).collect();
         let types: Vec<&ColumnType> = tm.pk[..n].iter().map(|&c| &tm.columns[c].ty).collect();

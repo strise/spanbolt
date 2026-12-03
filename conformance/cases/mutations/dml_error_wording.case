@@ -1,0 +1,484 @@
+# Error answers on a GoogleSQL database where Cloud Spanner's wording differs from the emulator's
+# (#241): duplicate keys from DML, updating a key column, a missing parent row, updating a missing
+# row, values of the wrong type, and negative or NULL LIMIT/OFFSET parameters.
+# pg/error_wording.case asks the same on a PostgreSQL database.
+tags: dml errors
+schema:
+  CREATE TABLE t (
+    id INT64 NOT NULL,
+    val STRING(MAX),
+  ) PRIMARY KEY (id);
+  CREATE TABLE c (
+    id INT64 NOT NULL,
+    cid INT64 NOT NULL,
+  ) PRIMARY KEY (id, cid),
+    INTERLEAVE IN PARENT t;
+  CREATE TABLE b (
+    id INT64 NOT NULL,
+    flag BOOL,
+    note STRING(MAX),
+    n INT64,
+    f FLOAT64,
+    d DATE,
+    ts TIMESTAMP,
+    r FLOAT32,
+    num NUMERIC,
+    j JSON,
+    arr ARRAY<INT64>,
+  ) PRIMARY KEY (id);
+  CREATE INDEX b_by_flag ON b (flag);
+  CREATE INDEX b_by_n ON b (n) STORING (d)
+insert t cols=id,val:
+  [1, "existing"]
+
+case dml_insert_duplicate
+dml:
+  INSERT INTO t (id, val) VALUES (1, 'dup')
+expect:
+  error: ALREADY_EXISTS
+  message: Failed to insert row with primary key ({pk#id:1}) due to previously existing row
+expect@spanner:
+  error: ALREADY_EXISTS
+  message: Row [1] in table t already exists
+
+case batch_update_then_insert_duplicate
+batch:
+  UPDATE t SET val = 'changed' WHERE id = 1;
+  INSERT INTO t (id, val) VALUES (1, 'dup')
+expect:
+  counts: [1]
+  error: ALREADY_EXISTS
+  message: Failed to insert row with primary key ({pk#id:1}) due to previously existing row
+expect@spanner:
+  counts: [1]
+  error: ALREADY_EXISTS
+  message: Row [1] in table t already exists
+query:
+  SELECT id, val FROM t ORDER BY id
+expect:
+  columns: id INT64, val STRING
+  ["1","existing"]
+expect@spanner:
+  same
+
+case dml_insert_duplicate_in_statement
+dml:
+  INSERT INTO t (id, val) VALUES (2, 'a'), (2, 'b')
+expect:
+  error: ALREADY_EXISTS
+  message: Failed to insert row with primary key ({pk#id:2}) due to previously inserted row
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Row [2] in t was already inserted in this transaction.
+
+case dml_insert_duplicate_in_transaction
+begin txn=w
+dml txn=w:
+  INSERT INTO t (id, val) VALUES (3, 'a')
+expect:
+  count: 1
+expect@spanner:
+  same
+dml txn=w:
+  INSERT INTO t (id, val) VALUES (3, 'b')
+expect:
+  error: ALREADY_EXISTS
+  message: Failed to insert row with primary key ({pk#id:3}) due to previously existing row
+expect@spanner:
+  error: ALREADY_EXISTS
+  message: Row [3] in table t already exists
+commit txn=w
+expect:
+  error: ALREADY_EXISTS
+  message: Failed to insert row with primary key ({pk#id:3}) due to previously existing row
+expect@spanner:
+  error: ALREADY_EXISTS
+  message: Row [3] in table t already exists
+
+case dml_update_key_column
+dml:
+  UPDATE t SET id = 5 WHERE id = 1
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot modify a primary key column with UPDATE
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Key column id cannot be updated.
+
+case dml_update_key_column_no_match
+dml:
+  UPDATE t SET id = 5 WHERE id = 99
+expect:
+  count: 0
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Key column id cannot be updated.
+
+case dml_insert_missing_parent
+dml:
+  INSERT INTO c (id, cid) VALUES (42, 1)
+expect:
+  error: NOT_FOUND
+  message: Insert failed because key was not found in parent table: Parent Table: t Child Table: c Key: {Int64(42)}
+expect@spanner:
+  error: NOT_FOUND
+  message: Parent row for row [42,1] in table c is missing. Row cannot be written.
+
+case mutation_insert_duplicate
+insert t cols=id,val:
+  [1, "dup"]
+expect:
+  error: ALREADY_EXISTS
+  message: Table t: Row {Int64(1)} already exists.
+expect@spanner:
+  error: ALREADY_EXISTS
+  message: Row [1] in table t already exists
+
+case mutation_update_missing_row
+update t cols=id,val:
+  [99, "x"]
+expect:
+  error: NOT_FOUND
+  message: Table t: Row {Int64(99)} not found.
+expect@spanner:
+  error: NOT_FOUND
+  message: Row [99] in table t is missing. Row cannot be updated.
+
+case mutation_update_missing_row_indexed
+update b cols=id,flag:
+  [99, true]
+expect:
+  error: NOT_FOUND
+  message: Table b: Row {Int64(99)} not found.
+expect@spanner:
+  error: NOT_FOUND
+  message: Index updates failed because no existing data was found for b[99]
+
+case mutation_insert_missing_parent
+insert c cols=id,cid:
+  [42, 1]
+expect:
+  error: NOT_FOUND
+  message: Insert failed because key was not found in parent table: Parent Table: t Child Table: c Key: {Int64(42)}
+expect@spanner:
+  error: NOT_FOUND
+  message: Parent row for row [42,1] in table c is missing. Row cannot be written.
+
+case mutation_bool_from_string
+insert b cols=id,flag:
+  [1, "yes"]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse string_value: "yes" as BOOL
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Invalid value for column flag in table b: Expected BOOL.
+
+case mutation_bool_from_number
+insert b cols=id,flag:
+  [1, 1]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse string_value: "1" as BOOL
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Invalid value for column flag in table b: Expected BOOL.
+
+case limit_negative_param
+query:
+  SELECT id FROM t ORDER BY id LIMIT @l
+params:
+  @l INT64 = -1
+expect:
+  error: OUT_OF_RANGE
+  message: Limit requires non-negative count and offset
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: LIMIT value may not be negative.
+
+case offset_negative_param
+query:
+  SELECT id FROM t ORDER BY id LIMIT 10 OFFSET @o
+params:
+  @o INT64 = -1
+expect:
+  error: OUT_OF_RANGE
+  message: Limit requires non-negative count and offset
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: OFFSET value may not be negative.
+
+case limit_null_param
+query:
+  SELECT id FROM t ORDER BY id LIMIT @l
+params:
+  @l INT64 = null
+expect:
+  error: OUT_OF_RANGE
+  message: Limit requires non-null count and offset
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: LIMIT value may not be null.
+
+case offset_null_param
+query:
+  SELECT id FROM t ORDER BY id LIMIT 10 OFFSET @o
+params:
+  @o INT64 = null
+expect:
+  error: OUT_OF_RANGE
+  message: Limit requires non-null count and offset
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: OFFSET value may not be null.
+
+case limit_negative_literal
+query:
+  SELECT id FROM t ORDER BY id LIMIT -1
+expect:
+  error: INVALID_ARGUMENT
+  message: LIMIT expects a non-negative integer literal or parameter [at 1:36]
+expect@spanner:
+  same
+
+case offset_negative_literal
+query:
+  SELECT id FROM t ORDER BY id LIMIT 10 OFFSET -1
+expect:
+  error: INVALID_ARGUMENT
+  message: OFFSET expects a non-negative integer literal or parameter [at 1:46]
+expect@spanner:
+  same
+
+case limit_and_offset_negative_params
+query:
+  SELECT id FROM t ORDER BY id LIMIT @l OFFSET @o
+params:
+  @l INT64 = -1
+  @o INT64 = -1
+expect:
+  error: OUT_OF_RANGE
+  message: Limit requires non-negative count and offset
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: LIMIT value may not be negative.
+
+case dml_update_key_column_same_value
+dml:
+  UPDATE t SET id = 1 WHERE id = 1
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot modify a primary key column with UPDATE
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Key column id cannot be updated.
+
+case dml_update_key_column_to_itself
+dml:
+  UPDATE t SET id = id WHERE id = 1
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot modify a primary key column with UPDATE
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Key column id cannot be updated.
+
+case mutation_update_missing_row_unindexed_columns
+update b cols=id,note:
+  [99, "x"]
+expect:
+  error: NOT_FOUND
+  message: Table b: Row {Int64(99)} not found.
+expect@spanner:
+  error: NOT_FOUND
+  message: Row [99] in table b is missing. Row cannot be updated.
+
+case mutation_int64_from_string
+insert b cols=id,n:
+  [1, "abc"]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse abc as an integer
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Invalid value for column n in table b: Expected INT64.
+
+case mutation_float64_from_string
+insert b cols=id,f:
+  [1, "abc"]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse abc as a FLOAT64. Only the following string values are supported for FLOAT64: 'Infinity', 'NaN', and '-Infinity'. See https://cloud.google.com/spanner/docs/data-types#floating-point-type for more details
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Invalid value for column f in table b: Expected FLOAT64.
+
+case mutation_date_bad
+insert b cols=id,d:
+  [1, "2023-02-29"]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse 2023-02-29 as a DATE. Dates must be in the format YYYY-[M]M-[D]D and the year must be in the range [1, 9999]. For more details on the DATE type encoding, see https://cloud.google.com/spanner/docs/data-types#date-type
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Invalid value for column d in table b: Expected DATE.
+
+case mutation_timestamp_bad
+insert b cols=id,ts:
+  [1, "yesterday"]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse yesterday as a TIMESTAMP. The timestamp value must end with an uppercase literal 'Z' to specify Zulu time (UTC-0). For details on the TIMESTAMP type encoding, see https://cloud.google.com/spanner/docs/data-types#timestamp-type
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Invalid value for column ts in table b: Expected TIMESTAMP.
+
+case mutation_string_from_number
+insert b cols=id,note:
+  [1, 5]
+expect:
+  ok
+expect@spanner:
+  same
+
+case mutation_int64_key_from_string
+insert t cols=id,val:
+  ["abc", "x"]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse abc as an integer
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Invalid value for column id in table t: Expected INT64.
+
+case mutation_update_missing_row_storing_column
+update b cols=id,d:
+  [99, "2020-01-01"]
+expect:
+  error: NOT_FOUND
+  message: Table b: Row {Int64(99)} not found.
+expect@spanner:
+  error: NOT_FOUND
+  message: Index updates failed because no existing data was found for b[99]
+
+case mutation_update_missing_row_key_only
+update b cols=id:
+  [99]
+expect:
+  error: NOT_FOUND
+  message: Table b: Row {Int64(99)} not found.
+expect@spanner:
+  error: NOT_FOUND
+  message: Row [99] in table b is missing. Row cannot be updated.
+
+case mutation_float32_from_string
+insert b cols=id,r:
+  [1, "abc"]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse abc as a FLOAT32. Only the following string values are supported for FLOAT32: 'Infinity', 'NaN', and '-Infinity'. See https://cloud.google.com/spanner/docs/data-types#floating-point-type for more details
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Invalid value for column r in table b: Expected FLOAT32.
+
+case mutation_numeric_bad
+insert b cols=id,num:
+  [1, "abc"]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse abc as a NUMERIC. The NUMERIC type supports 38 digits of precision and 9 digits of scale. See https://cloud.google.com/spanner/docs/data-types for more details
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: invalidCharacter a found in abc
+
+case mutation_json_bad
+insert b cols=id,j:
+  [1, "{nope"]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse {nope as a JSON. See https://cloud.google.com/spanner/docs/data-types for more details
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Error parsing JSON: syntax error while parsing object key - invalid literal; last read: '{no'; expected string literal
+
+case mutation_array_element_bad
+insert b cols=id,arr:
+  [1, ["1", "x"]]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse x as an integer; When parsing array element #1: { string_value: "x" } in list_value { values { string_value: "1" } values { string_value: "x" } }
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Invalid value for column arr in table b: Expected INT64.
+
+case mutation_array_from_scalar
+insert b cols=id,arr:
+  [1, 5]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse string_value: "5" as ARRAY<INT64>
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Invalid value for column arr in table b: Expected INT64.
+
+case dml_insert_duplicate_in_statement_then_commit
+begin txn=w
+dml txn=w:
+  INSERT INTO t (id, val) VALUES (2, 'a'), (2, 'b')
+expect:
+  error: ALREADY_EXISTS
+  message: Failed to insert row with primary key ({pk#id:2}) due to previously inserted row
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Row [2] in t was already inserted in this transaction.
+commit txn=w
+expect:
+  error: ALREADY_EXISTS
+  message: Failed to insert row with primary key ({pk#id:2}) due to previously inserted row
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Row [2] in t was already inserted in this transaction.
+
+case commit_update_then_insert_same_row
+begin txn=w
+update t cols=id,val txn=w:
+  [5, "x"]
+insert t cols=id,val txn=w:
+  [5, "y"]
+commit txn=w
+expect:
+  error: NOT_FOUND
+  message: Table t: Row {Int64(5)} not found.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Row [5] in t was already inserted in this transaction.
+
+case commit_child_then_insert_or_update_parent
+begin txn=w
+insert c cols=id,cid txn=w:
+  [6, 1]
+insert_or_update t cols=id,val txn=w:
+  [6, "y"]
+commit txn=w
+expect:
+  error: NOT_FOUND
+  message: Insert failed because key was not found in parent table: Parent Table: t Child Table: c Key: {Int64(6)}
+expect@spanner:
+  error: NOT_FOUND
+  message: Parent row for row [6,1] in table c is missing. Row cannot be written.
+
+case commit_child_then_parent_then_missing_row
+begin txn=w
+insert c cols=id,cid txn=w:
+  [7, 1]
+update t cols=id,val txn=w:
+  [99, "x"]
+insert t cols=id,val txn=w:
+  [7, "y"]
+commit txn=w
+expect:
+  error: NOT_FOUND
+  message: Insert failed because key was not found in parent table: Parent Table: t Child Table: c Key: {Int64(7)}
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Inserting row [7] to table t requires that the row not already exist, but other mutations in the transaction require that row to exist. For example: Update(row); Insert(row) or Update(child_of_row); Insert(row).

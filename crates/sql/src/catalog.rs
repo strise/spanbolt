@@ -28,8 +28,52 @@ pub struct ViewDef {
 }
 
 pub struct InfoTable {
+    /// As declared: `TABLES` (GoogleSQL), `tables`, `pg_tables` (PostgreSQL).
     pub name: String,
+    pub schema: InfoSchema,
     pub columns: Vec<(String, Type, bool)>,
+    /// A PostgreSQL relation's column types as PostgreSQL spells them (`character varying`).
+    pub pg_types: Vec<String>,
+}
+
+/// The schema a system relation lives in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InfoSchema {
+    /// GoogleSQL's `INFORMATION_SCHEMA`.
+    GoogleSql,
+    /// PostgreSQL's `information_schema`. spanner_pg looks it up as `pg_information_schema`.
+    PgInformationSchema,
+    PgCatalog,
+}
+
+impl InfoTable {
+    /// The key of its rows (`SqlCatalog::info_rows`): `TABLES`, `information_schema.tables`,
+    /// `pg_catalog.pg_tables`.
+    pub fn key(&self) -> String {
+        match self.schema {
+            InfoSchema::GoogleSql => self.name.clone(),
+            InfoSchema::PgInformationSchema => format!("information_schema.{}", self.name),
+            InfoSchema::PgCatalog => format!("pg_catalog.{}", self.name),
+        }
+    }
+
+    /// Its name in the GoogleSQL catalog the analyser and spanner_pg see.
+    fn catalog_name(&self) -> String {
+        match self.schema {
+            InfoSchema::GoogleSql => format!("INFORMATION_SCHEMA.{}", self.name),
+            InfoSchema::PgInformationSchema => format!("pg_information_schema.{}", self.name),
+            InfoSchema::PgCatalog => format!("pg_catalog.{}", self.name),
+        }
+    }
+
+    /// The column that holds a table name, which a scan can look rows up by.
+    pub fn table_name_column(&self) -> Option<usize> {
+        let want = match self.schema {
+            InfoSchema::GoogleSql => "TABLE_NAME",
+            _ => "table_name",
+        };
+        self.columns.iter().position(|(n, ..)| n == want)
+    }
 }
 
 /// Prepared statements are cached per (SQL, parameter types).
@@ -74,7 +118,7 @@ impl SqlCatalog {
                     let name = &self.storage.table(*id).name;
                     (name.to_ascii_lowercase() == *key).then(|| name.clone())
                 }
-                Relation::Info(it) => Some(format!("INFORMATION_SCHEMA.{}", it.name)),
+                Relation::Info(it) => Some(it.catalog_name()),
                 Relation::View(_) => None,
             })
             .collect()
@@ -108,16 +152,33 @@ impl SqlCatalog {
         self.plans.lock().len()
     }
 
-    /// The rows of `INFORMATION_SCHEMA.<table>`, built once per catalog (schema version).
+    /// The system relation whose rows `key` ([`InfoTable::key`]) names.
+    pub fn info_table(&self, key: &str) -> Option<&Arc<InfoTable>> {
+        let name = match key.split_once('.') {
+            Some(("information_schema", t)) => format!("pg_information_schema.{t}"),
+            Some(_) => key.to_string(),
+            None => format!("information_schema.{key}"),
+        };
+        match self.relation(&name) {
+            Some(Relation::Info(it)) => Some(it),
+            _ => None,
+        }
+    }
+
+    /// The rows of a system relation (`key`: [`InfoTable::key`]), built once per catalog (schema
+    /// version).
     pub fn info_rows(&self, table: &str) -> Result<Arc<InfoRows>> {
         if let Some(r) = self.info_rows.lock().get(table) {
             return Ok(r.clone());
         }
-        let rows = crate::info_schema::rows(self, table)?;
-        let key = match self.relation(&format!("information_schema.{table}")) {
-            Some(Relation::Info(it)) => it.columns.iter().position(|(n, ..)| n == "TABLE_NAME"),
-            _ => None,
+        let it = self.info_table(table);
+        let rows = match it.map(|it| it.schema) {
+            Some(InfoSchema::PgCatalog | InfoSchema::PgInformationSchema) => {
+                crate::pg_info::rows(self, table)?
+            }
+            _ => crate::info_schema::rows(self, table)?,
         };
+        let key = it.and_then(|it| it.table_name_column());
         let rows = Arc::new(InfoRows::new(rows, key));
         Ok(self
             .info_rows
@@ -171,6 +232,66 @@ fn info_type(ty: &str) -> Type {
     }
 }
 
+/// The PostgreSQL system relations (`information_schema` and `pg_catalog`), parsed once per
+/// process: the emulator's with `--emulator-compat`, production's otherwise.
+pub(crate) fn pg_info_tables(emulator_compat: bool) -> &'static [Arc<InfoTable>] {
+    static EMULATOR: std::sync::LazyLock<Vec<Arc<InfoTable>>> =
+        std::sync::LazyLock::new(|| parse_pg_tables(include_str!("pg_columns.tsv")));
+    static SPANNER: std::sync::LazyLock<Vec<Arc<InfoTable>>> =
+        std::sync::LazyLock::new(|| parse_pg_tables(include_str!("pg_columns_spanner.tsv")));
+    if emulator_compat { &EMULATOR } else { &SPANNER }
+}
+
+/// A PostgreSQL system column type as GoogleSQL sees it: `character varying` → STRING.
+fn pg_info_type(ty: &str) -> Type {
+    if let Some(e) = ty.strip_suffix("[]") {
+        return Type::Array(Box::new(pg_info_type(e)));
+    }
+    match ty {
+        "bigint" => Type::Int64,
+        "boolean" => Type::Bool,
+        "oid" => Type::PgOid,
+        "double precision" => Type::Float64,
+        "timestamp with time zone" => Type::Timestamp,
+        _ => Type::String(None),
+    }
+}
+
+fn parse_pg_tables(tsv: &str) -> Vec<Arc<InfoTable>> {
+    let mut out: Vec<InfoTable> = Vec::new();
+    for line in tsv.lines() {
+        if line.starts_with('#') || line.is_empty() {
+            continue;
+        }
+        let parts: Vec<&str> = line.split('\t').collect();
+        let [schema, table, column, ty, nullable] = parts[..] else {
+            continue;
+        };
+        let schema = if schema == "pg_catalog" {
+            InfoSchema::PgCatalog
+        } else {
+            InfoSchema::PgInformationSchema
+        };
+        if out
+            .last()
+            .is_none_or(|t| t.name != table || t.schema != schema)
+        {
+            out.push(InfoTable {
+                name: table.to_string(),
+                schema,
+                columns: Vec::new(),
+                pg_types: Vec::new(),
+            });
+        }
+        if let Some(t) = out.last_mut() {
+            t.columns
+                .push((column.to_string(), pg_info_type(ty), nullable == "YES"));
+            t.pg_types.push(ty.to_string());
+        }
+    }
+    out.into_iter().map(Arc::new).collect()
+}
+
 fn parse_info_tables(tsv: &str) -> Vec<Arc<InfoTable>> {
     let mut out: Vec<InfoTable> = Vec::new();
     for line in tsv.lines() {
@@ -184,7 +305,9 @@ fn parse_info_tables(tsv: &str) -> Vec<Arc<InfoTable>> {
         if out.last().is_none_or(|t| t.name != table) {
             out.push(InfoTable {
                 name: table.to_string(),
+                schema: InfoSchema::GoogleSql,
                 columns: Vec::new(),
+                pg_types: Vec::new(),
             });
         }
         if let Some(t) = out.last_mut() {
@@ -460,14 +583,19 @@ pub fn build(
             b.add(syn, &cols, &tm.pk, Relation::Table(id))?;
         }
     }
-    for it in info_tables(emulator_compat) {
+    // A PostgreSQL database has PostgreSQL's system relations instead of GoogleSQL's.
+    let system = if schema.dialect == spanbolt_ddl::Dialect::PostgreSql {
+        pg_info_tables(emulator_compat)
+    } else {
+        info_tables(emulator_compat)
+    };
+    for it in system.iter() {
         let cols: Vec<Col> = it
             .columns
             .iter()
             .map(|(n, t, _)| (n.as_str(), t, false, false))
             .collect();
-        let name = format!("INFORMATION_SCHEMA.{}", it.name);
-        b.add(&name, &cols, &[], Relation::Info(it.clone()))?;
+        b.add(&it.catalog_name(), &cols, &[], Relation::Info(it.clone()))?;
     }
     let views: Vec<_> = schema
         .creation_order

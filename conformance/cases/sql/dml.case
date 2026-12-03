@@ -85,6 +85,9 @@ dml:
 expect:
   error: ALREADY_EXISTS
   message: Failed to insert row with primary key ({pk#UserId:"u1"}) due to previously existing row
+expect@spanner:
+  error: ALREADY_EXISTS
+  message: Row [u1] in table Users already exists
 
 case insert_multi_row_then_return
 dml:
@@ -163,6 +166,9 @@ dml:
 expect:
   error: NOT_FOUND
   message: Insert failed because key was not found in parent table: Parent Table: Teams Child Table: Entities Key: {String("nope")}
+expect@spanner:
+  error: NOT_FOUND
+  message: Parent row for row [nope,x] in table Entities is missing. Row cannot be written.
 
 case insert_not_null_violation
 dml:
@@ -229,6 +235,9 @@ dml:
 expect:
   error: INVALID_ARGUMENT
   message: Cannot modify a primary key column with UPDATE
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Key column UserId cannot be updated.
 
 case update_without_where
 dml:

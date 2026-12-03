@@ -484,8 +484,10 @@ impl Database {
         }
         w.set_draws(Some(self.draws()));
         let before_rest = w.mutation_count();
-        for m in rest {
-            w.apply(m)?;
+        for (i, m) in rest.iter().enumerate() {
+            if let Err(e) = w.apply(m) {
+                return Err(w.required_then_inserted(&rest[i + 1..]).unwrap_or(e));
+            }
         }
         w.check_mutation_limit(before_rest)?;
         let mutation_count = w.mutation_count();

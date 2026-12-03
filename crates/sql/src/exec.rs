@@ -47,6 +47,9 @@ pub struct Cx<'a> {
     pub now: Timestamp,
     /// Read-write transactions record what the statement reads.
     pub rw: Option<&'a ReadWriteTxn>,
+    /// The database id (`projects/../databases/<id>`): a PostgreSQL database's system relations
+    /// name it as their catalog. Empty where no statement runs (schema expressions).
+    pub database: &'a str,
     /// Materialised WITH entries, innermost last.
     pub with: RefCell<Vec<(String, Rc<Vec<Row>>)>>,
     /// Results of uncorrelated subqueries and decorrelated scans, keyed by node address.

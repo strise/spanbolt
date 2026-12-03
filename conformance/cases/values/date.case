@@ -58,10 +58,15 @@ insert V cols=K,D:
 expect:
   error: FAILED_PRECONDITION
   message: Could not parse 2023-02-29 as a DATE. Dates must be in the format YYYY-[M]M-[D]D and the year must be in the range [1, 9999]. For more details on the DATE type encoding, see https://cloud.google.com/spanner/docs/data-types#date-type
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Invalid value for column D in table V: Expected DATE.
 read V cols=K,D:
   [1]
 expect:
   columns: K INT64, D DATE
+expect@spanner:
+  same
 
 case year_10000
 insert V cols=K,D:
@@ -69,10 +74,15 @@ insert V cols=K,D:
 expect:
   error: INVALID_ARGUMENT
   message: Invalid date value: 10000-01-01. Dates must be in the format YYYY-[M]M-[D]D and the year must be in the range [1, 9999]. For more details on the DATE type encoding, see https://cloud.google.com/spanner/docs/data-types#date-type
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Invalid value for column D in table V: Expected DATE.
 read V cols=K,D:
   [1]
 expect:
   columns: K INT64, D DATE
+expect@spanner:
+  same
 
 case no_padding
 insert V cols=K,D:
@@ -89,8 +99,13 @@ insert V cols=K,D:
 expect:
   error: FAILED_PRECONDITION
   message: Could not parse 2024-01-02T00:00:00Z as a DATE. Dates must be in the format YYYY-[M]M-[D]D and the year must be in the range [1, 9999]. For more details on the DATE type encoding, see https://cloud.google.com/spanner/docs/data-types#date-type
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Invalid value for column D in table V: Expected DATE.
 read V cols=K,D:
   [1]
 expect:
   columns: K INT64, D DATE
+expect@spanner:
+  same
 

@@ -666,26 +666,54 @@ pub struct Limit {
     pub input: BoxOp,
     pub limit: Option<Eval>,
     pub offset: Option<Eval>,
+    /// `--emulator-compat`: the emulator's errors for a negative or NULL count.
+    pub emulator: bool,
 }
 
-fn count_arg(cx: &Cx, env: &Env, e: &Option<Eval>, what: &str) -> Result<Option<usize>> {
-    let Some(e) = e else { return Ok(None) };
-    match e(cx, env)? {
-        Value::Int64(n) if n >= 0 => Ok(Some(n as usize)),
-        Value::Int64(_) => Err(out_of_range(format!(
-            "{what} expects a non-negative integer literal or parameter"
-        ))),
-        Value::Null => Err(out_of_range(format!("{what} must not be null"))),
-        _ => Err(Error::invalid_argument(format!(
-            "{what} must be an integer"
-        ))),
+/// A LIMIT or OFFSET count. Cloud Spanner names the clause (LIMIT first); the emulator checks
+/// both counts for NULL, then both for a negative value.
+fn counts(cx: &Cx, env: &Env, l: &Limit) -> Result<(Option<usize>, usize)> {
+    let eval = |e: &Option<Eval>| e.as_ref().map(|e| e(cx, env)).transpose();
+    let check = |v: Option<Value>, what: &str| -> Result<Option<usize>> {
+        match v {
+            None => Ok(None),
+            Some(Value::Int64(n)) if n >= 0 => Ok(Some(n as usize)),
+            Some(Value::Int64(_)) => Err(Error::invalid_argument(format!(
+                "{what} value may not be negative."
+            ))),
+            Some(Value::Null) => Err(Error::invalid_argument(format!(
+                "{what} value may not be null."
+            ))),
+            Some(_) => Err(Error::invalid_argument(format!(
+                "{what} must be an integer"
+            ))),
+        }
+    };
+    if !l.emulator {
+        let limit = check(eval(&l.limit)?, "LIMIT")?;
+        let offset = check(eval(&l.offset)?, "OFFSET")?;
+        return Ok((limit, offset.unwrap_or(0)));
     }
+    let (limit, offset) = (eval(&l.limit)?, eval(&l.offset)?);
+    let both = [&limit, &offset];
+    if both.iter().any(|v| matches!(v, Some(Value::Null))) {
+        return Err(out_of_range("Limit requires non-null count and offset"));
+    }
+    if both
+        .iter()
+        .any(|v| matches!(v, Some(Value::Int64(n)) if *n < 0))
+    {
+        return Err(out_of_range("Limit requires non-negative count and offset"));
+    }
+    Ok((
+        check(limit, "LIMIT")?,
+        check(offset, "OFFSET")?.unwrap_or(0),
+    ))
 }
 
 impl Op for Limit {
     fn open<'a>(&'a self, cx: &'a Cx<'a>, env: &'a Env<'a>) -> Result<RowIter<'a>> {
-        let limit = count_arg(cx, env, &self.limit, "LIMIT")?;
-        let offset = count_arg(cx, env, &self.offset, "OFFSET")?.unwrap_or(0);
+        let (limit, offset) = counts(cx, env, self)?;
         let it = self.input.open(cx, env)?.skip(offset);
         Ok(match limit {
             Some(n) => Box::new(it.take(n)),
@@ -887,7 +915,7 @@ impl Op for Generated {
                     if let Some(hits) = info.by_table_name(&name) {
                         let hits = hits.to_vec();
                         return Ok(Box::new(
-                            hits.into_iter().map(move |i| Ok(info.rows[i].clone())),
+                            hits.into_iter().map(move |i| Ok(info.row(i, cx.database))),
                         ));
                     }
                 }
@@ -895,7 +923,7 @@ impl Op for Generated {
             }
         }
         Ok(Box::new(
-            (0..info.rows.len()).map(move |i| Ok(info.rows[i].clone())),
+            (0..info.rows.len()).map(move |i| Ok(info.row(i, cx.database))),
         ))
     }
     fn describe(&self, out: &mut String, d: usize) {

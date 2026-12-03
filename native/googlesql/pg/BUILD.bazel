@@ -1,0 +1,1 @@
+exports_files(["requirements.txt", "net_zstd.BUILD"])

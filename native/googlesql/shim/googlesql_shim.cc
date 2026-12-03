@@ -37,6 +37,13 @@
 #include "googlesql/resolved_ast/resolved_node_kind.pb.h"
 #include "nlohmann/json.hpp"
 #include "re2/re2.h"
+// Spike #225: spanner_pg.
+#include "backend/query/function_catalog.h"
+#include "backend/query/queryable_table.h"
+#include "third_party/spanner_pg/datatypes/extended/pg_jsonb_type.h"
+#include "third_party/spanner_pg/datatypes/extended/pg_numeric_type.h"
+#include "third_party/spanner_pg/interface/emulator_parser.h"
+#include "third_party/spanner_pg/shims/memory_context_pg_arena.h"
 #include "shim/spanner_functions.h"
 
 // One table definition. Catalogs refer to tables without owning them, so a
@@ -296,7 +303,12 @@ absl::StatusOr<const googlesql::Type*> ColumnType(const std::string& name) {
     if (auto it = types->find(name); it != types->end()) return it->second;
   }
   const googlesql::Type* type = nullptr;
-  if (name == kFileDescriptorSetType) {
+  // Spike #225: the PostgreSQL dialect's extended types.
+  if (name == "PG.NUMERIC") {
+    type = postgres_translator::spangres::datatypes::GetPgNumericType();
+  } else if (name == "PG.JSONB") {
+    type = postgres_translator::spangres::datatypes::GetPgJsonbType();
+  } else if (name == kFileDescriptorSetType) {
     // INFORMATION_SCHEMA.SCHEMATA.PROTO_BUNDLE, the one PROTO column. Made
     // directly: Spanner's language options name no proto types, so the
     // analyser can't parse it, and user SQL still can't name it.
@@ -355,7 +367,12 @@ absl::StatusOr<std::unique_ptr<gsql_table>> BuildTable(
   }
   auto out = std::make_unique<gsql_table>();
   out->full_name = table_name;
-  out->table = std::make_unique<googlesql::SimpleTable>(local_name);
+  // A QueryableTable so spanner_pg can read the primary key (spike #225).
+  auto queryable =
+      std::make_unique<google::spanner::emulator::backend::QueryableTable>(
+          local_name);
+  auto* keyed = queryable.get();
+  out->table = std::move(queryable);
   for (const auto& c : t.at("columns")) {
     std::string column_name = c.at("name").get<std::string>();
     const std::string& type_name = c.at("type").get_ref<const std::string&>();
@@ -377,6 +394,9 @@ absl::StatusOr<std::unique_ptr<gsql_table>> BuildTable(
     std::vector<int> pk = t["primary_key"].get<std::vector<int>>();
     absl::Status set = out->table->SetPrimaryKey(pk);
     if (!set.ok()) return set;
+    std::vector<std::string> key_names;
+    for (int i : pk) key_names.push_back(out->table->GetColumn(i)->Name());
+    keyed->SetKeyNames(key_names);
   }
   out->table->set_full_name(table_name).IgnoreError();
   return out;
@@ -489,6 +509,32 @@ absl::StatusOr<std::string> Analyze(const gsql_catalog& cat,
   googlesql::AnyResolvedStatementProto proto;
   googlesql::Type::FileDescriptorSetMap fdsets;
   status = output->resolved_statement()->SaveTo(&fdsets, &proto);
+  if (!status.ok()) return status;
+  return proto.SerializeAsString();
+}
+
+// Spike #225: what the emulator's AnalyzePostgreSQL does
+// (backend/query/query_engine_util.cc), over this catalog's tables.
+absl::StatusOr<std::string> AnalyzePg(const gsql_catalog& cat,
+                                      const std::string& sql) {
+  googlesql::TypeFactory call_factory;
+  googlesql::AnalyzerOptions options = cat.options;
+  options.CreateDefaultArenasIfNotSet();
+  auto arena = postgres_translator::spangres::MemoryContextPGArena::Init(nullptr);
+  if (!arena.ok()) return arena.status();
+  // PG needs ASC NULLS LAST and DESC NULLS FIRST for functions implemented as
+  // a SQL rewrite.
+  options.mutable_language()->EnableLanguageFeature(
+      googlesql::FEATURE_NULLS_FIRST_LAST_IN_ORDER_BY);
+  auto output = postgres_translator::spangres::ParseAndAnalyzePostgreSQL(
+      sql, cat.tables.get(), options, &call_factory,
+      std::make_unique<google::spanner::emulator::backend::FunctionCatalog>(
+          GlobalTypes()));
+  if (!output.ok()) return output.status();
+
+  googlesql::AnyResolvedStatementProto proto;
+  googlesql::Type::FileDescriptorSetMap fdsets;
+  absl::Status status = (*output)->resolved_statement()->SaveTo(&fdsets, &proto);
   if (!status.ok()) return status;
   return proto.SerializeAsString();
 }
@@ -891,6 +937,14 @@ gsql_result gsql_analyze(const gsql_catalog* catalog, const char* sql,
   } catch (const std::exception& e) {
     result = absl::InvalidArgumentError(absl::StrCat("params JSON: ", e.what()));
   }
+  if (!result.ok()) return Error(result.status());
+  return gsql_result{0, CopyBytes(*result), gsql_buf{nullptr, 0}};
+}
+
+gsql_result gsql_pg_analyze(const gsql_catalog* catalog, const char* sql,
+                            size_t sql_len) {
+  absl::StatusOr<std::string> result =
+      AnalyzePg(*catalog, std::string(sql, sql_len));
   if (!result.ok()) return Error(result.status());
   return gsql_result{0, CopyBytes(*result), gsql_buf{nullptr, 0}};
 }

@@ -1051,7 +1051,8 @@ fn dump_table(t: &Table, form: Form) -> pb::CreateTable {
             interval: Some(len),
         });
     }
-    if let Some(s) = &t.synonym {
+    // The emulator's dump leaves synonyms out.
+    if let Some(s) = t.synonym.as_ref().filter(|_| form != Form::Emulator) {
         d.synonym = Some(s.clone());
     }
     d

@@ -1,0 +1,58 @@
+# PostgreSQL DDL (#227): sequences.
+dialect: postgresql
+tags: ddl
+
+case create_alter_drop
+ddl:
+  CREATE SEQUENCE seq BIT_REVERSED_POSITIVE SKIP RANGE 1 1000 START COUNTER 50;
+  CREATE SEQUENCE other BIT_REVERSED_POSITIVE
+get_ddl
+expect:
+  statements:
+  "CREATE SEQUENCE seq BIT_REVERSED_POSITIVE START COUNTER WITH 50 SKIP RANGE 1 1000"
+  "CREATE SEQUENCE other BIT_REVERSED_POSITIVE START COUNTER WITH 1"
+ddl:
+  ALTER SEQUENCE seq NO SKIP RANGE;
+  ALTER SEQUENCE seq RESTART COUNTER WITH 7;
+  DROP SEQUENCE other
+expect:
+  error: FAILED_PRECONDITION
+  message: Optional clause <NO SKIP RANGE> is not supported in <ALTER SEQUENCE> statement.
+get_ddl
+expect:
+  statements:
+  "CREATE SEQUENCE seq BIT_REVERSED_POSITIVE START COUNTER WITH 50 SKIP RANGE 1 1000"
+  "CREATE SEQUENCE other BIT_REVERSED_POSITIVE START COUNTER WITH 1"
+
+case sequence_default
+ddl:
+  CREATE SEQUENCE seq BIT_REVERSED_POSITIVE;
+  CREATE TABLE t (id bigint DEFAULT nextval('seq') PRIMARY KEY, v text)
+get_ddl
+expect:
+  statements:
+  "CREATE SEQUENCE seq BIT_REVERSED_POSITIVE START COUNTER WITH 1"
+  "CREATE TABLE t (\n  id bigint DEFAULT nextval('seq'::text) NOT NULL,\n  v character varying,\n  PRIMARY KEY(id)\n)"
+
+case sequence_without_kind
+ddl:
+  CREATE SEQUENCE seq
+expect:
+  error: INVALID_ARGUMENT
+  message: The sequence does not have a valid sequence kind. Please specify the sequence kind explicitly or set the database option `default_sequence_kind`.
+
+case duplicate_sequence
+ddl:
+  CREATE SEQUENCE seq BIT_REVERSED_POSITIVE
+ddl:
+  CREATE SEQUENCE seq BIT_REVERSED_POSITIVE
+expect:
+  error: FAILED_PRECONDITION
+  message: Duplicate name in schema: seq.
+
+case drop_unknown_sequence
+ddl:
+  DROP SEQUENCE nope
+expect:
+  error: NOT_FOUND
+  message: Sequence not found: nope

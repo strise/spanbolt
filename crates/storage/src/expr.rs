@@ -111,6 +111,9 @@ pub enum ExprKind {
         column: String,
         ty: ColumnType,
         stored: bool,
+        /// Analysed in parentheses, so errors point where the emulator's do for GoogleSQL
+        /// (`AS (expr)`); a PostgreSQL database's translated definition is analysed bare.
+        parenthesized: bool,
     },
     Check {
         name: String,

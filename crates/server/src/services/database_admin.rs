@@ -120,6 +120,7 @@ fn validate_exprs(
     emulator_compat: bool,
 ) -> Result<(), Status> {
     use spanbolt_storage::expr::ExprKind;
+    let parenthesized = schema.dialect == Dialect::GoogleSql;
     let (table, only): (&str, Option<&str>) = match stmt {
         Statement::Opaque {
             object,
@@ -175,6 +176,7 @@ fn validate_exprs(
                     column: c.name.clone(),
                     ty: c.ty.clone(),
                     stored,
+                    parenthesized,
                 },
             ));
         }
@@ -217,6 +219,7 @@ fn validate_exprs(
                         column: c.name.clone(),
                         ty: c.ty.clone(),
                         stored: false,
+                        parenthesized,
                     },
                 ));
             }
@@ -327,20 +330,7 @@ fn apply_schema(
         *d = Some(descriptors.clone());
     }
     let checks = schema.data_checks(&stmt);
-    for check in &checks {
-        if let DataCheck::TableEmpty { message, .. } = check
-            && matches!(
-                &stmt,
-                Statement::AlterTable {
-                    action: AlterTable::AddColumn { .. },
-                    ..
-                }
-            )
-        {
-            // The official emulator rejects ADD COLUMN NOT NULL without a default outright.
-            return Err(Status::unimplemented(message.clone()));
-        }
-    }
+    reject_not_null_without_default(&stmt, &checks)?;
     // `CREATE OR REPLACE VIEW` of an existing view words a bad query differently, and must
     // keep the views that read it valid.
     let replaced = match &stmt {
@@ -380,10 +370,28 @@ fn apply_schema(
     Ok(checks)
 }
 
+/// The official emulator rejects ADD COLUMN NOT NULL without a default outright.
+fn reject_not_null_without_default(stmt: &Statement, checks: &[DataCheck]) -> Result<(), Status> {
+    for check in checks {
+        if let DataCheck::TableEmpty { message, .. } = check
+            && matches!(
+                stmt,
+                Statement::AlterTable {
+                    action: AlterTable::AddColumn { .. },
+                    ..
+                }
+            )
+        {
+            return Err(Status::unimplemented(message.clone()));
+        }
+    }
+    Ok(())
+}
+
 /// [`apply_schema`] for a PostgreSQL database: spanner_pg translates the statement into the schema
 /// model (expressions and view queries with their GoogleSQL translation), which the same schema
-/// rules then apply. The GoogleSQL validation of expressions, views and graphs is skipped: the
-/// translations call `pg.*` functions the engine doesn't evaluate yet (#230).
+/// rules then apply, with the engine checking the translated expressions' types. spanner_pg has
+/// already analysed the view queries.
 fn apply_pg_schema(
     schema: &mut Schema,
     sql: &str,
@@ -393,10 +401,17 @@ fn apply_pg_schema(
     let pg = spanbolt_storage::pg::pg_ddl().map_err(to_status)?;
     let stmt = pg.statement(schema, sql).map_err(to_status)?;
     let checks = schema.data_checks(&stmt);
+    reject_not_null_without_default(&stmt, &checks)?;
     if emulator_compat {
         schema.apply_emulator_compat(&stmt).map_err(ddl)?;
     } else {
         schema.apply(&stmt).map_err(ddl)?;
+    }
+    // spanner_pg has accepted the expressions; what the engine can't analyse yet (`pg.*`
+    // functions, #230) waits for their evaluation.
+    match validate_exprs(schema, &stmt, emulator_compat) {
+        Err(e) if e.code() != tonic::Code::Unimplemented => return Err(e),
+        _ => {}
     }
     check_index_determinism(schema, &stmt)?;
     Ok(checks)

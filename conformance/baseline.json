@@ -315,10 +315,34 @@
     "pg": {
       "error": 0,
       "fail": 0,
-      "pass": 465,
+      "pass": 495,
       "skipped": 1,
-      "total": 467,
+      "total": 497,
       "unimplemented": 1
+    },
+    "pg_dml": {
+      "error": 0,
+      "fail": 0,
+      "pass": 10,
+      "skipped": 0,
+      "total": 10,
+      "unimplemented": 0
+    },
+    "pg_errors": {
+      "error": 0,
+      "fail": 0,
+      "pass": 6,
+      "skipped": 0,
+      "total": 6,
+      "unimplemented": 0
+    },
+    "pg_queries": {
+      "error": 0,
+      "fail": 0,
+      "pass": 30,
+      "skipped": 0,
+      "total": 30,
+      "unimplemented": 0
     },
     "pipe": {
       "error": 0,
@@ -9258,6 +9282,292 @@
     },
     {
       "detail": null,
+      "name": "pg/holdout_pg_queries/aggregates/group_by_aggregates",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/aggregates/having_distinct_and_bool_aggregates",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/aggregates/aggregate_over_left_join",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/aggregates/subqueries",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/aggregates/derived_tables_and_ctes",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/aggregates/distinct_case_coalesce",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/dml/insert_returning_all_types",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_dml"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/dml/insert_multi_row_and_select",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_dml"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/dml/update_returning",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_dml"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/dml/delete_returning",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_dml"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/dml/dml_without_returning",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_dml"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/dml/dml_in_transaction",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_dml"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/dml/batch_dml_all_ok",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_dml"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/dml/batch_dml_stops_at_error",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_dml"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/dml/partitioned_dml",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_dml"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/dml/mutations_then_sql",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_dml"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/errors/unknown_columns",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/errors/type_mismatches",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/errors/insert_constraint_errors",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/errors/dml_statement_errors",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/errors/partitioned_dml_returning",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/errors/negative_limit",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries",
+        "pg_errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/select/all_plain_types",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/select/identifiers_and_expressions",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/select/joins",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/select/order_by_nulls",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/select/order_by_text_and_bytea",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/select/limit_offset",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/select/params_of_each_plain_type",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_queries/select/key_and_index_lookups",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
       "name": "pg/information_schema/pgadapter_connect",
       "status": "pass",
       "tags": [
@@ -13178,7 +13488,7 @@
       ]
     },
     {
-      "detail": "line 259:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-12-03T20:40:20.309594Z\"]",
+      "detail": "line 259:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-12-03T21:04:02.272479Z\"]",
       "name": "sql/commit_timestamp_columns/add_column_on_update",
       "status": "fail",
       "tags": [
@@ -13388,7 +13698,7 @@
       ]
     },
     {
-      "detail": "line 558:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-12-03T20:40:20.314974Z\"]",
+      "detail": "line 558:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-12-03T21:04:02.278411Z\"]",
       "name": "sql/commit_timestamp_columns/add_column_default_pending",
       "status": "fail",
       "tags": [
@@ -13408,7 +13718,7 @@
       ]
     },
     {
-      "detail": "line 12:\n  status: expected FAILED_PRECONDITION, got OK\nline 19:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-12-03T20:40:20.315887Z\"]",
+      "detail": "line 12:\n  status: expected FAILED_PRECONDITION, got OK\nline 19:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-12-03T21:04:02.279248Z\"]",
       "name": "sql/commit_timestamp_generated_key/mutation_insert",
       "status": "fail",
       "tags": [
@@ -13417,7 +13727,7 @@
       ]
     },
     {
-      "detail": "line 28:\n  status: expected FAILED_PRECONDITION, got OK\nline 35:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-12-03T20:40:20.315856Z\"]",
+      "detail": "line 28:\n  status: expected FAILED_PRECONDITION, got OK\nline 35:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-12-03T21:04:02.279109Z\"]",
       "name": "sql/commit_timestamp_generated_key/mutation_insert_or_update",
       "status": "fail",
       "tags": [
@@ -54284,13 +54594,13 @@
       ]
     }
   ],
-  "target": "127.0.0.1:60586",
+  "target": "127.0.0.1:50466",
   "totals": {
     "error": 0,
     "fail": 30,
-    "pass": 5890,
+    "pass": 5920,
     "skipped": 22,
-    "total": 5959,
+    "total": 5989,
     "unimplemented": 17
   },
   "unimplemented": "skip"

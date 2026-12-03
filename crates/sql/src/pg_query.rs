@@ -34,7 +34,7 @@ fn prod_message(mut e: Error, emulator: bool) -> Error {
             .message
             .split_once("Invalid NUMERIC value: ")
             .map(|(_, t)| t.strip_suffix('.').unwrap_or(t))
-        && let Some(m) = spanbolt_storage::pg_numeric::prod_invalid_character(text)
+        && let Some(m) = spanbolt_storage::pg_numeric::prod_parse_error(text)
     {
         return Error::invalid_argument(m);
     }

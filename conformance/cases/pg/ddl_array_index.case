@@ -1,0 +1,51 @@
+# An index key on an array column of a PostgreSQL database (#229 follow-up): production rejects
+# it as INVALID_ARGUMENT, the emulator as FAILED_PRECONDITION.
+dialect: postgresql
+schema:
+  CREATE TABLE ledger (
+    id bigint NOT NULL,
+    totals numeric[],
+    docs jsonb[],
+    tags bigint[],
+    PRIMARY KEY (id)
+  )
+
+case numeric_array_key
+ddl:
+  CREATE INDEX ledger_by_totals ON ledger (totals)
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot reference ARRAY totals in the creation of index ledger_by_totals.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot reference ARRAY totals in the creation of index ledger_by_totals.
+
+case numeric_array_second_key
+ddl:
+  CREATE INDEX ledger_by_id_totals ON ledger (id, totals DESC)
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot reference ARRAY totals in the creation of index ledger_by_id_totals.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot reference ARRAY totals in the creation of index ledger_by_id_totals.
+
+case jsonb_array_key
+ddl:
+  CREATE INDEX ledger_by_docs ON ledger (docs)
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot reference ARRAY docs in the creation of index ledger_by_docs.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot reference ARRAY docs in the creation of index ledger_by_docs.
+
+case bigint_array_key
+ddl:
+  CREATE INDEX ledger_by_tags ON ledger (tags)
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot reference ARRAY tags in the creation of index ledger_by_tags.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot reference ARRAY tags in the creation of index ledger_by_tags.

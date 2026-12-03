@@ -235,7 +235,19 @@ fn prod_decode_error(
         t => t,
     };
     match elem {
-        ColumnType::PgNumeric => return spanbolt_storage::wire::prod_pg_numeric_error(v),
+        ColumnType::PgNumeric => {
+            if let Some(e) = spanbolt_storage::wire::prod_pg_numeric_error(v) {
+                return Some(e);
+            }
+            // Text its parser takes but PostgreSQL's doesn't keeps the emulator's error; a value
+            // that isn't text names the element type, also for an array column.
+            if pg_numeric_kind(v, matches!(ty, ColumnType::Array(_))) {
+                return None;
+            }
+            return Some(Error::failed_precondition(format!(
+                "Invalid value for column {column} in table {table}: Expected PG_NUMERIC."
+            )));
+        }
         ColumnType::PgJsonb => {
             return Some(Error::invalid_argument(
                 "Request contains an invalid argument.",
@@ -258,6 +270,19 @@ fn prod_decode_error(
     Some(Error::failed_precondition(format!(
         "Invalid value for column {column} in table {table}: Expected {expected}."
     )))
+}
+
+/// Whether `v` has the wire kind of a PG.NUMERIC value: text, or for an array a list of text
+/// and NULLs.
+fn pg_numeric_kind(v: &prost_types::Value, array: bool) -> bool {
+    use prost_types::value::Kind;
+    let text =
+        |v: &prost_types::Value| matches!(v.kind, Some(Kind::StringValue(_) | Kind::NullValue(_)));
+    match (&v.kind, array) {
+        (Some(Kind::ListValue(l)), true) => l.values.iter().all(text),
+        (_, false) => text(v),
+        _ => false,
+    }
 }
 
 /// Why production Spanner's JSON parser rejects `s` (nlohmann's message), with the SQL engine.

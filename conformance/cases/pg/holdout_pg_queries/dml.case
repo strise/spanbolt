@@ -1,0 +1,331 @@
+# #228: INSERT/UPDATE/DELETE with RETURNING, batch and partitioned DML, reads after DML.
+dialect: postgresql
+tags: pg pg_queries pg_dml
+schema:
+  CREATE TABLE accounts (
+    account_id bigint NOT NULL,
+    owner varchar(50) NOT NULL,
+    balance bigint NOT NULL DEFAULT 0,
+    rate double precision,
+    ratio real,
+    active boolean,
+    opened date,
+    token bytea,
+    touched_at timestamptz,
+    PRIMARY KEY (account_id)
+  );
+  CREATE INDEX accounts_by_owner ON accounts (owner)
+insert accounts cols=account_id,owner,balance,rate,ratio,active,opened,token,touched_at:
+  [1, "ann", 100, 0.5, 0.25, true, "2020-01-01", "AQ==", "2024-01-01T00:00:00Z"]
+  [2, "bob", 0, null, null, false, "2021-06-30", null, null]
+  [3, "ann", -20, 1.0, 1.5, null, null, "AgM=", "2024-03-01T12:00:00.5Z"]
+
+case insert_returning_all_types
+dml:
+  INSERT INTO accounts (account_id, owner, balance, rate, ratio, active, opened, token, touched_at)
+  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+  RETURNING account_id, owner, balance, rate, ratio, active, opened, token, touched_at
+params:
+  @p1 INT64 = 10
+  @p2 STRING = "cy"
+  @p3 INT64 = 7
+  @p4 FLOAT64 = 2.5
+  @p5 FLOAT32 = 0.5
+  @p6 BOOL = true
+  @p7 DATE = "2023-02-28"
+  @p8 BYTES = "/w=="
+  @p9 TIMESTAMP = "2024-05-05T05:05:05.000005Z"
+expect:
+  count: 1
+  columns: account_id INT64, owner STRING, balance INT64, rate FLOAT64, ratio FLOAT32, active BOOL, opened DATE, token BYTES, touched_at TIMESTAMP
+  ["10","cy","7",2.5,0.5,true,"2023-02-28","/w==","2024-05-05T05:05:05.000005Z"]
+expect@spanner:
+  same
+read accounts cols=account_id,owner,balance,rate,ratio,active,opened,token,touched_at:
+  [10]
+expect:
+  columns: account_id INT64, owner STRING, balance INT64, rate FLOAT64, ratio FLOAT32, active BOOL, opened DATE, token BYTES, touched_at TIMESTAMP
+  ["10","cy","7",2.5,0.5,true,"2023-02-28","/w==","2024-05-05T05:05:05.000005Z"]
+expect@spanner:
+  same
+
+case insert_multi_row_and_select
+dml:
+  INSERT INTO accounts (account_id, owner) VALUES (20, 'dee'), (21, 'eve') RETURNING *
+expect:
+  count: 2
+  columns: account_id INT64, owner STRING, balance INT64, rate FLOAT64, ratio FLOAT32, active BOOL, opened DATE, token BYTES, touched_at TIMESTAMP
+  ["20","dee","0",null,null,null,null,null,null]
+  ["21","eve","0",null,null,null,null,null,null]
+expect@spanner:
+  same
+query:
+  SELECT account_id, balance FROM accounts WHERE balance = 0 ORDER BY account_id
+expect:
+  columns: account_id INT64, balance INT64
+  ["2","0"]
+  ["20","0"]
+  ["21","0"]
+expect@spanner:
+  same
+read accounts cols=account_id,owner index=accounts_by_owner:
+  ["eve"]
+expect:
+  columns: account_id INT64, owner STRING
+  ["21","eve"]
+expect@spanner:
+  same
+dml:
+  INSERT INTO accounts (account_id, owner, balance)
+  SELECT account_id + 100, owner, balance * 2 FROM accounts WHERE owner = $1
+  RETURNING account_id, balance
+params:
+  @p1 STRING = "ann"
+expect:
+  count: 2
+  columns: account_id INT64, balance INT64
+  ["103","-40"]
+  ["101","200"]
+expect@spanner:
+  same
+query:
+  SELECT count(*) FROM accounts
+expect:
+  columns: count INT64
+  ["7"]
+expect@spanner:
+  same
+read accounts cols=account_id,owner,balance:
+  range [100] .. [200]
+expect:
+  columns: account_id INT64, owner STRING, balance INT64
+  ["101","ann","200"]
+  ["103","ann","-40"]
+expect@spanner:
+  same
+
+case update_returning
+dml:
+  UPDATE accounts SET balance = balance + $1, active = NOT active, rate = $2
+  WHERE owner = $3
+  RETURNING account_id, balance, active, rate, balance - $1 AS before
+params:
+  @p1 INT64 = 5
+  @p2 FLOAT64 = null
+  @p3 STRING = "ann"
+expect:
+  count: 2
+  columns: account_id INT64, balance INT64, active BOOL, rate FLOAT64, before INT64
+  ["1","105",false,null,"100"]
+  ["3","-15",null,null,"-20"]
+expect@spanner:
+  same
+read accounts cols=account_id,balance,active,rate:
+  all
+expect:
+  columns: account_id INT64, balance INT64, active BOOL, rate FLOAT64
+  ["1","105",false,null]
+  ["2","0",false,null]
+  ["3","-15",null,null]
+expect@spanner:
+  same
+dml:
+  UPDATE accounts SET owner = 'zed' WHERE account_id = 99 RETURNING account_id
+expect:
+  count: 0
+  columns: account_id INT64
+expect@spanner:
+  same
+query:
+  SELECT owner FROM accounts ORDER BY account_id
+expect:
+  columns: owner STRING
+  ["ann"]
+  ["bob"]
+  ["ann"]
+expect@spanner:
+  same
+
+case delete_returning
+dml:
+  DELETE FROM accounts WHERE opened < $1 OR opened IS NULL RETURNING account_id, owner, token
+params:
+  @p1 DATE = "2021-01-01"
+expect:
+  count: 2
+  columns: account_id INT64, owner STRING, token BYTES
+  ["1","ann","AQ=="]
+  ["3","ann","AgM="]
+expect@spanner:
+  same
+read accounts cols=account_id,owner:
+  all
+expect:
+  columns: account_id INT64, owner STRING
+  ["2","bob"]
+expect@spanner:
+  same
+query:
+  SELECT account_id FROM accounts /*@ FORCE_INDEX = accounts_by_owner */ WHERE owner = 'ann'
+expect:
+  columns: account_id INT64
+expect@spanner:
+  same
+
+case dml_without_returning
+dml:
+  UPDATE accounts SET touched_at = $1 WHERE touched_at IS NOT NULL
+params:
+  @p1 TIMESTAMP = "2025-01-01T00:00:00Z"
+expect:
+  count: 2
+expect@spanner:
+  same
+dml:
+  DELETE FROM accounts WHERE account_id = 2
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT account_id, touched_at FROM accounts ORDER BY account_id
+expect:
+  columns: account_id INT64, touched_at TIMESTAMP
+  ["1","2025-01-01T00:00:00Z"]
+  ["3","2025-01-01T00:00:00Z"]
+expect@spanner:
+  same
+
+case dml_in_transaction
+begin txn=t
+dml txn=t:
+  INSERT INTO accounts (account_id, owner, balance) VALUES (30, 'fay', 1)
+expect:
+  count: 1
+expect@spanner:
+  same
+dml txn=t:
+  UPDATE accounts SET balance = balance + 1 WHERE account_id = 30 RETURNING balance
+expect:
+  count: 1
+  columns: balance INT64
+  ["2"]
+expect@spanner:
+  same
+query txn=t:
+  SELECT account_id, balance FROM accounts WHERE account_id >= 3 ORDER BY account_id
+expect:
+  columns: account_id INT64, balance INT64
+  ["3","-20"]
+  ["30","2"]
+expect@spanner:
+  same
+rollback txn=t
+read accounts cols=account_id:
+  [30]
+expect:
+  columns: account_id INT64
+expect@spanner:
+  same
+
+case batch_dml_all_ok
+batch:
+  INSERT INTO accounts (account_id, owner) VALUES (40, 'gil');
+  UPDATE accounts SET balance = 1 WHERE owner = 'ann';
+  DELETE FROM accounts WHERE account_id = 2
+expect:
+  counts: [1,2,1]
+expect@spanner:
+  same
+read accounts cols=account_id,owner,balance:
+  all
+expect:
+  columns: account_id INT64, owner STRING, balance INT64
+  ["1","ann","1"]
+  ["3","ann","1"]
+  ["40","gil","0"]
+expect@spanner:
+  same
+
+case batch_dml_stops_at_error
+batch:
+  UPDATE accounts SET balance = balance + 1 WHERE account_id = 1;
+  INSERT INTO accounts (account_id, owner) VALUES (1, 'dup');
+  DELETE FROM accounts WHERE account_id = 3
+expect:
+  counts: [1]
+  error: ALREADY_EXISTS
+  message: Failed to insert row with primary key ({pk#account_id:1}) due to previously existing row
+expect@spanner:
+  counts: [1]
+  error: ALREADY_EXISTS
+  message: Row [1] in table accounts already exists
+read accounts cols=account_id,balance:
+  all
+expect:
+  columns: account_id INT64, balance INT64
+  ["1","100"]
+  ["2","0"]
+  ["3","-20"]
+expect@spanner:
+  same
+
+case partitioned_dml
+pdml:
+  UPDATE accounts SET active = false WHERE active IS NULL
+expect:
+  count: 1
+expect@spanner:
+  same
+pdml:
+  DELETE FROM accounts WHERE balance < 0
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT account_id, active FROM accounts ORDER BY account_id
+expect:
+  columns: account_id INT64, active BOOL
+  ["1",true]
+  ["2",false]
+expect@spanner:
+  same
+
+case mutations_then_sql
+insert accounts cols=account_id,owner,balance,opened:
+  [50, "hal", 5, "2022-02-02"]
+insert_or_update accounts cols=account_id,owner,balance:
+  [1, "ann", 999]
+  [51, "ida", 0]
+replace accounts cols=account_id,owner:
+  [2, "bob"]
+delete accounts:
+  [3]
+query:
+  SELECT account_id, owner, balance, opened, active FROM accounts ORDER BY account_id
+expect:
+  columns: account_id INT64, owner STRING, balance INT64, opened DATE, active BOOL
+  ["1","ann","999","2020-01-01",true]
+  ["2","bob","0",null,null]
+  ["50","hal","5","2022-02-02",null]
+  ["51","ida","0",null,null]
+expect@spanner:
+  same
+dml:
+  UPDATE accounts SET balance = balance + 1 WHERE account_id IN (50, 51) RETURNING account_id, balance
+expect:
+  count: 2
+  columns: account_id INT64, balance INT64
+  ["50","6"]
+  ["51","1"]
+expect@spanner:
+  same
+read accounts cols=account_id,balance:
+  range [50] .. [51]
+expect:
+  columns: account_id INT64, balance INT64
+  ["50","6"]
+  ["51","1"]
+expect@spanner:
+  same

@@ -203,7 +203,7 @@ pub fn prod_write_error(
 }
 
 /// Production Spanner's error for a write of a JSON number that its JSON type can't hold exactly,
-/// such as `59.86062832`, which it prints as `59.860628319999996`. The emulator accepts and rounds it.
+/// such as `69.83048462`, which it prints as `69.83048461999999`. The emulator accepts and rounds it.
 pub fn prod_json_number_error(
     cat: &spanbolt_storage::Catalog,
     w: &pb::mutation::Write,

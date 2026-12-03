@@ -57,10 +57,19 @@ the C ABI.
 
 - GoogleSQL has no wire form for values of extended types, so the patch gives `PG.NUMERIC` and
   `PG.JSONB` one: the normalized text in `ValueProto.string_value`, with the type as
-  `TYPE_EXTENDED` and `extended_type_name` `PG.NUMERIC` / `PG.JSONB`. The Rust planner folds
-  `pg.cast_to_{double,float,int64,string}` of a NUMERIC literal (`score > 1.5`, `VALUES (1.5)` into
-  a double column) the way the emulator evaluates it; any other use of a NUMERIC or JSONB value is
-  UNIMPLEMENTED until #229.
+  `TYPE_EXTENDED` and `extended_type_name` `PG.NUMERIC` / `PG.JSONB`. Columns and parameters of
+  `PG.NUMERIC`, `PG.JSONB` and `PG.OID` (and arrays of them) resolve to spanner_pg's own types
+  (`spanbolt::pg::ExtendedType`). The Rust side keeps numeric as PostgreSQL's text
+  (`crates/storage/src/pg_numeric.rs`), jsonb as normalised text (`pg_jsonb.rs`) and oid as an
+  INT64 typed `PG.OID`; casts between them and the plain types are in `crates/sql/src/func_pg.rs`.
+  Arithmetic, jsonb operators and the other `pg.*` functions on them are UNIMPLEMENTED until #230.
+- The emulator hashes numerics by their text in GROUP BY, DISTINCT, equality joins and
+  UNION/INTERSECT/EXCEPT, so `1.5` and `1.50` stay apart there; `=` and `IN` compare by value.
+  `--emulator-compat` does the same (`Key::grouping` in `crates/sql/src/value_ops.rs`); Cloud
+  Spanner and spanbolt's default compare by value everywhere (`pg/numeric/*_by_value`). Not copied:
+  with `ORDER BY` on the grouping column the emulator merged `1.5` with `1.50` but not `0` with
+  `0.0` in one probe, which no rule explains. Production refuses `count` over a numeric
+  (`Postgres function count(numeric) is not supported`), and so does the default mode.
 - Every translation calls `SetLatestSchema` on spanner_pg's process-wide system catalog, with the
   schema its function catalog carries. Ours carries none (`nullptr`), so concurrent translations
   against different databases don't interfere. If database state is ever needed (default time

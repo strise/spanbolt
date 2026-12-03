@@ -518,10 +518,17 @@ fn project(
 }
 
 /// `prod_messages` words key errors as production Spanner does and rejects JSON numbers it can't
-/// hold exactly.
+/// hold exactly and numeric text its parser refuses.
 fn mutation(cat: &Catalog, m: &pb::Mutation, prod_messages: bool) -> Result<Mutation, Status> {
     use pb::mutation::Operation as Op;
     let write = |kind, w: &pb::mutation::Write| {
+        // Production's PG.NUMERIC parser runs before the value decodes.
+        if let Some(e) = prod_messages
+            .then(|| convert::prod_pg_numeric_error(cat, w))
+            .flatten()
+        {
+            return Err(e);
+        }
         let m = Mutation::write(cat, kind, &w.table, &w.columns, &w.values).map_err(|e| {
             match prod_messages {
                 true => convert::prod_write_error(cat, w, e),

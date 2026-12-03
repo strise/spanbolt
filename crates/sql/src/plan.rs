@@ -2383,7 +2383,30 @@ impl<'c> Planner<'c> {
             return Err(unimplemented("This aggregate modifier"));
         }
         crate::validate::function(full_fn_name(base))?;
-        let kind = AggKind::parse(fn_name(base))?;
+        let first_arg = base.argument_list.first().and_then(|a| type_of(a).ok());
+        // Production has no count over a PostgreSQL numeric (count of numeric[] is fine).
+        if !self.opts.emulator_compat
+            && fn_name(base) == "count"
+            && first_arg == Some(Type::PgNumeric)
+        {
+            return Err(Error::new(
+                Code::Unimplemented,
+                "Postgres function count(numeric) is not supported",
+            ));
+        }
+        let kind = match AggKind::parse(fn_name(base))? {
+            // Production averages reals in double with a running mean; bigints and numerics
+            // are a numeric sum divided by the count in both modes.
+            AggKind::PgAvg
+                if !self.opts.emulator_compat
+                    && !first_arg
+                        .as_ref()
+                        .is_some_and(|t| matches!(t, Type::Int64 | Type::PgNumeric)) =>
+            {
+                AggKind::PgMean
+            }
+            kind => kind,
+        };
         let mut args = Vec::new();
         for a in &base.argument_list {
             args.push(self.expr(a, scope)?);
@@ -2915,7 +2938,7 @@ impl<'c> Planner<'c> {
         if let Some(ev) = self.graph_call(&name, b, scope)? {
             return Ok(ev);
         }
-        if let Some(v) = crate::func_pg::numeric_literal_cast(&name, b) {
+        if let Some(v) = crate::func_pg::numeric_literal_cast(&name, b, self.opts.emulator_compat) {
             return Ok(Arc::new(move |_: &Cx, _: &Env| v.clone()));
         }
         let safe = b.error_mode.and_then(|m| ErrorMode::try_from(m).ok())

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use prost_types::value::Kind;
 use spanbolt_ddl::{Dialect, Schema};
 use spanbolt_proto::spanner as pb;
-use spanbolt_sql::{Engine, Txn};
+use spanbolt_sql::{Engine, Options, Txn};
 use spanbolt_storage::{DbState, Mutation, WriteKind};
 use spanbolt_txn::{Clock, Database, ReadOnlyTxn, ReadWriteTxn};
 
@@ -131,11 +131,6 @@ fn primary_key_equality_is_a_point_lookup() {
             "SELECT name FROM singers WHERE id = $1",
             &[("p1", pb::TypeCode::Int64, "3")],
         ),
-        // An all-digit name binds `$1`, as in the emulator.
-        request(
-            "SELECT name FROM singers WHERE id = $1",
-            &[("1", pb::TypeCode::Int64, "3")],
-        ),
     ] {
         let p = plan(&e, &db, &req);
         assert!(p.contains("Scan Table(singers): key prefix 1"), "{p}");
@@ -172,4 +167,88 @@ fn key_prefix_range_and_index_lookups() {
     let p = plan(&e, &db, &req);
     assert!(p.contains("key prefix 0 + range"), "{p}");
     assert_eq!(run(&e, &db, &req), ["3"]);
+}
+
+fn execute(
+    e: &Engine,
+    db: &Arc<Database>,
+    req: &pb::ExecuteSqlRequest,
+) -> Result<Vec<String>, String> {
+    let txn = ReadOnlyTxn::new(db.latest());
+    e.execute_sql(db, Txn::ReadOnly(&txn), req)
+        .map(|rs| {
+            rs.rows
+                .iter()
+                .map(|r| r.values.iter().map(text).collect::<Vec<_>>().join("|"))
+                .collect()
+        })
+        .map_err(|err| err.to_string())
+}
+
+#[test]
+fn parameter_names_follow_production_or_the_emulator() {
+    let db = database();
+    let prod = Engine::default();
+    let emulator = Engine::new(Options {
+        emulator_compat: true,
+    });
+    let digit = request(
+        "SELECT name FROM singers WHERE id = $1",
+        &[("1", pb::TypeCode::Int64, "3")],
+    );
+    // Production takes only `p1` .. `p65535`; the emulator binds `$1` from `1`.
+    let err = execute(&prod, &db, &digit).expect_err("production refuses `1`");
+    assert!(err.contains("Invalid parameter name: 1."), "{err}");
+    assert_eq!(execute(&emulator, &db, &digit), Ok(vec!["Bob".to_string()]));
+    let p = plan(&emulator, &db, &digit);
+    assert!(p.contains("Scan Table(singers): key prefix 1"), "{p}");
+
+    let other = request(
+        "SELECT name FROM singers WHERE id = $1",
+        &[
+            ("p1", pb::TypeCode::Int64, "3"),
+            ("foo", pb::TypeCode::Int64, "1"),
+        ],
+    );
+    for e in [&prod, &emulator] {
+        let err = execute(e, &db, &other).expect_err("`foo` is no parameter name");
+        assert!(err.contains("Invalid parameter name: foo."), "{err}");
+    }
+}
+
+#[test]
+fn production_avg_does_not_overflow() {
+    let db = database();
+    let req = request(
+        "SELECT avg(1.7e308::float8) FROM singers WHERE id IN (1, 2)",
+        &[],
+    );
+    assert_eq!(
+        execute(&Engine::default(), &db, &req),
+        Ok(vec![1.7e308_f64.to_string()])
+    );
+    let emulator = Engine::new(Options {
+        emulator_compat: true,
+    });
+    let err = execute(&emulator, &db, &req).expect_err("the emulator's sum overflows");
+    assert!(err.contains("double overflow"), "{err}");
+}
+
+#[test]
+fn production_escapes_a_message_that_spans_lines() {
+    let db = database();
+    let req = request("SELECT nope FROM singers", &[]);
+    let prod = execute(&Engine::default(), &db, &req).expect_err("unknown column");
+    let emulator = Engine::new(Options {
+        emulator_compat: true,
+    });
+    let emu = execute(&emulator, &db, &req).expect_err("unknown column");
+    assert!(
+        prod.contains(r#"column \"nope\" does not exist\nHint: Perhaps"#),
+        "{prod:?}"
+    );
+    assert!(
+        emu.contains("column \"nope\" does not exist\nHint: Perhaps"),
+        "{emu:?}"
+    );
 }

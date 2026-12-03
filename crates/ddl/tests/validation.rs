@@ -1409,3 +1409,107 @@ fn drop_names_dependent_views() {
     leaf.apply(&parse_statement("DROP VIEW W").unwrap())
         .unwrap();
 }
+
+/// Applies `stmts` to an empty schema, then `sql` in production (`prod`) or emulator mode, and
+/// returns the error's message.
+fn error_after(stmts: &[&str], prod: bool, sql: &str) -> String {
+    let mut s = Schema::default();
+    for stmt in stmts {
+        s.apply(&parse_statement(stmt).unwrap())
+            .unwrap_or_else(|e| panic!("{stmt}: {e}"));
+    }
+    let stmt = parse_statement(sql).unwrap();
+    let e = if prod {
+        s.apply(&stmt)
+    } else {
+        s.apply_emulator_compat(&stmt)
+    };
+    kind(&e.expect_err(sql)).1.to_string()
+}
+
+#[test]
+fn drop_table_names_the_views_over_it() {
+    let schema = [
+        "CREATE TABLE T (K INT64 NOT NULL, V INT64) PRIMARY KEY (K)",
+        "CREATE VIEW V_second SQL SECURITY INVOKER AS SELECT T.V AS V FROM T",
+        "CREATE VIEW V_first SQL SECURITY INVOKER AS SELECT T.K AS K FROM T",
+    ];
+    assert_eq!(
+        error_after(&schema, true, "DROP TABLE T"),
+        "Cannot drop TABLE `T` on which there are dependent views: `V_first`, `V_second`."
+    );
+    // The emulator names the first view created over it.
+    assert_eq!(
+        error_after(&schema, false, "DROP TABLE T"),
+        "Cannot drop TABLE `T` on which there are dependent views: V_second."
+    );
+}
+
+#[test]
+fn drop_sequence_used_by_a_default() {
+    let schema = [
+        "CREATE SEQUENCE Seq OPTIONS (sequence_kind = 'bit_reversed_positive')",
+        "CREATE TABLE U (K INT64 NOT NULL, N INT64 DEFAULT (GET_NEXT_SEQUENCE_VALUE(SEQUENCE Seq))) PRIMARY KEY (K)",
+        "CREATE TABLE A (K INT64 NOT NULL DEFAULT (GET_NEXT_SEQUENCE_VALUE(SEQUENCE Seq))) PRIMARY KEY (K)",
+    ];
+    assert_eq!(
+        error_after(&schema, true, "DROP SEQUENCE Seq"),
+        "Cannot drop SEQUENCE `Seq` on which there are dependent columns: A.K, U.N."
+    );
+    assert_eq!(
+        error_after(&schema, false, "DROP SEQUENCE Seq"),
+        "Cannot drop SEQUENCE `Seq` on which there is a dependent column: U.N."
+    );
+    // PostgreSQL's nextval('seq') translates to the name as a string.
+    let pg = [
+        "CREATE SEQUENCE seq OPTIONS (sequence_kind = 'bit_reversed_positive')",
+        "CREATE TABLE items (id INT64 NOT NULL DEFAULT (GET_NEXT_SEQUENCE_VALUE(\"seq\"))) PRIMARY KEY (id)",
+    ];
+    assert_eq!(
+        error_after(&pg, true, "DROP SEQUENCE seq"),
+        "Cannot drop SEQUENCE `seq` on which there are dependent columns: items.id."
+    );
+    let mut s = Schema::default();
+    for stmt in [
+        schema[0],
+        "CREATE SEQUENCE Other OPTIONS (sequence_kind = 'bit_reversed_positive')",
+        "CREATE TABLE U (K INT64 NOT NULL, N INT64 DEFAULT (GET_NEXT_SEQUENCE_VALUE(SEQUENCE Seq))) PRIMARY KEY (K)",
+        "DROP SEQUENCE Other",
+        "ALTER TABLE U ALTER COLUMN N DROP DEFAULT",
+        "DROP SEQUENCE Seq",
+    ] {
+        s.apply(&parse_statement(stmt).unwrap())
+            .unwrap_or_else(|e| panic!("{stmt}: {e}"));
+    }
+}
+
+#[test]
+fn reversed_skip_range() {
+    let create = "CREATE SEQUENCE s OPTIONS (sequence_kind = 'bit_reversed_positive', skip_range_min = 10, skip_range_max = 1)";
+    assert_eq!(
+        error_after(&[], true, create),
+        "Sequence s has invalid skip_range_min option: 10. `skip_range_min` has to be lesser than or equal to `skip_range_max`."
+    );
+    assert_eq!(
+        error_after(&[], false, create),
+        "`skip_range_min` has to be lesser than or equal to `skip_range_max`"
+    );
+    let schema = [
+        "CREATE SEQUENCE s OPTIONS (sequence_kind = 'bit_reversed_positive', skip_range_min = 1, skip_range_max = 5)",
+    ];
+    let alter = "ALTER SEQUENCE s SET OPTIONS (skip_range_min = 10)";
+    assert_eq!(
+        error_after(&schema, false, alter),
+        "`skip_range_min` has to be lesser than or equal to `skip_range_max`"
+    );
+    // The failed ALTER leaves the sequence as it was.
+    let mut s = Schema::default();
+    s.apply(&parse_statement(schema[0]).unwrap()).unwrap();
+    s.apply(&parse_statement(alter).unwrap()).unwrap_err();
+    assert!(
+        s.sequences["s"]
+            .options
+            .iter()
+            .any(|(k, v)| k == "skip_range_min" && v == "1")
+    );
+}

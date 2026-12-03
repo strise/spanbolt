@@ -65,14 +65,21 @@ pub(crate) fn check_option(stmt: &str, value: &str, emulator: bool) -> Result<()
     }
     match period {
         Some(p) if (MIN..=MAX).contains(&p) => Ok(()),
-        Some(_) => Err(DdlError::Syntax(
-            "Option must be a value in the range [`1h`, `7d`].".into(),
-        )),
+        Some(_) => Err(DdlError::Syntax(RANGE_ERROR.into())),
         None => Err(DdlError::Syntax(format!(
             "Error parsing Spanner DDL statement: {stmt} : Cannot parse '{text}' as a valid \
              timestamp"
         ))),
     }
+}
+
+/// Production's error for a period outside `[1h, 7d]`.
+pub const RANGE_ERROR: &str = "Option must be a value in the range [`1h`, `7d`].";
+
+/// Whether production takes `period` (`30m`, `2d`) as a `version_retention_period`; `None` when
+/// it doesn't parse.
+pub fn in_production_range(period: &str) -> Option<bool> {
+    parse_period(period).map(|p| (MIN..=MAX).contains(&p))
 }
 
 fn invalid_emulator(text: &str) -> DdlError {

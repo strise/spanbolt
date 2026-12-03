@@ -1,0 +1,36 @@
+# Sequence options Spanner checks when a sequence is created or altered.
+tags: ddl
+
+case skip_range_reversed
+ddl:
+  CREATE SEQUENCE s OPTIONS (sequence_kind = 'bit_reversed_positive', skip_range_min = 10, skip_range_max = 1)
+expect:
+  error: FAILED_PRECONDITION
+  message: `skip_range_min` has to be lesser than or equal to `skip_range_max`
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Sequence s has invalid skip_range_min option: 10. `skip_range_min` has to be lesser than or equal to `skip_range_max`.
+get_ddl
+expect:
+  statements:
+expect@spanner:
+  same
+
+case alter_skip_range_reversed
+ddl:
+  CREATE SEQUENCE s OPTIONS (sequence_kind = 'bit_reversed_positive', skip_range_min = 1, skip_range_max = 5)
+ddl:
+  ALTER SEQUENCE s SET OPTIONS (skip_range_min = 10)
+expect:
+  error: FAILED_PRECONDITION
+  message: `skip_range_min` has to be lesser than or equal to `skip_range_max`
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Sequence s has invalid skip_range_min option: 10. `skip_range_min` has to be lesser than or equal to `skip_range_max`.
+get_ddl
+expect:
+  statements:
+  "CREATE SEQUENCE s OPTIONS (\n  sequence_kind = 'bit_reversed_positive',\n  skip_range_min = 1,\n  skip_range_max = 5)"
+expect@spanner:
+  statements:
+  "CREATE SEQUENCE s OPTIONS (\n  sequence_kind = 'bit_reversed_positive',\n  skip_range_min = 1,\n  skip_range_max = 5\n)"

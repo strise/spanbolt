@@ -87,3 +87,29 @@ expect:
 expect@spanner:
   error: NOT_FOUND
   message: VIEW not found: nope
+
+case drop_table_with_two_views
+ddl:
+  CREATE VIEW v_first SQL SECURITY INVOKER AS SELECT id FROM singers;
+  CREATE VIEW v_second SQL SECURITY INVOKER AS SELECT name FROM singers
+ddl:
+  DROP TABLE singers
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot drop TABLE `singers` on which there are dependent views: v_first.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot drop TABLE `singers` on which there are dependent views: `v_first`, `v_second`.
+
+case drop_table_with_two_views_created_out_of_order
+ddl:
+  CREATE VIEW v_second SQL SECURITY INVOKER AS SELECT name FROM singers;
+  CREATE VIEW v_first SQL SECURITY INVOKER AS SELECT id FROM singers
+ddl:
+  DROP TABLE singers
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot drop TABLE `singers` on which there are dependent views: v_second.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot drop TABLE `singers` on which there are dependent views: `v_first`, `v_second`.

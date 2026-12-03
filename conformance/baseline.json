@@ -91,9 +91,9 @@
     "ddl": {
       "error": 0,
       "fail": 8,
-      "pass": 725,
+      "pass": 729,
       "skipped": 10,
-      "total": 750,
+      "total": 754,
       "unimplemented": 7
     },
     "diverges-from-emulator": {
@@ -195,9 +195,9 @@
     "information_schema": {
       "error": 0,
       "fail": 0,
-      "pass": 49,
+      "pass": 63,
       "skipped": 0,
-      "total": 49,
+      "total": 63,
       "unimplemented": 0
     },
     "int64": {
@@ -315,10 +315,18 @@
     "pg": {
       "error": 0,
       "fail": 0,
-      "pass": 530,
+      "pass": 548,
       "skipped": 1,
-      "total": 532,
+      "total": 550,
       "unimplemented": 1
+    },
+    "pg_catalog": {
+      "error": 0,
+      "fail": 0,
+      "pass": 9,
+      "skipped": 0,
+      "total": 9,
+      "unimplemented": 0
     },
     "pg_dml": {
       "error": 0,
@@ -7833,6 +7841,46 @@
     },
     {
       "detail": null,
+      "name": "pg/catalog_numeric_jsonb/columns",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "information_schema",
+        "pg_catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/catalog_numeric_jsonb/columns_added_later",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "information_schema",
+        "pg_catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/catalog_numeric_jsonb/index_columns",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "information_schema",
+        "pg_catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/catalog_numeric_jsonb/attributes",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "information_schema",
+        "pg_catalog"
+      ]
+    },
+    {
+      "detail": null,
       "name": "pg/ddl_alter/add_and_drop_columns",
       "status": "pass",
       "tags": [
@@ -7978,6 +8026,42 @@
       "status": "pass",
       "tags": [
         "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_batch/missing_table",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_batch/duplicate_column_third",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_batch/index_on_jsonb",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_batch/syntax_error",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
       ]
     },
     {
@@ -9310,6 +9394,56 @@
         "pg",
         "dml",
         "errors"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/generated_names/managed_indexes",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "information_schema",
+        "pg_catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/generated_names/pg_indexes",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "information_schema",
+        "pg_catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/generated_names/constraints",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "information_schema",
+        "pg_catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/generated_names/referential_constraints",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "information_schema",
+        "pg_catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/generated_names/added_by_alter",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "information_schema",
+        "pg_catalog"
       ]
     },
     {
@@ -12342,6 +12476,51 @@
     },
     {
       "detail": null,
+      "name": "pg/spanner_sys/tables",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "information_schema"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/spanner_sys/tables_not_in_pg_class",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "information_schema"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/spanner_sys/column_counts",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "information_schema"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/spanner_sys/columns",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "information_schema"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/spanner_sys/columns_of_one_view",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "information_schema"
+      ]
+    },
+    {
+      "detail": null,
       "name": "read/filtered_index/read_all",
       "status": "pass",
       "tags": [
@@ -13768,7 +13947,7 @@
       ]
     },
     {
-      "detail": "line 259:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-12-03T21:20:39.089086Z\"]",
+      "detail": "line 259:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-12-03T21:48:39.153205Z\"]",
       "name": "sql/commit_timestamp_columns/add_column_on_update",
       "status": "fail",
       "tags": [
@@ -13978,7 +14157,7 @@
       ]
     },
     {
-      "detail": "line 558:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-12-03T21:20:39.095128Z\"]",
+      "detail": "line 558:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-12-03T21:48:39.161667Z\"]",
       "name": "sql/commit_timestamp_columns/add_column_default_pending",
       "status": "fail",
       "tags": [
@@ -13998,7 +14177,7 @@
       ]
     },
     {
-      "detail": "line 12:\n  status: expected FAILED_PRECONDITION, got OK\nline 19:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-12-03T21:20:39.097323Z\"]",
+      "detail": "line 12:\n  status: expected FAILED_PRECONDITION, got OK\nline 19:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-12-03T21:48:39.165566Z\"]",
       "name": "sql/commit_timestamp_generated_key/mutation_insert",
       "status": "fail",
       "tags": [
@@ -14007,7 +14186,7 @@
       ]
     },
     {
-      "detail": "line 28:\n  status: expected FAILED_PRECONDITION, got OK\nline 35:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-12-03T21:20:39.097069Z\"]",
+      "detail": "line 28:\n  status: expected FAILED_PRECONDITION, got OK\nline 35:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-12-03T21:48:39.166583Z\"]",
       "name": "sql/commit_timestamp_generated_key/mutation_insert_or_update",
       "status": "fail",
       "tags": [
@@ -54874,13 +55053,13 @@
       ]
     }
   ],
-  "target": "127.0.0.1:57384",
+  "target": "127.0.0.1:52592",
   "totals": {
     "error": 0,
     "fail": 30,
-    "pass": 5955,
+    "pass": 5973,
     "skipped": 22,
-    "total": 6024,
+    "total": 6042,
     "unimplemented": 17
   },
   "unimplemented": "skip"

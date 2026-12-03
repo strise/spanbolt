@@ -1,0 +1,108 @@
+# PostgreSQL's formatting functions (#230): to_char, to_number, to_date and to_timestamp run
+# PostgreSQL's formatting.c through spanner_pg's evaluators, in the database's default time zone.
+dialect: postgresql
+schema:
+  CREATE TABLE events (
+    id bigint NOT NULL,
+    at timestamptz,
+    n numeric,
+    d double precision,
+    PRIMARY KEY (id)
+  )
+insert events cols=id,at,n,d:
+  [1, "2024-03-10T09:30:15.123456Z", "1234.5678", 1234.5678]
+  [2, "1999-12-31T23:59:59Z", "-0.5", -0.5]
+  [3, null, null, null]
+
+case to_char_numbers
+query:
+  SELECT to_char(1234::bigint, '9,999'), to_char(-12.5::numeric, 'S999.99'), to_char(0.5::float8, '0.000'), to_char(1234567::bigint, 'FM9G999G999')
+expect:
+  columns: to_char STRING, to_char STRING, to_char STRING, to_char STRING
+  [" 1,234"," -12.50"," 0.500","1,234,567"]
+expect@spanner:
+  same
+
+case to_char_columns
+query:
+  SELECT id, to_char(n, 'FM9999.99'), to_char(d, '9999.9'), to_char(at, 'YYYY-MM-DD HH24:MI:SS.US TZ') FROM events ORDER BY id
+expect:
+  columns: id INT64, to_char STRING, to_char STRING, to_char STRING
+  ["1","1234.57"," 1234.6","2024-03-10 01:30:15.123456 PST"]
+  ["2","-.5","    -.5","1999-12-31 15:59:59.000000 PST"]
+  ["3",null,null,null]
+expect@spanner:
+  same
+
+case to_char_timestamp_patterns
+query:
+  SELECT to_char(at, 'Day DD Month YYYY'), to_char(at, 'HH12:MI AM'), to_char(at, 'IYYY-IW-ID'), to_char(at, 'Q DDD J') FROM events WHERE id = 1
+expect:
+  columns: to_char STRING, to_char STRING, to_char STRING, to_char STRING
+  ["Sunday    10 March     2024","01:30 AM","2024-10-7","1 070 2460380"]
+expect@spanner:
+  same
+
+case to_char_interval
+query:
+  SELECT to_char(interval '1 day 3 hours 5 minutes', 'DD HH24:MI:SS')
+expect:
+  columns: to_char STRING
+  ["01 03:05:00"]
+expect@spanner:
+  same
+
+case to_number
+query:
+  SELECT to_number('12,454.8-', '99G999D9S'), to_number('$1,234.56', 'L9,999.99'), to_number('  12.5', '999.9')
+expect:
+  columns: to_number PG_NUMERIC, to_number PG_NUMERIC, to_number PG_NUMERIC
+  ["-12454.8","1234.56","12.5"]
+expect@spanner:
+  same
+
+case to_number_bad_format
+query:
+  SELECT to_number('12.5', 'XYZ')
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid input syntax for type numeric: " "
+expect@spanner:
+  same
+
+case to_date
+query:
+  SELECT to_date('05 Dec 2000', 'DD Mon YYYY'), to_date('2024-02-29', 'YYYY-MM-DD')
+expect:
+  columns: to_date DATE, to_date DATE
+  ["2000-12-05","2024-02-29"]
+expect@spanner:
+  same
+
+case to_date_out_of_range
+query:
+  SELECT to_date('2024-13-01', 'YYYY-MM-DD')
+expect:
+  error: INVALID_ARGUMENT
+  message: Date is out of supported range
+expect@spanner:
+  same
+
+case to_timestamp
+query:
+  SELECT to_timestamp('05 Dec 2000 10:11:12', 'DD Mon YYYY HH24:MI:SS'), to_timestamp('2024-03-10 01:02:03+05', 'YYYY-MM-DD HH24:MI:SSTZH')
+expect:
+  columns: to_timestamp TIMESTAMP, to_timestamp TIMESTAMP
+  ["2000-12-05T18:11:12Z","2024-03-09T20:02:03Z"]
+expect@spanner:
+  same
+
+case to_timestamp_bad_input
+query:
+  SELECT to_timestamp('not a date', 'YYYY-MM-DD')
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid value "not " for "YYYY" Detail: Value must be an integer.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid value \"not \" for \"YYYY\"\nDetail: Value must be an integer.

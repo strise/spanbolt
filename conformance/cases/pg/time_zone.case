@@ -1,0 +1,36 @@
+# The database's default time zone in PostgreSQL's time-zone dependent functions (#230):
+# to_char, extract, date_trunc and to_timestamp. It can only be set before the database has tables,
+# so these cases have none.
+dialect: postgresql
+
+case default_is_los_angeles
+query:
+  SELECT to_char('2024-03-10T09:30:15Z'::timestamptz, 'YYYY-MM-DD HH24:MI TZ'), extract(hour from '2024-03-10T09:30:15Z'::timestamptz), date_trunc('day', '2024-03-10T09:30:15Z'::timestamptz), '2024-03-10 01:02:03'::timestamptz, ('2024-03-10T09:30:15Z'::timestamptz)::text
+expect:
+  columns: to_char STRING, extract PG_NUMERIC, date_trunc TIMESTAMP, timestamptz TIMESTAMP, text STRING
+  ["2024-03-10 01:30 PST","1","2024-03-10T08:00:00Z","2024-03-10T09:02:03Z","2024-03-10 01:30:15-08"]
+expect@spanner:
+  same
+
+case database_time_zone
+ddl:
+  ALTER DATABASE "<dbid>" SET spanner.default_time_zone = 'Asia/Tokyo'
+query:
+  SELECT to_char('2024-03-10T09:30:15Z'::timestamptz, 'YYYY-MM-DD HH24:MI TZ'), extract(hour from '2024-03-10T09:30:15Z'::timestamptz), date_trunc('day', '2024-03-10T09:30:15Z'::timestamptz), to_timestamp('2024-03-10 09:00', 'YYYY-MM-DD HH24:MI')
+expect:
+  columns: to_char STRING, extract PG_NUMERIC, date_trunc TIMESTAMP, to_timestamp TIMESTAMP
+  ["2024-03-10 18:30 JST","18","2024-03-09T15:00:00Z","2024-03-10T16:00:00Z"]
+expect@spanner:
+  columns: to_char STRING, extract PG_NUMERIC, date_trunc TIMESTAMP, to_timestamp TIMESTAMP
+  ["2024-03-10 18:30 JST","18","2024-03-09T15:00:00Z","2024-03-10T00:00:00Z"]
+
+case utc
+ddl:
+  ALTER DATABASE "<dbid>" SET spanner.default_time_zone = 'UTC'
+query:
+  SELECT to_char('2024-03-10T09:30:15Z'::timestamptz, 'YYYY-MM-DD HH24:MI TZ'), date_trunc('month', '2024-03-01T03:00:00Z'::timestamptz)
+expect:
+  columns: to_char STRING, date_trunc TIMESTAMP
+  ["2024-03-10 09:30 GMT","2024-03-01T00:00:00Z"]
+expect@spanner:
+  same

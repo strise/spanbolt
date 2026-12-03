@@ -196,12 +196,13 @@ fn validate_exprs(
     }
     for ck in &t.checks {
         if only.is_none_or(|o| o.eq_ignore_ascii_case(&ck.name)) {
-            work.push((
-                ck.expr.clone(),
-                ExprKind::Check {
-                    name: ck.name.clone(),
-                },
-            ));
+            // The emulator analyses a CHECK before it names an unnamed one.
+            let name = if ck.generated_name {
+                "<unnamed>".to_string()
+            } else {
+                ck.name.clone()
+            };
+            work.push((ck.expr.clone(), ExprKind::Check { name }));
         }
     }
     // Cloud Spanner analyses the virtual generated columns that read an altered column again
@@ -425,12 +426,7 @@ fn apply_pg_schema(
             .apply(&stmt)
             .map_err(|e| production_pg_error(&stmt, ddl(e)))?;
     }
-    // spanner_pg has accepted the expressions; what the engine can't analyse yet (`pg.*`
-    // functions, #230) waits for their evaluation.
-    match validate_exprs(schema, &stmt, emulator_compat) {
-        Err(e) if e.code() != tonic::Code::Unimplemented => return Err(e),
-        _ => {}
-    }
+    validate_exprs(schema, &stmt, emulator_compat)?;
     pg.after_apply(schema, &stmt);
     check_index_determinism(schema, &stmt)?;
     Ok(checks)

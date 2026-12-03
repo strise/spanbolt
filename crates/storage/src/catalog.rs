@@ -78,6 +78,9 @@ pub struct TableMeta {
     /// The database's proto bundle, for the schema expressions of a table that has any
     /// (`computed`), so they can use its types.
     pub proto_bundle: Option<Arc<spanbolt_ddl::ProtoBundle>>,
+    /// In a PostgreSQL database: its schema expressions are spanner_pg's GoogleSQL translation,
+    /// which calls `pg.*` functions.
+    pub postgresql: bool,
 }
 
 impl TableMeta {
@@ -375,6 +378,7 @@ impl Catalog {
                 generated_order,
                 inputs,
                 proto_bundle: bundle.clone().filter(|_| computed),
+                postgresql: schema.dialect == spanbolt_ddl::Dialect::PostgreSql,
             });
         }
         for t in schema.tables.values() {

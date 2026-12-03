@@ -150,6 +150,27 @@ gsql_result gsql_pg_translate_expression(const gsql_catalog* catalog,
 gsql_result gsql_pg_translate_view(const gsql_catalog* catalog,
                                    const char* query, size_t query_len);
 
+// One PostgreSQL function at one signature, with the Cloud Spanner emulator's
+// evaluator (spanner_pg's, over PostgreSQL's own C code where it has one).
+// Immutable; any thread may call it. `json`:
+// {"name":"pg.to_char","args":["INT64","STRING"],"ret":"STRING",
+//  "time_zone":"America/Los_Angeles"} with spanbolt's type names; time_zone
+// is the database's default time zone. Returns NULL and sets *code (an
+// absl::StatusCode; UNIMPLEMENTED when the function has no evaluator) and
+// *error on failure.
+typedef struct gsql_pg_function gsql_pg_function;
+gsql_pg_function* gsql_pg_function_new(const char* json, size_t json_len,
+                                       int32_t* code, gsql_buf* error);
+// Evaluates the function. `args` is a serialized googlesql.ValueProto whose
+// array_value holds one value per argument (PG.NUMERIC and PG.JSONB as their
+// normalized text in string_value, PG.OID as int64_value). On OK, `proto`
+// holds the result as a serialized ValueProto in the same form. Errors carry
+// the emulator's status code and message. PostgreSQL's memory for the call is
+// freed before it returns.
+gsql_result gsql_pg_function_call(const gsql_pg_function* function,
+                                  const uint8_t* args, size_t args_len);
+void gsql_pg_function_free(gsql_pg_function* function);
+
 void gsql_buf_free(gsql_buf buf);
 
 #ifdef __cplusplus

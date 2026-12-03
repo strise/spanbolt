@@ -1,6 +1,9 @@
-//! The `pg.*` functions the PostgreSQL translator emits for plain-type comparisons, ordering and
-//! casts, and the casts between PostgreSQL's own types (numeric, jsonb, oid) and the plain ones.
-//! The rest (#230) stay UNIMPLEMENTED.
+//! The `pg.*` functions the PostgreSQL translator emits. Comparisons, ordering and the simple
+//! casts between PostgreSQL's own types (numeric, jsonb, oid) and the plain ones are here in Rust.
+//! Everything else runs the emulator's own evaluator in the shim (`googlesql_sys::pg::Function`):
+//! numeric arithmetic, to_char and friends, regular expressions, jsonb and date/time functions,
+//! which spanner_pg evaluates with PostgreSQL's C code. The handle is made when the call is
+//! planned, so a query that calls no such function never crosses the FFI.
 
 use googlesql_sys::proto::TypeKind;
 use googlesql_sys::proto::any_resolved_expr_proto::Node as E;
@@ -12,7 +15,7 @@ use spanbolt_storage::value::PgNumeric;
 use spanbolt_storage::{Code, Error, Result, Value};
 
 use crate::func::{ScalarFn, Sig, strict};
-use crate::types::Type;
+use crate::types::{Type, gsql_name};
 
 pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
     match sig.name {
@@ -46,7 +49,338 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
                 None => Err(Error::internal("bad pg.cast_to_* input")),
             }))
         }
+        // Cloud Spanner takes numerics here; the emulator's evaluator refuses them.
+        "pg.greatest" | "pg.least"
+            if !sig.emulator_compat && sig.args.iter().all(|t| *t == Type::PgNumeric) =>
+        {
+            let greatest = sig.name == "pg.greatest";
+            Some(crate::func::f(move |_, a| Ok(numeric_extreme(a, greatest))))
+        }
+        // Cloud Spanner quotes only where PostgreSQL must; the emulator always quotes.
+        "pg.quote_ident" if !sig.emulator_compat && matches!(sig.args, [Type::String(_)]) => {
+            Some(strict(|a| match &a[0] {
+                Value::String(s) => Ok(Value::String(quote_identifier(s).into())),
+                _ => Err(Error::internal("bad pg.quote_ident input")),
+            }))
+        }
+        name if name.starts_with("pg.") => evaluator(sig),
         _ => None,
+    }
+}
+
+/// PostgreSQL's GREATEST/LEAST over numerics: NULLs are skipped, NaN is above every number.
+fn numeric_extreme(a: &[Value], greatest: bool) -> Value {
+    let mut best: Option<&PgNumeric> = None;
+    for v in a {
+        let Value::PgNumeric(n) = v else { continue };
+        let better = best.is_none_or(|b| {
+            let ord = n.cmp_value(b);
+            if greatest { ord.is_gt() } else { ord.is_lt() }
+        });
+        if better {
+            best = Some(n);
+        }
+    }
+    best.map_or(Value::Null, |n| Value::PgNumeric(n.clone()))
+}
+
+/// PostgreSQL's keywords that are not UNRESERVED_KEYWORD (spanner_pg's `parser/kwlist.h`), which
+/// `quote_identifier` must quote.
+const QUOTED_KEYWORDS: &[&str] = &[
+    "all",
+    "analyse",
+    "analyze",
+    "and",
+    "any",
+    "array",
+    "as",
+    "asc",
+    "asymmetric",
+    "authorization",
+    "between",
+    "bigint",
+    "binary",
+    "bit",
+    "boolean",
+    "both",
+    "case",
+    "cast",
+    "char",
+    "character",
+    "check",
+    "coalesce",
+    "collate",
+    "collation",
+    "column",
+    "concurrently",
+    "constraint",
+    "create",
+    "cross",
+    "current_catalog",
+    "current_date",
+    "current_role",
+    "current_schema",
+    "current_time",
+    "current_timestamp",
+    "current_user",
+    "dec",
+    "decimal",
+    "default",
+    "deferrable",
+    "desc",
+    "distinct",
+    "do",
+    "else",
+    "end",
+    "except",
+    "exists",
+    "extract",
+    "false",
+    "fetch",
+    "float",
+    "for",
+    "foreign",
+    "freeze",
+    "from",
+    "full",
+    "grant",
+    "greatest",
+    "group",
+    "grouping",
+    "having",
+    "ilike",
+    "in",
+    "initially",
+    "inner",
+    "inout",
+    "int",
+    "integer",
+    "intersect",
+    "interval",
+    "into",
+    "is",
+    "isnull",
+    "join",
+    "json_array",
+    "json_arrayagg",
+    "json_object",
+    "json_objectagg",
+    "lateral",
+    "leading",
+    "least",
+    "left",
+    "like",
+    "limit",
+    "localtime",
+    "localtimestamp",
+    "national",
+    "natural",
+    "nchar",
+    "none",
+    "normalize",
+    "not",
+    "notnull",
+    "null",
+    "nullif",
+    "numeric",
+    "offset",
+    "on",
+    "only",
+    "or",
+    "order",
+    "out",
+    "outer",
+    "overlaps",
+    "overlay",
+    "placing",
+    "position",
+    "precision",
+    "primary",
+    "real",
+    "references",
+    "returning",
+    "right",
+    "row",
+    "select",
+    "session_user",
+    "setof",
+    "similar",
+    "smallint",
+    "some",
+    "ssd_to_hdd_spill_timespan",
+    "substring",
+    "symmetric",
+    "system_user",
+    "table",
+    "tablesample",
+    "then",
+    "time",
+    "timestamp",
+    "to",
+    "trailing",
+    "treat",
+    "trim",
+    "true",
+    "union",
+    "unique",
+    "user",
+    "using",
+    "values",
+    "varchar",
+    "variadic",
+    "verbose",
+    "when",
+    "where",
+    "window",
+    "with",
+    "xmlattributes",
+    "xmlconcat",
+    "xmlelement",
+    "xmlexists",
+    "xmlforest",
+    "xmlnamespaces",
+    "xmlparse",
+    "xmlpi",
+    "xmlroot",
+    "xmlserialize",
+    "xmltable",
+];
+
+/// PostgreSQL's `quote_identifier` (`utils/adt/ruleutils.c`): unchanged when it is a lower-case
+/// identifier and no keyword that needs quoting, else in double quotes with `"` doubled.
+fn quote_identifier(s: &str) -> String {
+    let safe = s
+        .bytes()
+        .next()
+        .is_some_and(|b| b.is_ascii_lowercase() || b == b'_')
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        && !QUOTED_KEYWORDS.contains(&s);
+    if safe {
+        s.to_string()
+    } else {
+        format!("\"{}\"", s.replace('"', "\"\""))
+    }
+}
+
+/// GoogleSQL functions the translator calls over PostgreSQL's types, with spanner_pg's
+/// evaluators in the emulator.
+const OVER_PG_TYPES: &[&str] = &[
+    "$add",
+    "$subtract",
+    "$multiply",
+    "$divide",
+    "$unary_minus",
+    "abs",
+    "ceil",
+    "floor",
+    "trunc",
+    "mod",
+    "div",
+    "$subscript",
+    "json_query_array",
+    "json_type",
+    "bool_array",
+    "float32_array",
+    "float64_array",
+    "int64_array",
+    "string_array",
+    "span_jsonb_set",
+];
+
+fn is_pg_type(t: &Type) -> bool {
+    match t {
+        Type::PgNumeric | Type::PgJsonb | Type::PgOid => true,
+        Type::Array(e) => is_pg_type(e),
+        _ => false,
+    }
+}
+
+/// A GoogleSQL function called over PostgreSQL's types (`$add` of two numerics, `$subscript`
+/// of a jsonb), which spanner_pg evaluates.
+pub fn over_pg_types(sig: &Sig) -> Option<ScalarFn> {
+    (OVER_PG_TYPES.contains(&sig.name) && sig.args.iter().any(is_pg_type))
+        .then(|| evaluator(sig))
+        .flatten()
+}
+
+/// absl status codes share gRPC's numbering.
+fn status_code(code: i32) -> Code {
+    match code {
+        4 => Code::DeadlineExceeded,
+        5 => Code::NotFound,
+        6 => Code::AlreadyExists,
+        8 => Code::ResourceExhausted,
+        9 => Code::FailedPrecondition,
+        10 => Code::Aborted,
+        11 => Code::OutOfRange,
+        12 => Code::Unimplemented,
+        13 => Code::Internal,
+        14 => Code::Unavailable,
+        _ => Code::InvalidArgument,
+    }
+}
+
+fn shim_error(e: googlesql_sys::AnalyzeError) -> Error {
+    // RET_CHECK messages name the source file; ours sits in Bazel's external repository.
+    let message = e
+        .message
+        .replace("external/+http_archive+spanner_emulator/", "");
+    Error::new(status_code(e.code), message)
+}
+
+/// The emulator's evaluator for this call, in the shim. None when spanner_pg has none (the
+/// planner reports the function as unsupported); an error from making it (a signature its
+/// evaluator factory refuses) comes back from every call, as the emulator fails the query.
+fn evaluator(sig: &Sig) -> Option<ScalarFn> {
+    let args: Vec<String> = sig.args.iter().map(gsql_name).collect();
+    let ret = sig.ret.clone();
+    // The emulator's to_timestamp reads America/Los_Angeles whatever the database's time zone;
+    // Cloud Spanner reads the database's.
+    let time_zone = if sig.emulator_compat && sig.name == "pg.to_timestamp" {
+        crate::time::DEFAULT_TZ.name()
+    } else {
+        sig.time_zone
+    };
+    let function =
+        match googlesql_sys::pg::Function::new(sig.name, &args, &gsql_name(&ret), time_zone) {
+            Ok(f) => f,
+            Err(e) if e.code == 12 => return None,
+            Err(e) => {
+                let e = shim_error(e);
+                return Some(crate::func::f(move |_, _| Err(e.clone())));
+            }
+        };
+    let name = sig.name.to_string();
+    let compat = sig.emulator_compat;
+    Some(crate::func::f(move |_, a| {
+        let args = a
+            .iter()
+            .map(crate::literal::to_proto)
+            .collect::<Result<Vec<_>>>()?;
+        let out = function.call(args).map_err(|mut e| {
+            if !compat {
+                e.message = production_message(&name, &e.message);
+            }
+            shim_error(e)
+        })?;
+        crate::literal::value(Some(&out), &ret)
+    }))
+}
+
+/// Cloud Spanner's wording of a PostgreSQL error where it differs from the emulator's: numeric
+/// arithmetic reports its own errors, and a multi-line ereport (with a detail or hint) comes back
+/// C-escaped.
+fn production_message(name: &str, message: &str) -> String {
+    let arithmetic = matches!(
+        name,
+        "$add" | "$subtract" | "$multiply" | "$divide" | "$unary_minus" | "mod"
+    );
+    match message {
+        "[ERROR] division by zero" if name == "mod" => "Attempting to mod by 0.".to_string(),
+        "[ERROR] division by zero" if arithmetic => "Attempting to divide by 0.".to_string(),
+        m if arithmetic && m.starts_with("[ERROR] ") => m["[ERROR] ".len()..].to_string(),
+        m => crate::pg_query::prod_multiline(m),
     }
 }
 
@@ -492,5 +826,45 @@ mod tests {
         }
         assert_eq!(map_double_to_int(-0.0), map_double_to_int(0.0));
         assert_eq!(map_double_to_int(f64::NAN), map_double_to_int(-f64::NAN));
+    }
+}
+
+#[cfg(test)]
+mod production_tests {
+    use super::{production_message, quote_identifier};
+
+    #[test]
+    fn production_wording() {
+        let to_timestamp = |m| production_message("pg.to_timestamp", m);
+        assert_eq!(
+            to_timestamp("[ERROR] invalid value \"x\"\nDetail: Must be an integer."),
+            "[ERROR] invalid value \\\"x\\\"\\nDetail: Must be an integer."
+        );
+        assert_eq!(
+            to_timestamp("[ERROR] invalid input syntax"),
+            "[ERROR] invalid input syntax"
+        );
+        assert_eq!(
+            production_message("mod", "[ERROR] division by zero"),
+            "Attempting to mod by 0."
+        );
+        assert_eq!(
+            production_message("$divide", "[ERROR] division by zero"),
+            "Attempting to divide by 0."
+        );
+        assert_eq!(
+            production_message("$multiply", "[ERROR] value overflows numeric format"),
+            "value overflows numeric format"
+        );
+    }
+
+    #[test]
+    fn quote_identifier_follows_postgresql() {
+        assert_eq!(quote_identifier("simple"), "simple");
+        assert_eq!(quote_identifier("Mixed Case"), "\"Mixed Case\"");
+        assert_eq!(quote_identifier("with\"quote"), "\"with\"\"quote\"");
+        assert_eq!(quote_identifier("select"), "\"select\"");
+        assert_eq!(quote_identifier("abort"), "abort");
+        assert_eq!(quote_identifier(""), "\"\"");
     }
 }

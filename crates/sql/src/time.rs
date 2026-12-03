@@ -8,6 +8,20 @@ use crate::value_ops::out_of_range;
 
 pub const DEFAULT_TZ: Tz = chrono_tz::America::Los_Angeles;
 
+/// The database's `default_time_zone` option (stored as SQL literal text), else
+/// America/Los_Angeles.
+pub fn default_time_zone(schema: &spanbolt_ddl::Schema) -> String {
+    schema
+        .options
+        .iter()
+        .find(|(k, _)| k == "default_time_zone")
+        .and_then(|(_, v)| {
+            let v = v.strip_prefix(['\'', '"'])?;
+            v.strip_suffix(['\'', '"'])
+        })
+        .map_or_else(|| DEFAULT_TZ.name().to_string(), str::to_string)
+}
+
 /// 0001-01-01T00:00:00Z and 9999-12-31T23:59:59.999999999Z.
 pub const MIN_SECS: i64 = -62_135_596_800;
 pub const MAX_SECS: i64 = 253_402_300_799;

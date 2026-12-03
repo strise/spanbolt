@@ -61,6 +61,11 @@ struct RawProtos {
     _private: [u8; 0],
 }
 
+#[repr(C)]
+struct RawPgFunction {
+    _private: [u8; 0],
+}
+
 unsafe extern "C" {
     fn gsql_catalog_new(json: *const c_char, len: usize, error: *mut Buf) -> *mut RawCatalog;
     fn gsql_catalog_free(catalog: *mut RawCatalog);
@@ -134,6 +139,18 @@ unsafe extern "C" {
         query: *const c_char,
         query_len: usize,
     ) -> RawResult;
+    fn gsql_pg_function_new(
+        json: *const c_char,
+        len: usize,
+        code: *mut i32,
+        error: *mut Buf,
+    ) -> *mut RawPgFunction;
+    fn gsql_pg_function_call(
+        function: *const RawPgFunction,
+        args: *const u8,
+        args_len: usize,
+    ) -> RawResult;
+    fn gsql_pg_function_free(function: *mut RawPgFunction);
     fn gsql_buf_free(buf: Buf);
 }
 
@@ -531,11 +548,92 @@ impl Catalog {
     }
 }
 
-/// The emulator's PostgreSQL DDL translator and schema printer.
+/// The emulator's PostgreSQL DDL translator and schema printer, and its function evaluators.
 pub mod pg {
+    use std::ptr::NonNull;
+
     use prost::Message;
 
-    use super::{AnalyzeError, ddl, result_bytes, with_stack_for};
+    use super::{
+        AnalyzeError, RawPgFunction, ddl, empty_buf, proto, result_bytes, take, with_stack_for,
+    };
+
+    /// One PostgreSQL function at one signature with the Cloud Spanner emulator's evaluator
+    /// (spanner_pg's, over PostgreSQL's own C code where it has one). Each call runs in a
+    /// PostgreSQL memory arena that is freed before it returns, and PostgreSQL errors come back
+    /// as the emulator's status. Immutable: any thread may call it.
+    pub struct Function(NonNull<RawPgFunction>);
+
+    // SAFETY: the shim's function is immutable after construction; its evaluator keeps no state
+    // between calls (PostgreSQL's globals are thread-local in spanner_pg).
+    unsafe impl Send for Function {}
+    unsafe impl Sync for Function {}
+
+    impl Function {
+        /// The evaluator of `name` (`pg.to_char`, or a GoogleSQL function such as `$add` at a
+        /// PostgreSQL signature) for these argument and result types, by spanbolt's names
+        /// (`PG.NUMERIC`, `ARRAY<STRING>`, `FLOAT64`). `time_zone` is the database's default time
+        /// zone, which the time-zone dependent functions read. Code 12 (UNIMPLEMENTED) when the
+        /// emulator has no evaluator for it.
+        pub fn new(
+            name: &str,
+            args: &[String],
+            ret: &str,
+            time_zone: &str,
+        ) -> Result<Self, AnalyzeError> {
+            let json = serde_json::json!({
+                "name": name,
+                "args": args,
+                "ret": ret,
+                "time_zone": time_zone,
+            })
+            .to_string();
+            let mut code = 0i32;
+            let mut err = empty_buf();
+            // SAFETY: the JSON pointer is valid for its length; the out-pointers are valid.
+            let raw = unsafe {
+                super::gsql_pg_function_new(json.as_ptr().cast(), json.len(), &mut code, &mut err)
+            };
+            match NonNull::new(raw) {
+                Some(f) => Ok(Function(f)),
+                None => Err(AnalyzeError {
+                    code: if code == 0 { 13 } else { code },
+                    message: String::from_utf8_lossy(&take(err)).into_owned(),
+                }),
+            }
+        }
+
+        /// Evaluates the function over `args`, one value per argument: PG.NUMERIC and PG.JSONB
+        /// as their normalized text in `string_value`, PG.OID as `int64_value`, everything else
+        /// as GoogleSQL serializes it. The result comes back in the same form.
+        pub fn call(
+            &self,
+            args: Vec<proto::ValueProto>,
+        ) -> Result<proto::ValueProto, AnalyzeError> {
+            let list = proto::ValueProto {
+                value: Some(proto::value_proto::Value::ArrayValue(
+                    proto::value_proto::Array { element: args },
+                )),
+            };
+            let bytes = list.encode_to_vec();
+            // SAFETY: the function is live (we own it) and the bytes are valid for their length.
+            let r = unsafe {
+                super::gsql_pg_function_call(self.0.as_ptr(), bytes.as_ptr(), bytes.len())
+            };
+            let out = result_bytes(r)?;
+            proto::ValueProto::decode(out.as_slice()).map_err(|e| AnalyzeError {
+                code: 13,
+                message: format!("decode ValueProto: {e}"),
+            })
+        }
+    }
+
+    impl Drop for Function {
+        fn drop(&mut self) {
+            // SAFETY: we own the function and free it exactly once.
+            unsafe { super::gsql_pg_function_free(self.0.as_ptr()) }
+        }
+    }
 
     /// A PostgreSQL expression or view query as the emulator keeps it.
     #[derive(Debug, Clone, PartialEq, Eq)]

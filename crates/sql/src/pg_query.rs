@@ -38,24 +38,32 @@ fn prod_message(mut e: Error, emulator: bool) -> Error {
     {
         return Error::invalid_argument(m);
     }
-    if !emulator && e.message.contains('\n') {
-        let mut out = String::with_capacity(e.message.len() + 8);
-        for c in e.message.chars() {
-            match c {
-                '\n' => out.push_str("\\n"),
-                '\r' => out.push_str("\\r"),
-                '\t' => out.push_str("\\t"),
-                '"' | '\'' | '\\' => {
-                    out.push('\\');
-                    out.push(c);
-                }
-                c if c.is_ascii_control() => out.push_str(&format!("\\{:03o}", c as u32)),
-                c => out.push(c),
-            }
-        }
-        e.message = out;
+    if !emulator {
+        e.message = prod_multiline(&e.message);
     }
     e
+}
+
+/// Production's form of a PostgreSQL error message: C-escaped when it spans lines.
+pub(crate) fn prod_multiline(message: &str) -> String {
+    if !message.contains('\n') {
+        return message.to_string();
+    }
+    let mut out = String::with_capacity(message.len() + 8);
+    for c in message.chars() {
+        match c {
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '"' | '\'' | '\\' => {
+                out.push('\\');
+                out.push(c);
+            }
+            c if c.is_ascii_control() => out.push_str(&format!("\\{:03o}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// Translates one PostgreSQL statement to a resolved AST.

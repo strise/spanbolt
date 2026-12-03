@@ -4,6 +4,7 @@
 #ifndef SPANBOLT_GOOGLESQL_SHIM_PG_H_
 #define SPANBOLT_GOOGLESQL_SHIM_PG_H_
 
+#include <memory>
 #include <string>
 
 #include "absl/status/statusor.h"
@@ -17,6 +18,12 @@ namespace spanbolt::pg {
 // parameters use: PG.NUMERIC, PG.JSONB, PG.OID and ARRAY<> of each, as
 // spanner_pg's own type instances. nullptr for any other name.
 const googlesql::Type* ExtendedType(const std::string& name);
+
+// The emulator's functions (`pg.*`, and GoogleSQL's with the extended types'
+// signatures) and the extended types (`PG.NUMERIC`), for the GoogleSQL
+// analysis of a PostgreSQL database's schema expressions, as the emulator's
+// backend catalog provides them. Process-wide.
+googlesql::Catalog* Functions();
 
 // Translates one PostgreSQL query or DML statement over `tables` to a GoogleSQL
 // resolved AST, as the emulator's AnalyzePostgreSQL does
@@ -54,6 +61,28 @@ absl::StatusOr<std::string> TranslateExpression(
 absl::StatusOr<std::string> TranslateView(const std::string& query,
                                           googlesql::EnumerableCatalog* tables,
                                           googlesql::AnalyzerOptions options);
+
+// One PostgreSQL function (or GoogleSQL function over PostgreSQL types) at one
+// signature, with the emulator's evaluator.
+struct Function;
+
+// Looks up the evaluator for {"name": "pg.to_char", "args": ["INT64",
+// "STRING"], "ret": "STRING", "time_zone": "America/Los_Angeles"}. Types use
+// spanbolt's names (PG.NUMERIC, ARRAY<PG.JSONB>, FLOAT64, ...). `time_zone` is
+// the database's default time zone, which the emulator's time-zone dependent
+// functions read from its schema; it stays with this one function.
+// The caller owns the result and frees it with DeleteFunction.
+absl::StatusOr<Function*> NewFunction(const std::string& json);
+void DeleteFunction(Function* function);
+
+// Evaluates `function` over a serialized googlesql.ValueProto whose
+// array_value holds one value per argument. PG.NUMERIC and PG.JSONB values are
+// their normalized text in string_value, PG.OID an int64_value. Returns the
+// result as a serialized ValueProto in the same form. PostgreSQL's memory for
+// the call lives in an arena freed before it returns, and its errors come back
+// as the status the emulator returns.
+absl::StatusOr<std::string> CallFunction(const Function& function,
+                                         const std::string& args);
 
 }  // namespace spanbolt::pg
 

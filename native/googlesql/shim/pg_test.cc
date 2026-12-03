@@ -190,6 +190,35 @@ TEST(PgAnalyze, ExtendedTypeParameters) {
   gsql_catalog_free(catalog);
 }
 
+// A PostgreSQL database's schema expression is the GoogleSQL translation,
+// analysed over its row (a parameter whose STRUCT nests the extended types)
+// with `pg.*` functions, GoogleSQL's over the extended types and casts to
+// them: a catalog with SPANBOLT_POSTGRESQL resolves them as the emulator
+// does, and only that one.
+TEST(PgAnalyze, SchemaExpressionsInGoogleSqlAnalysis) {
+  const std::string sql =
+      "SELECT CAST(abs(pg.cast_to_numeric('-1.5')) + n AS PG.NUMERIC) "
+      "FROM UNNEST(@__row)";
+  const std::string params =
+      R"({"__row":"ARRAY<STRUCT<`n` PG.NUMERIC, `j` PG.JSONB, `o` PG.OID>>"})";
+  for (bool postgresql : {true, false}) {
+    std::string json =
+        postgresql ? R"({"extra_features":["SPANBOLT_POSTGRESQL"]})" : "{}";
+    gsql_buf error{nullptr, 0};
+    gsql_catalog* catalog = gsql_catalog_new(json.data(), json.size(), &error);
+    ASSERT_NE(catalog, nullptr);
+    Result r = Take(gsql_analyze(catalog, sql.data(), sql.size(),
+                                 params.data(), params.size()));
+    if (postgresql) {
+      EXPECT_EQ(r.code, 0) << r.error;
+    } else {
+      EXPECT_NE(r.error.find("Type not found: PG.NUMERIC"), std::string::npos)
+          << r.error;
+    }
+    gsql_catalog_free(catalog);
+  }
+}
+
 // PostgreSQL's globals and ereport on the analyser threads: several threads
 // translate a mix of good and failing statements at once; each result must
 // match the one-thread result.

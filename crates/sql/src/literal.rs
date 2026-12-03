@@ -1,4 +1,5 @@
-//! GoogleSQL `ValueProto` literals to runtime values.
+//! GoogleSQL `ValueProto` literals to runtime values, and back for the shim's function
+//! evaluators.
 
 use std::sync::Arc;
 
@@ -23,7 +24,8 @@ fn numeric(bytes: &[u8]) -> Result<Numeric> {
 }
 
 /// GoogleSQL interval bytes: micros (i64 LE), days (i32 LE), then a u32 holding the month count
-/// (sign in bit 31, magnitude from bit 13) and the sub-microsecond nanos (low bits).
+/// (sign in bit 31, magnitude from bit 13) and the sub-microsecond nanos (low 10 bits). The nanos
+/// are `micros * 1000 + fraction`, the fraction never negative (googlesql's `IntervalValue`).
 fn interval(b: &[u8]) -> Result<spanbolt_storage::Interval> {
     let bad = || Error::internal("bad INTERVAL literal");
     let micros = i64::from_le_bytes(b.get(0..8).ok_or_else(bad)?.try_into().map_err(|_| bad())?);
@@ -45,12 +47,74 @@ fn interval(b: &[u8]) -> Result<spanbolt_storage::Interval> {
     } else {
         months
     };
-    let frac = (mn & 0x1FFF) as i128;
+    let frac = (mn & 0x3FF) as i128;
     Ok(spanbolt_storage::Interval {
         months,
         days,
-        nanos: micros as i128 * 1000 + if micros < 0 { -frac } else { frac },
+        nanos: micros as i128 * 1000 + frac,
     })
+}
+
+fn interval_bytes(i: &spanbolt_storage::Interval) -> Vec<u8> {
+    let micros = i.nanos.div_euclid(1000) as i64;
+    let frac = i.nanos.rem_euclid(1000) as u32;
+    let mut mn = (i.months.unsigned_abs() << 13) | frac;
+    if i.months < 0 {
+        mn |= 0x8000_0000;
+    }
+    let mut out = Vec::with_capacity(16);
+    out.extend_from_slice(&micros.to_le_bytes());
+    out.extend_from_slice(&i.days.to_le_bytes());
+    out.extend_from_slice(&mn.to_le_bytes());
+    out
+}
+
+/// Minimal little-endian two's complement, as GoogleSQL serialises NUMERIC.
+fn numeric_bytes(n: Numeric) -> Vec<u8> {
+    let mut b = n.0.to_le_bytes().to_vec();
+    while b.len() > 1 {
+        let (last, prev) = (b[b.len() - 1], b[b.len() - 2]);
+        if (last == 0 && prev & 0x80 == 0) || (last == 0xFF && prev & 0x80 != 0) {
+            b.pop();
+        } else {
+            break;
+        }
+    }
+    b
+}
+
+/// A runtime value as the shim's function evaluators take it: GoogleSQL's `ValueProto`, with
+/// PostgreSQL's numeric and jsonb as their normalized text and an oid as its `int64_value`.
+/// NULL is the empty proto.
+pub fn to_proto(v: &Value) -> Result<ValueProto> {
+    let value = match v {
+        Value::Null => None,
+        Value::Bool(b) => Some(V::BoolValue(*b)),
+        Value::Int64(i) => Some(V::Int64Value(*i)),
+        Value::Float32(f) => Some(V::FloatValue(*f)),
+        Value::Float64(f) => Some(V::DoubleValue(*f)),
+        Value::Numeric(n) => Some(V::NumericValue(numeric_bytes(*n))),
+        Value::String(s) => Some(V::StringValue(s.to_string())),
+        Value::Bytes(b) => Some(V::BytesValue(b.to_vec())),
+        Value::Date(d) => Some(V::DateValue(d.0)),
+        Value::Timestamp(t) => Some(V::TimestampValue(prost_types::Timestamp {
+            seconds: t.secs,
+            nanos: t.nanos as i32,
+        })),
+        Value::Json(s) => Some(V::JsonValue(s.to_string())),
+        Value::Interval(i) => Some(V::IntervalValue(interval_bytes(i))),
+        Value::Uuid(u) => Some(V::UuidValue(u.to_be_bytes().to_vec())),
+        Value::PgNumeric(n) => Some(V::StringValue(n.as_str().to_string())),
+        Value::PgJsonb(s) => Some(V::StringValue(s.to_string())),
+        Value::Array(a) => Some(V::ArrayValue(googlesql_sys::proto::value_proto::Array {
+            element: a.iter().map(to_proto).collect::<Result<_>>()?,
+        })),
+        Value::Struct(f) => Some(V::StructValue(googlesql_sys::proto::value_proto::Struct {
+            field: f.iter().map(to_proto).collect::<Result<_>>()?,
+        })),
+        Value::TokenList(_) => return Err(unimplemented("A TOKENLIST argument")),
+    };
+    Ok(ValueProto { value })
 }
 
 pub fn value(v: Option<&ValueProto>, ty: &Type) -> Result<Value> {
@@ -111,4 +175,45 @@ pub fn value(v: Option<&ValueProto>, ty: &Type) -> Result<Value> {
         }
         _ => return Err(unimplemented("This literal type")),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use spanbolt_storage::{Interval, Numeric, Value};
+
+    use super::{to_proto, value};
+    use crate::types::Type;
+
+    #[test]
+    fn values_round_trip_through_value_proto() {
+        let cases = [
+            (
+                Value::Interval(Interval {
+                    months: -14,
+                    days: 3,
+                    nanos: -1_500,
+                }),
+                Type::Interval,
+            ),
+            (
+                Value::Interval(Interval {
+                    months: 7,
+                    days: -2,
+                    nanos: 86_400_000_000_123,
+                }),
+                Type::Interval,
+            ),
+            (Value::Numeric(Numeric(-1_000_000_000)), Type::Numeric),
+            (Value::Numeric(Numeric(128)), Type::Numeric),
+            (Value::Numeric(Numeric(-129)), Type::Numeric),
+            (
+                Value::Uuid(0x0102_0304_0506_0708_090a_0b0c_0d0e_0f10),
+                Type::Uuid,
+            ),
+        ];
+        for (v, t) in cases {
+            let p = to_proto(&v).unwrap();
+            assert_eq!(value(Some(&p), &t).unwrap(), v, "{v:?}");
+        }
+    }
 }

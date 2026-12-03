@@ -25,9 +25,26 @@
 #include "third_party/spanner_pg/ddl/pg_to_spanner_ddl_translator.h"
 #include "third_party/spanner_pg/ddl/spangres_direct_schema_printer_impl.h"
 #include "third_party/spanner_pg/ddl/spangres_schema_printer.h"
+#include "absl/container/flat_hash_map.h"
+#include "absl/container/flat_hash_set.h"
+#include "googlesql/public/catalog.h"
+#include "absl/strings/ascii.h"
+#include "absl/strings/cord.h"
+#include "absl/strings/str_cat.h"
+#include "absl/strings/str_join.h"
+#include "absl/strings/strip.h"
+#include "googlesql/public/function.h"
+#include "googlesql/public/function_signature.h"
+#include "googlesql/public/value.h"
+#include "googlesql/public/value.pb.h"
+#include "third_party/spanner_pg/catalog/emulator_functions.h"
+#include "third_party/spanner_pg/interface/datetime_evaluators.h"
 #include "third_party/spanner_pg/interface/emulator_parser.h"
+#include "third_party/spanner_pg/interface/ereport.h"
+#include "third_party/spanner_pg/interface/formatting_evaluators.h"
 #include "third_party/spanner_pg/interface/parser_output.h"
 #include "third_party/spanner_pg/interface/pg_arena.h"
+#include "third_party/spanner_pg/interface/pg_timezone.h"
 #include "third_party/spanner_pg/shims/error_shim.h"
 #include "third_party/spanner_pg/shims/memory_context_pg_arena.h"
 
@@ -229,7 +246,7 @@ absl::StatusOr<std::string> TranslateViewImpl(
 // around every PostgreSQL call. Anything else escaping must not unwind into
 // Rust.
 template <typename F>
-absl::StatusOr<std::string> Guarded(F f) {
+auto GuardedAny(F f) -> decltype(f()) {
   try {
     return f();
   } catch (const std::exception& e) {
@@ -239,7 +256,281 @@ absl::StatusOr<std::string> Guarded(F f) {
   }
 }
 
+template <typename F>
+absl::StatusOr<std::string> Guarded(F f) {
+  return GuardedAny(std::move(f));
+}
+
+// --- Function evaluation -----------------------------------------------------
+
+namespace dt = ::postgres_translator::spangres::datatypes;
+
+absl::StatusOr<const googlesql::Type*> TypeByName(absl::string_view name) {
+  if (const googlesql::Type* pg = ExtendedType(std::string(name))) return pg;
+  namespace t = googlesql::types;
+  if (absl::ConsumePrefix(&name, "ARRAY<") && absl::ConsumeSuffix(&name, ">")) {
+    GOOGLESQL_ASSIGN_OR_RETURN(const googlesql::Type* element, TypeByName(name));
+    const googlesql::ArrayType* array = nullptr;
+    GOOGLESQL_RETURN_IF_ERROR(SharedTypes()->MakeArrayType(element, &array));
+    return array;
+  }
+  static const auto* simple =
+      new absl::flat_hash_map<std::string, const googlesql::Type*>{
+          {"BOOL", t::BoolType()},       {"INT64", t::Int64Type()},
+          {"FLOAT32", t::FloatType()},   {"FLOAT64", t::DoubleType()},
+          {"NUMERIC", t::NumericType()}, {"STRING", t::StringType()},
+          {"BYTES", t::BytesType()},     {"DATE", t::DateType()},
+          {"TIMESTAMP", t::TimestampType()}, {"JSON", t::JsonType()},
+          {"INTERVAL", t::IntervalType()},   {"UUID", t::UuidType()},
+      };
+  auto it = simple->find(name);
+  if (it == simple->end()) {
+    return absl::UnimplementedError(
+        absl::StrCat("PostgreSQL functions over type ", name));
+  }
+  return it->second;
+}
+
+absl::StatusOr<googlesql::Value> FromProto(const googlesql::ValueProto& proto,
+                                           const googlesql::Type* type) {
+  if (proto.value_case() == googlesql::ValueProto::VALUE_NOT_SET) {
+    return googlesql::Value::Null(type);
+  }
+  if (type == dt::GetPgNumericType()) {
+    GOOGLESQL_RET_CHECK(proto.has_string_value());
+    // Normalized through PostgreSQL's numeric_in, which needs an arena.
+    return dt::CreatePgNumericValueWithMemoryContext(proto.string_value());
+  }
+  if (type == dt::GetPgJsonbType()) {
+    GOOGLESQL_RET_CHECK(proto.has_string_value());
+    return dt::CreatePgJsonbValueFromNormalized(absl::Cord(proto.string_value()));
+  }
+  if (type == dt::GetPgOidType()) {
+    GOOGLESQL_RET_CHECK(proto.has_int64_value());
+    GOOGLESQL_RET_CHECK(proto.int64_value() >= 0 &&
+                        proto.int64_value() <= UINT32_MAX);
+    return dt::CreatePgOidValue(static_cast<uint32_t>(proto.int64_value()));
+  }
+  if (type->IsArray()) {
+    GOOGLESQL_RET_CHECK(proto.has_array_value());
+    std::vector<googlesql::Value> elements;
+    elements.reserve(proto.array_value().element_size());
+    for (const googlesql::ValueProto& e : proto.array_value().element()) {
+      GOOGLESQL_ASSIGN_OR_RETURN(googlesql::Value v,
+                                 FromProto(e, type->AsArray()->element_type()));
+      elements.push_back(std::move(v));
+    }
+    return googlesql::Value::MakeArray(type->AsArray(), std::move(elements));
+  }
+  return googlesql::Value::Deserialize(proto, type);
+}
+
+absl::Status ToProto(const googlesql::Value& value, googlesql::ValueProto* out) {
+  out->Clear();
+  if (value.is_null()) return absl::OkStatus();
+  const googlesql::Type* type = value.type();
+  if (type == dt::GetPgNumericType()) {
+    GOOGLESQL_ASSIGN_OR_RETURN(absl::Cord text,
+                               dt::GetPgNumericNormalizedValue(value));
+    out->set_string_value(std::string(text));
+    return absl::OkStatus();
+  }
+  if (type == dt::GetPgJsonbType()) {
+    GOOGLESQL_ASSIGN_OR_RETURN(absl::Cord text,
+                               dt::GetPgJsonbNormalizedValue(value));
+    out->set_string_value(std::string(text));
+    return absl::OkStatus();
+  }
+  if (type == dt::GetPgOidType()) {
+    GOOGLESQL_ASSIGN_OR_RETURN(int64_t oid, dt::GetPgOidValue(value));
+    out->set_int64_value(oid);
+    return absl::OkStatus();
+  }
+  if (type->IsArray()) {
+    auto* array = out->mutable_array_value();
+    for (const googlesql::Value& e : value.elements()) {
+      GOOGLESQL_RETURN_IF_ERROR(ToProto(e, array->add_element()));
+    }
+    return absl::OkStatus();
+  }
+  return value.Serialize(out);
+}
+
+// The emulator defines five functions itself (AddPGLambdaFunctions in
+// backend/query/function_catalog.cc) so that they read the default time zone
+// of its latest schema. Here the time zone comes with the function instead, so
+// two databases never share it. Otherwise the same as the emulator's
+// PGFunctionEvaluator: a PostgreSQL memory arena and time zone for the call,
+// and PostgreSQL's caches dropped after it.
+absl::StatusOr<googlesql::FunctionEvaluator> TimeZoneEvaluator(
+    absl::string_view name, const std::string& time_zone) {
+  using Eval = absl::StatusOr<googlesql::Value> (*)(
+      absl::Span<const googlesql::Value>);
+  namespace pt = ::postgres_translator;
+  namespace fe = ::postgres_translator::function_evaluators;
+  Eval eval = nullptr;
+  bool number_cache = false;
+  bool datetime_cache = false;
+  if (name == pt::kPGToCharFunctionName) {
+    eval = pt::EvalToChar;
+    number_cache = datetime_cache = true;
+  } else if (name == pt::kPGExtractFunctionName) {
+    eval = pt::EvalExtract;
+    datetime_cache = true;
+  } else if (name == pt::kPGCastToTimestampFunctionName) {
+    eval = pt::EvalCastToTimestamp;
+    datetime_cache = true;
+  } else if (name == pt::kPGCastToStringFunctionName) {
+    eval = pt::EvalCastToString;
+  } else if (name == pt::kPGTimestamptzTruncFunctionName) {
+    eval = pt::EvalTimestamptzTrunc;
+    datetime_cache = true;
+  } else if (name == pt::kPGToTimestampFunctionName) {
+    // The emulator's evaluator always reads America/Los_Angeles; Cloud Spanner
+    // reads the database's time zone. The caller picks which.
+    eval = [](absl::Span<const googlesql::Value> args)
+        -> absl::StatusOr<googlesql::Value> {
+      GOOGLESQL_RET_CHECK(args.size() == 2);
+      if (args[0].is_null() || args[1].is_null()) {
+        return googlesql::Value::NullTimestamp();
+      }
+      GOOGLESQL_ASSIGN_OR_RETURN(
+          absl::Time result, fe::ToTimestamp(args[0].string_value(),
+                                             args[1].string_value()));
+      return googlesql::Value::Timestamp(result);
+    };
+    datetime_cache = true;
+  } else {
+    return absl::NotFoundError("not a time zone function");
+  }
+  return googlesql::FunctionEvaluator(
+      [eval, number_cache, datetime_cache, time_zone](
+          absl::Span<const googlesql::Value> args)
+          -> absl::StatusOr<googlesql::Value> {
+        GOOGLESQL_ASSIGN_OR_RETURN(
+            std::unique_ptr<postgres_translator::interfaces::PGArena> arena,
+            MemoryContextPGArena::Init(nullptr));
+        GOOGLESQL_RETURN_IF_ERROR(
+            pt::interfaces::InitPGTimezone(time_zone.c_str()));
+        absl::StatusOr<googlesql::Value> result = eval(args);
+        if (number_cache) fe::CleanupPostgresNumberCache();
+        if (datetime_cache) fe::CleanupPostgresDateTimeCache();
+        pt::interfaces::CleanupPGTimezone();
+        return result;
+      });
+}
+
 }  // namespace
+
+struct Function {
+  googlesql::FunctionEvaluator eval;
+  std::vector<const googlesql::Type*> args;
+};
+
+absl::StatusOr<Function*> NewFunction(const std::string& json) {
+  return GuardedAny([&]() -> absl::StatusOr<Function*> {
+    nlohmann::json doc = nlohmann::json::parse(json, nullptr,
+                                               /*allow_exceptions=*/false);
+    if (doc.is_discarded() || !doc.is_object() || !doc["name"].is_string() ||
+        !doc["args"].is_array() || !doc["ret"].is_string()) {
+      return absl::InvalidArgumentError("function JSON is malformed");
+    }
+    auto function = std::make_unique<Function>();
+    const std::string name = doc["name"].get<std::string>();
+    std::vector<googlesql::FunctionArgumentType> args;
+    for (const nlohmann::json& a : doc["args"]) {
+      if (!a.is_string()) return absl::InvalidArgumentError("argument type");
+      GOOGLESQL_ASSIGN_OR_RETURN(const googlesql::Type* type,
+                                 TypeByName(a.get<std::string>()));
+      function->args.push_back(type);
+      args.emplace_back(type);
+    }
+    GOOGLESQL_ASSIGN_OR_RETURN(const googlesql::Type* ret,
+                               TypeByName(doc["ret"].get<std::string>()));
+    std::string time_zone = doc.value("time_zone", "America/Los_Angeles");
+
+    FunctionCatalog catalog(SharedTypes());
+    const googlesql::Function* found = nullptr;
+    catalog.GetFunction(name, &found);
+    if (found == nullptr) {
+      return absl::UnimplementedError(
+          absl::StrCat("The PostgreSQL function ", name, " has no evaluator"));
+    }
+    // Some evaluators ABSL_CHECK their argument count, which would abort the
+    // process: the count has to fit one of the function's signatures. The
+    // analyzer fills in PostgreSQL's defaults, so jsonb_set always has its
+    // fourth argument (EvalJsonbSet checks for 4, or 5 from jsonb_set_lax).
+    bool arity = false;
+    for (const googlesql::FunctionSignature& s : found->signatures()) {
+      int required = 0, optional = 0;
+      bool repeated = false;
+      for (const googlesql::FunctionArgumentType& a : s.arguments()) {
+        if (a.repeated()) repeated = true;
+        else if (a.optional()) ++optional;
+        else ++required;
+      }
+      int n = static_cast<int>(args.size());
+      if (n >= required && (repeated || n <= required + optional)) arity = true;
+    }
+    if (name == "pg.jsonb_set" && args.size() != 4) arity = false;
+    if (!arity) {
+      return absl::InvalidArgumentError(absl::StrCat(
+          "No signature of ", name, " takes ", args.size(), " arguments"));
+    }
+
+    absl::StatusOr<googlesql::FunctionEvaluator> tz =
+        TimeZoneEvaluator(name, time_zone);
+    if (tz.ok()) {
+      function->eval = *std::move(tz);
+      return function.release();
+    }
+    if (found->GetFunctionEvaluatorFactory() == nullptr) {
+      return absl::UnimplementedError(
+          absl::StrCat("The PostgreSQL function ", name, " has no evaluator"));
+    }
+    googlesql::FunctionSignature signature(googlesql::FunctionArgumentType(ret),
+                                           googlesql::FunctionArgumentTypeList(args),
+                                           /*context_id=*/int64_t{0});
+    GOOGLESQL_ASSIGN_OR_RETURN(function->eval,
+                               found->GetFunctionEvaluatorFactory()(signature));
+    return function.release();
+  });
+}
+
+void DeleteFunction(Function* function) { delete function; }
+
+absl::StatusOr<std::string> CallFunction(const Function& function,
+                                         const std::string& bytes) {
+  return Guarded([&]() -> absl::StatusOr<std::string> {
+    googlesql::ValueProto proto;
+    if (!proto.ParseFromString(bytes) || !proto.has_array_value()) {
+      return absl::InvalidArgumentError("arguments do not parse");
+    }
+    const auto& elements = proto.array_value().element();
+    GOOGLESQL_RET_CHECK_EQ(elements.size(), function.args.size());
+    std::vector<googlesql::Value> args;
+    args.reserve(elements.size());
+    for (int i = 0; i < elements.size(); ++i) {
+      GOOGLESQL_ASSIGN_OR_RETURN(googlesql::Value v,
+                                 FromProto(elements[i], function.args[i]));
+      args.push_back(std::move(v));
+    }
+    absl::StatusOr<googlesql::Value> result;
+    try {
+      result = function.eval(args);
+    } catch (const postgres_translator::PostgresEreportException& e) {
+      // Every PostgreSQL call in spanner_pg's evaluators is checked; this is
+      // the backstop. The arena is gone already (it unwound), and the time
+      // zone must not stay set for the next call on this thread.
+      postgres_translator::interfaces::CleanupPGTimezone();
+      return absl::InvalidArgumentError(e.what());
+    }
+    if (!result.ok()) return result.status();
+    googlesql::ValueProto out;
+    GOOGLESQL_RETURN_IF_ERROR(ToProto(*result, &out));
+    return out.SerializeAsString();
+  });
+}
 
 const googlesql::Type* ExtendedType(const std::string& name) {
   namespace dt = postgres_translator::spangres::datatypes;
@@ -252,10 +543,126 @@ const googlesql::Type* ExtendedType(const std::string& name) {
   return nullptr;
 }
 
+namespace {
+
+// The emulator's function catalog as a GoogleSQL catalog: functions by the
+// names the emulator's backend catalog looks them up, `pg.*` and the GoogleSQL
+// functions with the extended types' signatures (`abs`, `$add`, ...), and the
+// extended types.
+class EmulatorFunctions : public googlesql::Catalog {
+ public:
+  EmulatorFunctions() : functions_(SharedTypes()) {}
+
+  std::string FullName() const override { return "pg_functions"; }
+
+  absl::Status FindFunction(const absl::Span<const std::string>& path,
+                            const googlesql::Function** function,
+                            const FindOptions& options) override {
+    functions_.GetFunction(absl::AsciiStrToLower(absl::StrJoin(path, ".")),
+                           function);
+    if (*function != nullptr) return absl::OkStatus();
+    return FunctionNotFoundError(path);
+  }
+
+  // The extended types by name (`PG.NUMERIC`), in casts and in the row type
+  // the expression is analysed over.
+  absl::Status FindType(const absl::Span<const std::string>& path,
+                        const googlesql::Type** type,
+                        const FindOptions& options) override {
+    *type = ExtendedType(absl::AsciiStrToUpper(absl::StrJoin(path, ".")));
+    if (*type != nullptr) return absl::OkStatus();
+    return TypeNotFoundError(path);
+  }
+
+ private:
+  FunctionCatalog functions_;
+};
+
+}  // namespace
+
+googlesql::Catalog* Functions() {
+  static EmulatorFunctions* functions = new EmulatorFunctions();
+  return functions;
+}
+
+namespace {
+
+// The engine catalog a query is translated over: the database's tables, and
+// the functions of the emulator's function catalog, as the emulator's
+// backend/query/catalog.cc provides both. spanner_pg resolves only UDFs
+// through it (SpangresUserCatalog), but the functions it implements as a SQL
+// rewrite (pg.array_overlap, array slices, ...) are resolved over it with
+// GoogleSQL's builtins (`$or`, `$case_no_value`, ...).
+class TablesAndFunctions : public googlesql::EnumerableCatalog {
+ public:
+  explicit TablesAndFunctions(googlesql::EnumerableCatalog* tables)
+      : tables_(tables), functions_(SharedTypes()) {}
+
+  std::string FullName() const override { return tables_->FullName(); }
+
+  absl::Status FindTable(const absl::Span<const std::string>& path,
+                         const googlesql::Table** table,
+                         const FindOptions& options) override {
+    return tables_->FindTable(path, table, options);
+  }
+  absl::Status FindSequence(const absl::Span<const std::string>& path,
+                            const googlesql::Sequence** sequence,
+                            const FindOptions& options) override {
+    return tables_->FindSequence(path, sequence, options);
+  }
+  absl::Status FindType(const absl::Span<const std::string>& path,
+                        const googlesql::Type** type,
+                        const FindOptions& options) override {
+    return tables_->FindType(path, type, options);
+  }
+  absl::Status FindTableValuedFunction(
+      const absl::Span<const std::string>& path,
+      const googlesql::TableValuedFunction** function,
+      const FindOptions& options) override {
+    return tables_->FindTableValuedFunction(path, function, options);
+  }
+  absl::Status FindFunction(const absl::Span<const std::string>& path,
+                            const googlesql::Function** function,
+                            const FindOptions& options) override {
+    absl::Status status = tables_->FindFunction(path, function, options);
+    if (!absl::IsNotFound(status)) return status;
+    // By the full name, as the emulator's catalog keeps them (`pg.array_length`).
+    functions_.GetFunction(absl::StrJoin(path, "."), function);
+    if (*function != nullptr) return absl::OkStatus();
+    return status;
+  }
+
+  absl::Status GetCatalogs(
+      absl::flat_hash_set<const googlesql::Catalog*>* output) const override {
+    return tables_->GetCatalogs(output);
+  }
+  absl::Status GetTables(
+      absl::flat_hash_set<const googlesql::Table*>* output) const override {
+    return tables_->GetTables(output);
+  }
+  absl::Status GetTypes(
+      absl::flat_hash_set<const googlesql::Type*>* output) const override {
+    return tables_->GetTypes(output);
+  }
+  absl::Status GetFunctions(
+      absl::flat_hash_set<const googlesql::Function*>* output) const override {
+    GOOGLESQL_RETURN_IF_ERROR(tables_->GetFunctions(output));
+    functions_.GetFunctions(output);
+    return absl::OkStatus();
+  }
+
+ private:
+  googlesql::EnumerableCatalog* tables_;
+  FunctionCatalog functions_;
+};
+
+}  // namespace
+
 absl::StatusOr<std::string> Analyze(const std::string& sql,
                                     googlesql::EnumerableCatalog* tables,
                                     googlesql::AnalyzerOptions options) {
   return Guarded([&]() -> absl::StatusOr<std::string> {
+    TablesAndFunctions catalog(tables);
     // Per-call factory: the catalog's factory stays read-only so translations
     // run concurrently.
     googlesql::TypeFactory call_factory;
@@ -269,7 +676,7 @@ absl::StatusOr<std::string> Analyze(const std::string& sql,
         googlesql::FEATURE_NULLS_FIRST_LAST_IN_ORDER_BY);
     absl::StatusOr<std::unique_ptr<const googlesql::AnalyzerOutput>> output =
         postgres_translator::spangres::ParseAndAnalyzePostgreSQL(
-            sql, tables, options, &call_factory,
+            sql, &catalog, options, &call_factory,
             std::make_unique<FunctionCatalog>(SharedTypes()));
     if (!output.ok()) return MapQueryError(output.status());
 

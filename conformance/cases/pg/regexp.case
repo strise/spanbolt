@@ -1,0 +1,90 @@
+# PostgreSQL's pattern matching (#230): regular expressions (~, !~, regexp_match,
+# regexp_split_to_array, substring), ILIKE and quote_ident through spanner_pg's evaluators.
+dialect: postgresql
+schema:
+  CREATE TABLE words (
+    id bigint NOT NULL,
+    w varchar,
+    PRIMARY KEY (id)
+  )
+insert words cols=id,w:
+  [1, "foobar"]
+  [2, "FooBaz"]
+  [3, "hello world"]
+  [4, null]
+
+case regex_match_operators
+query:
+  SELECT id, w ~ '^foo', w !~ '^foo', w ~ '(?i)^foo' FROM words ORDER BY id
+expect:
+  columns: id INT64, ?column? BOOL, ?column? BOOL, ?column? BOOL
+  ["1",true,false,true]
+  ["2",false,true,true]
+  ["3",false,true,false]
+  ["4",null,null,null]
+expect@spanner:
+  same
+
+case regexp_match
+query:
+  SELECT id, regexp_match(w, 'o(b|B)(a.)'), regexp_match(w, 'O', 'i') FROM words ORDER BY id
+expect:
+  columns: id INT64, regexp_match ARRAY<STRING>, regexp_match ARRAY<STRING>
+  ["1",["b","ar"],["o"]]
+  ["2",["B","az"],["o"]]
+  ["3",null,["o"]]
+  ["4",null,null]
+expect@spanner:
+  same
+
+case regexp_split_to_array
+query:
+  SELECT regexp_split_to_array('a1b22c333d', '[0-9]+'), regexp_split_to_array('A,b,C', ',', 'i'), regexp_split_to_array('abc', '')
+expect:
+  columns: regexp_split_to_array ARRAY<STRING>, regexp_split_to_array ARRAY<STRING>, regexp_split_to_array ARRAY<STRING>
+  [["a","b","c","d"],["A","b","C"],["a","b","c"]]
+expect@spanner:
+  same
+
+case substring_pattern
+query:
+  SELECT id, substring(w from 'o+'), substring(w, '(l+)o') FROM words ORDER BY id
+expect:
+  columns: id INT64, substring STRING, substring STRING
+  ["1","oo",null]
+  ["2","oo",null]
+  ["3","o","ll"]
+  ["4",null,null]
+expect@spanner:
+  same
+
+case invalid_regex
+query:
+  SELECT 'abc' ~ '('
+expect:
+  error: OUT_OF_RANGE
+  message: Cannot parse regular expression: missing ): (
+expect@spanner:
+  same
+
+case ilike
+query:
+  SELECT id, w ILIKE 'FOO%', w NOT ILIKE '%baz' FROM words ORDER BY id
+expect:
+  columns: id INT64, ?column? BOOL, ?column? BOOL
+  ["1",true,true]
+  ["2",true,false]
+  ["3",false,true]
+  ["4",null,null]
+expect@spanner:
+  same
+
+case quote_ident
+query:
+  SELECT quote_ident('simple'), quote_ident('Mixed Case'), quote_ident('with"quote'), quote_ident('select')
+expect:
+  columns: quote_ident STRING, quote_ident STRING, quote_ident STRING, quote_ident STRING
+  ["\"simple\"","\"Mixed Case\"","\"with\"quote\"","\"select\""]
+expect@spanner:
+  columns: quote_ident STRING, quote_ident STRING, quote_ident STRING, quote_ident STRING
+  ["simple","\"Mixed Case\"","\"with\"\"quote\"","\"select\""]

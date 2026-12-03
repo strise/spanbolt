@@ -2,7 +2,7 @@
 
 `libgooglesql_shim` links the Cloud Spanner emulator's PostgreSQL translator
 (`third_party/spanner_pg`, "Spangres", Apache-2.0, with PostgreSQL's parser and catalog under the
-PostgreSQL License). It is always compiled in. The shim exposes it through five C entry points
+PostgreSQL License). It is always compiled in. The shim exposes it through these C entry points
 (`shim/googlesql_shim.h`, implemented in `shim/pg.cc`):
 
 | Entry point | What it does | The emulator's counterpart |
@@ -12,12 +12,14 @@ PostgreSQL License). It is always compiled in. The shim exposes it through five 
 | `gsql_pg_print_ddl` | A serialized `DDLStatementList` to PostgreSQL DDL, a JSON array of statements | `PrintDDLStatements` (`backend/schema/printer/print_ddl.cc`) |
 | `gsql_pg_translate_expression` | A DEFAULT, CHECK or generated-column expression over one catalog table, to JSON `{"pg", "googlesql"}`: the deparsed PostgreSQL text the emulator stores and prints, and its GoogleSQL translation | `TranslateTableLevelExpression` (`backend/schema/updater/schema_updater.cc` via `AnalyzePostgreSQLExpression`) |
 | `gsql_pg_translate_view` | A view's query over a catalog, to the same JSON | `TranslateQueryInView` (`backend/schema/updater/schema_updater.cc`) |
+| `gsql_pg_function_new`, `_call`, `_free` | The emulator's evaluator for one function at one concrete signature (`pg.to_char(INT64, STRING) -> STRING`, `$add(PG.NUMERIC, PG.NUMERIC)`), then calls of it over a `ValueProto` array of arguments | The evaluators in `third_party/spanner_pg/catalog/emulator_functions.cc`, and `AddPGLambdaFunctions` (`backend/query/function_catalog.cc`) for the five that read the default time zone |
 
 Errors carry the emulator's status codes and messages. The DDL proto is the emulator's
 `backend/schema/ddl/operations.proto`; the build writes its descriptor set to
 `bazel-bin/ddl_operations.fds`, the archives carry it as `bin/ddl_operations.fds`, and
 `googlesql-sys` generates Rust types from it. `//:pg_test` covers the entry points through
-the C ABI.
+the C ABI. `crates/googlesql-sys/tests/pg.rs` covers them through the Rust bindings, the
+evaluators included.
 
 ## Where things live
 
@@ -43,9 +45,23 @@ the C ABI.
     subclass rather than an alias template, because clang 18 can't deduce through an alias
     template.
 - `emulator_backend/` stands in for the four `//backend` targets spanner_pg depends on:
-  - The function catalog: the emulator's signatures, without evaluators. One instance is shared
-    by the whole process.
+  - The function catalog: the emulator's signatures and evaluators. One instance is shared by the
+    whole process. The five functions the emulator defines in `AddPGLambdaFunctions` (`pg.to_char`,
+    `pg.extract`, `pg.cast_to_timestamp`, `pg.cast_to_string`, `pg.date_trunc`) have signatures
+    only: their evaluators read the database's default time zone, which `gsql_pg_function_new`
+    takes per function instead (`TimeZoneEvaluator` in `shim/pg.cc`). `pg.to_timestamp` takes it
+    the same way: the emulator's evaluator always reads America/Los_Angeles, Cloud Spanner the
+    database's zone, and the caller picks.
   - `QueryableTable`: primary key names.
+  - `gsql_pg_analyze` translates over the catalog's tables plus this function catalog, as the
+    emulator's engine catalog carries both. spanner_pg resolves only UDFs through it, but the
+    functions it implements as a SQL rewrite (`&&`, `@>`, `<@`, array slices) are resolved over it
+    with GoogleSQL's builtins.
+  - A catalog whose `extra_features` carry `SPANBOLT_POSTGRESQL` puts this function catalog (and
+    the types `PG.NUMERIC`, `PG.JSONB`, `PG.OID`) ahead of the builtins for `gsql_analyze`. A
+    PostgreSQL database's DEFAULT, CHECK and generated expressions are stored as their GoogleSQL
+    translation, which calls `pg.*` and GoogleSQL's functions over the extended types; the
+    emulator analyses and evaluates it over the same catalog.
   - The UDF group names.
   - An opaque `Schema`.
 
@@ -62,7 +78,8 @@ the C ABI.
   (`spanbolt::pg::ExtendedType`). The Rust side keeps numeric as PostgreSQL's text
   (`crates/storage/src/pg_numeric.rs`), jsonb as normalised text (`pg_jsonb.rs`) and oid as an
   INT64 typed `PG.OID`; casts between them and the plain types are in `crates/sql/src/func_pg.rs`.
-  Arithmetic, jsonb operators and the other `pg.*` functions on them are UNIMPLEMENTED until #230.
+  Arithmetic, jsonb operators and the other `pg.*` functions run the emulator's evaluators through
+  `gsql_pg_function_new`/`_call`, values crossing in the same text forms.
 - The emulator hashes numerics by their text in GROUP BY, DISTINCT, equality joins and
   UNION/INTERSECT/EXCEPT, so `1.5` and `1.50` stay apart there; `=` and `IN` compare by value.
   `--emulator-compat` does the same (`Key::grouping` in `crates/sql/src/value_ops.rs`); Cloud
@@ -76,6 +93,14 @@ the C ABI.
   zone, sequences), pass it through the per-call catalog, never the function catalog. The emulator
   reads it there, outside the singleton's lock. ThreadSanitizer is clean on concurrent
   translations (#225).
+- Function evaluation follows the emulator. Each evaluator opens its own PostgreSQL memory arena
+  (`PGFunctionEvaluator`), freed before the call returns, and checks every PostgreSQL call, so an
+  `ereport` comes back as a status. `gsql_pg_function_call` catches a `PostgresEreportException`
+  as a backstop. Decoding a NUMERIC argument runs `numeric_in` in an arena of its own, as the
+  emulator's `frontend/converters/values.cc` does. Some evaluators `ABSL_CHECK` their argument
+  count, so `gsql_pg_function_new` refuses a count that fits none of the function's signatures.
+  Values cross as `ValueProto`: PG.NUMERIC and PG.JSONB as their normalized text in
+  `string_value`, PG.OID as `int64_value`.
 - The first translation in a process builds PostgreSQL's bootstrap catalog, which takes ~0.4 s.
   Translations run concurrently. In the spike's measurements, 8 threads were slower than 4
   (shared state inside spanner_pg).

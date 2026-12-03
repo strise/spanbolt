@@ -315,9 +315,9 @@
     "pg": {
       "error": 0,
       "fail": 2,
-      "pass": 462,
+      "pass": 497,
       "skipped": 0,
-      "total": 467,
+      "total": 502,
       "unimplemented": 3
     },
     "pipe": {
@@ -7926,6 +7926,38 @@
     },
     {
       "detail": null,
+      "name": "pg/ddl_array_index/numeric_array_key",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_array_index/numeric_array_second_key",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_array_index/jsonb_array_key",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_array_index/bigint_array_key",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
       "name": "pg/ddl_change_streams/create_for_tables_with_options",
       "status": "pass",
       "tags": [
@@ -10362,6 +10394,206 @@
     },
     {
       "detail": null,
+      "name": "pg/numeric_text_errors/mutation_empty",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/numeric_text_errors/mutation_whole_too_large",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/numeric_text_errors/mutation_exponent_too_large_with_fraction",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/numeric_text_errors/mutation_fraction_too_large",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/numeric_text_errors/mutation_fraction_trailing_zeros_count",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/numeric_text_errors/mutation_two_points",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/numeric_text_errors/mutation_second_point_before_bad_character",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/numeric_text_errors/mutation_empty_exponent",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/numeric_text_errors/mutation_no_digits",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/numeric_text_errors/mutation_exponent_too_large",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/numeric_text_errors/mutation_limits_accepted",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/numeric_text_errors/mutation_number_value",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/numeric_text_errors/mutation_bool_value",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/numeric_text_errors/mutation_array_number_element",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/numeric_text_errors/mutation_array_not_a_list",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/numeric_text_errors/mutation_array_empty_element",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/numeric_text_errors/mutation_array_two_points",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/numeric_text_errors/param_empty",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/numeric_text_errors/param_whole_too_large",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/numeric_text_errors/param_fraction_too_large",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/numeric_text_errors/param_two_points",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/numeric_text_errors/param_array_whole_too_large",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/numeric_text_errors/param_array_fraction_too_large",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/numeric_text_errors/param_array_empty",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/numeric_text_errors/param_array_two_points",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
       "name": "pg/oid/literals",
       "status": "pass",
       "tags": [
@@ -10435,6 +10667,54 @@
     {
       "detail": null,
       "name": "pg/oid/array_column_rejected",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/oid_param_wrap/minus_one",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/oid_param_wrap/two_to_the_32",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/oid_param_wrap/minus_three_cast",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/oid_param_wrap/above_two_to_the_32_cast",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/oid_param_wrap/int64_min",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/oid_param_wrap/array",
       "status": "pass",
       "tags": [
         "pg"
@@ -54284,13 +54564,13 @@
       ]
     }
   ],
-  "target": "127.0.0.1:60551",
+  "target": "127.0.0.1:53351",
   "totals": {
     "error": 0,
     "fail": 69,
-    "pass": 5832,
+    "pass": 5867,
     "skipped": 24,
-    "total": 5959,
+    "total": 5994,
     "unimplemented": 34
   },
   "unimplemented": "skip"

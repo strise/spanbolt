@@ -11,9 +11,9 @@
     "aggregate": {
       "error": 0,
       "fail": 0,
-      "pass": 77,
+      "pass": 59,
       "skipped": 0,
-      "total": 77,
+      "total": 59,
       "unimplemented": 0
     },
     "api": {
@@ -90,10 +90,10 @@
     },
     "ddl": {
       "error": 0,
-      "fail": 11,
-      "pass": 756,
+      "fail": 12,
+      "pass": 750,
       "skipped": 1,
-      "total": 775,
+      "total": 770,
       "unimplemented": 7
     },
     "diverges-from-emulator": {
@@ -314,11 +314,19 @@
     },
     "pg": {
       "error": 0,
-      "fail": 5,
-      "pass": 634,
+      "fail": 7,
+      "pass": 642,
       "skipped": 0,
-      "total": 641,
+      "total": 651,
       "unimplemented": 2
+    },
+    "pg-ddl": {
+      "error": 0,
+      "fail": 0,
+      "pass": 30,
+      "skipped": 0,
+      "total": 30,
+      "unimplemented": 0
     },
     "pg_catalog": {
       "error": 0,
@@ -366,14 +374,6 @@
       "pass": 114,
       "skipped": 0,
       "total": 114,
-      "unimplemented": 0
-    },
-    "query": {
-      "error": 0,
-      "fail": 0,
-      "pass": 15,
-      "skipped": 0,
-      "total": 15,
       "unimplemented": 0
     },
     "read": {
@@ -427,9 +427,9 @@
     "sql": {
       "error": 0,
       "fail": 46,
-      "pass": 4289,
+      "pass": 4271,
       "skipped": 4,
-      "total": 4363,
+      "total": 4345,
       "unimplemented": 24
     },
     "string": {
@@ -7913,141 +7913,6 @@
     },
     {
       "detail": null,
-      "name": "pg/avg_float/running_mean_last_digit",
-      "status": "pass",
-      "tags": [
-        "pg",
-        "query"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/avg_float/values_in_another_order",
-      "status": "pass",
-      "tags": [
-        "pg",
-        "query"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/avg_float/negative_zero",
-      "status": "pass",
-      "tags": [
-        "pg",
-        "query"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/avg_float/cancellation",
-      "status": "pass",
-      "tags": [
-        "pg",
-        "query"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/avg_float/real_wider_than_float32",
-      "status": "pass",
-      "tags": [
-        "pg",
-        "query"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/avg_float/overflow",
-      "status": "pass",
-      "tags": [
-        "pg",
-        "query"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/avg_float/values_in_a_third_order",
-      "status": "pass",
-      "tags": [
-        "pg",
-        "query"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/avg_float/grouped",
-      "status": "pass",
-      "tags": [
-        "pg",
-        "query"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/avg_float/real_cast_to_double",
-      "status": "pass",
-      "tags": [
-        "pg",
-        "query"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/avg_float/negative_values",
-      "status": "pass",
-      "tags": [
-        "pg",
-        "query"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/avg_float/infinity_then_finite",
-      "status": "pass",
-      "tags": [
-        "pg",
-        "query"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/avg_float/two_infinities",
-      "status": "pass",
-      "tags": [
-        "pg",
-        "query"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/avg_float/opposite_infinities",
-      "status": "pass",
-      "tags": [
-        "pg",
-        "query"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/avg_float/opposite_extremes",
-      "status": "pass",
-      "tags": [
-        "pg",
-        "query"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/avg_float/nan",
-      "status": "pass",
-      "tags": [
-        "pg",
-        "query"
-      ]
-    },
-    {
-      "detail": null,
       "name": "pg/catalog_numeric_jsonb/columns",
       "status": "pass",
       "tags": [
@@ -8203,9 +8068,9 @@
       ]
     },
     {
-      "detail": null,
+      "detail": "line 96:\n  statements:\n    - CREATE TABLE p (\n    id bigint NOT NULL,\n    name character varying(10),\n    score bigint,\n    t timestamp with time zone,\n    PRIMARY KEY(id)\n  )\n      CREATE TABLE c (\n    id bigint NOT NULL,\n    cid bigint NOT NULL,\n    PRIMARY KEY(id, cid)\n  ) INTERLEAVE IN PARENT p ON DELETE NO ACTION\n    + CREATE TABLE p (\n    id bigint NOT NULL,\n    name character varying(10),\n    score bigint,\n    t timestamp with time zone,\n    PRIMARY KEY(id)\n  )\n      CREATE TABLE c (\n    id bigint NOT NULL,\n    cid bigint NOT NULL,\n    PRIMARY KEY(id, cid)\n  ) INTERLEAVE IN PARENT p",
       "name": "pg/ddl_alter/interleave_on_delete",
-      "status": "pass",
+      "status": "fail",
       "tags": [
         "pg",
         "ddl"
@@ -8687,51 +8552,6 @@
     {
       "detail": null,
       "name": "pg/ddl_indexes/where_other_than_is_not_null",
-      "status": "pass",
-      "tags": [
-        "pg",
-        "ddl"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/ddl_interleave_on_delete/create_table",
-      "status": "pass",
-      "tags": [
-        "pg",
-        "ddl"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/ddl_interleave_on_delete/set_on_delete_no_action",
-      "status": "pass",
-      "tags": [
-        "pg",
-        "ddl"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/ddl_interleave_on_delete/set_on_delete_cascade_then_no_action",
-      "status": "pass",
-      "tags": [
-        "pg",
-        "ddl"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/ddl_interleave_on_delete/set_interleave_without_on_delete",
-      "status": "pass",
-      "tags": [
-        "pg",
-        "ddl"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "pg/ddl_interleave_on_delete/set_interleave_no_action_on_implicit",
       "status": "pass",
       "tags": [
         "pg",
@@ -9973,6 +9793,276 @@
         "pg",
         "information_schema",
         "pg_catalog"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/change_streams/create_alter_drop_change_stream",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/change_streams/change_stream_errors",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/database/fresh_database_is_postgresql",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/database/schema_loaded_after_create",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/database_options/version_retention_period",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/database_options/optimizer_options",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/database_options/reset_and_default_sequence_kind",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/database_options/option_errors",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/indexes/index_variants",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/indexes/alter_and_drop_index",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/indexes/index_errors",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/rejected/table_shape_errors",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/rejected/unsupported_statements",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/rejected/object_conflicts",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/rejected/failed_batches",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/schemas/create_schema_with_objects",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/schemas/drop_schema",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/schemas/schema_errors",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/sequences/create_alter_drop_sequence",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/sequences/sequence_default_column",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/sequences/identity_columns",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/sequences/sequence_errors",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/tables/create_table_all_types",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/tables/defaults_generated_checks",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/tables/interleave_and_foreign_keys",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/tables/alter_table_columns",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/tables/alter_table_constraints_and_ttl",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/tables/rename_and_drop_table",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/views/create_replace_drop_view",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_ddl/views/view_errors",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-ddl"
       ]
     },
     {
@@ -12230,9 +12320,9 @@
       ]
     },
     {
-      "detail": null,
+      "detail": "line 245:\n  rows (unordered): expected 1, got 1\n    - [4.0,1.3333333333333335,0.0,2.5]\n    + [4.0,1.3333333333333333,0.0,2.5]",
       "name": "pg/query/aggregates_real",
-      "status": "pass",
+      "status": "fail",
       "tags": [
         "pg"
       ]
@@ -14318,168 +14408,6 @@
       "tags": [
         "sql",
         "array"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/avg_float/running_mean_last_digit",
-      "status": "pass",
-      "tags": [
-        "sql",
-        "aggregate"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/avg_float/values_in_another_order",
-      "status": "pass",
-      "tags": [
-        "sql",
-        "aggregate"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/avg_float/negative_zero",
-      "status": "pass",
-      "tags": [
-        "sql",
-        "aggregate"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/avg_float/cancellation",
-      "status": "pass",
-      "tags": [
-        "sql",
-        "aggregate"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/avg_float/real_wider_than_float32",
-      "status": "pass",
-      "tags": [
-        "sql",
-        "aggregate"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/avg_float/values_in_a_third_order",
-      "status": "pass",
-      "tags": [
-        "sql",
-        "aggregate"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/avg_float/overflow",
-      "status": "pass",
-      "tags": [
-        "sql",
-        "aggregate"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/avg_float/grouped",
-      "status": "pass",
-      "tags": [
-        "sql",
-        "aggregate"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/avg_float/negative_values",
-      "status": "pass",
-      "tags": [
-        "sql",
-        "aggregate"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/avg_float/infinity_then_finite",
-      "status": "pass",
-      "tags": [
-        "sql",
-        "aggregate"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/avg_float/two_infinities",
-      "status": "pass",
-      "tags": [
-        "sql",
-        "aggregate"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/avg_float/opposite_infinities",
-      "status": "pass",
-      "tags": [
-        "sql",
-        "aggregate"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/avg_float/opposite_extremes",
-      "status": "pass",
-      "tags": [
-        "sql",
-        "aggregate"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/avg_float/nan",
-      "status": "pass",
-      "tags": [
-        "sql",
-        "aggregate"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/avg_float/int64",
-      "status": "pass",
-      "tags": [
-        "sql",
-        "aggregate"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/avg_float/int64_column",
-      "status": "pass",
-      "tags": [
-        "sql",
-        "aggregate"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/avg_float/int64_overflow",
-      "status": "pass",
-      "tags": [
-        "sql",
-        "aggregate"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "sql/avg_float/array_order",
-      "status": "pass",
-      "tags": [
-        "sql",
-        "aggregate"
       ]
     },
     {
@@ -56008,13 +55936,13 @@
       ]
     }
   ],
-  "target": "127.0.0.1:64002",
+  "target": "127.0.0.1:63843",
   "totals": {
     "error": 0,
-    "fail": 72,
-    "pass": 6025,
+    "fail": 74,
+    "pass": 6015,
     "skipped": 24,
-    "total": 6154,
+    "total": 6146,
     "unimplemented": 33
   },
   "unimplemented": "skip"

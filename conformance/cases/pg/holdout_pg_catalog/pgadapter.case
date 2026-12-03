@@ -1,0 +1,296 @@
+# #231: the catalog queries PGAdapter (0.57.0) sends to Spanner, verbatim, captured from its gRPC
+# log (-log_grpc_messages): the Java client's dialect check on connect, the queries PGAdapter sends
+# in place of psql's \dt, \d, \d <table>, \di and \dn, and the ones it runs to expand
+# DROP TABLE/DROP SCHEMA ... CASCADE. psql's own describe.c queries are not here: the emulator
+# rejects every one of them (pg_table_is_visible, pg_get_userbyid, COLLATE, regclass input,
+# format_type(oid, bigint), pg_policy, pg_statistic_ext, pg_publication, pg_inherits).
+# "<any>" stands for the database id in table_catalog/catalog_name.
+dialect: postgresql
+tags: catalog pgadapter
+schema:
+  CREATE TABLE singers (
+    id bigint NOT NULL,
+    name character varying(100) NOT NULL,
+    rating numeric,
+    PRIMARY KEY (id)
+  );
+  CREATE INDEX singers_by_name ON singers (name);
+  CREATE TABLE concerts (
+    concert_id bigint NOT NULL,
+    singer_id bigint,
+    PRIMARY KEY (concert_id),
+    CONSTRAINT fk_concerts_singers FOREIGN KEY (singer_id) REFERENCES singers (id)
+  )
+
+# Sent once per database when PGAdapter's Spanner connection starts.
+case connect_database_options
+query:
+  select option_name, option_value from information_schema.database_options where option_name in ('database_dialect', 'default_transaction_isolation')
+expect:
+  columns: option_name STRING, option_value STRING
+  ["database_dialect","POSTGRESQL"]
+expect@spanner:
+  same
+
+# psql \dt, then psql \d
+case psql_dt_and_d
+query:
+  SELECT * FROM information_schema.tables;
+expect:
+  columns: table_catalog STRING, table_schema STRING, table_name STRING, table_type STRING, self_referencing_column_name STRING, reference_generation STRING, user_defined_type_catalog STRING, user_defined_type_schema STRING, user_defined_type_name STRING, is_insertable_into STRING, is_typed STRING, commit_action STRING, parent_table_name STRING, on_delete_action STRING, spanner_state STRING, interleave_type STRING, row_deletion_policy_expression STRING
+  ["<any>","public","concerts","BASE TABLE","","","","","","","","",null,null,"COMMITTED",null,null]
+  ["<any>","information_schema","check_constraints","VIEW","","","","","","","","",null,null,null,"",null]
+  ["<any>","information_schema","schemata","VIEW","","","","","","","","",null,null,null,"",null]
+  ["<any>","information_schema","constraint_table_usage","VIEW","","","","","","","","",null,null,null,"",null]
+  ["<any>","information_schema","column_column_usage","VIEW","","","","","","","","",null,null,null,"",null]
+  ["<any>","information_schema","column_options","VIEW","","","","","","","","",null,null,null,"",null]
+  ["<any>","information_schema","sequences","VIEW","","","","","","","","",null,null,null,"",null]
+  ["<any>","information_schema","change_stream_options","VIEW","","","","","","","","",null,null,null,"",null]
+  ["<any>","information_schema","indexes","VIEW","","","","","","","","",null,null,null,"",null]
+  ["<any>","information_schema","index_columns","VIEW","","","","","","","","",null,null,null,"",null]
+  ["<any>","information_schema","change_stream_columns","VIEW","","","","","","","","",null,null,null,"",null]
+  ["<any>","information_schema","tables","VIEW","","","","","","","","",null,null,null,"",null]
+  ["<any>","information_schema","locality_group_options","VIEW","","","","","","","","",null,null,null,"",null]
+  ["<any>","public","singers","BASE TABLE","","","","","","","","",null,null,"COMMITTED",null,null]
+  ["<any>","spanner_sys","SUPPORTED_OPTIMIZER_VERSIONS","VIEW","","","","","","","","",null,null,null,"",null]
+  ["<any>","information_schema","constraint_column_usage","VIEW","","","","","","","","",null,null,null,"",null]
+  ["<any>","information_schema","table_constraints","VIEW","","","","","","","","",null,null,null,"",null]
+  ["<any>","information_schema","columns","VIEW","","","","","","","","",null,null,null,"",null]
+  ["<any>","information_schema","change_stream_tables","VIEW","","","","","","","","",null,null,null,"",null]
+  ["<any>","information_schema","placement_options","VIEW","","","","","","","","",null,null,null,"",null]
+  ["<any>","information_schema","views","VIEW","","","","","","","","",null,null,null,"",null]
+  ["<any>","information_schema","spanner_statistics","VIEW","","","","","","","","",null,null,null,"",null]
+  ["<any>","information_schema","placements","VIEW","","","","","","","","",null,null,null,"",null]
+  ["<any>","information_schema","referential_constraints","VIEW","","","","","","","","",null,null,null,"",null]
+  ["<any>","information_schema","database_options","VIEW","","","","","","","","",null,null,null,"",null]
+  ["<any>","information_schema","change_streams","VIEW","","","","","","","","",null,null,null,"",null]
+  ["<any>","information_schema","key_column_usage","VIEW","","","","","","","","",null,null,null,"",null]
+expect@spanner:
+  columns: table_catalog STRING, table_schema STRING, table_name STRING, table_type STRING, self_referencing_column_name STRING, reference_generation STRING, user_defined_type_catalog STRING, user_defined_type_schema STRING, user_defined_type_name STRING, is_insertable_into STRING, is_typed STRING, commit_action STRING, parent_table_name STRING, on_delete_action STRING, spanner_state STRING, interleave_type STRING, row_deletion_policy_expression STRING
+  ["<any>","public","concerts","BASE TABLE",null,null,null,null,null,null,null,null,null,null,"COMMITTED",null,null]
+  ["<any>","public","singers","BASE TABLE",null,null,null,null,null,null,null,null,null,null,"COMMITTED",null,null]
+  ["<any>","information_schema","applicable_roles","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","change_stream_columns","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","change_stream_options","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","change_stream_privileges","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","change_stream_tables","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","change_streams","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","check_constraints","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","column_column_usage","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","column_options","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","column_privileges","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","columns","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","constraint_column_usage","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","constraint_table_usage","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","database_options","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","enabled_roles","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","index_columns","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","index_options","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","indexes","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","information_schema_catalog_name","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","key_column_usage","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","locality_group_options","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","parameters","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","placement_options","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","placements","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","referential_constraints","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","role_change_stream_grants","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","role_column_grants","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","role_routine_grants","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","role_table_grants","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","routine_options","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","routine_privileges","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","routines","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","schemata","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","sequences","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","spanner_statistics","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","table_constraints","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","table_options","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","table_privileges","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","table_synonyms","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","tables","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","information_schema","views","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","active_batch_operations","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","active_partitioned_dmls","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","active_queries_summary","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","batch_operations","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","column_operations_stats_10minute","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","column_operations_stats_hour","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","column_operations_stats_minute","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","graph_operation_execution_status","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","lock_stats_top_10minute","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","lock_stats_top_hour","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","lock_stats_top_minute","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","lock_stats_total_10minute","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","lock_stats_total_hour","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","lock_stats_total_minute","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","oldest_active_queries","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","query_profiles_top_10minute","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","query_profiles_top_hour","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","query_profiles_top_minute","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","query_recommendations","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","query_stats_top_10minute","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","query_stats_top_hour","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","query_stats_top_minute","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","query_stats_total_10minute","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","query_stats_total_hour","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","query_stats_total_minute","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","read_stats_top_10minute","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","read_stats_top_hour","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","read_stats_top_minute","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","read_stats_total_10minute","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","read_stats_total_hour","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","read_stats_total_minute","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","row_deletion_policies","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","schema_recommendations","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","split_hotness_stats_top_minute","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","split_stats_top_10minute","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","split_stats_top_hour","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","split_stats_top_minute","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","supported_optimizer_versions","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","table_operations_stats_10minute","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","table_operations_stats_hour","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","table_operations_stats_minute","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","table_sizes_stats_1hour","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","table_sizes_stats_per_locality_group_1hour","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","tasks","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","txn_stats_top_10minute","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","txn_stats_top_hour","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","txn_stats_top_minute","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","txn_stats_total_10minute","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","txn_stats_total_hour","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","txn_stats_total_minute","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","user_split_points","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["<any>","spanner_sys","vector_index_metrics_history","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+query:
+  SELECT t.table_schema as "Schema", t.table_name as "Name", 'table' as "Type", 'me' as "Owner" FROM information_schema.tables AS t WHERE t.table_schema = 'public';
+expect:
+  columns: Schema STRING, Name STRING, Type STRING, Owner STRING
+  ["public","concerts","table","me"]
+  ["public","singers","table","me"]
+expect@spanner:
+  same
+
+# psql \d singers, in the order PGAdapter sends them (it answers the rest with SELECT 1 LIMIT 0).
+case psql_d_table
+query:
+  SELECT t.table_name as oid, 'public' as nspname, t.table_name as relname FROM information_schema.tables AS t WHERE t.table_schema='public' AND LOWER(t.table_name) = LOWER('singers');
+expect:
+  columns: oid STRING, nspname STRING, relname STRING
+  ["singers","public","singers"]
+expect@spanner:
+  same
+query:
+  SELECT 0 as relchecks, 'r' as relkind, false as relhasindex, false as relhasrules, false as relhastriggers, false as relrowsecurity, false as relforcerowsecurity, false as relhasoids, false as relispartition, '', '' as reltablespace, '', '' as relpersitence, 0 as relreplident, '' as amname;
+expect:
+  columns: relchecks INT64, relkind STRING, relhasindex BOOL, relhasrules BOOL, relhastriggers BOOL, relrowsecurity BOOL, relforcerowsecurity BOOL, relhasoids BOOL, relispartition BOOL, ?column? STRING, reltablespace STRING, ?column? STRING, relpersitence STRING, relreplident INT64, amname STRING
+  ["0","r",false,false,false,false,false,false,false,"","","","","0",""]
+expect@spanner:
+  same
+query:
+  SELECT t.column_name as attname, t.data_type as format_type, '' as substring, t.is_nullable = 'NO' as attnotnull, null::INTEGER as attcollation, null::INTEGER as indexdef, null::INTEGER as attfdwoptions FROM information_schema.columns AS t WHERE t.table_schema='public' AND t.table_name = 'singers';
+expect:
+  columns: attname STRING, format_type STRING, substring STRING, attnotnull BOOL, attcollation INT64, indexdef INT64, attfdwoptions INT64
+  ["name","character varying","",true,null,null,null]
+  ["id","bigint","",true,null,null,null]
+  ["rating","numeric","",false,null,null,null]
+expect@spanner:
+  same
+query:
+  SELECT 1 LIMIT 0;
+expect:
+  columns: ?column? INT64
+expect@spanner:
+  same
+
+# psql \di, then psql \dn
+case psql_di_and_dn
+query:
+  SELECT table_catalog, table_schema, table_name, index_name, index_type, parent_table_name, is_unique, is_null_filtered, index_state, spanner_is_managed FROM information_schema.indexes;
+expect:
+  columns: table_catalog STRING, table_schema STRING, table_name STRING, index_name STRING, index_type STRING, parent_table_name STRING, is_unique STRING, is_null_filtered STRING, index_state STRING, spanner_is_managed STRING
+  ["<any>","public","singers","PRIMARY_KEY","PRIMARY_KEY","","YES","NO",null,"NO"]
+  ["<any>","public","concerts","PRIMARY_KEY","PRIMARY_KEY","","YES","NO",null,"NO"]
+  ["<any>","public","singers","singers_by_name","INDEX","","NO","NO","READ_WRITE","NO"]
+  ["<any>","public","concerts","IDX_concerts_singer_id_N_E92CCCE963BE681C","INDEX","","NO","YES","READ_WRITE","YES"]
+expect@spanner:
+  columns: table_catalog STRING, table_schema STRING, table_name STRING, index_name STRING, index_type STRING, parent_table_name STRING, is_unique STRING, is_null_filtered STRING, index_state STRING, spanner_is_managed STRING
+  ["<any>","public","concerts","IDX_concerts_singer_id_N_E69EF1394455F7E2","INDEX","","NO","YES","READ_WRITE","YES"]
+  ["<any>","public","concerts","PRIMARY_KEY","PRIMARY_KEY","","YES","NO",null,"NO"]
+  ["<any>","public","singers","PRIMARY_KEY","PRIMARY_KEY","","YES","NO",null,"NO"]
+  ["<any>","public","singers","singers_by_name","INDEX","","NO","NO","READ_WRITE","NO"]
+query:
+  SELECT * FROM information_schema.schemata;
+expect:
+  columns: catalog_name STRING, schema_name STRING, schema_owner STRING, default_character_set_catalog STRING, default_character_set_schema STRING, default_character_set_name STRING, sql_path STRING, effective_timestamp INT64
+  ["<any>","information_schema","","","","","","0"]
+  ["<any>","pg_catalog","","","","","","0"]
+  ["<any>","public","","","","","","0"]
+  ["<any>","spanner_sys","","","","","","0"]
+expect@spanner:
+  columns: catalog_name STRING, schema_name STRING, schema_owner STRING, default_character_set_catalog STRING, default_character_set_schema STRING, default_character_set_name STRING, sql_path STRING, effective_timestamp INT64
+  ["<any>","public","spanner_admin",null,null,null,null,"<any>"]
+  ["<any>","pg_catalog","spanner_system",null,null,null,null,null]
+  ["<any>","information_schema","spanner_system",null,null,null,null,null]
+  ["<any>","spanner_sys","spanner_system",null,null,null,null,null]
+
+# DROP TABLE singers CASCADE / DROP SCHEMA public CASCADE through PGAdapter (DdlExecutor).
+case drop_cascade_lookups
+query:
+  select table_schema, index_name from information_schema.indexes where table_schema=$1 and table_name=$2 and not index_type = 'PRIMARY_KEY' and spanner_is_managed = 'NO'
+params:
+  @p1 STRING = "public"
+  @p2 STRING = "singers"
+expect:
+  columns: table_schema STRING, index_name STRING
+  ["public","singers_by_name"]
+expect@spanner:
+  same
+query:
+  select child.table_schema, child.table_name, rc.constraint_name
+  from information_schema.referential_constraints rc
+  inner join information_schema.table_constraints parent
+    on  rc.unique_constraint_catalog=parent.constraint_catalog
+    and rc.unique_constraint_schema=parent.constraint_schema
+    and rc.unique_constraint_name=parent.constraint_name
+  inner join information_schema.table_constraints child
+    on  rc.constraint_catalog=child.constraint_catalog
+    and rc.constraint_schema=child.constraint_schema
+    and rc.constraint_name=child.constraint_name
+  where parent.table_schema=$1
+  and parent.table_name=$2
+params:
+  @p1 STRING = "public"
+  @p2 STRING = "singers"
+expect:
+  columns: table_schema STRING, table_name STRING, constraint_name STRING
+  ["public","concerts","fk_concerts_singers"]
+expect@spanner:
+  same
+query:
+  select table_schema, index_name from information_schema.indexes where table_schema=$1 and not index_type = 'PRIMARY_KEY' and spanner_is_managed = 'NO'
+params:
+  @p1 STRING = "public"
+expect:
+  columns: table_schema STRING, index_name STRING
+  ["public","singers_by_name"]
+expect@spanner:
+  same
+query:
+  select table_schema, table_name from information_schema.tables where table_schema=$1 and table_type='VIEW'
+params:
+  @p1 STRING = "public"
+expect:
+  columns: table_schema STRING, table_name STRING
+expect@spanner:
+  same
+query:
+  select table_schema, table_name, parent_table_name from information_schema.tables where table_schema=$1 and table_type='BASE TABLE'
+params:
+  @p1 STRING = "public"
+expect:
+  columns: table_schema STRING, table_name STRING, parent_table_name STRING
+  ["public","singers",null]
+  ["public","concerts",null]
+expect@spanner:
+  same

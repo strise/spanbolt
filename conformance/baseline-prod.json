@@ -314,10 +314,10 @@
     },
     "pg": {
       "error": 0,
-      "fail": 7,
-      "pass": 642,
+      "fail": 10,
+      "pass": 688,
       "skipped": 0,
-      "total": 651,
+      "total": 700,
       "unimplemented": 2
     },
     "pg-ddl": {
@@ -9740,6 +9740,398 @@
     {
       "detail": null,
       "name": "pg/formatting/to_timestamp_bad_input",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_numeric_padded",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_numeric_clean",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_numeric_letters",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_numeric_empty",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_numeric_typmod_padded",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_jsonb_letters",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_jsonb_unterminated_object",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_jsonb_trailing_comma",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_jsonb_partial_literal",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_jsonb_empty",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_jsonb_padded_number",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/array_elements_literal",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/array_elements_alias",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/array_elements_object",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/array_elements_scalar",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/array_elements_null_and_empty",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/array_elements_param",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": "line 205:\n  status: expected OK, got INVALID_ARGUMENT\n  columns:\n    - id INT64, s PG_JSONB\n    + (none)\n  rows (ordered): expected 3, got 0\n    - [\"1\",\"4\"]\n    - [\"1\",\"\\\"L\\\"\"]\n    - [\"1\",\"null\"]",
+      "name": "pg/function_fidelity/array_elements_lateral",
+      "status": "fail",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": "line 217:\n  status: expected OK, got INVALID_ARGUMENT\n  columns:\n    - id INT64, s PG_JSONB\n    + (none)\n  rows (ordered): expected 3, got 0\n    - [\"1\",\"4\"]\n    - [\"1\",\"\\\"L\\\"\"]\n    - [\"1\",\"null\"]",
+      "name": "pg/function_fidelity/array_elements_lateral_cross_join",
+      "status": "fail",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": "line 229:\n  status: expected OK, got INVALID_ARGUMENT\n  columns:\n    - id INT64, s PG_JSONB\n    + (none)\n  rows (ordered): expected 6, got 0\n    - [\"1\",\"4\"]\n    - [\"1\",\"\\\"L\\\"\"]\n    - [\"1\",\"null\"]\n    - [\"2\",null]\n    - [\"3\",null]\n    - [\"4\",null]",
+      "name": "pg/function_fidelity/array_elements_lateral_left_join",
+      "status": "fail",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/array_elements_in_subquery",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/array_elements_of_column",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/array_elements_text",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/build_object_duplicate_keys",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/build_object_key_order",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/build_object_columns",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/concat_scalar_and_object",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/concat_columns",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/concat_objects",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/ilike_unicode",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/ilike_unicode_column",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/to_char_currency",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/to_char_currency_variants",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_jsonb_bad_numbers",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_jsonb_bad_fraction",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_jsonb_trailing_brace",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_jsonb_number_key",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_jsonb_multiline",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_jsonb_open_string",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_jsonb_missing_comma",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_jsonb_missing_colon",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_jsonb_blank",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_jsonb_after_close",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_jsonb_bad_escape",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_jsonb_bad_exponent",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/text_to_jsonb_nested_open",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/ilike_folding_edges",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/ilike_escapes_and_wildcards",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/function_fidelity/to_char_currency_lowercase",
       "status": "pass",
       "tags": [
         "pg"
@@ -55936,13 +56328,13 @@
       ]
     }
   ],
-  "target": "127.0.0.1:63843",
+  "target": "127.0.0.1:64328",
   "totals": {
     "error": 0,
-    "fail": 74,
-    "pass": 6015,
+    "fail": 77,
+    "pass": 6061,
     "skipped": 24,
-    "total": 6146,
+    "total": 6195,
     "unimplemented": 33
   },
   "unimplemented": "skip"

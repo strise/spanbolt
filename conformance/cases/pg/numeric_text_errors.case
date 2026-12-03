@@ -1,0 +1,283 @@
+# Numeric text production Spanner's own parser rejects before PostgreSQL's (#229 follow-up):
+# empty text, a whole or fractional component past 131072 / 16383 digits, a second decimal
+# point, an empty or oversized exponent, no digits; and values that aren't text. The emulator
+# words them all as PostgreSQL's parse failure.
+dialect: postgresql
+schema:
+  CREATE TABLE prices (
+    id bigint NOT NULL,
+    amount numeric,
+    amounts numeric[],
+    PRIMARY KEY (id)
+  )
+
+case mutation_empty
+insert prices cols=id,amount:
+  [1, ""]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse as a PG.NUMERIC. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: NUMERIC string is empty
+
+case mutation_whole_too_large
+insert prices cols=id,amount:
+  [2, "7e131072"]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse 7e131072 as a PG.NUMERIC. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: whole component of NUMERIC 7e131072 too large
+
+case mutation_exponent_too_large_with_fraction
+insert prices cols=id,amount:
+  [3, "-0.25e131074"]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse -0.25e131074 as a PG.NUMERIC. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: -0.25e131074 has exponent that is too large
+
+case mutation_fraction_too_large
+insert prices cols=id,amount:
+  [4, "-3e-16384"]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse -3e-16384 as a PG.NUMERIC. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: fractional component of NUMERIC -3e-16384 too large
+
+case mutation_fraction_trailing_zeros_count
+insert prices cols=id,amount:
+  [5, "0.20e-16382"]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse 0.20e-16382 as a PG.NUMERIC. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: fractional component of NUMERIC 0.20e-16382 too large
+
+case mutation_two_points
+insert prices cols=id,amount:
+  [6, "4.5.6"]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse 4.5.6 as a PG.NUMERIC. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: 4.5.6 has more than one decimal point
+
+case mutation_second_point_before_bad_character
+insert prices cols=id,amount:
+  [7, "8.9.z"]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse 8.9.z as a PG.NUMERIC. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: 8.9.z has more than one decimal point
+
+case mutation_empty_exponent
+insert prices cols=id,amount:
+  [8, "12E"]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse 12E as a PG.NUMERIC. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: 12E has empty exponent
+
+case mutation_no_digits
+insert prices cols=id,amount:
+  [9, "-e3"]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse -e3 as a PG.NUMERIC. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: -e3 has no whole or fractional component
+
+case mutation_exponent_too_large
+insert prices cols=id,amount:
+  [10, "5e131074"]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse 5e131074 as a PG.NUMERIC. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: 5e131074 has exponent that is too large
+
+case mutation_limits_accepted
+insert prices cols=id,amount:
+  [11, "9e131071"]
+  [12, "2e-16383"]
+  [13, "00.3e131072"]
+query:
+  SELECT id FROM prices WHERE amount > 0 ORDER BY id
+expect:
+  columns: id INT64
+  ["11"]
+  ["12"]
+  ["13"]
+expect@spanner:
+  same
+
+case mutation_number_value
+insert prices cols=id,amount:
+  [14, 2.25]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse number_value: 2.25 as PG.NUMERIC
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Invalid value for column amount in table prices: Expected PG_NUMERIC.
+
+case mutation_bool_value
+insert prices cols=id,amount:
+  [15, false]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse bool_value: false as PG.NUMERIC
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Invalid value for column amount in table prices: Expected PG_NUMERIC.
+
+case mutation_array_number_element
+insert prices cols=id,amounts:
+  [16, ["1", 2.25]]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse number_value: 2.25 as PG.NUMERIC; When parsing array element #1: { number_value: 2.25 } in list_value { values { string_value: "1" } values { number_value: 2.25 } }
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Invalid value for column amounts in table prices: Expected PG_NUMERIC.
+
+case mutation_array_not_a_list
+insert prices cols=id,amounts:
+  [17, "2.25"]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse string_value: "2.25" as ARRAY<PG.NUMERIC>
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Invalid value for column amounts in table prices: Expected PG_NUMERIC.
+
+case mutation_array_empty_element
+insert prices cols=id,amounts:
+  [18, ["6", ""]]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse as a PG.NUMERIC. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details; When parsing array element #1: { string_value: "" } in list_value { values { string_value: "6" } values { string_value: "" } }
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: NUMERIC string is empty
+
+case mutation_array_two_points
+insert prices cols=id,amounts:
+  [19, ["0..1"]]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse 0..1 as a PG.NUMERIC. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details; When parsing array element #0: { string_value: "0..1" } in list_value { values { string_value: "0..1" } }
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: 0..1 has more than one decimal point
+
+case param_empty
+query:
+  SELECT $1::numeric AS a
+params:
+  @p1 PG_NUMERIC = ""
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse as a PG.NUMERIC. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: NUMERIC string is empty
+
+case param_whole_too_large
+query:
+  SELECT $1::numeric AS a
+params:
+  @p1 PG_NUMERIC = "3e131072"
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse 3e131072 as a PG.NUMERIC. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: whole component of NUMERIC 3e131072 too large
+
+case param_fraction_too_large
+query:
+  SELECT $1::numeric AS a
+params:
+  @p1 PG_NUMERIC = "11e-16385"
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse 11e-16385 as a PG.NUMERIC. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: fractional component of NUMERIC 11e-16385 too large
+
+case param_two_points
+query:
+  SELECT $1::numeric AS a
+params:
+  @p1 PG_NUMERIC = "7.7.7"
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse 7.7.7 as a PG.NUMERIC. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: 7.7.7 has more than one decimal point
+
+case param_array_whole_too_large
+query:
+  SELECT $1::numeric[] AS a
+params:
+  @p1 ARRAY<PG_NUMERIC> = ["2", null, "4e131072"]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse 4e131072 as a PG.NUMERIC. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details; When parsing array element #2: { string_value: "4e131072" } in list_value { values { string_value: "2" } values { null_value: NULL_VALUE } values { string_value: "4e131072" } }
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: whole component of NUMERIC 4e131072 too large
+
+case param_array_fraction_too_large
+query:
+  SELECT $1::numeric[] AS a
+params:
+  @p1 ARRAY<PG_NUMERIC> = ["1e-16390"]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse 1e-16390 as a PG.NUMERIC. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details; When parsing array element #0: { string_value: "1e-16390" } in list_value { values { string_value: "1e-16390" } }
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: fractional component of NUMERIC 1e-16390 too large
+
+case param_array_empty
+query:
+  SELECT $1::numeric[] AS a
+params:
+  @p1 ARRAY<PG_NUMERIC> = ["5", ""]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse as a PG.NUMERIC. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details; When parsing array element #1: { string_value: "" } in list_value { values { string_value: "5" } values { string_value: "" } }
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: NUMERIC string is empty
+
+case param_array_two_points
+query:
+  SELECT $1::numeric[] AS a
+params:
+  @p1 ARRAY<PG_NUMERIC> = ["9.8.7"]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse 9.8.7 as a PG.NUMERIC. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details; When parsing array element #0: { string_value: "9.8.7" } in list_value { values { string_value: "9.8.7" } }
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: 9.8.7 has more than one decimal point

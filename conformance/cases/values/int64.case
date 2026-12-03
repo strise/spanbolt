@@ -58,10 +58,15 @@ insert V cols=K,I:
 expect:
   error: FAILED_PRECONDITION
   message: Could not parse 9223372036854775808 as an integer
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Invalid value for column I in table V: Expected INT64.
 read V cols=K,I:
   [1]
 expect:
   columns: K INT64, I INT64
+expect@spanner:
+  same
 
 case not_a_number
 insert V cols=K,I:
@@ -69,10 +74,15 @@ insert V cols=K,I:
 expect:
   error: FAILED_PRECONDITION
   message: Could not parse abc as an integer
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Invalid value for column I in table V: Expected INT64.
 read V cols=K,I:
   [1]
 expect:
   columns: K INT64, I INT64
+expect@spanner:
+  same
 
 case null
 insert V cols=K,I:
@@ -89,10 +99,15 @@ insert V cols=K,I:
 expect:
   error: FAILED_PRECONDITION
   message: Could not parse number_value: 1.5 as INT64
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Invalid value for column I in table V: Expected INT64.
 read V cols=K,I:
   [1]
 expect:
   columns: K INT64, I INT64
+expect@spanner:
+  same
 
 case bool_into_int
 insert V cols=K,I:
@@ -100,8 +115,13 @@ insert V cols=K,I:
 expect:
   error: FAILED_PRECONDITION
   message: Could not parse bool_value: true as INT64
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Invalid value for column I in table V: Expected INT64.
 read V cols=K,I:
   [1]
 expect:
   columns: K INT64, I INT64
+expect@spanner:
+  same
 

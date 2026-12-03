@@ -1,0 +1,727 @@
+# PostgreSQL databases' information_schema and pg_catalog (#231): the relations a client reads to
+# learn the schema, their rows after DDL, and PGAdapter's connect-time query. The catalog columns
+# hold the database id, which changes per run, so most queries leave them out. spanner_sys's own
+# tables, columns and constraints are left out too: spanbolt doesn't model them. So are the names
+# Spanner generates for unnamed constraints and managed indexes: Cloud Spanner's fingerprints differ
+# from the emulator's, and spanbolt uses the emulator's in both modes.
+# The schema's expressions avoid float comparisons and casts: spanbolt's DDL validation rejects
+# their spanner_pg translations (PG.MAP_DOUBLE_TO_INT, PG.CAST_TO_DOUBLE) for now.
+dialect: postgresql
+schema:
+  CREATE SCHEMA sch1;
+  CREATE TABLE singers (
+    singer_id bigint NOT NULL PRIMARY KEY,
+    first_name varchar(1024),
+    last_name varchar NOT NULL,
+    full_name varchar GENERATED ALWAYS AS (first_name || ' ' || last_name) STORED,
+    score float8 DEFAULT 2,
+    ratio float4,
+    active bool DEFAULT true,
+    data bytea,
+    born date,
+    updated timestamptz,
+    tags varchar[],
+    nums bigint[],
+    CONSTRAINT ck_score CHECK (score IS NOT NULL),
+    CONSTRAINT ck_name CHECK (length(last_name) > 0)
+  );
+  CREATE TABLE albums (
+    singer_id bigint NOT NULL,
+    album_id bigint NOT NULL,
+    title varchar(200),
+    created_at spanner.commit_timestamp,
+    PRIMARY KEY (singer_id, album_id)
+  ) INTERLEAVE IN PARENT singers ON DELETE CASCADE;
+  CREATE TABLE songs (
+    singer_id bigint NOT NULL,
+    album_id bigint NOT NULL,
+    track_id bigint NOT NULL,
+    name text,
+    PRIMARY KEY (singer_id, album_id, track_id)
+  ) INTERLEAVE IN albums;
+  CREATE TABLE venues (
+    venue_id bigint PRIMARY KEY,
+    singer_id bigint,
+    name varchar(100),
+    expires timestamptz,
+    CONSTRAINT fk_venue_singer FOREIGN KEY (singer_id) REFERENCES singers (singer_id) ON DELETE CASCADE
+  ) TTL INTERVAL '5 days' ON expires;
+  CREATE TABLE sch1.events (
+    event_id varchar(36) PRIMARY KEY,
+    venue_id bigint CONSTRAINT fk_event_singer REFERENCES singers (singer_id),
+    happened timestamptz NOT NULL
+  );
+  CREATE UNIQUE INDEX singers_by_last ON singers (last_name DESC);
+  CREATE INDEX singers_by_first ON singers (first_name NULLS FIRST) INCLUDE (score);
+  CREATE INDEX albums_by_title ON albums (singer_id, title) INTERLEAVE IN singers;
+  CREATE INDEX venues_by_name ON venues (name) WHERE name IS NOT NULL;
+  CREATE VIEW singer_names SQL SECURITY INVOKER AS SELECT singer_id, first_name FROM singers;
+  CREATE SEQUENCE seq1 BIT_REVERSED_POSITIVE SKIP RANGE 1 1000 START COUNTER WITH 50;
+  CREATE CHANGE STREAM cs_all FOR ALL;
+  CREATE CHANGE STREAM cs_some FOR singers (first_name, score), venues WITH (retention_period = '36h', value_capture_type = 'NEW_VALUES')
+
+case pgadapter_connect
+query:
+  select option_name, option_value from information_schema.database_options where option_name in ('database_dialect', 'default_transaction_isolation')
+expect:
+  columns: option_name STRING, option_value STRING
+  ["database_dialect","POSTGRESQL"]
+expect@spanner:
+  same
+
+case database_options
+query:
+  SELECT schema_name, option_name, option_type, option_value FROM information_schema.database_options ORDER BY option_name
+expect:
+  columns: schema_name STRING, option_name STRING, option_type STRING, option_value STRING
+  ["public","database_dialect","character varying","POSTGRESQL"]
+expect@spanner:
+  columns: schema_name STRING, option_name STRING, option_type STRING, option_value STRING
+  ["public","database_dialect","character varying","POSTGRESQL"]
+  ["public","enable_key_visualizer","boolean","TRUE"]
+
+case one_catalog
+query:
+  SELECT count(DISTINCT table_catalog) AS n FROM information_schema.tables
+expect:
+  columns: n INT64
+  ["1"]
+expect@spanner:
+  same
+
+case schemata
+query:
+  SELECT schema_name, schema_owner, default_character_set_catalog, sql_path FROM information_schema.schemata ORDER BY schema_name
+expect:
+  columns: schema_name STRING, schema_owner STRING, default_character_set_catalog STRING, sql_path STRING
+  ["information_schema","","",""]
+  ["pg_catalog","","",""]
+  ["public","","",""]
+  ["sch1","","",""]
+  ["spanner_sys","","",""]
+expect@spanner:
+  columns: schema_name STRING, schema_owner STRING, default_character_set_catalog STRING, sql_path STRING
+  ["information_schema","spanner_system",null,null]
+  ["pg_catalog","spanner_system",null,null]
+  ["public","spanner_admin",null,null]
+  ["sch1","spanner_admin",null,null]
+  ["spanner_sys","spanner_system",null,null]
+
+case tables
+query:
+  SELECT table_schema, table_name, table_type, self_referencing_column_name, reference_generation, user_defined_type_catalog, user_defined_type_schema, user_defined_type_name, is_insertable_into, is_typed, commit_action, parent_table_name, on_delete_action, spanner_state, interleave_type, row_deletion_policy_expression FROM information_schema.tables WHERE table_schema IN ('public', 'sch1') ORDER BY table_schema, table_name
+expect:
+  columns: table_schema STRING, table_name STRING, table_type STRING, self_referencing_column_name STRING, reference_generation STRING, user_defined_type_catalog STRING, user_defined_type_schema STRING, user_defined_type_name STRING, is_insertable_into STRING, is_typed STRING, commit_action STRING, parent_table_name STRING, on_delete_action STRING, spanner_state STRING, interleave_type STRING, row_deletion_policy_expression STRING
+  ["public","albums","BASE TABLE","","","","","","","","","singers","CASCADE","COMMITTED","IN PARENT",null]
+  ["public","singer_names","VIEW","","","","","","","","",null,null,null,null,null]
+  ["public","singers","BASE TABLE","","","","","","","","",null,null,"COMMITTED",null,null]
+  ["public","songs","BASE TABLE","","","","","","","","","albums",null,"COMMITTED","IN",null]
+  ["public","venues","BASE TABLE","","","","","","","","",null,null,"COMMITTED",null,"INTERVAL '5 DAYS' ON expires"]
+  ["sch1","events","BASE TABLE","","","","","","","","",null,null,"COMMITTED",null,null]
+expect@spanner:
+  columns: table_schema STRING, table_name STRING, table_type STRING, self_referencing_column_name STRING, reference_generation STRING, user_defined_type_catalog STRING, user_defined_type_schema STRING, user_defined_type_name STRING, is_insertable_into STRING, is_typed STRING, commit_action STRING, parent_table_name STRING, on_delete_action STRING, spanner_state STRING, interleave_type STRING, row_deletion_policy_expression STRING
+  ["public","albums","BASE TABLE",null,null,null,null,null,null,null,null,"singers","CASCADE","COMMITTED","IN PARENT",null]
+  ["public","singer_names","VIEW",null,null,null,null,null,null,null,null,null,null,null,null,null]
+  ["public","singers","BASE TABLE",null,null,null,null,null,null,null,null,null,null,"COMMITTED",null,null]
+  ["public","songs","BASE TABLE",null,null,null,null,null,null,null,null,"albums",null,"COMMITTED","IN",null]
+  ["public","venues","BASE TABLE",null,null,null,null,null,null,null,null,null,null,"COMMITTED",null,"INTERVAL '5 DAYS' ON expires"]
+  ["sch1","events","BASE TABLE",null,null,null,null,null,null,null,null,null,null,"COMMITTED",null,null]
+
+case system_views_listed
+query:
+  SELECT table_name, table_type, interleave_type FROM information_schema.tables WHERE table_schema = 'information_schema' ORDER BY table_name
+expect:
+  columns: table_name STRING, table_type STRING, interleave_type STRING
+  ["change_stream_columns","VIEW",""]
+  ["change_stream_options","VIEW",""]
+  ["change_stream_tables","VIEW",""]
+  ["change_streams","VIEW",""]
+  ["check_constraints","VIEW",""]
+  ["column_column_usage","VIEW",""]
+  ["column_options","VIEW",""]
+  ["columns","VIEW",""]
+  ["constraint_column_usage","VIEW",""]
+  ["constraint_table_usage","VIEW",""]
+  ["database_options","VIEW",""]
+  ["index_columns","VIEW",""]
+  ["indexes","VIEW",""]
+  ["key_column_usage","VIEW",""]
+  ["locality_group_options","VIEW",""]
+  ["placement_options","VIEW",""]
+  ["placements","VIEW",""]
+  ["referential_constraints","VIEW",""]
+  ["schemata","VIEW",""]
+  ["sequences","VIEW",""]
+  ["spanner_statistics","VIEW",""]
+  ["table_constraints","VIEW",""]
+  ["tables","VIEW",""]
+  ["views","VIEW",""]
+expect@spanner:
+  columns: table_name STRING, table_type STRING, interleave_type STRING
+  ["applicable_roles","VIEW",null]
+  ["change_stream_columns","VIEW",null]
+  ["change_stream_options","VIEW",null]
+  ["change_stream_privileges","VIEW",null]
+  ["change_stream_tables","VIEW",null]
+  ["change_streams","VIEW",null]
+  ["check_constraints","VIEW",null]
+  ["column_column_usage","VIEW",null]
+  ["column_options","VIEW",null]
+  ["column_privileges","VIEW",null]
+  ["columns","VIEW",null]
+  ["constraint_column_usage","VIEW",null]
+  ["constraint_table_usage","VIEW",null]
+  ["database_options","VIEW",null]
+  ["enabled_roles","VIEW",null]
+  ["index_columns","VIEW",null]
+  ["index_options","VIEW",null]
+  ["indexes","VIEW",null]
+  ["information_schema_catalog_name","VIEW",null]
+  ["key_column_usage","VIEW",null]
+  ["locality_group_options","VIEW",null]
+  ["parameters","VIEW",null]
+  ["placement_options","VIEW",null]
+  ["placements","VIEW",null]
+  ["referential_constraints","VIEW",null]
+  ["role_change_stream_grants","VIEW",null]
+  ["role_column_grants","VIEW",null]
+  ["role_routine_grants","VIEW",null]
+  ["role_table_grants","VIEW",null]
+  ["routine_options","VIEW",null]
+  ["routine_privileges","VIEW",null]
+  ["routines","VIEW",null]
+  ["schemata","VIEW",null]
+  ["sequences","VIEW",null]
+  ["spanner_statistics","VIEW",null]
+  ["table_constraints","VIEW",null]
+  ["table_options","VIEW",null]
+  ["table_privileges","VIEW",null]
+  ["table_synonyms","VIEW",null]
+  ["tables","VIEW",null]
+  ["views","VIEW",null]
+
+case columns
+query:
+  SELECT table_schema, table_name, column_name, ordinal_position, column_default, is_nullable, data_type, character_maximum_length, character_octet_length, numeric_precision, numeric_precision_radix, numeric_scale, datetime_precision, interval_type, interval_precision, character_set_catalog, character_set_schema, character_set_name, collation_catalog, collation_schema, collation_name, domain_catalog, domain_schema, domain_name, udt_catalog, udt_schema, udt_name, scope_catalog, scope_schema, scope_name, maximum_cardinality, dtd_identifier, is_self_referencing, is_identity, identity_generation, identity_start, identity_increment, identity_maximum, identity_minimum, identity_cycle, identity_kind, identity_start_with_counter, identity_skip_range_min, identity_skip_range_max, is_generated, generation_expression, on_update_expression, is_updatable, spanner_type, is_stored, spanner_state, is_hidden FROM information_schema.columns WHERE table_schema IN ('public', 'sch1') ORDER BY table_schema, table_name, ordinal_position
+expect:
+  columns: table_schema STRING, table_name STRING, column_name STRING, ordinal_position INT64, column_default STRING, is_nullable STRING, data_type STRING, character_maximum_length INT64, character_octet_length INT64, numeric_precision INT64, numeric_precision_radix INT64, numeric_scale INT64, datetime_precision INT64, interval_type STRING, interval_precision INT64, character_set_catalog STRING, character_set_schema STRING, character_set_name STRING, collation_catalog STRING, collation_schema STRING, collation_name STRING, domain_catalog STRING, domain_schema STRING, domain_name STRING, udt_catalog STRING, udt_schema STRING, udt_name STRING, scope_catalog STRING, scope_schema STRING, scope_name STRING, maximum_cardinality INT64, dtd_identifier STRING, is_self_referencing STRING, is_identity STRING, identity_generation STRING, identity_start STRING, identity_increment STRING, identity_maximum STRING, identity_minimum STRING, identity_cycle STRING, identity_kind STRING, identity_start_with_counter STRING, identity_skip_range_min STRING, identity_skip_range_max STRING, is_generated STRING, generation_expression STRING, on_update_expression STRING, is_updatable STRING, spanner_type STRING, is_stored STRING, spanner_state STRING, is_hidden STRING
+  ["public","albums","singer_id","1",null,"NO","bigint",null,"0","64","2","0","0","","0","","","","","","","","","","","","","","","","0","","","NO",null,"","","","","",null,null,null,null,"NEVER",null,null,"","bigint",null,"COMMITTED","NO"]
+  ["public","albums","album_id","2",null,"NO","bigint",null,"0","64","2","0","0","","0","","","","","","","","","","","","","","","","0","","","NO",null,"","","","","",null,null,null,null,"NEVER",null,null,"","bigint",null,"COMMITTED","NO"]
+  ["public","albums","title","3",null,"YES","character varying","200","0",null,null,null,"0","","0","","","","","","","","","","","","","","","","0","","","NO",null,"","","","","",null,null,null,null,"NEVER",null,null,"","character varying(200)",null,"COMMITTED","NO"]
+  ["public","albums","created_at","4",null,"YES","spanner.commit_timestamp",null,"0",null,null,null,"0","","0","","","","","","","","","","","","","","","","0","","","NO",null,"","","","","",null,null,null,null,"NEVER",null,null,"","spanner.commit_timestamp",null,"COMMITTED","NO"]
+  ["public","singer_names","singer_id","1",null,"YES","bigint",null,"0","64","2","0","0","","0","","","","","","","","","","","","","","","","0","","","NO",null,"","","","","",null,null,null,null,"NEVER",null,null,"","bigint",null,"COMMITTED","NO"]
+  ["public","singer_names","first_name","2",null,"YES","character varying",null,"0",null,null,null,"0","","0","","","","","","","","","","","","","","","","0","","","NO",null,"","","","","",null,null,null,null,"NEVER",null,null,"","character varying",null,"COMMITTED","NO"]
+  ["public","singers","singer_id","1",null,"NO","bigint",null,"0","64","2","0","0","","0","","","","","","","","","","","","","","","","0","","","NO",null,"","","","","",null,null,null,null,"NEVER",null,null,"","bigint",null,"COMMITTED","NO"]
+  ["public","singers","first_name","2",null,"YES","character varying","1024","0",null,null,null,"0","","0","","","","","","","","","","","","","","","","0","","","NO",null,"","","","","",null,null,null,null,"NEVER",null,null,"","character varying(1024)",null,"COMMITTED","NO"]
+  ["public","singers","last_name","3",null,"NO","character varying",null,"0",null,null,null,"0","","0","","","","","","","","","","","","","","","","0","","","NO",null,"","","","","",null,null,null,null,"NEVER",null,null,"","character varying",null,"COMMITTED","NO"]
+  ["public","singers","full_name","4",null,"YES","character varying",null,"0",null,null,null,"0","","0","","","","","","","","","","","","","","","","0","","","NO",null,"","","","","",null,null,null,null,"ALWAYS","((first_name || ' '::text) || last_name)",null,"","character varying","YES","COMMITTED","NO"]
+  ["public","singers","score","5","'2'::bigint","YES","double precision",null,"0","53","2",null,"0","","0","","","","","","","","","","","","","","","","0","","","NO",null,"","","","","",null,null,null,null,"NEVER",null,null,"","double precision",null,"COMMITTED","NO"]
+  ["public","singers","ratio","6",null,"YES","real",null,"0","24","2",null,"0","","0","","","","","","","","","","","","","","","","0","","","NO",null,"","","","","",null,null,null,null,"NEVER",null,null,"","real",null,"COMMITTED","NO"]
+  ["public","singers","active","7","true","YES","boolean",null,"0",null,null,null,"0","","0","","","","","","","","","","","","","","","","0","","","NO",null,"","","","","",null,null,null,null,"NEVER",null,null,"","boolean",null,"COMMITTED","NO"]
+  ["public","singers","data","8",null,"YES","bytea",null,"0",null,null,null,"0","","0","","","","","","","","","","","","","","","","0","","","NO",null,"","","","","",null,null,null,null,"NEVER",null,null,"","bytea",null,"COMMITTED","NO"]
+  ["public","singers","born","9",null,"YES","date",null,"0",null,null,null,"0","","0","","","","","","","","","","","","","","","","0","","","NO",null,"","","","","",null,null,null,null,"NEVER",null,null,"","date",null,"COMMITTED","NO"]
+  ["public","singers","updated","10",null,"YES","timestamp with time zone",null,"0",null,null,null,"0","","0","","","","","","","","","","","","","","","","0","","","NO",null,"","","","","",null,null,null,null,"NEVER",null,null,"","timestamp with time zone",null,"COMMITTED","NO"]
+  ["public","singers","tags","11",null,"YES","ARRAY",null,"0",null,null,null,"0","","0","","","","","","","","","","","","","","","","0","","","NO",null,"","","","","",null,null,null,null,"NEVER",null,null,"","character varying[]",null,"COMMITTED","NO"]
+  ["public","singers","nums","12",null,"YES","ARRAY",null,"0",null,null,null,"0","","0","","","","","","","","","","","","","","","","0","","","NO",null,"","","","","",null,null,null,null,"NEVER",null,null,"","bigint[]",null,"COMMITTED","NO"]
+  ["public","songs","singer_id","1",null,"NO","bigint",null,"0","64","2","0","0","","0","","","","","","","","","","","","","","","","0","","","NO",null,"","","","","",null,null,null,null,"NEVER",null,null,"","bigint",null,"COMMITTED","NO"]
+  ["public","songs","album_id","2",null,"NO","bigint",null,"0","64","2","0","0","","0","","","","","","","","","","","","","","","","0","","","NO",null,"","","","","",null,null,null,null,"NEVER",null,null,"","bigint",null,"COMMITTED","NO"]
+  ["public","songs","track_id","3",null,"NO","bigint",null,"0","64","2","0","0","","0","","","","","","","","","","","","","","","","0","","","NO",null,"","","","","",null,null,null,null,"NEVER",null,null,"","bigint",null,"COMMITTED","NO"]
+  ["public","songs","name","4",null,"YES","character varying",null,"0",null,null,null,"0","","0","","","","","","","","","","","","","","","","0","","","NO",null,"","","","","",null,null,null,null,"NEVER",null,null,"","character varying",null,"COMMITTED","NO"]
+  ["public","venues","venue_id","1",null,"NO","bigint",null,"0","64","2","0","0","","0","","","","","","","","","","","","","","","","0","","","NO",null,"","","","","",null,null,null,null,"NEVER",null,null,"","bigint",null,"COMMITTED","NO"]
+  ["public","venues","singer_id","2",null,"YES","bigint",null,"0","64","2","0","0","","0","","","","","","","","","","","","","","","","0","","","NO",null,"","","","","",null,null,null,null,"NEVER",null,null,"","bigint",null,"COMMITTED","NO"]
+  ["public","venues","name","3",null,"YES","character varying","100","0",null,null,null,"0","","0","","","","","","","","","","","","","","","","0","","","NO",null,"","","","","",null,null,null,null,"NEVER",null,null,"","character varying(100)",null,"COMMITTED","NO"]
+  ["public","venues","expires","4",null,"YES","timestamp with time zone",null,"0",null,null,null,"0","","0","","","","","","","","","","","","","","","","0","","","NO",null,"","","","","",null,null,null,null,"NEVER",null,null,"","timestamp with time zone",null,"COMMITTED","NO"]
+  ["sch1","events","event_id","1",null,"NO","character varying","36","0",null,null,null,"0","","0","","","","","","","","","","","","","","","","0","","","NO",null,"","","","","",null,null,null,null,"NEVER",null,null,"","character varying(36)",null,"COMMITTED","NO"]
+  ["sch1","events","venue_id","2",null,"YES","bigint",null,"0","64","2","0","0","","0","","","","","","","","","","","","","","","","0","","","NO",null,"","","","","",null,null,null,null,"NEVER",null,null,"","bigint",null,"COMMITTED","NO"]
+  ["sch1","events","happened","3",null,"NO","timestamp with time zone",null,"0",null,null,null,"0","","0","","","","","","","","","","","","","","","","0","","","NO",null,"","","","","",null,null,null,null,"NEVER",null,null,"","timestamp with time zone",null,"COMMITTED","NO"]
+expect@spanner:
+  columns: table_schema STRING, table_name STRING, column_name STRING, ordinal_position INT64, column_default STRING, is_nullable STRING, data_type STRING, character_maximum_length INT64, character_octet_length INT64, numeric_precision INT64, numeric_precision_radix INT64, numeric_scale INT64, datetime_precision INT64, interval_type STRING, interval_precision INT64, character_set_catalog STRING, character_set_schema STRING, character_set_name STRING, collation_catalog STRING, collation_schema STRING, collation_name STRING, domain_catalog STRING, domain_schema STRING, domain_name STRING, udt_catalog STRING, udt_schema STRING, udt_name STRING, scope_catalog STRING, scope_schema STRING, scope_name STRING, maximum_cardinality INT64, dtd_identifier STRING, is_self_referencing STRING, is_identity STRING, identity_generation STRING, identity_start STRING, identity_increment STRING, identity_maximum STRING, identity_minimum STRING, identity_cycle STRING, identity_kind STRING, identity_start_with_counter STRING, identity_skip_range_min STRING, identity_skip_range_max STRING, is_generated STRING, generation_expression STRING, on_update_expression STRING, is_updatable STRING, spanner_type STRING, is_stored STRING, spanner_state STRING, is_hidden STRING
+  ["public","albums","singer_id","1",null,"NO","bigint",null,null,"64","2","0",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"NO",null,null,null,null,null,null,null,null,null,null,"NEVER",null,null,null,"bigint",null,"COMMITTED","NO"]
+  ["public","albums","album_id","2",null,"NO","bigint",null,null,"64","2","0",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"NO",null,null,null,null,null,null,null,null,null,null,"NEVER",null,null,null,"bigint",null,"COMMITTED","NO"]
+  ["public","albums","title","3",null,"YES","character varying","200",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"NO",null,null,null,null,null,null,null,null,null,null,"NEVER",null,null,null,"character varying(200)",null,"COMMITTED","NO"]
+  ["public","albums","created_at","4",null,"YES","spanner.commit_timestamp",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"NO",null,null,null,null,null,null,null,null,null,null,"NEVER",null,null,null,"spanner.commit_timestamp",null,"COMMITTED","NO"]
+  ["public","singer_names","singer_id","1",null,"YES","bigint",null,null,"64","2","0",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"NO",null,null,null,null,null,null,null,null,null,null,"NEVER",null,null,null,"bigint",null,"COMMITTED","NO"]
+  ["public","singer_names","first_name","2",null,"YES","character varying",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"NO",null,null,null,null,null,null,null,null,null,null,"NEVER",null,null,null,"character varying",null,"COMMITTED","NO"]
+  ["public","singers","singer_id","1",null,"NO","bigint",null,null,"64","2","0",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"NO",null,null,null,null,null,null,null,null,null,null,"NEVER",null,null,null,"bigint",null,"COMMITTED","NO"]
+  ["public","singers","first_name","2",null,"YES","character varying","1024",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"NO",null,null,null,null,null,null,null,null,null,null,"NEVER",null,null,null,"character varying(1024)",null,"COMMITTED","NO"]
+  ["public","singers","last_name","3",null,"NO","character varying",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"NO",null,null,null,null,null,null,null,null,null,null,"NEVER",null,null,null,"character varying",null,"COMMITTED","NO"]
+  ["public","singers","full_name","4",null,"YES","character varying",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"NO",null,null,null,null,null,null,null,null,null,null,"ALWAYS","((first_name || ' '::text) || last_name)",null,null,"character varying","YES","COMMITTED","NO"]
+  ["public","singers","score","5","'2'::bigint","YES","double precision",null,null,"53","2",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"NO",null,null,null,null,null,null,null,null,null,null,"NEVER",null,null,null,"double precision",null,"COMMITTED","NO"]
+  ["public","singers","ratio","6",null,"YES","real",null,null,"24","2",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"NO",null,null,null,null,null,null,null,null,null,null,"NEVER",null,null,null,"real",null,"COMMITTED","NO"]
+  ["public","singers","active","7","true","YES","boolean",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"NO",null,null,null,null,null,null,null,null,null,null,"NEVER",null,null,null,"boolean",null,"COMMITTED","NO"]
+  ["public","singers","data","8",null,"YES","bytea",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"NO",null,null,null,null,null,null,null,null,null,null,"NEVER",null,null,null,"bytea",null,"COMMITTED","NO"]
+  ["public","singers","born","9",null,"YES","date",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"NO",null,null,null,null,null,null,null,null,null,null,"NEVER",null,null,null,"date",null,"COMMITTED","NO"]
+  ["public","singers","updated","10",null,"YES","timestamp with time zone",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"NO",null,null,null,null,null,null,null,null,null,null,"NEVER",null,null,null,"timestamp with time zone",null,"COMMITTED","NO"]
+  ["public","singers","tags","11",null,"YES","ARRAY",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"NO",null,null,null,null,null,null,null,null,null,null,"NEVER",null,null,null,"character varying[]",null,"COMMITTED","NO"]
+  ["public","singers","nums","12",null,"YES","ARRAY",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"NO",null,null,null,null,null,null,null,null,null,null,"NEVER",null,null,null,"bigint[]",null,"COMMITTED","NO"]
+  ["public","songs","singer_id","1",null,"NO","bigint",null,null,"64","2","0",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"NO",null,null,null,null,null,null,null,null,null,null,"NEVER",null,null,null,"bigint",null,"COMMITTED","NO"]
+  ["public","songs","album_id","2",null,"NO","bigint",null,null,"64","2","0",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"NO",null,null,null,null,null,null,null,null,null,null,"NEVER",null,null,null,"bigint",null,"COMMITTED","NO"]
+  ["public","songs","track_id","3",null,"NO","bigint",null,null,"64","2","0",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"NO",null,null,null,null,null,null,null,null,null,null,"NEVER",null,null,null,"bigint",null,"COMMITTED","NO"]
+  ["public","songs","name","4",null,"YES","character varying",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"NO",null,null,null,null,null,null,null,null,null,null,"NEVER",null,null,null,"character varying",null,"COMMITTED","NO"]
+  ["public","venues","venue_id","1",null,"NO","bigint",null,null,"64","2","0",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"NO",null,null,null,null,null,null,null,null,null,null,"NEVER",null,null,null,"bigint",null,"COMMITTED","NO"]
+  ["public","venues","singer_id","2",null,"YES","bigint",null,null,"64","2","0",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"NO",null,null,null,null,null,null,null,null,null,null,"NEVER",null,null,null,"bigint",null,"COMMITTED","NO"]
+  ["public","venues","name","3",null,"YES","character varying","100",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"NO",null,null,null,null,null,null,null,null,null,null,"NEVER",null,null,null,"character varying(100)",null,"COMMITTED","NO"]
+  ["public","venues","expires","4",null,"YES","timestamp with time zone",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"NO",null,null,null,null,null,null,null,null,null,null,"NEVER",null,null,null,"timestamp with time zone",null,"COMMITTED","NO"]
+  ["sch1","events","event_id","1",null,"NO","character varying","36",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"NO",null,null,null,null,null,null,null,null,null,null,"NEVER",null,null,null,"character varying(36)",null,"COMMITTED","NO"]
+  ["sch1","events","venue_id","2",null,"YES","bigint",null,null,"64","2","0",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"NO",null,null,null,null,null,null,null,null,null,null,"NEVER",null,null,null,"bigint",null,"COMMITTED","NO"]
+  ["sch1","events","happened","3",null,"NO","timestamp with time zone",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"NO",null,null,null,null,null,null,null,null,null,null,"NEVER",null,null,null,"timestamp with time zone",null,"COMMITTED","NO"]
+
+case system_columns
+query:
+  SELECT table_name, column_name, ordinal_position, is_nullable, data_type, numeric_precision, spanner_type, spanner_state FROM information_schema.columns WHERE table_schema = 'information_schema' AND table_name IN ('tables', 'database_options') ORDER BY table_name, ordinal_position
+expect:
+  columns: table_name STRING, column_name STRING, ordinal_position INT64, is_nullable STRING, data_type STRING, numeric_precision INT64, spanner_type STRING, spanner_state STRING
+  ["database_options","catalog_name","1","YES","character varying",null,"character varying",null]
+  ["database_options","schema_name","2","YES","character varying",null,"character varying",null]
+  ["database_options","option_name","3","YES","character varying",null,"character varying",null]
+  ["database_options","option_type","4","YES","character varying",null,"character varying",null]
+  ["database_options","option_value","5","YES","character varying",null,"character varying",null]
+  ["tables","table_catalog","1","YES","character varying",null,"character varying",null]
+  ["tables","table_schema","2","YES","character varying",null,"character varying",null]
+  ["tables","table_name","3","YES","character varying",null,"character varying",null]
+  ["tables","table_type","4","YES","character varying",null,"character varying",null]
+  ["tables","self_referencing_column_name","5","YES","character varying",null,"character varying",null]
+  ["tables","reference_generation","6","YES","character varying",null,"character varying",null]
+  ["tables","user_defined_type_catalog","7","YES","character varying",null,"character varying",null]
+  ["tables","user_defined_type_schema","8","YES","character varying",null,"character varying",null]
+  ["tables","user_defined_type_name","9","YES","character varying",null,"character varying",null]
+  ["tables","is_insertable_into","10","YES","character varying",null,"character varying",null]
+  ["tables","is_typed","11","YES","character varying",null,"character varying",null]
+  ["tables","commit_action","12","YES","character varying",null,"character varying",null]
+  ["tables","parent_table_name","13","YES","character varying",null,"character varying",null]
+  ["tables","on_delete_action","14","YES","character varying",null,"character varying",null]
+  ["tables","spanner_state","15","YES","character varying",null,"character varying",null]
+  ["tables","interleave_type","16","YES","character varying",null,"character varying",null]
+  ["tables","row_deletion_policy_expression","17","YES","character varying",null,"character varying",null]
+expect@spanner:
+  same
+
+case columns_by_table_name
+query:
+  SELECT column_name, data_type, is_nullable FROM information_schema.columns WHERE table_name = 'albums' ORDER BY ordinal_position
+expect:
+  columns: column_name STRING, data_type STRING, is_nullable STRING
+  ["singer_id","bigint","NO"]
+  ["album_id","bigint","NO"]
+  ["title","character varying","YES"]
+  ["created_at","spanner.commit_timestamp","YES"]
+expect@spanner:
+  same
+
+case indexes
+query:
+  SELECT table_schema, table_name, index_name, index_type, parent_table_name, is_unique, is_null_filtered, index_state, spanner_is_managed, filter FROM information_schema.indexes WHERE table_schema IN ('public', 'sch1') AND spanner_is_managed = 'NO' ORDER BY table_schema, table_name, index_name
+expect:
+  columns: table_schema STRING, table_name STRING, index_name STRING, index_type STRING, parent_table_name STRING, is_unique STRING, is_null_filtered STRING, index_state STRING, spanner_is_managed STRING, filter STRING
+  ["public","albums","PRIMARY_KEY","PRIMARY_KEY","","YES","NO",null,"NO",null]
+  ["public","albums","albums_by_title","INDEX","singers","NO","NO","READ_WRITE","NO",null]
+  ["public","singers","PRIMARY_KEY","PRIMARY_KEY","","YES","NO",null,"NO",null]
+  ["public","singers","singers_by_first","INDEX","","NO","NO","READ_WRITE","NO",null]
+  ["public","singers","singers_by_last","INDEX","","YES","NO","READ_WRITE","NO","last_name IS NOT NULL"]
+  ["public","songs","PRIMARY_KEY","PRIMARY_KEY","","YES","NO",null,"NO",null]
+  ["public","venues","PRIMARY_KEY","PRIMARY_KEY","","YES","NO",null,"NO",null]
+  ["public","venues","venues_by_name","INDEX","","NO","NO","READ_WRITE","NO","name IS NOT NULL"]
+  ["sch1","events","PRIMARY_KEY","PRIMARY_KEY","","YES","NO",null,"NO",null]
+expect@spanner:
+  same
+
+case managed_indexes
+query:
+  SELECT table_schema, table_name, index_type, parent_table_name, is_unique, is_null_filtered, index_state, filter FROM information_schema.indexes WHERE spanner_is_managed = 'YES' ORDER BY table_schema, table_name
+expect:
+  columns: table_schema STRING, table_name STRING, index_type STRING, parent_table_name STRING, is_unique STRING, is_null_filtered STRING, index_state STRING, filter STRING
+  ["public","venues","INDEX","","NO","YES","READ_WRITE",null]
+  ["sch1","events","INDEX","","NO","YES","READ_WRITE",null]
+expect@spanner:
+  columns: table_schema STRING, table_name STRING, index_type STRING, parent_table_name STRING, is_unique STRING, is_null_filtered STRING, index_state STRING, filter STRING
+  ["public","venues","INDEX","","NO","YES","READ_WRITE","singer_id IS NOT NULL"]
+  ["sch1","events","INDEX","","NO","YES","READ_WRITE","venue_id IS NOT NULL"]
+
+case index_columns
+query:
+  SELECT table_schema, table_name, index_name, index_type, column_name, ordinal_position, column_ordering, is_nullable, spanner_type FROM information_schema.index_columns WHERE table_schema IN ('public', 'sch1') AND substr(index_name, 1, 4) <> 'IDX_' ORDER BY table_schema, table_name, index_name, column_name
+expect:
+  columns: table_schema STRING, table_name STRING, index_name STRING, index_type STRING, column_name STRING, ordinal_position INT64, column_ordering STRING, is_nullable STRING, spanner_type STRING
+  ["public","albums","PRIMARY_KEY","PRIMARY_KEY","album_id","2","ASC","NO","bigint"]
+  ["public","albums","PRIMARY_KEY","PRIMARY_KEY","singer_id","1","ASC","NO","bigint"]
+  ["public","albums","albums_by_title","INDEX","singer_id","1","ASC","NO","bigint"]
+  ["public","albums","albums_by_title","INDEX","title","2","ASC","YES","character varying(200)"]
+  ["public","singers","PRIMARY_KEY","PRIMARY_KEY","singer_id","1","ASC","NO","bigint"]
+  ["public","singers","singers_by_first","INDEX","first_name","1","ASC NULLS FIRST","YES","character varying(1024)"]
+  ["public","singers","singers_by_first","INDEX","score",null,null,"YES","double precision"]
+  ["public","singers","singers_by_last","INDEX","last_name","1","DESC","NO","character varying"]
+  ["public","songs","PRIMARY_KEY","PRIMARY_KEY","album_id","2","ASC","NO","bigint"]
+  ["public","songs","PRIMARY_KEY","PRIMARY_KEY","singer_id","1","ASC","NO","bigint"]
+  ["public","songs","PRIMARY_KEY","PRIMARY_KEY","track_id","3","ASC","NO","bigint"]
+  ["public","venues","PRIMARY_KEY","PRIMARY_KEY","venue_id","1","ASC","NO","bigint"]
+  ["public","venues","venues_by_name","INDEX","name","1","ASC","NO","character varying(100)"]
+  ["sch1","events","PRIMARY_KEY","PRIMARY_KEY","event_id","1","ASC","NO","character varying(36)"]
+expect@spanner:
+  same
+
+case table_constraints
+query:
+  SELECT constraint_schema, constraint_name, table_schema, table_name, constraint_type, is_deferrable, initially_deferred, enforced FROM information_schema.table_constraints WHERE table_schema IN ('public', 'sch1') ORDER BY table_name, constraint_name
+expect:
+  columns: constraint_schema STRING, constraint_name STRING, table_schema STRING, table_name STRING, constraint_type STRING, is_deferrable STRING, initially_deferred STRING, enforced STRING
+  ["public","CK_IS_NOT_NULL_albums_album_id","public","albums","CHECK","NO","NO","YES"]
+  ["public","CK_IS_NOT_NULL_albums_singer_id","public","albums","CHECK","NO","NO","YES"]
+  ["public","PK_albums","public","albums","PRIMARY KEY","NO","NO","YES"]
+  ["sch1","CK_IS_NOT_NULL_events_event_id","sch1","events","CHECK","NO","NO","YES"]
+  ["sch1","CK_IS_NOT_NULL_events_happened","sch1","events","CHECK","NO","NO","YES"]
+  ["sch1","PK_events","sch1","events","PRIMARY KEY","NO","NO","YES"]
+  ["sch1","fk_event_singer","sch1","events","FOREIGN KEY","NO","NO","YES"]
+  ["public","CK_IS_NOT_NULL_singers_last_name","public","singers","CHECK","NO","NO","YES"]
+  ["public","CK_IS_NOT_NULL_singers_singer_id","public","singers","CHECK","NO","NO","YES"]
+  ["public","PK_singers","public","singers","PRIMARY KEY","NO","NO","YES"]
+  ["public","ck_name","public","singers","CHECK","NO","NO","YES"]
+  ["public","ck_score","public","singers","CHECK","NO","NO","YES"]
+  ["public","CK_IS_NOT_NULL_songs_album_id","public","songs","CHECK","NO","NO","YES"]
+  ["public","CK_IS_NOT_NULL_songs_singer_id","public","songs","CHECK","NO","NO","YES"]
+  ["public","CK_IS_NOT_NULL_songs_track_id","public","songs","CHECK","NO","NO","YES"]
+  ["public","PK_songs","public","songs","PRIMARY KEY","NO","NO","YES"]
+  ["public","CK_IS_NOT_NULL_venues_venue_id","public","venues","CHECK","NO","NO","YES"]
+  ["public","PK_venues","public","venues","PRIMARY KEY","NO","NO","YES"]
+  ["public","fk_venue_singer","public","venues","FOREIGN KEY","NO","NO","YES"]
+expect@spanner:
+  same
+
+case check_constraints
+query:
+  SELECT constraint_schema, constraint_name, check_clause, spanner_state FROM information_schema.check_constraints WHERE constraint_schema IN ('public', 'sch1') ORDER BY constraint_name
+expect:
+  columns: constraint_schema STRING, constraint_name STRING, check_clause STRING, spanner_state STRING
+  ["public","CK_IS_NOT_NULL_albums_album_id","album_id IS NOT NULL","COMMITTED"]
+  ["public","CK_IS_NOT_NULL_albums_singer_id","singer_id IS NOT NULL","COMMITTED"]
+  ["sch1","CK_IS_NOT_NULL_events_event_id","event_id IS NOT NULL","COMMITTED"]
+  ["sch1","CK_IS_NOT_NULL_events_happened","happened IS NOT NULL","COMMITTED"]
+  ["public","CK_IS_NOT_NULL_singers_last_name","last_name IS NOT NULL","COMMITTED"]
+  ["public","CK_IS_NOT_NULL_singers_singer_id","singer_id IS NOT NULL","COMMITTED"]
+  ["public","CK_IS_NOT_NULL_songs_album_id","album_id IS NOT NULL","COMMITTED"]
+  ["public","CK_IS_NOT_NULL_songs_singer_id","singer_id IS NOT NULL","COMMITTED"]
+  ["public","CK_IS_NOT_NULL_songs_track_id","track_id IS NOT NULL","COMMITTED"]
+  ["public","CK_IS_NOT_NULL_venues_venue_id","venue_id IS NOT NULL","COMMITTED"]
+  ["public","ck_name","(length(last_name) > '0'::bigint)","COMMITTED"]
+  ["public","ck_score","(score IS NOT NULL)","COMMITTED"]
+expect@spanner:
+  same
+
+case key_column_usage
+query:
+  SELECT constraint_schema, constraint_name, table_name, column_name, ordinal_position, position_in_unique_constraint FROM information_schema.key_column_usage WHERE table_schema IN ('public', 'sch1') ORDER BY constraint_name, ordinal_position
+expect:
+  columns: constraint_schema STRING, constraint_name STRING, table_name STRING, column_name STRING, ordinal_position INT64, position_in_unique_constraint INT64
+  ["public","PK_albums","albums","singer_id","1",null]
+  ["public","PK_albums","albums","album_id","2",null]
+  ["sch1","PK_events","events","event_id","1",null]
+  ["public","PK_singers","singers","singer_id","1",null]
+  ["public","PK_songs","songs","singer_id","1",null]
+  ["public","PK_songs","songs","album_id","2",null]
+  ["public","PK_songs","songs","track_id","3",null]
+  ["public","PK_venues","venues","venue_id","1",null]
+  ["sch1","fk_event_singer","events","venue_id","1","1"]
+  ["public","fk_venue_singer","venues","singer_id","1","1"]
+expect@spanner:
+  same
+
+case constraint_column_usage
+query:
+  SELECT table_schema, table_name, column_name, constraint_schema, constraint_name FROM information_schema.constraint_column_usage WHERE table_schema IN ('public', 'sch1') ORDER BY constraint_name, column_name
+expect:
+  columns: table_schema STRING, table_name STRING, column_name STRING, constraint_schema STRING, constraint_name STRING
+  ["public","albums","album_id","public","CK_IS_NOT_NULL_albums_album_id"]
+  ["public","albums","singer_id","public","CK_IS_NOT_NULL_albums_singer_id"]
+  ["sch1","events","event_id","sch1","CK_IS_NOT_NULL_events_event_id"]
+  ["sch1","events","happened","sch1","CK_IS_NOT_NULL_events_happened"]
+  ["public","singers","last_name","public","CK_IS_NOT_NULL_singers_last_name"]
+  ["public","singers","singer_id","public","CK_IS_NOT_NULL_singers_singer_id"]
+  ["public","songs","album_id","public","CK_IS_NOT_NULL_songs_album_id"]
+  ["public","songs","singer_id","public","CK_IS_NOT_NULL_songs_singer_id"]
+  ["public","songs","track_id","public","CK_IS_NOT_NULL_songs_track_id"]
+  ["public","venues","venue_id","public","CK_IS_NOT_NULL_venues_venue_id"]
+  ["public","albums","album_id","public","PK_albums"]
+  ["public","albums","singer_id","public","PK_albums"]
+  ["sch1","events","event_id","sch1","PK_events"]
+  ["public","singers","singer_id","public","PK_singers"]
+  ["public","songs","album_id","public","PK_songs"]
+  ["public","songs","singer_id","public","PK_songs"]
+  ["public","songs","track_id","public","PK_songs"]
+  ["public","venues","venue_id","public","PK_venues"]
+  ["public","singers","last_name","public","ck_name"]
+  ["public","singers","score","public","ck_score"]
+  ["public","singers","singer_id","sch1","fk_event_singer"]
+  ["public","singers","singer_id","public","fk_venue_singer"]
+expect@spanner:
+  same
+
+case constraint_table_usage
+query:
+  SELECT table_schema, table_name, constraint_schema, constraint_name FROM information_schema.constraint_table_usage WHERE table_schema IN ('public', 'sch1') ORDER BY constraint_name
+expect:
+  columns: table_schema STRING, table_name STRING, constraint_schema STRING, constraint_name STRING
+  ["public","albums","public","PK_albums"]
+  ["sch1","events","sch1","PK_events"]
+  ["public","singers","public","PK_singers"]
+  ["public","songs","public","PK_songs"]
+  ["public","venues","public","PK_venues"]
+  ["public","singers","sch1","fk_event_singer"]
+  ["public","singers","public","fk_venue_singer"]
+expect@spanner:
+  same
+
+case referential_constraints
+query:
+  SELECT constraint_schema, constraint_name, unique_constraint_schema, unique_constraint_name, match_option, update_rule, delete_rule, spanner_state FROM information_schema.referential_constraints ORDER BY constraint_name
+expect:
+  columns: constraint_schema STRING, constraint_name STRING, unique_constraint_schema STRING, unique_constraint_name STRING, match_option STRING, update_rule STRING, delete_rule STRING, spanner_state STRING
+  ["sch1","fk_event_singer","public","PK_singers","NONE","NO ACTION","NO ACTION","COMMITTED"]
+  ["public","fk_venue_singer","public","PK_singers","NONE","NO ACTION","CASCADE","COMMITTED"]
+expect@spanner:
+  same
+
+case column_column_usage
+query:
+  SELECT table_schema, table_name, column_name, dependent_column FROM information_schema.column_column_usage ORDER BY column_name
+expect:
+  columns: table_schema STRING, table_name STRING, column_name STRING, dependent_column STRING
+  ["public","singers","first_name","full_name"]
+  ["public","singers","last_name","full_name"]
+expect@spanner:
+  same
+
+case column_options
+query:
+  SELECT table_schema, table_name, column_name, option_name, option_type, option_value FROM information_schema.column_options WHERE option_name = 'allow_commit_timestamp'
+expect:
+  columns: table_schema STRING, table_name STRING, column_name STRING, option_name STRING, option_type STRING, option_value STRING
+  ["public","albums","created_at","allow_commit_timestamp","boolean","TRUE"]
+expect@spanner:
+  same
+
+case views
+query:
+  SELECT table_schema, table_name, view_definition, check_option, is_updatable, security_type FROM information_schema.views
+expect:
+  columns: table_schema STRING, table_name STRING, view_definition STRING, check_option STRING, is_updatable STRING, security_type STRING
+  ["public","singer_names","SELECT singer_id, first_name FROM singers","","","INVOKER"]
+expect@spanner:
+  columns: table_schema STRING, table_name STRING, view_definition STRING, check_option STRING, is_updatable STRING, security_type STRING
+  ["public","singer_names","SELECT singer_id, first_name FROM singers",null,null,"INVOKER"]
+
+case sequences
+query:
+  SELECT sequence_schema, sequence_name, data_type, start_value, cycle_option, sequence_kind, counter_start_value, skip_range_min, skip_range_max FROM information_schema.sequences
+expect:
+  columns: sequence_schema STRING, sequence_name STRING, data_type STRING, start_value INT64, cycle_option STRING, sequence_kind STRING, counter_start_value INT64, skip_range_min INT64, skip_range_max INT64
+  ["public","seq1","INT64",null,"NO","bit_reversed_positive","50","1","1000"]
+expect@spanner:
+  same
+
+case change_streams
+query:
+  SELECT change_stream_schema, change_stream_name, "all" FROM information_schema.change_streams ORDER BY change_stream_name
+expect:
+  columns: change_stream_schema STRING, change_stream_name STRING, all STRING
+  ["public","cs_all","YES"]
+  ["public","cs_some","NO"]
+expect@spanner:
+  same
+
+case change_stream_tables
+query:
+  SELECT change_stream_name, table_schema, table_name, all_columns FROM information_schema.change_stream_tables ORDER BY table_name
+expect:
+  columns: change_stream_name STRING, table_schema STRING, table_name STRING, all_columns STRING
+  ["cs_some","public","singers","NO"]
+  ["cs_some","public","venues","YES"]
+expect@spanner:
+  same
+
+case change_stream_columns
+query:
+  SELECT change_stream_name, table_name, column_name FROM information_schema.change_stream_columns ORDER BY column_name
+expect:
+  columns: change_stream_name STRING, table_name STRING, column_name STRING
+  ["cs_some","singers","first_name"]
+  ["cs_some","singers","score"]
+expect@spanner:
+  same
+
+case change_stream_options
+query:
+  SELECT change_stream_name, option_name, option_type, option_value FROM information_schema.change_stream_options ORDER BY option_name
+expect:
+  columns: change_stream_name STRING, option_name STRING, option_type STRING, option_value STRING
+  ["cs_some","retention_period","character varying","36h"]
+  ["cs_some","value_capture_type","character varying","NEW_VALUES"]
+expect@spanner:
+  same
+
+case placements
+query:
+  SELECT p.placement_name, p.is_default, o.option_name, o.option_type, o.option_value FROM information_schema.placements p JOIN information_schema.placement_options o ON o.placement_name = p.placement_name
+expect:
+  columns: placement_name STRING, is_default STRING, option_name STRING, option_type STRING, option_value STRING
+  ["default","YES","instance_partition","character varying","default"]
+expect@spanner:
+  same
+
+case pg_tables
+query:
+  SELECT * FROM pg_catalog.pg_tables WHERE schemaname IN ('public', 'sch1') ORDER BY schemaname, tablename
+expect:
+  columns: schemaname STRING, tablename STRING, tableowner STRING, tablespace STRING, hasindexes BOOL, hasrules BOOL, hastriggers BOOL, rowsecurity BOOL
+  ["public","albums",null,null,true,null,null,null]
+  ["public","singers",null,null,true,null,null,null]
+  ["public","songs",null,null,false,null,null,null]
+  ["public","venues",null,null,true,null,null,null]
+  ["sch1","events",null,null,true,null,null,null]
+expect@spanner:
+  same
+
+case pg_indexes
+query:
+  SELECT * FROM pg_catalog.pg_indexes WHERE substr(indexname, 1, 4) <> 'IDX_' ORDER BY schemaname, tablename, indexname
+expect:
+  columns: schemaname STRING, tablename STRING, indexname STRING, tablespace STRING, indexdef STRING
+  ["public","albums","PK_albums",null,null]
+  ["public","albums","albums_by_title",null,null]
+  ["public","singers","PK_singers",null,null]
+  ["public","singers","singers_by_first",null,null]
+  ["public","singers","singers_by_last",null,null]
+  ["public","songs","PK_songs",null,null]
+  ["public","venues","PK_venues",null,null]
+  ["public","venues","venues_by_name",null,null]
+  ["sch1","events","PK_events",null,null]
+expect@spanner:
+  same
+
+case pg_views
+query:
+  SELECT * FROM pg_catalog.pg_views WHERE schemaname IN ('public', 'sch1')
+expect:
+  columns: schemaname STRING, viewname STRING, viewowner STRING, definition STRING
+  ["public","singer_names",null,"SELECT singer_id, first_name FROM singers"]
+expect@spanner:
+  same
+
+case pg_views_system
+query:
+  SELECT schemaname, count(*) AS n FROM pg_catalog.pg_views WHERE schemaname IN ('information_schema', 'pg_catalog') GROUP BY schemaname ORDER BY schemaname
+expect:
+  columns: schemaname STRING, n INT64
+  ["information_schema","39"]
+  ["pg_catalog","35"]
+expect@spanner:
+  columns: schemaname STRING, n INT64
+  ["information_schema","41"]
+  ["pg_catalog","19"]
+
+case pg_sequences
+query:
+  SELECT * FROM pg_catalog.pg_sequences
+expect:
+  columns: schemaname STRING, sequencename STRING, sequenceowner STRING, start_value INT64, min_value INT64, max_value INT64, increment_by INT64, cycle BOOL, cache_size INT64, last_value INT64
+  ["public","seq1",null,"50",null,null,null,false,"1000",null]
+expect@spanner:
+  same
+
+case pg_settings
+query:
+  SELECT * FROM pg_catalog.pg_settings
+expect:
+  columns: name STRING, setting STRING, unit STRING, category STRING, short_desc STRING, extra_desc STRING, context STRING, vartype STRING, source STRING, min_val STRING, max_val STRING, enumvals ARRAY<STRING>, boot_val STRING, reset_val STRING, sourcefile STRING, sourceline INT64, pending_restart BOOL
+  ["max_index_keys","16",null,"Preset Options","Shows the maximum number of index keys.",null,"internal","integer","default","16","16",[],"16","16",null,null,false]
+expect@spanner:
+  columns: name STRING, setting STRING, unit STRING, category STRING, short_desc STRING, extra_desc STRING, context STRING, vartype STRING, source STRING, min_val STRING, max_val STRING, enumvals ARRAY<STRING>, boot_val STRING, reset_val STRING, sourcefile STRING, sourceline INT64, pending_restart BOOL
+  ["max_index_keys","16",null,"Preset Options","Shows the maximum number of index keys.",null,"internal","integer","default","16","16",null,"16","16",null,null,false]
+
+case empty_pg_catalog_views
+query:
+  SELECT (SELECT count(*) FROM pg_catalog.pg_matviews) AS matviews, (SELECT count(*) FROM pg_catalog.pg_policies) AS policies, (SELECT count(*) FROM pg_catalog.pg_rules) AS rules, (SELECT count(*) FROM pg_catalog.pg_cursors) AS cursors
+expect:
+  columns: matviews INT64, policies INT64, rules INT64, cursors INT64
+  ["0","0","0","0"]
+expect@spanner:
+  same
+
+case routines
+query:
+  SELECT count(*) AS n FROM information_schema.routines
+expect:
+  error: INVALID_ARGUMENT
+  message: relation "information_schema.routines" does not exist
+expect@spanner:
+  columns: n INT64
+  ["2"]
+
+case after_ddl
+ddl:
+  CREATE TABLE extra (id bigint PRIMARY KEY, label varchar(10) NOT NULL);
+  ALTER TABLE singers ADD COLUMN nickname text;
+  CREATE INDEX extra_by_label ON extra (label);
+  DROP INDEX singers_by_first;
+  DROP VIEW singer_names
+query:
+  SELECT table_name, table_type FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name
+expect:
+  columns: table_name STRING, table_type STRING
+  ["albums","BASE TABLE"]
+  ["extra","BASE TABLE"]
+  ["singers","BASE TABLE"]
+  ["songs","BASE TABLE"]
+  ["venues","BASE TABLE"]
+expect@spanner:
+  same
+query:
+  SELECT table_name, column_name, data_type, character_maximum_length, is_nullable FROM information_schema.columns WHERE table_name IN ('extra', 'singers') AND column_name IN ('id', 'label', 'nickname') ORDER BY table_name, column_name
+expect:
+  columns: table_name STRING, column_name STRING, data_type STRING, character_maximum_length INT64, is_nullable STRING
+  ["extra","id","bigint",null,"NO"]
+  ["extra","label","character varying","10","NO"]
+  ["singers","nickname","character varying",null,"YES"]
+expect@spanner:
+  same
+query:
+  SELECT table_name, index_name FROM information_schema.indexes WHERE table_schema = 'public' AND index_type = 'INDEX' AND spanner_is_managed = 'NO' ORDER BY index_name
+expect:
+  columns: table_name STRING, index_name STRING
+  ["albums","albums_by_title"]
+  ["extra","extra_by_label"]
+  ["singers","singers_by_last"]
+  ["venues","venues_by_name"]
+expect@spanner:
+  same
+query:
+  SELECT tablename, hasindexes FROM pg_catalog.pg_tables WHERE schemaname = 'public' ORDER BY tablename
+expect:
+  columns: tablename STRING, hasindexes BOOL
+  ["albums",true]
+  ["extra",true]
+  ["singers",true]
+  ["songs",false]
+  ["venues",true]
+expect@spanner:
+  same
+query:
+  SELECT count(*) AS n FROM pg_catalog.pg_views WHERE schemaname = 'public'
+expect:
+  columns: n INT64
+  ["0"]
+expect@spanner:
+  same
+
+# Cloud Spanner gives a column added later the next column id, and CHECK constraints take ids too.
+case ordinal_after_add_column
+ddl:
+  ALTER TABLE singers ADD COLUMN nickname text
+query:
+  SELECT column_name, ordinal_position FROM information_schema.columns WHERE table_name = 'singers' AND ordinal_position > 11 ORDER BY ordinal_position
+expect:
+  columns: column_name STRING, ordinal_position INT64
+  ["nums","12"]
+  ["nickname","13"]
+expect@spanner:
+  columns: column_name STRING, ordinal_position INT64
+  ["nums","12"]
+  ["nickname","15"]

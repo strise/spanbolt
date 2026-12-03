@@ -836,6 +836,10 @@ impl Engine {
                 })?,
                 None => untyped(v, &param.ty)?,
             };
+            let val = match self.opts.emulator_compat {
+                true => wrap_pg_oid(val, &param.ty),
+                false => val,
+            };
             out.push(val);
         }
         Ok(out)
@@ -907,14 +911,18 @@ impl Engine {
                     &params,
                     None,
                     db.clock().now(),
+                    database_id(&req.session),
                     mode,
                     sink,
                 )
             }
             Txn::ReadWrite(rw) => {
-                let state = rw.current_state()?;
+                let state = rw.query_state()?;
                 let cat = self.catalog(&state)?;
                 let p = self.prepare(&cat, &st)?;
+                if matches!(p.body, Body::Dml(_)) {
+                    rw.check_active()?;
+                }
                 p.check_read_write(self.opts.emulator_compat)?;
                 p.check_pending_reads(rw, &state.catalog, self.opts.emulator_compat)?;
                 let params = self.bind(&p, &st)?;
@@ -927,6 +935,7 @@ impl Engine {
                         &params,
                         Some(rw),
                         db.clock().statement_ts(),
+                        database_id(&req.session),
                         mode,
                         sink,
                     ),
@@ -938,6 +947,7 @@ impl Engine {
                             &params,
                             rw,
                             db.clock().statement_ts(),
+                            database_id(&req.session),
                             false,
                         )
                         .inspect_err(|e| rw.dml_failed(e))?,
@@ -966,6 +976,7 @@ impl Engine {
                         &params,
                         &rw,
                         db.clock().statement_ts(),
+                        database_id(&req.session),
                         true,
                     )?;
                     match rw.commit(&state.catalog, &[]) {
@@ -989,6 +1000,7 @@ impl Engine {
         params: &[Value],
         rw: Option<&ReadWriteTxn>,
         now: spanbolt_storage::Timestamp,
+        database: &str,
         mode: pb::execute_sql_request::QueryMode,
         sink: &mut dyn RowSink,
     ) -> Result<Option<pb::ResultSetStats>> {
@@ -1007,6 +1019,7 @@ impl Engine {
             params,
             now,
             rw,
+            database,
             with: RefCell::new(Vec::new()),
             memo: RefCell::new(HashMap::new()),
             seq: spanbolt_storage::sequence::SeqCx::new(&state.schema, Some(&draws)),
@@ -1071,6 +1084,7 @@ impl Engine {
                         &params,
                         rw,
                         db.clock().statement_ts(),
+                        database_id(&req.session),
                         false,
                     ),
                     Body::Query { .. } => Err(Error::invalid_argument(
@@ -1172,6 +1186,13 @@ impl Engine {
             Err(_) => (0, 0),
         }
     }
+}
+
+/// The database id in a session name (`projects/p/instances/i/databases/<id>/sessions/s`).
+fn database_id(session: &str) -> &str {
+    session
+        .split_once("/databases/")
+        .map_or("", |(_, rest)| rest.split('/').next().unwrap_or(""))
 }
 
 pub fn rpc_status(e: &Error) -> spanbolt_proto::google::rpc::Status {
@@ -1278,6 +1299,18 @@ fn param_error(v: &prost_types::Value, ty: &Type, msg: String) -> Error {
             Error::failed_precondition(format!("Could not parse {s} as an integer"))
         }
         _ => Error::failed_precondition(msg),
+    }
+}
+
+/// The emulator keeps a PG.OID parameter as a uint32, so it wraps modulo 2^32 (`-1` is
+/// 4294967295). Production keeps the INT64 it was sent.
+fn wrap_pg_oid(v: Value, ty: &Type) -> Value {
+    match (v, ty) {
+        (Value::Int64(i), Type::PgOid) => Value::Int64(i64::from(i as u32)),
+        (Value::Array(items), Type::Array(t)) if **t == Type::PgOid => {
+            Value::Array(items.iter().map(|v| wrap_pg_oid(v.clone(), t)).collect())
+        }
+        (v, _) => v,
     }
 }
 

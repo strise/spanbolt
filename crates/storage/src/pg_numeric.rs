@@ -222,19 +222,88 @@ pub fn check_typmod(precision: i64, scale: i64) -> Result<(i32, i32), String> {
     Ok((precision as i32, scale as i32))
 }
 
-/// Production Spanner's error for numeric text its parser rejects before PostgreSQL's: a
-/// character other than a digit, a point, a sign or an exponent marker, unless the text is NaN.
-/// `None` when that parser takes it (PostgreSQL's then decides).
-pub fn prod_invalid_character(s: &str) -> Option<String> {
+/// Largest exponent magnitude production Spanner's numeric parser takes (`1e131073` is too
+/// large a number, `1e131074` too large an exponent).
+const PROD_MAX_EXPONENT: i64 = 131_073;
+
+/// Production Spanner's error for numeric text its parser rejects before PostgreSQL's
+/// (`Invalid NUMERIC value: ...`), as recorded from it: `[+-]digits[.digits][(e|E)[+-]digits]`
+/// or NaN in any case, scanned left to right, so the first bad character or second point is the
+/// one reported. At most 131072 significant whole digits and 16383 fraction digits (trailing
+/// zeros count) once the exponent is applied. `None` when that parser takes it (PostgreSQL's
+/// then decides).
+pub fn prod_parse_error(s: &str) -> Option<String> {
+    prod_parse_detail(s).map(|d| format!("Invalid NUMERIC value: {d}"))
+}
+
+fn prod_parse_detail(s: &str) -> Option<String> {
+    #[derive(Clone, Copy, PartialEq)]
+    enum At {
+        Whole,
+        Fraction,
+        ExponentSign,
+        Exponent,
+    }
+    if s.is_empty() {
+        return Some("NUMERIC string is empty".into());
+    }
     if s.eq_ignore_ascii_case("nan") {
         return None;
     }
-    let c = s
-        .chars()
-        .find(|c| !c.is_ascii_digit() && !matches!(c, '.' | '+' | '-' | 'e' | 'E'))?;
-    Some(format!(
-        "Invalid NUMERIC value: invalidCharacter {c} found in {s}"
-    ))
+    let (mut whole, mut frac, mut exp) = (String::new(), String::new(), String::new());
+    let mut exp_neg = false;
+    let mut at = At::Whole;
+    for (i, c) in s.char_indices() {
+        match (at, c) {
+            (At::Whole, '+' | '-') if i == 0 => {}
+            (At::Whole, '0'..='9') => whole.push(c),
+            (At::Fraction, '0'..='9') => frac.push(c),
+            (At::Whole, '.') => at = At::Fraction,
+            (At::Fraction, '.') => return Some(format!("{s} has more than one decimal point")),
+            (At::Whole | At::Fraction, 'e' | 'E') => at = At::ExponentSign,
+            (At::ExponentSign, '+' | '-') => {
+                exp_neg = c == '-';
+                at = At::Exponent;
+            }
+            (At::ExponentSign | At::Exponent, '0'..='9') => {
+                exp.push(c);
+                at = At::Exponent;
+            }
+            _ => return Some(format!("invalidCharacter {c} found in {s}")),
+        }
+    }
+    if matches!(at, At::ExponentSign | At::Exponent) && exp.is_empty() {
+        return Some(format!("{s} has empty exponent"));
+    }
+    let exp = exp.trim_start_matches('0');
+    let exp = match exp.parse::<i64>() {
+        _ if exp.is_empty() => 0,
+        Ok(e) if e <= PROD_MAX_EXPONENT => {
+            if exp_neg {
+                -e
+            } else {
+                e
+            }
+        }
+        _ => return Some(format!("{s} has exponent that is too large")),
+    };
+    if whole.is_empty() && frac.is_empty() {
+        return Some(format!("{s} has no whole or fractional component"));
+    }
+    // Whole digits count from the first nonzero digit; fraction digits are the scale.
+    let leading_zeros = whole.chars().chain(frac.chars()).take_while(|&c| c == '0');
+    let leading_zeros = leading_zeros.count();
+    let significant_whole = match leading_zeros == whole.len() + frac.len() {
+        true => 0,
+        false => whole.len() as i64 + exp - leading_zeros as i64,
+    };
+    if significant_whole > MAX_WHOLE_DIGITS as i64 {
+        return Some(format!("whole component of NUMERIC {s} too large"));
+    }
+    if frac.len() as i64 - exp > MAX_SCALE as i64 {
+        return Some(format!("fractional component of NUMERIC {s} too large"));
+    }
+    None
 }
 
 /// A finite decimal: `digits` (most significant first) times 10^-`scale`.
@@ -874,5 +943,87 @@ mod tests {
         assert_eq!(f(-0.0, 15).as_deref(), Some("0"));
         assert_eq!(f(f64::NAN, 15).as_deref(), Some("NaN"));
         assert_eq!(f(f64::INFINITY, 15), None);
+    }
+
+    /// Recorded from production Spanner (`conformance/cases/pg/numeric_text_errors.case`).
+    #[test]
+    fn production_parser_errors() {
+        let e = |s: &str| prod_parse_detail(s);
+        let ok = [
+            "1.5",
+            "-.5",
+            "1E5",
+            "nan",
+            "NaN",
+            "1e-0",
+            "1000e-3",
+            "1e+131071",
+        ];
+        let ok = ok
+            .into_iter()
+            .chain(["01e131071", "0.1e131072", "000000e131072"]);
+        let ok = ok.chain(["1.5e-16382", "1e-16383", "1e0000000000000000000005"]);
+        for s in ok {
+            assert_eq!(e(s), None, "{s}");
+        }
+        let cases = [
+            ("", "NUMERIC string is empty"),
+            (" ", "invalidCharacter   found in  "),
+            ("abc", "invalidCharacter a found in abc"),
+            ("--1", "invalidCharacter - found in --1"),
+            ("1-", "invalidCharacter - found in 1-"),
+            ("1e1.5", "invalidCharacter . found in 1e1.5"),
+            ("1e5e5", "invalidCharacter e found in 1e5e5"),
+            ("+NaN", "invalidCharacter N found in +NaN"),
+            ("nan1", "invalidCharacter n found in nan1"),
+            ("1.x.2", "invalidCharacter x found in 1.x.2"),
+            ("1.2.x", "1.2.x has more than one decimal point"),
+            ("1..2", "1..2 has more than one decimal point"),
+            ("1.2.3e4", "1.2.3e4 has more than one decimal point"),
+            ("e", "e has empty exponent"),
+            ("1e+", "1e+ has empty exponent"),
+            (".5e", ".5e has empty exponent"),
+            ("e5", "e5 has no whole or fractional component"),
+            (".", ". has no whole or fractional component"),
+            ("+", "+ has no whole or fractional component"),
+            ("1e131074", "1e131074 has exponent that is too large"),
+            ("1e-131074", "1e-131074 has exponent that is too large"),
+            (
+                "1e99999999999",
+                "1e99999999999 has exponent that is too large",
+            ),
+            ("1e131072", "whole component of NUMERIC 1e131072 too large"),
+            (
+                "1.e131072",
+                "whole component of NUMERIC 1.e131072 too large",
+            ),
+            (
+                "0.1e131073",
+                "whole component of NUMERIC 0.1e131073 too large",
+            ),
+            (
+                "1e-16384",
+                "fractional component of NUMERIC 1e-16384 too large",
+            ),
+            (
+                "1e-131073",
+                "fractional component of NUMERIC 1e-131073 too large",
+            ),
+            (
+                "1.50e-16382",
+                "fractional component of NUMERIC 1.50e-16382 too large",
+            ),
+            (
+                "100e-16385",
+                "fractional component of NUMERIC 100e-16385 too large",
+            ),
+            (
+                "0.000e-16381",
+                "fractional component of NUMERIC 0.000e-16381 too large",
+            ),
+        ];
+        for (s, want) in cases {
+            assert_eq!(e(s).as_deref(), Some(want), "{s:?}");
+        }
     }
 }

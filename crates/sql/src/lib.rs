@@ -27,7 +27,10 @@ mod info_schema;
 mod limits;
 mod literal;
 mod ops;
+mod pg_catalog;
 pub mod pg_ddl;
+mod pg_info;
+mod pg_oids;
 mod pg_query;
 pub mod plan;
 mod prepared;
@@ -44,5 +47,6 @@ mod value_ops;
 mod view_check;
 
 pub use engine::{Engine, RowSink, Txn};
+pub use func_json::parse_error as json_parse_error;
 pub use plan::Options;
 pub use schema_expr::SchemaExprs;

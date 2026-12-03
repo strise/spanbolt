@@ -36,7 +36,8 @@ clients ──gRPC──▶ spanbolt-server (tonic)
 - Values: `Value` enum covering Spanner types: BOOL, INT64, FLOAT32, FLOAT64, NUMERIC, STRING, BYTES,
   DATE, TIMESTAMP, JSON, INTERVAL, UUID, TOKENLIST, ARRAY<T>, STRUCT (query-only), plus NULL, and
   PostgreSQL's numeric (its text, compared by value with NaN above every number) and jsonb
-  (normalised text). PostgreSQL's oid is an INT64 typed `PG.OID` in queries; no column holds one.
+  (normalised text, compared by PostgreSQL's `jsonb_cmp`). PostgreSQL's oid is an INT64 typed
+  `PG.OID` in queries; no column holds one.
 - Keys: order-preserving byte encoding of the primary key (with per-column ASC/DESC), so tables and
   indexes are `imbl::OrdMap<KeyBytes, Row>` (persistent, structurally shared B-tree).
 - A database state is an immutable `Arc<DbState>` (schema + tables + indexes). A commit builds a new

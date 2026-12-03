@@ -1,0 +1,84 @@
+# numeric and jsonb columns in a PostgreSQL database's catalog (#231 follow-up): information_schema
+# and pg_catalog spell them numeric, jsonb, numeric[] and jsonb[], never Spanner's internal
+# PG.NUMERIC / PG.JSONB, on tables, views and index STORING columns. PGAdapter's psql \d reads
+# information_schema.columns, so it shows the same names.
+dialect: postgresql
+tags: information_schema pg_catalog
+schema:
+  CREATE TABLE meters (
+    meter_id bigint NOT NULL PRIMARY KEY,
+    amount numeric NOT NULL,
+    amounts numeric[],
+    payload jsonb,
+    payloads jsonb[],
+    note varchar(40)
+  );
+  CREATE INDEX meters_by_note ON meters (note) INCLUDE (amount, payload);
+  CREATE VIEW meter_amounts SQL SECURITY INVOKER AS SELECT meter_id, amount, amounts, payload, payloads FROM meters
+
+case columns
+query:
+  SELECT table_schema, table_name, column_name, ordinal_position, column_default, is_nullable, data_type, character_maximum_length, numeric_precision, numeric_precision_radix, numeric_scale, is_generated, spanner_type, spanner_state FROM information_schema.columns WHERE table_schema = 'public' ORDER BY table_name, ordinal_position
+expect:
+  columns: table_schema STRING, table_name STRING, column_name STRING, ordinal_position INT64, column_default STRING, is_nullable STRING, data_type STRING, character_maximum_length INT64, numeric_precision INT64, numeric_precision_radix INT64, numeric_scale INT64, is_generated STRING, spanner_type STRING, spanner_state STRING
+  ["public","meter_amounts","meter_id","1",null,"YES","bigint",null,"64","2","0","NEVER","bigint","COMMITTED"]
+  ["public","meter_amounts","amount","2",null,"YES","numeric",null,null,"10",null,"NEVER","numeric","COMMITTED"]
+  ["public","meter_amounts","amounts","3",null,"YES","ARRAY",null,null,null,null,"NEVER","numeric[]","COMMITTED"]
+  ["public","meter_amounts","payload","4",null,"YES","jsonb",null,null,null,null,"NEVER","jsonb","COMMITTED"]
+  ["public","meter_amounts","payloads","5",null,"YES","ARRAY",null,null,null,null,"NEVER","jsonb[]","COMMITTED"]
+  ["public","meters","meter_id","1",null,"NO","bigint",null,"64","2","0","NEVER","bigint","COMMITTED"]
+  ["public","meters","amount","2",null,"NO","numeric",null,null,"10",null,"NEVER","numeric","COMMITTED"]
+  ["public","meters","amounts","3",null,"YES","ARRAY",null,null,null,null,"NEVER","numeric[]","COMMITTED"]
+  ["public","meters","payload","4",null,"YES","jsonb",null,null,null,null,"NEVER","jsonb","COMMITTED"]
+  ["public","meters","payloads","5",null,"YES","ARRAY",null,null,null,null,"NEVER","jsonb[]","COMMITTED"]
+  ["public","meters","note","6",null,"YES","character varying","40",null,null,null,"NEVER","character varying(40)","COMMITTED"]
+expect@spanner:
+  same
+
+case columns_added_later
+ddl:
+  ALTER TABLE meters ADD COLUMN reading numeric;
+  ALTER TABLE meters ADD COLUMN extras jsonb[]
+query:
+  SELECT column_name, data_type, numeric_precision_radix, spanner_type FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'meters' AND column_name IN ('reading', 'extras') ORDER BY ordinal_position
+expect:
+  columns: column_name STRING, data_type STRING, numeric_precision_radix INT64, spanner_type STRING
+  ["reading","numeric","10","numeric"]
+  ["extras","ARRAY",null,"jsonb[]"]
+expect@spanner:
+  same
+
+case index_columns
+query:
+  SELECT table_name, index_name, column_name, ordinal_position, is_nullable, spanner_type FROM information_schema.index_columns WHERE table_schema = 'public' ORDER BY index_name, column_name
+expect:
+  columns: table_name STRING, index_name STRING, column_name STRING, ordinal_position INT64, is_nullable STRING, spanner_type STRING
+  ["meters","PRIMARY_KEY","meter_id","1","NO","bigint"]
+  ["meters","meters_by_note","amount",null,"NO","numeric"]
+  ["meters","meters_by_note","note","1","YES","character varying(40)"]
+  ["meters","meters_by_note","payload",null,"YES","jsonb"]
+expect@spanner:
+  same
+
+case attributes
+query:
+  SELECT c.relname, a.attname, a.atttypid, t.typname, a.attndims, a.attnotnull FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid = a.attrelid JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace LEFT JOIN pg_catalog.pg_type t ON t.oid = a.atttypid WHERE n.nspname = 'public' AND a.attnum > 0 ORDER BY c.relname, a.attnum
+expect:
+  columns: relname STRING, attname STRING, atttypid PG_OID, typname STRING, attndims INT64, attnotnull BOOL
+  ["PK_meters","meter_id","20","int8","0",true]
+  ["meter_amounts","meter_id","20","int8","0",false]
+  ["meter_amounts","amount","1700","numeric","0",false]
+  ["meter_amounts","amounts","1231","_numeric","1",false]
+  ["meter_amounts","payload","3802","jsonb","0",false]
+  ["meter_amounts","payloads","3807","_jsonb","1",false]
+  ["meters","meter_id","20","int8","0",true]
+  ["meters","amount","1700","numeric","0",true]
+  ["meters","amounts","1231","_numeric","1",false]
+  ["meters","payload","3802","jsonb","0",false]
+  ["meters","payloads","3807","_jsonb","1",false]
+  ["meters","note","1043","varchar","0",false]
+  ["meters_by_note","note","1043","varchar","0",false]
+  ["meters_by_note","amount","1700","numeric","0",true]
+  ["meters_by_note","payload","3802","jsonb","0",false]
+expect@spanner:
+  same

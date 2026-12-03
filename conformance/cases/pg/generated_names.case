@@ -1,0 +1,151 @@
+# Names a PostgreSQL database generates (#253): the indexes that back foreign keys
+# (IDX_<table>_<columns>[_U|_N]_<fingerprint>), unnamed foreign keys (FK_<table>_<referenced>_<fp>_<n>)
+# and unnamed CHECK constraints (CK_<table>_<fp>_<n>), over several tables and column sets, in the
+# default and a named schema. The fingerprint is a seeded hash of the base name. Cloud Spanner's
+# seed differs from the emulator's and isn't known, so spanbolt gives the emulator's names in both
+# modes and fails the Cloud Spanner expectations here. Cloud Spanner's fingerprint depends on the
+# base name only (the same in every database and both dialects); it hashes a named schema into an
+# index's base but not into a foreign key's.
+dialect: postgresql
+tags: information_schema pg_catalog
+schema:
+  CREATE TABLE bands (band_id bigint PRIMARY KEY, band_name varchar NOT NULL, tag varchar(12));
+  CREATE TABLE tours (tour_id bigint PRIMARY KEY, band_id bigint, CONSTRAINT fk_tour_band FOREIGN KEY (band_id) REFERENCES bands (band_id));
+  CREATE TABLE stops (stop_id bigint PRIMARY KEY, tour_id bigint NOT NULL, city varchar NOT NULL, FOREIGN KEY (tour_id) REFERENCES tours (tour_id), CHECK (stop_id > 0), CHECK (city <> ''));
+  CREATE TABLE followers (follower_id bigint PRIMARY KEY, band_tag varchar(12), FOREIGN KEY (band_tag) REFERENCES bands (tag));
+  CREATE TABLE grid (gx bigint NOT NULL, gy bigint NOT NULL, px bigint, py bigint, PRIMARY KEY (gx, gy), FOREIGN KEY (px, py) REFERENCES grid (gx, gy));
+  CREATE SCHEMA crew;
+  CREATE TABLE crew.roadies (roadie_id bigint PRIMARY KEY, band_id bigint NOT NULL, band_name varchar NOT NULL, FOREIGN KEY (band_id) REFERENCES bands (band_id), FOREIGN KEY (band_name) REFERENCES bands (band_name));
+  CREATE TABLE crew.tours (tour_id bigint PRIMARY KEY, band_id bigint, FOREIGN KEY (band_id) REFERENCES bands (band_id))
+
+case managed_indexes
+query:
+  SELECT table_schema, table_name, index_name, index_type, is_unique, is_null_filtered, spanner_is_managed FROM information_schema.indexes WHERE table_schema IN ('public', 'crew') AND spanner_is_managed = 'YES' ORDER BY table_schema, table_name, index_name
+expect:
+  columns: table_schema STRING, table_name STRING, index_name STRING, index_type STRING, is_unique STRING, is_null_filtered STRING, spanner_is_managed STRING
+  ["crew","roadies","IDX_roadies_band_id_9EE739230029A036","INDEX","NO","NO","YES"]
+  ["crew","roadies","IDX_roadies_band_name_4A0B6EECD9DE9F28","INDEX","NO","NO","YES"]
+  ["crew","tours","IDX_tours_band_id_N_03DD59D7E75AB543","INDEX","NO","YES","YES"]
+  ["public","bands","IDX_bands_band_name_U_AEC0F79B53900688","INDEX","YES","NO","YES"]
+  ["public","bands","IDX_bands_tag_U_80EBEBF5FB914EE6","INDEX","YES","YES","YES"]
+  ["public","followers","IDX_followers_band_tag_N_08C9F87A692E45B0","INDEX","NO","YES","YES"]
+  ["public","grid","IDX_grid_px_py_N_BB29C7C22C37B4F4","INDEX","NO","YES","YES"]
+  ["public","stops","IDX_stops_tour_id_5E9AB2B2072E39BA","INDEX","NO","NO","YES"]
+  ["public","tours","IDX_tours_band_id_N_0D1EA8A593441C12","INDEX","NO","YES","YES"]
+expect@spanner:
+  columns: table_schema STRING, table_name STRING, index_name STRING, index_type STRING, is_unique STRING, is_null_filtered STRING, spanner_is_managed STRING
+  ["crew","roadies","IDX_roadies_band_id_8148C81699398C20","INDEX","NO","NO","YES"]
+  ["crew","roadies","IDX_roadies_band_name_0FA5C883F5AE00B8","INDEX","NO","NO","YES"]
+  ["crew","tours","IDX_tours_band_id_N_FC451B64116BF856","INDEX","NO","YES","YES"]
+  ["public","bands","IDX_bands_band_name_U_866E1F4567AA71A0","INDEX","YES","NO","YES"]
+  ["public","bands","IDX_bands_tag_U_E5279DD591320C70","INDEX","YES","YES","YES"]
+  ["public","followers","IDX_followers_band_tag_N_DEE453E63B465BF6","INDEX","NO","YES","YES"]
+  ["public","grid","IDX_grid_px_py_N_99BDB043C09EAE9F","INDEX","NO","YES","YES"]
+  ["public","stops","IDX_stops_tour_id_56F6A51823893882","INDEX","NO","NO","YES"]
+  ["public","tours","IDX_tours_band_id_N_EEE52F35D2DD0803","INDEX","NO","YES","YES"]
+
+case pg_indexes
+query:
+  SELECT schemaname, tablename, indexname FROM pg_catalog.pg_indexes WHERE schemaname IN ('public', 'crew') AND indexname LIKE 'IDX%' ORDER BY 1, 2, 3
+expect:
+  columns: schemaname STRING, tablename STRING, indexname STRING
+  ["crew","roadies","IDX_roadies_band_id_9EE739230029A036"]
+  ["crew","roadies","IDX_roadies_band_name_4A0B6EECD9DE9F28"]
+  ["crew","tours","IDX_tours_band_id_N_03DD59D7E75AB543"]
+  ["public","bands","IDX_bands_band_name_U_AEC0F79B53900688"]
+  ["public","bands","IDX_bands_tag_U_80EBEBF5FB914EE6"]
+  ["public","followers","IDX_followers_band_tag_N_08C9F87A692E45B0"]
+  ["public","grid","IDX_grid_px_py_N_BB29C7C22C37B4F4"]
+  ["public","stops","IDX_stops_tour_id_5E9AB2B2072E39BA"]
+  ["public","tours","IDX_tours_band_id_N_0D1EA8A593441C12"]
+expect@spanner:
+  columns: schemaname STRING, tablename STRING, indexname STRING
+  ["crew","roadies","IDX_roadies_band_id_8148C81699398C20"]
+  ["crew","roadies","IDX_roadies_band_name_0FA5C883F5AE00B8"]
+  ["crew","tours","IDX_tours_band_id_N_FC451B64116BF856"]
+  ["public","bands","IDX_bands_band_name_U_866E1F4567AA71A0"]
+  ["public","bands","IDX_bands_tag_U_E5279DD591320C70"]
+  ["public","followers","IDX_followers_band_tag_N_DEE453E63B465BF6"]
+  ["public","grid","IDX_grid_px_py_N_99BDB043C09EAE9F"]
+  ["public","stops","IDX_stops_tour_id_56F6A51823893882"]
+  ["public","tours","IDX_tours_band_id_N_EEE52F35D2DD0803"]
+
+case constraints
+query:
+  SELECT constraint_schema, table_name, constraint_name, constraint_type FROM information_schema.table_constraints WHERE table_schema IN ('public', 'crew') AND constraint_type IN ('FOREIGN KEY', 'CHECK', 'UNIQUE') AND constraint_name NOT LIKE 'CK_IS_NOT_NULL_%' ORDER BY 1, 2, 3
+expect:
+  columns: constraint_schema STRING, table_name STRING, constraint_name STRING, constraint_type STRING
+  ["crew","roadies","FK_roadies_bands_6CD3122A103970E4_1","FOREIGN KEY"]
+  ["crew","roadies","FK_roadies_bands_6CD3122A103970E4_2","FOREIGN KEY"]
+  ["crew","tours","FK_tours_bands_C96EA4C852C5CB94_1","FOREIGN KEY"]
+  ["public","bands","IDX_bands_band_name_U_AEC0F79B53900688","UNIQUE"]
+  ["public","bands","IDX_bands_tag_U_80EBEBF5FB914EE6","UNIQUE"]
+  ["public","followers","FK_followers_bands_4FCE68B224DFB15B_1","FOREIGN KEY"]
+  ["public","grid","FK_grid_grid_8B095D757F09C878_1","FOREIGN KEY"]
+  ["public","stops","CK_stops_2C799BA2AF1D20D8_1","CHECK"]
+  ["public","stops","CK_stops_2C799BA2AF1D20D8_2","CHECK"]
+  ["public","stops","FK_stops_tours_67845757022A8FC8_1","FOREIGN KEY"]
+  ["public","tours","fk_tour_band","FOREIGN KEY"]
+expect@spanner:
+  columns: constraint_schema STRING, table_name STRING, constraint_name STRING, constraint_type STRING
+  ["crew","roadies","FK_roadies_bands_B41AB25692BC1CF6_1","FOREIGN KEY"]
+  ["crew","roadies","FK_roadies_bands_B41AB25692BC1CF6_2","FOREIGN KEY"]
+  ["crew","tours","FK_tours_bands_3ACF4F4A9CE3F132_1","FOREIGN KEY"]
+  ["public","bands","IDX_bands_band_name_U_866E1F4567AA71A0","UNIQUE"]
+  ["public","bands","IDX_bands_tag_U_E5279DD591320C70","UNIQUE"]
+  ["public","followers","FK_followers_bands_59BD30C378A31E0D_1","FOREIGN KEY"]
+  ["public","grid","FK_grid_grid_9C8AD1BFF776AC94_1","FOREIGN KEY"]
+  ["public","stops","CK_stops_AD8CFD7E052A355F_1","CHECK"]
+  ["public","stops","CK_stops_AD8CFD7E052A355F_2","CHECK"]
+  ["public","stops","FK_stops_tours_56CC8787A181DAB0_1","FOREIGN KEY"]
+  ["public","tours","fk_tour_band","FOREIGN KEY"]
+
+case referential_constraints
+query:
+  SELECT constraint_schema, constraint_name, unique_constraint_schema, unique_constraint_name FROM information_schema.referential_constraints ORDER BY 1, 2
+expect:
+  columns: constraint_schema STRING, constraint_name STRING, unique_constraint_schema STRING, unique_constraint_name STRING
+  ["crew","FK_roadies_bands_6CD3122A103970E4_1","public","PK_bands"]
+  ["crew","FK_roadies_bands_6CD3122A103970E4_2","public","IDX_bands_band_name_U_AEC0F79B53900688"]
+  ["crew","FK_tours_bands_C96EA4C852C5CB94_1","public","PK_bands"]
+  ["public","FK_followers_bands_4FCE68B224DFB15B_1","public","IDX_bands_tag_U_80EBEBF5FB914EE6"]
+  ["public","FK_grid_grid_8B095D757F09C878_1","public","PK_grid"]
+  ["public","FK_stops_tours_67845757022A8FC8_1","public","PK_tours"]
+  ["public","fk_tour_band","public","PK_bands"]
+expect@spanner:
+  columns: constraint_schema STRING, constraint_name STRING, unique_constraint_schema STRING, unique_constraint_name STRING
+  ["crew","FK_roadies_bands_B41AB25692BC1CF6_1","public","PK_bands"]
+  ["crew","FK_roadies_bands_B41AB25692BC1CF6_2","public","IDX_bands_band_name_U_866E1F4567AA71A0"]
+  ["crew","FK_tours_bands_3ACF4F4A9CE3F132_1","public","PK_bands"]
+  ["public","FK_followers_bands_59BD30C378A31E0D_1","public","IDX_bands_tag_U_E5279DD591320C70"]
+  ["public","FK_grid_grid_9C8AD1BFF776AC94_1","public","PK_grid"]
+  ["public","FK_stops_tours_56CC8787A181DAB0_1","public","PK_tours"]
+  ["public","fk_tour_band","public","PK_bands"]
+
+case added_by_alter
+ddl:
+  ALTER TABLE followers ADD COLUMN tour_id bigint;
+  ALTER TABLE followers ADD FOREIGN KEY (tour_id) REFERENCES tours (tour_id);
+  ALTER TABLE followers ADD CHECK (follower_id > 0)
+query:
+  SELECT table_name, index_name FROM information_schema.indexes WHERE table_name = 'followers' AND spanner_is_managed = 'YES' ORDER BY 1, 2
+expect:
+  columns: table_name STRING, index_name STRING
+  ["followers","IDX_followers_band_tag_N_08C9F87A692E45B0"]
+  ["followers","IDX_followers_tour_id_N_06E8DE054C1512D3"]
+expect@spanner:
+  columns: table_name STRING, index_name STRING
+  ["followers","IDX_followers_band_tag_N_DEE453E63B465BF6"]
+  ["followers","IDX_followers_tour_id_N_01D96850C84DEC3C"]
+query:
+  SELECT constraint_name, constraint_type FROM information_schema.table_constraints WHERE table_name = 'followers' AND constraint_type IN ('FOREIGN KEY', 'CHECK') AND constraint_name NOT LIKE 'CK_IS_NOT_NULL_%' ORDER BY 1
+expect:
+  columns: constraint_name STRING, constraint_type STRING
+  ["CK_followers_8738C9F8E977C88E_1","CHECK"]
+  ["FK_followers_bands_4FCE68B224DFB15B_1","FOREIGN KEY"]
+  ["FK_followers_tours_8B99D6F71D067872_1","FOREIGN KEY"]
+expect@spanner:
+  columns: constraint_name STRING, constraint_type STRING
+  ["CK_followers_C317BAB12126B4C4_1","CHECK"]
+  ["FK_followers_bands_59BD30C378A31E0D_1","FOREIGN KEY"]
+  ["FK_followers_tours_00A7AD4D9F3EF12E_1","FOREIGN KEY"]

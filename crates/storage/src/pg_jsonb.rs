@@ -5,8 +5,10 @@
 //! before the point; `", "` and `": "` separators; strings with only `"`, `\` and control
 //! characters escaped. `\u0000` is refused, as PostgreSQL's text can't hold it.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::hash::{Hash, Hasher};
 
 use crate::pg_numeric::PgNumeric;
 
@@ -42,6 +44,53 @@ pub fn normalize(s: &str) -> Result<String, ParseError> {
     Ok(out)
 }
 
+/// PostgreSQL's `jsonb_cmp` (`compareJsonbContainers`, `utils/adt/jsonb_util.c`) over two
+/// normalised documents, the order Cloud Spanner sorts and compares jsonb by. Kinds order
+/// null < string < number < boolean < array < object; arrays then compare by length and objects
+/// by number of pairs, then element by element (objects key, value, key, ... in storage order:
+/// shorter keys first). Strings compare bytewise, numbers by value (`1.0` equals `1`). A
+/// top-level scalar is a one-element "raw scalar" array to PostgreSQL: it sorts below any
+/// non-empty array but above an empty one, so `[]` sorts before `null`.
+pub fn cmp(a: &str, b: &str) -> Ordering {
+    if a == b {
+        return Ordering::Equal;
+    }
+    match (parse_normalized(a), parse_normalized(b)) {
+        (Some(x), Some(y)) => cmp_top(&x, &y),
+        _ => a.cmp(b),
+    }
+}
+
+/// Hashes a normalised document consistently with [`cmp`]: documents that compare equal hash
+/// alike (`1.0` and `1`).
+pub fn hash_value<H: Hasher>(s: &str, h: &mut H) {
+    match parse_normalized(s) {
+        Some(n) => n.hash_value(h),
+        None => s.hash(h),
+    }
+}
+
+fn parse_normalized(s: &str) -> Option<Node> {
+    let mut p = Parser {
+        b: s.as_bytes(),
+        i: 0,
+    };
+    p.ws();
+    p.value(0).ok()
+}
+
+fn cmp_top(a: &Node, b: &Node) -> Ordering {
+    match (a.is_scalar(), b.is_scalar()) {
+        // A raw scalar has one element: above `[]`, below other arrays (and objects).
+        (true, false) => match b {
+            Node::Array(items) if items.is_empty() => Ordering::Greater,
+            _ => Ordering::Less,
+        },
+        (false, true) => cmp_top(b, a).reverse(),
+        _ => a.cmp_node(b),
+    }
+}
+
 enum Node {
     Null,
     Bool(bool),
@@ -72,6 +121,74 @@ impl PartialOrd for Key {
 }
 
 impl Node {
+    fn is_scalar(&self) -> bool {
+        !matches!(self, Node::Array(_) | Node::Object(_))
+    }
+
+    /// PostgreSQL's `JsonbValue` type order: jbvNull, jbvString, jbvNumeric, jbvBool, then
+    /// jbvArray and jbvObject.
+    fn rank(&self) -> u8 {
+        match self {
+            Node::Null => 0,
+            Node::String(_) => 1,
+            Node::Number(_) => 2,
+            Node::Bool(_) => 3,
+            Node::Array(_) => 4,
+            Node::Object(_) => 5,
+        }
+    }
+
+    fn cmp_node(&self, other: &Node) -> Ordering {
+        match (self, other) {
+            (Node::Null, Node::Null) => Ordering::Equal,
+            (Node::String(x), Node::String(y)) => x.as_bytes().cmp(y.as_bytes()),
+            (Node::Number(x), Node::Number(y)) => number(x).cmp_value(&number(y)),
+            (Node::Bool(x), Node::Bool(y)) => x.cmp(y),
+            (Node::Array(x), Node::Array(y)) => x.len().cmp(&y.len()).then_with(|| {
+                x.iter()
+                    .zip(y)
+                    .map(|(p, q)| p.cmp_node(q))
+                    .find(|o| o.is_ne())
+                    .unwrap_or(Ordering::Equal)
+            }),
+            (Node::Object(x), Node::Object(y)) => x.len().cmp(&y.len()).then_with(|| {
+                x.iter()
+                    .zip(y)
+                    .map(|((ka, va), (kb, vb))| {
+                        ka.0.as_bytes()
+                            .cmp(kb.0.as_bytes())
+                            .then_with(|| va.cmp_node(vb))
+                    })
+                    .find(|o| o.is_ne())
+                    .unwrap_or(Ordering::Equal)
+            }),
+            _ => self.rank().cmp(&other.rank()),
+        }
+    }
+
+    fn hash_value<H: Hasher>(&self, h: &mut H) {
+        self.rank().hash(h);
+        match self {
+            Node::Null => {}
+            Node::Bool(b) => b.hash(h),
+            Node::Number(n) => number(n).hash_value(h),
+            Node::String(s) => s.hash(h),
+            Node::Array(items) => {
+                items.len().hash(h);
+                for v in items {
+                    v.hash_value(h);
+                }
+            }
+            Node::Object(members) => {
+                members.len().hash(h);
+                for (k, v) in members {
+                    k.0.hash(h);
+                    v.hash_value(h);
+                }
+            }
+        }
+    }
+
     fn print(&self, out: &mut String) {
         match self {
             Node::Null => out.push_str("null"),
@@ -102,6 +219,10 @@ impl Node {
             }
         }
     }
+}
+
+fn number(text: &str) -> PgNumeric {
+    PgNumeric::from_normalized(text.into())
 }
 
 /// nlohmann's `dump` without `ensure_ascii`.
@@ -408,5 +529,68 @@ mod tests {
             Err(ParseError::NumberTooLarge)
         );
         assert!(normalize(&format!("1{}.5", "0".repeat(MAX_WHOLE_DIGITS - 1))).is_ok());
+    }
+
+    /// Production's order (`conformance/cases/pg/jsonb_compare.case`, `order_by`).
+    #[test]
+    fn orders_like_jsonb_cmp() {
+        let sorted = [
+            "[]",
+            "null",
+            r#""""#,
+            r#""A""#,
+            r#""B""#,
+            r#""a""#,
+            r#""ab""#,
+            "\"\u{e9}\"",
+            "-1",
+            "1",
+            "2",
+            "100",
+            "false",
+            "true",
+            "[null]",
+            r#"["a"]"#,
+            "[1]",
+            "[2]",
+            "[[]]",
+            "[1, 2]",
+            "{}",
+            r#"{"a": 1}"#,
+            r#"{"a": 2}"#,
+            r#"{"a": [1]}"#,
+            r#"{"a": {}}"#,
+            r#"{"aa": 1}"#,
+            r#"{"b": 1}"#,
+            r#"{"a": 1, "b": 2}"#,
+            r#"{"b": 1, "ab": 1}"#,
+            r#"{"c": 1, "aa": 1}"#,
+        ];
+        for (i, a) in sorted.iter().enumerate() {
+            for (j, b) in sorted.iter().enumerate() {
+                assert_eq!(cmp(a, b), i.cmp(&j), "{a} vs {b}");
+            }
+        }
+    }
+
+    #[test]
+    fn equal_by_value_hashes_alike() {
+        use std::collections::hash_map::DefaultHasher;
+        let hash = |s: &str| {
+            let mut h = DefaultHasher::new();
+            hash_value(s, &mut h);
+            h.finish()
+        };
+        for (a, b) in [
+            ("1", "1.0"),
+            ("[1, 2.50]", "[1.00, 2.5]"),
+            (r#"{"a": 0.10}"#, r#"{"a": 0.1}"#),
+            ("100", "100.000"),
+        ] {
+            assert_eq!(cmp(a, b), Ordering::Equal, "{a} = {b}");
+            assert_eq!(hash(a), hash(b), "{a} hashes as {b}");
+        }
+        assert_ne!(cmp("1", "[1]"), Ordering::Equal);
+        assert_ne!(cmp("\"1\"", "1"), Ordering::Equal);
     }
 }

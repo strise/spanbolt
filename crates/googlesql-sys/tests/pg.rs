@@ -10,7 +10,8 @@ const CATALOG: &str = r#"{"tables":[
    "primary_key":[0]},
   {"name":"prices","columns":[{"name":"id","type":"INT64"},
                               {"name":"amount","type":"PG.NUMERIC"},
-                              {"name":"doc","type":"PG.JSONB"}],
+                              {"name":"doc","type":"PG.JSONB"},
+                              {"name":"amounts","type":"ARRAY<PG.NUMERIC>"}],
    "primary_key":[0]}]}"#;
 
 fn catalog() -> Catalog {
@@ -63,21 +64,24 @@ fn query_errors_are_the_emulators_status() {
     assert!(missing.message.contains("nope"), "{missing}");
 }
 
-/// #229 picks a wire form for extended type values; until then their literals fail.
+/// Literals of the extended types serialize as their normalized text; parameters of them (and of
+/// PG.OID, which only exists as one) are declared by spanbolt's type names.
 #[test]
-fn pg_numeric_literals_do_not_serialize_yet() {
+fn pg_extended_types_translate() {
     let catalog = catalog();
     catalog
-        .analyze_pg("SELECT amount, doc FROM prices", "")
+        .analyze_pg("SELECT amount, doc, amounts FROM prices", "")
         .expect("columns of extended types");
     let literal = catalog
-        .analyze_pg("SELECT amount FROM prices WHERE amount > 1.5", "")
-        .unwrap_err();
-    assert_eq!(literal.code, 3, "{literal}");
-    assert_eq!(
-        literal.message,
-        "PG.NUMERIC does not support serializing value content."
-    );
+        .analyze_pg("SELECT amount FROM prices WHERE amount > 1.50", "")
+        .expect("NUMERIC literal");
+    assert!(format!("{literal:?}").contains(r#"StringValue("1.50")"#));
+    catalog
+        .analyze_pg(
+            "SELECT $1::numeric, $2::jsonb, $3::oid, $4::jsonb[]",
+            r#"{"p1":"PG.NUMERIC","p2":"PG.JSONB","p3":"PG.OID","p4":"ARRAY<PG.JSONB>"}"#,
+        )
+        .expect("parameters of extended types");
 }
 
 #[test]

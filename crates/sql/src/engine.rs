@@ -564,15 +564,37 @@ impl Engine {
     /// Analysis-cache hits and misses across every catalog this engine built.
     pub fn prepare(&self, cat: &SqlCatalog, st: &Stmt) -> Result<Arc<Prepared>> {
         let pg = cat.schema.dialect == spanbolt_ddl::Dialect::PostgreSql;
+        // The emulator binds `$1` from a parameter named `1`; production refuses that name.
+        let digits = pg && self.opts.emulator_compat;
+        if pg {
+            let mut names: Vec<&String> = st
+                .params
+                .map(|p| p.fields.keys().collect())
+                .unwrap_or_default();
+            let mut typed: Vec<&String> = st.param_types.keys().collect();
+            typed.sort();
+            names.extend(typed);
+            if let Some(bad) = names
+                .into_iter()
+                .find(|n| !pg_param_name(&param_name(n, digits)))
+            {
+                return Err(Error::invalid_argument(format!(
+                    "Invalid parameter name: {bad}. Expected one of 'p1', 'p2', ..., 'p65535'"
+                )));
+            }
+        }
         let mut decl: BTreeMap<String, serde_json::Value> = BTreeMap::new();
         if let Some(p) = st.params {
             for name in p.fields.keys() {
-                decl.insert(param_name(name, pg).into_owned(), serde_json::Value::Null);
+                decl.insert(
+                    param_name(name, digits).into_owned(),
+                    serde_json::Value::Null,
+                );
             }
         }
         for (name, t) in st.param_types {
             decl.insert(
-                param_name(name, pg).into_owned(),
+                param_name(name, digits).into_owned(),
                 serde_json::Value::String(types::gsql_name(&types::from_spanner(t)?)),
             );
         }
@@ -750,7 +772,8 @@ impl Engine {
     pub fn bind(&self, p: &Prepared, st: &Stmt) -> Result<Vec<Value>> {
         let mut out = Vec::with_capacity(p.params.len());
         for param in &p.params {
-            let named = |k: &String| param_name(k, p.pg).eq_ignore_ascii_case(&param.name);
+            let digits = p.pg && self.opts.emulator_compat;
+            let named = |k: &String| param_name(k, digits).eq_ignore_ascii_case(&param.name);
             let v = st.params.and_then(|s| {
                 s.fields
                     .get(&param.name)
@@ -758,8 +781,8 @@ impl Engine {
             });
             let Some(v) = v else {
                 // The PostgreSQL translator types a parameter the request leaves out; the
-                // emulator's evaluator then reports it missing.
-                let what = if p.pg {
+                // emulator's evaluator then reports it missing. Production words it as GoogleSQL.
+                let what = if p.pg && self.opts.emulator_compat {
                     "Incomplete query parameters"
                 } else {
                     "No parameter found for binding:"
@@ -773,9 +796,21 @@ impl Engine {
                     .map(|(_, t)| t)
             });
             let val = match declared {
-                Some(_) => {
-                    Value::from_proto(v, &param.ty).map_err(|m| param_error(v, &param.ty, m))?
+                Some(_) if !self.opts.emulator_compat && pg_numeric_type(&param.ty) => {
+                    if let Some(e) = spanbolt_storage::wire::prod_pg_numeric_error(v) {
+                        return Err(e);
+                    }
+                    Value::from_proto(v, &param.ty).map_err(|m| {
+                        prod_param_error(v, &param.ty, &param.name, param_error(v, &param.ty, m))
+                    })?
                 }
+                Some(_) => Value::from_proto(v, &param.ty).map_err(|m| {
+                    let e = param_error(v, &param.ty, m);
+                    match self.opts.emulator_compat {
+                        true => e,
+                        false => prod_param_error(v, &param.ty, &param.name, e),
+                    }
+                })?,
                 None => untyped(v, &param.ty)?,
             };
             out.push(val);
@@ -1193,8 +1228,15 @@ fn looks_like_dml(sql: &str) -> bool {
 
 /// A request's parameter name as the statement sees it. In PostgreSQL an all-digit name `1`
 /// names `$1`, which the translator calls `p1` (the emulator's `NormalizeParameterNames`).
-fn param_name(name: &str, pg: bool) -> std::borrow::Cow<'_, str> {
-    if pg && !name.is_empty() && name.bytes().all(|c| c.is_ascii_digit()) {
+/// A PostgreSQL parameter name: `p` (either case) and digits. `p01` is a name `$1` doesn't bind.
+fn pg_param_name(name: &str) -> bool {
+    name.strip_prefix(['p', 'P'])
+        .is_some_and(|d| !d.is_empty() && d.bytes().all(|c| c.is_ascii_digit()))
+}
+
+/// The emulator's name for a parameter: `1` is `p1` when `digits`.
+fn param_name(name: &str, digits: bool) -> std::borrow::Cow<'_, str> {
+    if digits && !name.is_empty() && name.bytes().all(|c| c.is_ascii_digit()) {
         format!("p{name}").into()
     } else {
         name.into()
@@ -1208,6 +1250,30 @@ fn param_error(v: &prost_types::Value, ty: &Type, msg: String) -> Error {
             Error::failed_precondition(format!("Could not parse {s} as an integer"))
         }
         _ => Error::failed_precondition(msg),
+    }
+}
+
+fn pg_numeric_type(ty: &Type) -> bool {
+    match ty {
+        Type::Array(t) => **t == Type::PgNumeric,
+        t => *t == Type::PgNumeric,
+    }
+}
+
+/// Production Spanner's error for a parameter of a PostgreSQL type that doesn't decode (`e` is the
+/// emulator's).
+fn prod_param_error(v: &prost_types::Value, ty: &Type, name: &str, e: Error) -> Error {
+    let elem = match ty {
+        Type::Array(t) => t,
+        t => t,
+    };
+    match elem {
+        Type::PgNumeric => spanbolt_storage::wire::prod_pg_numeric_error(v).unwrap_or(e),
+        Type::PgJsonb => Error::invalid_argument("Request contains an invalid argument."),
+        Type::PgOid => Error::invalid_argument(format!(
+            "Invalid value for bind parameter {name}: Expected PG_OID."
+        )),
+        _ => e,
     }
 }
 

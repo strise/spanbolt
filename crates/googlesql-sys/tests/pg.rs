@@ -72,10 +72,15 @@ fn pg_extended_types_translate() {
     catalog
         .analyze_pg("SELECT amount, doc, amounts FROM prices", "")
         .expect("columns of extended types");
-    let literal = catalog
+    let stmt = catalog
         .analyze_pg("SELECT amount FROM prices WHERE amount > 1.50", "")
-        .expect("NUMERIC literal");
-    assert!(format!("{literal:?}").contains(r#"StringValue("1.50")"#));
+        .expect("a NUMERIC literal serializes");
+    let text = format!("{stmt:?}");
+    assert!(text.contains("StringValue(\"1.50\")"), "{text}");
+    assert!(
+        text.contains("extended_type_name: Some(\"PG.NUMERIC\")"),
+        "{text}"
+    );
     catalog
         .analyze_pg(
             "SELECT $1::numeric, $2::jsonb, $3::oid, $4::jsonb[]",

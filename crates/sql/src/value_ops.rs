@@ -143,6 +143,44 @@ fn json_eq(a: &str, b: &str) -> bool {
 #[derive(Debug, Clone)]
 pub struct Key(pub Vec<Value>);
 
+impl Key {
+    /// A grouping key. With `numeric_text` (`--emulator-compat`) PostgreSQL numerics group by
+    /// their text, as the emulator hashes them in GROUP BY, DISTINCT, joins and set operations:
+    /// `1.5` and `1.50` stay apart. A key position holds one type, so the text can't meet a
+    /// STRING.
+    pub fn grouping(mut vals: Vec<Value>, numeric_text: bool) -> Key {
+        if numeric_text {
+            for v in &mut vals {
+                numeric_as_text(v);
+            }
+        }
+        Key(vals)
+    }
+}
+
+fn numeric_as_text(v: &mut Value) {
+    match v {
+        Value::PgNumeric(n) => *v = Value::string(n.as_str()),
+        Value::Array(xs) | Value::Struct(xs) if xs.iter().any(has_numeric) => {
+            let mut items = xs.to_vec();
+            items.iter_mut().for_each(numeric_as_text);
+            *v = match v {
+                Value::Array(_) => Value::Array(items.into()),
+                _ => Value::Struct(items.into()),
+            };
+        }
+        _ => {}
+    }
+}
+
+fn has_numeric(v: &Value) -> bool {
+    match v {
+        Value::PgNumeric(_) => true,
+        Value::Array(xs) | Value::Struct(xs) => xs.iter().any(has_numeric),
+        _ => false,
+    }
+}
+
 fn hash_value<H: Hasher>(v: &Value, h: &mut H) {
     use Value as V;
     std::mem::discriminant(v).hash(h);

@@ -171,12 +171,16 @@ async fn invalid_statements_fail_with_the_translator_error() {
         .err()
         .map(|e| e.code());
     assert_eq!(e, Some(Code::InvalidArgument));
+    // A type Spanner lacks: the translator's FAILED_PRECONDITION is INVALID_ARGUMENT in production.
     let e = env
         .ddl("pgdb", &["CREATE TABLE n (id bigint PRIMARY KEY, v oid)"])
         .await
         .err()
-        .map(|e| e.code());
-    assert_eq!(e, Some(Code::FailedPrecondition));
+        .map(|e| (e.code(), e.message().to_string()));
+    assert_eq!(
+        e,
+        Some((Code::InvalidArgument, "Type <oid> is not supported.".into()))
+    );
 }
 
 #[tokio::test]
@@ -276,7 +280,11 @@ fn rows(rows: &[prost_types::ListValue]) -> Vec<String> {
 #[tokio::test]
 async fn queries_dml_streaming_and_partitions() {
     let env = env(false).await;
-    env.create("pgdb", &[SINGERS])
+    // Production takes no schema with CreateDatabase on a PostgreSQL database.
+    env.create("pgdb", &[])
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    env.ddl("pgdb", &[SINGERS])
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     let session = env.session("pgdb").await;
@@ -377,18 +385,21 @@ async fn queries_dml_streaming_and_partitions() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn parallel_queries_on_two_databases_see_their_own_schema() {
     let env = Arc::new(env(false).await);
-    env.create(
-        "qa",
-        &["CREATE TABLE t (id bigint PRIMARY KEY, v bigint, only_a bigint)"],
-    )
-    .await
-    .unwrap_or_else(|e| panic!("{e}"));
-    env.create(
-        "qb",
-        &["CREATE TABLE t (id bigint PRIMARY KEY, v text, only_b bool)"],
-    )
-    .await
-    .unwrap_or_else(|e| panic!("{e}"));
+    for (db, table) in [
+        (
+            "qa",
+            "CREATE TABLE t (id bigint PRIMARY KEY, v bigint, only_a bigint)",
+        ),
+        (
+            "qb",
+            "CREATE TABLE t (id bigint PRIMARY KEY, v text, only_b bool)",
+        ),
+    ] {
+        env.create(db, &[]).await.unwrap_or_else(|e| panic!("{e}"));
+        env.ddl(db, &[table])
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
     for (db, row) in [("qa", "(1, 7, 8)"), ("qb", "(1, 'seven', true)")] {
         let session = env.session(db).await;
         let mut sp = SpannerClient::new(env.channel.clone());

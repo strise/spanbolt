@@ -40,6 +40,8 @@ query:
 expect:
   columns: id INT64, name STRING
   ["2","Catalina"]
+expect@spanner:
+  same
 
 case pk_param
 query:
@@ -49,6 +51,8 @@ params:
 expect:
   columns: id INT64, name STRING, score FLOAT64
   ["1","Marc",4.5]
+expect@spanner:
+  same
 
 case pk_param_digit_name
 query:
@@ -58,6 +62,9 @@ params:
 expect:
   columns: id INT64, name STRING
   ["4","Zed"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid parameter name: 1. Expected one of 'p1', 'p2', ..., 'p65535'
 
 case param_string
 query:
@@ -67,6 +74,8 @@ params:
 expect:
   columns: id INT64
   ["4"]
+expect@spanner:
+  same
 
 case params_two
 query:
@@ -79,6 +88,8 @@ expect:
   ["2"]
   ["3"]
   ["4"]
+expect@spanner:
+  same
 
 case param_missing
 query:
@@ -88,6 +99,44 @@ params:
 expect:
   error: INVALID_ARGUMENT
   message: Incomplete query parameters p2
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No parameter found for binding: p2
+
+case param_name_uppercase
+query:
+  SELECT id FROM singers WHERE id = $1
+params:
+  @P1 INT64 = 1
+expect:
+  columns: id INT64
+  ["1"]
+expect@spanner:
+  same
+
+case param_name_unused_other
+query:
+  SELECT id FROM singers WHERE id = $1
+params:
+  @p1 INT64 = 1
+  @foo INT64 = 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Invalid parameter name: foo. Expected one of 'p1', 'p2', ..., 'p65535'
+expect@spanner:
+  same
+
+case param_name_leading_zero
+query:
+  SELECT id FROM singers WHERE id = $1
+params:
+  @p01 INT64 = 1
+expect:
+  error: INVALID_ARGUMENT
+  message: Incomplete query parameters p1
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No parameter found for binding: p1
 
 case index_equality
 query:
@@ -95,6 +144,8 @@ query:
 expect:
   columns: id INT64
   ["2"]
+expect@spanner:
+  same
 
 case force_index
 query:
@@ -103,6 +154,8 @@ expect:
   columns: id INT64, name STRING
   ["1","Marc"]
   ["4","Zed"]
+expect@spanner:
+  same
 
 case quoted_and_upper_identifiers
 query:
@@ -110,6 +163,8 @@ query:
 expect:
   columns: id INT64, name STRING
   ["1","Marc"]
+expect@spanner:
+  same
 
 case select_star
 query:
@@ -118,6 +173,8 @@ expect:
   columns: id INT64, album_id INT64, title STRING, sales INT64
   ["1","1","One","100"]
   ["1","2","Two","250"]
+expect@spanner:
+  same
 
 case join_inner
 query:
@@ -128,6 +185,8 @@ expect:
   ["Marc","Two"]
   ["Catalina","Uno"]
   ["Alice","Seven"]
+expect@spanner:
+  same
 
 case join_left
 query:
@@ -140,6 +199,8 @@ expect:
   ["3",null]
   ["4",null]
   ["5","Seven"]
+expect@spanner:
+  same
 
 case join_using
 query:
@@ -148,6 +209,8 @@ expect:
   columns: id INT64, album_id INT64
   ["1","1"]
   ["1","2"]
+expect@spanner:
+  same
 
 case group_by_having
 query:
@@ -157,6 +220,8 @@ expect:
   ["1","2","250"]
   ["2","1",null]
   ["5","1","70"]
+expect@spanner:
+  same
 
 case aggregates_double
 query:
@@ -164,6 +229,8 @@ query:
 expect:
   columns: sum FLOAT64, avg FLOAT64, min FLOAT64, max FLOAT64, count INT64
   [7.75,2.5833333333333335,-0.0,4.5,"3"]
+expect@spanner:
+  same
 
 case aggregates_double_with_nan
 query:
@@ -171,6 +238,8 @@ query:
 expect:
   columns: sum FLOAT64, avg FLOAT64, min FLOAT64, max FLOAT64
   ["NaN","NaN",-0.0,"NaN"]
+expect@spanner:
+  same
 
 case aggregates_real
 query:
@@ -178,6 +247,46 @@ query:
 expect:
   columns: sum FLOAT32, avg FLOAT64, min FLOAT32, max FLOAT32
   [4.0,1.3333333333333333,0.0,2.5]
+expect@spanner:
+  columns: sum FLOAT32, avg FLOAT64, min FLOAT32, max FLOAT32
+  [4.0,1.3333333333333335,0.0,2.5]
+
+case avg_double_rounding
+query:
+  SELECT avg(score) FROM singers WHERE id IN (1, 2, 5)
+expect:
+  columns: avg FLOAT64
+  [2.5833333333333335]
+expect@spanner:
+  same
+
+case avg_double_tenths
+query:
+  SELECT avg(id * 0.1::float8) FROM singers
+expect:
+  columns: avg FLOAT64
+  [0.3]
+expect@spanner:
+  same
+
+case sum_double_overflow
+query:
+  SELECT sum(1.7e308::float8) FROM singers WHERE id IN (1, 2)
+expect:
+  error: OUT_OF_RANGE
+  message: double overflow: 1.7e+308 + 1.7e+308
+expect@spanner:
+  same
+
+case avg_double_overflow
+query:
+  SELECT avg(1.7e308::float8) FROM singers WHERE id IN (1, 2)
+expect:
+  error: OUT_OF_RANGE
+  message: double overflow: 1.7e+308 + 1.7e+308
+expect@spanner:
+  columns: avg FLOAT64
+  [1.7e+308]
 
 case min_all_nan
 query:
@@ -185,6 +294,8 @@ query:
 expect:
   columns: min FLOAT64
   ["NaN"]
+expect@spanner:
+  same
 
 case aggregates_empty
 query:
@@ -192,6 +303,8 @@ query:
 expect:
   columns: sum FLOAT64, avg FLOAT64, min FLOAT64, count INT64
   [null,null,null,"0"]
+expect@spanner:
+  same
 
 case aggregates_text_and_bool
 query:
@@ -199,6 +312,8 @@ query:
 expect:
   columns: min STRING, max STRING, bool_and BOOL, bool_or BOOL, count INT64
   ["Alice","Zed",false,true,"2"]
+expect@spanner:
+  same
 
 case sum_bigint_is_numeric
 query:
@@ -206,6 +321,8 @@ query:
 expect:
   columns: sum PG_NUMERIC
   ["420"]
+expect@spanner:
+  same
 
 case group_by_double
 query:
@@ -217,6 +334,8 @@ expect:
   [3.25,"1"]
   [4.5,"1"]
   ["NaN","1"]
+expect@spanner:
+  same
 
 case distinct_double
 query:
@@ -225,6 +344,8 @@ expect:
   columns: score FLOAT64
   [-0.0]
   [null]
+expect@spanner:
+  same
 
 case order_default_nulls_last
 query:
@@ -236,6 +357,8 @@ expect:
   ["1","Marc"]
   ["4","Zed"]
   ["3",null]
+expect@spanner:
+  same
 
 case order_desc_default_nulls_first
 query:
@@ -247,6 +370,8 @@ expect:
   ["1","Marc"]
   ["2","Catalina"]
   ["5","Alice"]
+expect@spanner:
+  same
 
 case order_nulls_first
 query:
@@ -258,6 +383,8 @@ expect:
   ["1","1980-01-02"]
   ["5","1999-12-31"]
   ["4","2000-02-29"]
+expect@spanner:
+  same
 
 case order_desc_nulls_last
 query:
@@ -269,6 +396,8 @@ expect:
   ["2",3.25]
   ["5",-0.0]
   ["3",null]
+expect@spanner:
+  same
 
 case order_double_nan_last
 query:
@@ -279,6 +408,8 @@ expect:
   ["2",3.25]
   ["1",4.5]
   ["4","NaN"]
+expect@spanner:
+  same
 
 case order_real
 query:
@@ -290,6 +421,8 @@ expect:
   ["2",2.5]
   ["1",1.5]
   ["5",0.0]
+expect@spanner:
+  same
 
 case order_by_alias_and_position
 query:
@@ -301,6 +434,8 @@ expect:
   ["2","Catalina"]
   ["1","Marc"]
   ["4","Zed"]
+expect@spanner:
+  same
 
 case limit_offset
 query:
@@ -309,6 +444,8 @@ expect:
   columns: id INT64
   ["2"]
   ["3"]
+expect@spanner:
+  same
 
 case limit_offset_params
 query:
@@ -320,6 +457,8 @@ expect:
   columns: id INT64
   ["3"]
   ["4"]
+expect@spanner:
+  same
 
 case limit_negative
 query:
@@ -327,6 +466,8 @@ query:
 expect:
   error: UNIMPLEMENTED
   message: LIMIT clauses that are negative values are not supported.
+expect@spanner:
+  same
 
 case subquery_in
 query:
@@ -334,6 +475,8 @@ query:
 expect:
   columns: id INT64
   ["1"]
+expect@spanner:
+  same
 
 case subquery_not_in
 query:
@@ -342,6 +485,8 @@ expect:
   columns: id INT64
   ["3"]
   ["4"]
+expect@spanner:
+  same
 
 case subquery_exists
 query:
@@ -349,6 +494,8 @@ query:
 expect:
   columns: id INT64
   ["2"]
+expect@spanner:
+  same
 
 case subquery_scalar
 query:
@@ -360,6 +507,8 @@ expect:
   ["3","0"]
   ["4","0"]
   ["5","1"]
+expect@spanner:
+  same
 
 case subquery_from
 query:
@@ -369,6 +518,8 @@ expect:
   ["1","350"]
   ["2",null]
   ["5","70"]
+expect@spanner:
+  same
 
 case cte
 query:
@@ -377,6 +528,8 @@ query:
 expect:
   columns: name STRING
   ["Marc"]
+expect@spanner:
+  same
 
 case cte_twice
 query:
@@ -385,6 +538,8 @@ query:
 expect:
   columns: na INT64, nb INT64
   ["2","1"]
+expect@spanner:
+  same
 
 case union_all_and_union
 query:
@@ -395,6 +550,8 @@ expect:
   ["1"]
   ["2"]
   ["5"]
+expect@spanner:
+  same
 
 case intersect_except
 query:
@@ -403,6 +560,8 @@ expect:
   columns: id INT64
   ["1"]
   ["5"]
+expect@spanner:
+  same
 
 case double_eq_numeric_literal
 query:
@@ -410,6 +569,8 @@ query:
 expect:
   columns: id INT64
   ["1"]
+expect@spanner:
+  same
 
 case double_gt_numeric_literal
 query:
@@ -419,6 +580,8 @@ expect:
   ["1"]
   ["2"]
   ["4"]
+expect@spanner:
+  same
 
 case double_nan_comparisons
 query:
@@ -426,6 +589,8 @@ query:
 expect:
   columns: id INT64
   ["4"]
+expect@spanner:
+  same
 
 case double_minus_zero_equals_zero
 query:
@@ -433,6 +598,8 @@ query:
 expect:
   columns: id INT64
   ["5"]
+expect@spanner:
+  same
 
 case real_compare
 query:
@@ -441,6 +608,8 @@ expect:
   columns: id INT64
   ["1"]
   ["5"]
+expect@spanner:
+  same
 
 case double_param
 query:
@@ -452,6 +621,8 @@ expect:
   ["1"]
   ["2"]
   ["4"]
+expect@spanner:
+  same
 
 case numeric_literal_casts
 query:
@@ -459,6 +630,8 @@ query:
 expect:
   columns: d FLOAT64, r FLOAT32, i INT64, j INT64, t STRING
   [1.5,2.5,"3","-3","1.50"]
+expect@spanner:
+  same
 
 case numeric_literal_bigint_overflow
 query:
@@ -466,6 +639,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: [ERROR] bigint out of range
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Cannot cast to INT64 from 9223372036854775807.5
 
 case numeric_literal_double_overflow
 query:
@@ -473,6 +649,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Cannot cast to double from 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+expect@spanner:
+  same
 
 case numeric_literal_result
 query:
@@ -480,6 +658,8 @@ query:
 expect:
   columns: ?column? PG_NUMERIC
   ["1.5"]
+expect@spanner:
+  same
 
 case select_without_from
 query:
@@ -487,6 +667,8 @@ query:
 expect:
   columns: three INT64, ab STRING, x BOOL
   ["3","ab",null]
+expect@spanner:
+  same
 
 case integer_arithmetic
 query:
@@ -494,6 +676,8 @@ query:
 expect:
   columns: q INT64, m INT64, nq INT64
   ["3","1","-3"]
+expect@spanner:
+  same
 
 case integer_overflow
 query:
@@ -501,6 +685,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: int64 overflow: 9223372036854775807 + 1
+expect@spanner:
+  same
 
 case division_by_zero
 query:
@@ -508,6 +694,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: division by zero: 1 / 0
+expect@spanner:
+  same
 
 case string_functions
 query:
@@ -515,6 +703,8 @@ query:
 expect:
   columns: lower STRING, upper STRING, length INT64, substr STRING, ?column? STRING
   ["catalina","CATALINA","8","at","Catalina!"]
+expect@spanner:
+  same
 
 case like
 query:
@@ -523,6 +713,8 @@ expect:
   columns: id INT64
   ["1"]
   ["2"]
+expect@spanner:
+  same
 
 case case_coalesce_nullif
 query:
@@ -535,6 +727,8 @@ expect:
   ["3","low","?","3"]
   ["4","high","Zed","4"]
   ["5","low","Alice","5"]
+expect@spanner:
+  same
 
 case in_list_and_between
 query:
@@ -543,6 +737,8 @@ expect:
   columns: id INT64
   ["5"]
   ["3"]
+expect@spanner:
+  same
 
 case is_null_and_boolean
 query:
@@ -552,6 +748,8 @@ expect:
   ["2"]
   ["3"]
   ["5"]
+expect@spanner:
+  same
 
 case casts_plain
 query:
@@ -559,6 +757,8 @@ query:
 expect:
   columns: id STRING, int8 INT64, bool BOOL, float8 FLOAT64, id FLOAT64
   ["1","12",true,3.0,1.0]
+expect@spanner:
+  same
 
 case date_and_timestamp
 query:
@@ -567,6 +767,8 @@ expect:
   columns: id INT64, born DATE, updated TIMESTAMP
   ["4","2000-02-29","2024-06-01T12:34:56.123456Z"]
   ["5","1999-12-31","2023-03-04T05:06:07Z"]
+expect@spanner:
+  same
 
 case bytea
 query:
@@ -574,6 +776,8 @@ query:
 expect:
   columns: id INT64, data BYTES
   ["1","AQI="]
+expect@spanner:
+  same
 
 case cast_error
 query:
@@ -581,6 +785,8 @@ query:
 expect:
   error: INVALID_ARGUMENT
   message: [ERROR] invalid input syntax for type bigint: "abc"
+expect@spanner:
+  same
 
 case unknown_column
 query:
@@ -588,6 +794,9 @@ query:
 expect:
   error: INVALID_ARGUMENT
   message: [ERROR] column "nope" does not exist Hint: Perhaps you meant to reference the column "singers.name".
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: [ERROR] column \"nope\" does not exist\nHint: Perhaps you meant to reference the column \"singers.name\".
 
 case unknown_table
 query:
@@ -595,6 +804,8 @@ query:
 expect:
   error: INVALID_ARGUMENT
   message: relation "nope" does not exist
+expect@spanner:
+  same
 
 case ilike
 query:
@@ -602,3 +813,5 @@ query:
 expect:
   columns: id INT64
   ["1"]
+expect@spanner:
+  same

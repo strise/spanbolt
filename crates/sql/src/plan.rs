@@ -2385,7 +2385,10 @@ impl<'c> Planner<'c> {
             return Err(unimplemented("This aggregate modifier"));
         }
         crate::validate::function(full_fn_name(base))?;
-        let kind = AggKind::parse(fn_name(base))?;
+        let kind = match AggKind::parse(fn_name(base))? {
+            AggKind::PgAvg if !self.opts.emulator_compat => AggKind::PgMean,
+            kind => kind,
+        };
         let mut args = Vec::new();
         for a in &base.argument_list {
             args.push(self.expr(a, scope)?);
@@ -2917,7 +2920,7 @@ impl<'c> Planner<'c> {
         if let Some(ev) = self.graph_call(&name, b, scope)? {
             return Ok(ev);
         }
-        if let Some(v) = crate::func_pg::numeric_literal_cast(&name, b) {
+        if let Some(v) = crate::func_pg::numeric_literal_cast(&name, b, self.opts.emulator_compat) {
             return Ok(Arc::new(move |_: &Cx, _: &Env| v.clone()));
         }
         let safe = b.error_mode.and_then(|m| ErrorMode::try_from(m).ok())

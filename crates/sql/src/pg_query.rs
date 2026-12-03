@@ -23,6 +23,29 @@ fn map_error(e: googlesql_sys::AnalyzeError) -> Error {
     Error::new(code, message)
 }
 
+/// Production C-escapes a PostgreSQL error that spans lines (`column \"nope\" does not
+/// exist\nHint: ...`, backslashes and all); the emulator returns it as the translator words it.
+fn prod_message(mut e: Error, emulator: bool) -> Error {
+    if !emulator && e.message.contains('\n') {
+        let mut out = String::with_capacity(e.message.len() + 8);
+        for c in e.message.chars() {
+            match c {
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '\t' => out.push_str("\\t"),
+                '"' | '\'' | '\\' => {
+                    out.push('\\');
+                    out.push(c);
+                }
+                c if c.is_ascii_control() => out.push_str(&format!("\\{:03o}", c as u32)),
+                c => out.push(c),
+            }
+        }
+        e.message = out;
+    }
+    e
+}
+
 /// The catalog gives the translator the database's own tables only; PostgreSQL's
 /// information_schema and pg_catalog views come later (#231).
 fn system_relation(e: Error) -> Error {
@@ -42,7 +65,7 @@ pub fn statement(cat: &SqlCatalog, sql: &str, params: &str) -> Result<AnyResolve
     let bytes = cat
         .gsql
         .analyze_pg_raw(sql, params)
-        .map_err(|e| system_relation(map_error(e)))?;
+        .map_err(|e| system_relation(prod_message(map_error(e), cat.emulator_compat)))?;
     googlesql_sys::with_stack_for(sql.len(), || {
         crate::limits::check(&bytes, cat.emulator_compat)
     })?;

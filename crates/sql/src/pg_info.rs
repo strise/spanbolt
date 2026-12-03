@@ -99,12 +99,12 @@ pub fn pg_type(t: &ColumnType) -> String {
         ColumnType::Int64 => "bigint".into(),
         ColumnType::Float32 => "real".into(),
         ColumnType::Float64 => "double precision".into(),
-        ColumnType::Numeric => "numeric".into(),
+        ColumnType::Numeric | ColumnType::PgNumeric => "numeric".into(),
         ColumnType::String(n) => format!("character varying{}", len(n)),
         ColumnType::Bytes(_) => "bytea".into(),
         ColumnType::Date => "date".into(),
         ColumnType::Timestamp => "timestamp with time zone".into(),
-        ColumnType::Json => "jsonb".into(),
+        ColumnType::Json | ColumnType::PgJsonb => "jsonb".into(),
         ColumnType::Interval => "interval".into(),
         ColumnType::Uuid => "uuid".into(),
         ColumnType::TokenList => "spanner.tokenlist".into(),
@@ -128,12 +128,12 @@ fn pg_type_of_ddl(t: &str) -> String {
         "INT64" => ColumnType::Int64,
         "FLOAT32" => ColumnType::Float32,
         "FLOAT64" => ColumnType::Float64,
-        "NUMERIC" => ColumnType::Numeric,
+        "NUMERIC" | "PG.NUMERIC" => ColumnType::Numeric,
         "STRING" => ColumnType::String(len),
         "BYTES" => ColumnType::Bytes(len),
         "DATE" => ColumnType::Date,
         "TIMESTAMP" => ColumnType::Timestamp,
-        "JSON" => ColumnType::Json,
+        "JSON" | "PG.JSONB" => ColumnType::Json,
         "INTERVAL" => ColumnType::Interval,
         "UUID" => ColumnType::Uuid,
         "TOKENLIST" => ColumnType::TokenList,
@@ -142,14 +142,14 @@ fn pg_type_of_ddl(t: &str) -> String {
     pg_type(&ty)
 }
 
-/// A system column's `information_schema.columns` facts that depend on its type:
+/// A column's `information_schema.columns` facts that depend on its type:
 /// `numeric_precision`, `numeric_precision_radix`, `numeric_scale`.
 fn numeric_facts(t: &ColumnType) -> [(&'static str, Value); 3] {
     let (precision, radix) = match t {
         ColumnType::Float64 => (int(53), int(2)),
         ColumnType::Int64 => (int(64), int(2)),
         ColumnType::Float32 => (int(24), int(2)),
-        ColumnType::Numeric => (Value::Null, int(10)),
+        ColumnType::Numeric | ColumnType::PgNumeric => (Value::Null, int(10)),
         _ => (Value::Null, Value::Null),
     };
     let scale = if *t == ColumnType::Int64 {

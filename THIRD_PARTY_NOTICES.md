@@ -41,6 +41,7 @@ libstdc++, tzdata), under their Debian package licenses.
 | `crates/sql/src/public_suffix_list.dat` | Public Suffix List, as embedded in Cloud Spanner Emulator 1.5.59 | MPL-2.0 |
 | `crates/sql/src/supported_functions.txt`, `crates/sql/src/info_schema_columns.tsv` | Cloud Spanner Emulator | Apache-2.0 |
 | Ported code (see `NOTICE`) | Cloud Spanner Emulator, GoogleSQL | Apache-2.0 |
+| `crates/storage/src/json_number.rs` (ported, see `NOTICE`) | nlohmann/json 3.12.0 `to_chars` | MIT |
 
 `crates/conformance/beam` is a Maven project that depends on Apache Beam (Apache-2.0) and SLF4J
 (MIT); nothing from it ships.

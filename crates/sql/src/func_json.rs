@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use base64::Engine as _;
+use spanbolt_storage::json_number::{double_text, round_trips};
 use spanbolt_storage::{Error, Result, Value};
 
 use crate::cast::format_f64;
@@ -61,85 +62,12 @@ fn classify(t: &str) -> Option<Num> {
     f.is_finite().then_some(Num::Float(f))
 }
 
-/// Shortest round-trip digits of `x` in `%g` layout (exponent from 1e15 or below 1e-4).
-fn shortest_g(x: f64) -> String {
-    if x == 0.0 {
-        return if x.is_sign_negative() {
-            "-0".into()
-        } else {
-            "0".into()
-        };
-    }
-    let e = format!("{x:e}");
-    let (mant, exp) = e.split_once('e').unwrap_or((&e, "0"));
-    let exp: i32 = exp.parse().unwrap_or(0);
-    let neg = mant.starts_with('-');
-    let digits: String = mant.chars().filter(char::is_ascii_digit).collect();
-    let sign = if neg { "-" } else { "" };
-    if !(-4..15).contains(&exp) {
-        let (h, t) = digits.split_at(1);
-        let frac = if t.is_empty() {
-            String::new()
-        } else {
-            format!(".{t}")
-        };
-        let es = if exp < 0 { '-' } else { '+' };
-        format!("{sign}{h}{frac}e{es}{:02}", exp.abs())
-    } else if exp < 0 {
-        format!("{sign}0.{}{digits}", "0".repeat((-exp - 1) as usize))
-    } else {
-        let point = exp as usize + 1;
-        if digits.len() <= point {
-            format!("{sign}{digits}{}", "0".repeat(point - digits.len()))
-        } else {
-            format!("{sign}{}.{}", &digits[..point], &digits[point..])
-        }
-    }
-}
-
-/// The text GoogleSQL's JSON type prints for a double.
-fn double_text(x: f64) -> String {
-    let t = shortest_g(x);
-    if t.bytes().all(|c| c.is_ascii_digit() || c == b'-') {
-        format!("{t}.0")
-    } else {
-        t
-    }
-}
-
 fn num_text(n: Num) -> String {
     match n {
         Num::Int(i) => i.to_string(),
         Num::UInt(u) => u.to_string(),
         Num::Float(f) => double_text(f),
     }
-}
-
-/// Decimal digits and exponent of a number literal, normalised (no leading/trailing zeros).
-fn decimal_key(t: &str) -> Option<(bool, String, i64)> {
-    let (neg, body) = match t.strip_prefix('-') {
-        Some(b) => (true, b),
-        None => (false, t),
-    };
-    let (mant, exp) = match body.find(['e', 'E']) {
-        Some(k) => (&body[..k], body[k + 1..].parse::<i64>().ok()?),
-        None => (body, 0),
-    };
-    let (int, frac) = mant.split_once('.').unwrap_or((mant, ""));
-    let digits: String = format!("{int}{frac}");
-    let exp = exp - frac.len() as i64;
-    let trimmed = digits.trim_start_matches('0');
-    if trimmed.is_empty() {
-        return Some((false, String::new(), 0));
-    }
-    let core = trimmed.trim_end_matches('0');
-    let exp = exp + (trimmed.len() - core.len()) as i64;
-    Some((neg, core.to_string(), exp))
-}
-
-fn round_trips(literal: &str, f: f64) -> bool {
-    let shortest = format!("{f:e}");
-    decimal_key(literal).is_some() && decimal_key(literal) == decimal_key(&shortest)
 }
 
 // ---- parser (nlohmann-style error messages)

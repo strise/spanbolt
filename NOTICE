@@ -28,4 +28,8 @@ This product includes the Public Suffix List (https://publicsuffix.org), license
 Mozilla Public License 2.0, in crates/sql/src/public_suffix_list.dat. That file stays under the
 MPL-2.0; its source is the snapshot embedded in the Cloud Spanner Emulator 1.5.59.
 
+This product includes a port of nlohmann/json (https://github.com/nlohmann/json), Copyright
+2013-2025 Niels Lohmann, MIT License: crates/storage/src/json_number.rs ports detail::to_chars
+(dtoa_impl, Grisu2) of version 3.12.0 to Rust.
+
 Third-party components linked into the binaries and their licenses: THIRD_PARTY_NOTICES.md.

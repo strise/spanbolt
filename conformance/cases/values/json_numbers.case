@@ -1,0 +1,466 @@
+# JSON numbers that the JSON type can't hold exactly: GoogleSQL parses a number to a double and
+# prints it with nlohmann/json (Grisu2), whose digits aren't always the shortest. A JSON literal and
+# PARSE_JSON reject a number whose printed value differs; Cloud Spanner also rejects it in a
+# mutation (OUT_OF_RANGE), where the emulator rounds it.
+tags: values json
+schema:
+  CREATE TABLE T (
+    K INT64 NOT NULL,
+    J JSON,
+    AJ ARRAY<JSON>,
+  ) PRIMARY KEY (K)
+
+case literal_shortest_lat
+query:
+  SELECT TO_JSON_STRING(JSON '59.86062832')
+expect:
+  error: INVALID_ARGUMENT
+  message: Invalid JSON literal: Input number: 59.86062832 cannot round-trip through string representation [at 1:23]
+
+case parse_json_shortest_lat
+query:
+  SELECT TO_JSON_STRING(PARSE_JSON('59.86062832'))
+expect:
+  error: OUT_OF_RANGE
+  message: Invalid input to PARSE_JSON: Input number: 59.86062832 cannot round-trip through string representation
+
+case literal_grisu_lat
+query:
+  SELECT TO_JSON_STRING(JSON '59.860628319999996')
+expect:
+  columns: STRING
+  ["59.860628319999996"]
+
+case parse_json_grisu_lat
+query:
+  SELECT TO_JSON_STRING(PARSE_JSON('59.860628319999996'))
+expect:
+  columns: STRING
+  ["59.860628319999996"]
+
+case literal_shortest_ratio
+query:
+  SELECT TO_JSON_STRING(JSON '1.63488')
+expect:
+  error: INVALID_ARGUMENT
+  message: Invalid JSON literal: Input number: 1.63488 cannot round-trip through string representation [at 1:23]
+
+case parse_json_shortest_ratio
+query:
+  SELECT TO_JSON_STRING(PARSE_JSON('1.63488'))
+expect:
+  error: OUT_OF_RANGE
+  message: Invalid input to PARSE_JSON: Input number: 1.63488 cannot round-trip through string representation
+
+case literal_grisu_ratio
+query:
+  SELECT TO_JSON_STRING(JSON '1.6348800000000001')
+expect:
+  columns: STRING
+  ["1.6348800000000001"]
+
+case parse_json_grisu_ratio
+query:
+  SELECT TO_JSON_STRING(PARSE_JSON('1.6348800000000001'))
+expect:
+  columns: STRING
+  ["1.6348800000000001"]
+
+case literal_tenth
+query:
+  SELECT TO_JSON_STRING(JSON '0.1')
+expect:
+  columns: STRING
+  ["0.1"]
+
+case parse_json_tenth
+query:
+  SELECT TO_JSON_STRING(PARSE_JSON('0.1'))
+expect:
+  columns: STRING
+  ["0.1"]
+
+case literal_tenth_long
+query:
+  SELECT TO_JSON_STRING(JSON '0.10000000000000001')
+expect:
+  error: INVALID_ARGUMENT
+  message: Invalid JSON literal: Input number: 0.10000000000000001 cannot round-trip through string representation [at 1:23]
+
+case parse_json_tenth_long
+query:
+  SELECT TO_JSON_STRING(PARSE_JSON('0.10000000000000001'))
+expect:
+  error: OUT_OF_RANGE
+  message: Invalid input to PARSE_JSON: Input number: 0.10000000000000001 cannot round-trip through string representation
+
+case literal_exponent
+query:
+  SELECT TO_JSON_STRING(JSON '1.0E7')
+expect:
+  columns: STRING
+  ["10000000.0"]
+
+case parse_json_exponent
+query:
+  SELECT TO_JSON_STRING(PARSE_JSON('1.0E7'))
+expect:
+  columns: STRING
+  ["10000000.0"]
+
+case literal_trailing_zero
+query:
+  SELECT TO_JSON_STRING(JSON '0.50')
+expect:
+  columns: STRING
+  ["0.5"]
+
+case parse_json_trailing_zero
+query:
+  SELECT TO_JSON_STRING(PARSE_JSON('0.50'))
+expect:
+  columns: STRING
+  ["0.5"]
+
+case literal_coordinate
+query:
+  SELECT TO_JSON_STRING(JSON '33.73712901271956')
+expect:
+  error: INVALID_ARGUMENT
+  message: Invalid JSON literal: Input number: 33.73712901271956 cannot round-trip through string representation [at 1:23]
+
+case parse_json_coordinate
+query:
+  SELECT TO_JSON_STRING(PARSE_JSON('33.73712901271956'))
+expect:
+  error: OUT_OF_RANGE
+  message: Invalid input to PARSE_JSON: Input number: 33.73712901271956 cannot round-trip through string representation
+
+case literal_ratio_2
+query:
+  SELECT TO_JSON_STRING(JSON '7.5096908')
+expect:
+  error: INVALID_ARGUMENT
+  message: Invalid JSON literal: Input number: 7.5096908 cannot round-trip through string representation [at 1:23]
+
+case parse_json_ratio_2
+query:
+  SELECT TO_JSON_STRING(PARSE_JSON('7.5096908'))
+expect:
+  error: OUT_OF_RANGE
+  message: Invalid input to PARSE_JSON: Input number: 7.5096908 cannot round-trip through string representation
+
+case literal_integer
+query:
+  SELECT TO_JSON_STRING(JSON '42')
+expect:
+  columns: STRING
+  ["42"]
+
+case parse_json_integer
+query:
+  SELECT TO_JSON_STRING(PARSE_JSON('42'))
+expect:
+  columns: STRING
+  ["42"]
+
+case literal_large
+query:
+  SELECT TO_JSON_STRING(JSON '1e300')
+expect:
+  columns: STRING
+  ["1e+300"]
+
+case parse_json_large
+query:
+  SELECT TO_JSON_STRING(PARSE_JSON('1e300'))
+expect:
+  columns: STRING
+  ["1e+300"]
+
+case literal_smallest_subnormal
+query:
+  SELECT TO_JSON_STRING(JSON '5e-324')
+expect:
+  columns: STRING
+  ["5e-324"]
+
+case parse_json_smallest_subnormal
+query:
+  SELECT TO_JSON_STRING(PARSE_JSON('5e-324'))
+expect:
+  columns: STRING
+  ["5e-324"]
+
+case literal_negative_zero
+query:
+  SELECT TO_JSON_STRING(JSON '-0.0')
+expect:
+  columns: STRING
+  ["-0.0"]
+
+case parse_json_negative_zero
+query:
+  SELECT TO_JSON_STRING(PARSE_JSON('-0.0'))
+expect:
+  columns: STRING
+  ["-0.0"]
+
+case literal_above_uint64
+query:
+  SELECT TO_JSON_STRING(JSON '18446744073709551616')
+expect:
+  error: INVALID_ARGUMENT
+  message: Invalid JSON literal: Input number: 18446744073709551616 cannot round-trip through string representation [at 1:23]
+
+case parse_json_above_uint64
+query:
+  SELECT TO_JSON_STRING(PARSE_JSON('18446744073709551616'))
+expect:
+  error: OUT_OF_RANGE
+  message: Invalid input to PARSE_JSON: Input number: 18446744073709551616 cannot round-trip through string representation
+
+case literal_uint64_max
+query:
+  SELECT TO_JSON_STRING(JSON '18446744073709551615')
+expect:
+  columns: STRING
+  ["18446744073709551615"]
+
+case parse_json_uint64_max
+query:
+  SELECT TO_JSON_STRING(PARSE_JSON('18446744073709551615'))
+expect:
+  columns: STRING
+  ["18446744073709551615"]
+
+case mutation_shortest_lat
+insert T cols=K,J:
+  [1, "{\"v\":59.86062832}"]
+expect:
+  ok
+query:
+  SELECT TO_JSON_STRING(J) FROM T
+expect:
+  columns: STRING
+  ["{\"v\":59.860628319999996}"]
+
+case mutation_grisu_lat
+insert T cols=K,J:
+  [1, "{\"v\":59.860628319999996}"]
+expect:
+  ok
+query:
+  SELECT TO_JSON_STRING(J) FROM T
+expect:
+  columns: STRING
+  ["{\"v\":59.860628319999996}"]
+
+case mutation_shortest_ratio
+insert T cols=K,J:
+  [1, "{\"v\":1.63488}"]
+expect:
+  ok
+query:
+  SELECT TO_JSON_STRING(J) FROM T
+expect:
+  columns: STRING
+  ["{\"v\":1.6348800000000001}"]
+
+case mutation_grisu_ratio
+insert T cols=K,J:
+  [1, "{\"v\":1.6348800000000001}"]
+expect:
+  ok
+query:
+  SELECT TO_JSON_STRING(J) FROM T
+expect:
+  columns: STRING
+  ["{\"v\":1.6348800000000001}"]
+
+case mutation_tenth
+insert T cols=K,J:
+  [1, "{\"v\":0.1}"]
+expect:
+  ok
+query:
+  SELECT TO_JSON_STRING(J) FROM T
+expect:
+  columns: STRING
+  ["{\"v\":0.1}"]
+
+case mutation_tenth_long
+insert T cols=K,J:
+  [1, "{\"v\":0.10000000000000001}"]
+expect:
+  ok
+query:
+  SELECT TO_JSON_STRING(J) FROM T
+expect:
+  columns: STRING
+  ["{\"v\":0.1}"]
+
+case mutation_exponent
+insert T cols=K,J:
+  [1, "{\"v\":1.0E7}"]
+expect:
+  ok
+query:
+  SELECT TO_JSON_STRING(J) FROM T
+expect:
+  columns: STRING
+  ["{\"v\":10000000.0}"]
+
+case mutation_trailing_zero
+insert T cols=K,J:
+  [1, "{\"v\":0.50}"]
+expect:
+  ok
+query:
+  SELECT TO_JSON_STRING(J) FROM T
+expect:
+  columns: STRING
+  ["{\"v\":0.5}"]
+
+case mutation_coordinate
+insert T cols=K,J:
+  [1, "{\"v\":33.73712901271956}"]
+expect:
+  ok
+query:
+  SELECT TO_JSON_STRING(J) FROM T
+expect:
+  columns: STRING
+  ["{\"v\":33.737129012719564}"]
+
+case mutation_ratio_2
+insert T cols=K,J:
+  [1, "{\"v\":7.5096908}"]
+expect:
+  ok
+query:
+  SELECT TO_JSON_STRING(J) FROM T
+expect:
+  columns: STRING
+  ["{\"v\":7.5096908000000004}"]
+
+case mutation_integer
+insert T cols=K,J:
+  [1, "{\"v\":42}"]
+expect:
+  ok
+query:
+  SELECT TO_JSON_STRING(J) FROM T
+expect:
+  columns: STRING
+  ["{\"v\":42}"]
+
+case mutation_large
+insert T cols=K,J:
+  [1, "{\"v\":1e300}"]
+expect:
+  ok
+query:
+  SELECT TO_JSON_STRING(J) FROM T
+expect:
+  columns: STRING
+  ["{\"v\":1e+300}"]
+
+case mutation_smallest_subnormal
+insert T cols=K,J:
+  [1, "{\"v\":5e-324}"]
+expect:
+  ok
+query:
+  SELECT TO_JSON_STRING(J) FROM T
+expect:
+  columns: STRING
+  ["{\"v\":5e-324}"]
+
+case mutation_negative_zero
+insert T cols=K,J:
+  [1, "{\"v\":-0.0}"]
+expect:
+  ok
+query:
+  SELECT TO_JSON_STRING(J) FROM T
+expect:
+  columns: STRING
+  ["{\"v\":-0.0}"]
+
+case mutation_above_uint64
+insert T cols=K,J:
+  [1, "{\"v\":18446744073709551616}"]
+expect:
+  ok
+query:
+  SELECT TO_JSON_STRING(J) FROM T
+expect:
+  columns: STRING
+  ["{\"v\":1.8446744073709552e+19}"]
+
+case mutation_uint64_max
+insert T cols=K,J:
+  [1, "{\"v\":18446744073709551615}"]
+expect:
+  ok
+query:
+  SELECT TO_JSON_STRING(J) FROM T
+expect:
+  columns: STRING
+  ["{\"v\":18446744073709551615}"]
+
+case mutation_array_shortest_lat
+insert T cols=K,AJ:
+  [1, ["{\"lat\":59.86062832}"]]
+expect:
+  ok
+query:
+  SELECT TO_JSON_STRING(AJ[OFFSET(0)]) FROM T
+expect:
+  columns: STRING
+  ["{\"lat\":59.860628319999996}"]
+
+case mutation_nested_shortest_lat
+insert T cols=K,J:
+  [1, "{\"address\":{\"coordinates\":[10.7, 59.86062832]},\"name\":\"1.63488\"}"]
+expect:
+  ok
+query:
+  SELECT TO_JSON_STRING(J) FROM T
+expect:
+  columns: STRING
+  ["{\"address\":{\"coordinates\":[10.7,59.860628319999996]},\"name\":\"1.63488\"}"]
+
+case mutation_string_number_kept
+insert T cols=K,J:
+  [1, "{\"lat\":\"59.86062832\"}"]
+expect:
+  ok
+query:
+  SELECT TO_JSON_STRING(J) FROM T
+expect:
+  columns: STRING
+  ["{\"lat\":\"59.86062832\"}"]
+
+case dml_param_shortest_lat
+dml:
+  INSERT INTO T (K, J) VALUES (1, @j)
+params:
+  @j JSON = "{\"lat\":59.86062832}"
+expect:
+  count: 1
+query:
+  SELECT TO_JSON_STRING(J) FROM T
+expect:
+  columns: STRING
+  ["{\"lat\":59.860628319999996}"]
+
+case query_param_shortest_lat
+query:
+  SELECT TO_JSON_STRING(@j)
+params:
+  @j JSON = "{\"lat\":59.86062832}"
+expect:
+  columns: STRING
+  ["{\"lat\":59.860628319999996}"]

@@ -1,0 +1,323 @@
+diff -ruN -x _ a/third_party/spanner_pg/BUILD b/third_party/spanner_pg/BUILD
+--- a/third_party/spanner_pg/BUILD
++++ b/third_party/spanner_pg/BUILD
+@@ -1,3 +1,5 @@
++load("@rules_cc//cc:defs.bzl", "cc_library")  # SPANBOLT
++
+ default_visibility = [
+     "//:__subpackages__",
+ ]
+@@ -9,3 +11,45 @@
+ licenses(["notice"])
+ 
+ exports_files(["LICENSE"])
++
++# SPANBOLT BEGIN
++# What spanbolt's GoogleSQL shim (libgooglesql_shim) takes from spanner_pg, public so that the
++# shim's repository can depend on it without widening the visibility of each target.
++
++# For spanbolt's stand-ins of the emulator's //backend (pg/emulator_backend), which the translator
++# itself depends on: no edge back into the translator.
++cc_library(
++    name = "spanbolt_backend_deps",
++    visibility = ["//visibility:public"],
++    deps = [
++        "//third_party/spanner_pg/catalog:emulator_functions",
++        "//third_party/spanner_pg/datatypes/extended:pg_jsonb_type",
++        "//third_party/spanner_pg/datatypes/extended:pg_numeric_type",
++    ],
++)
++
++# The query translator, the DDL translator and the schema printer.
++cc_library(
++    name = "spanbolt",
++    visibility = ["//visibility:public"],
++    deps = [
++        ":spanbolt_backend_deps",
++        "//backend/schema/ddl:operations_cc_proto",
++        "//third_party/spanner_pg/ddl:ddl_translator",
++        "//third_party/spanner_pg/ddl:pg_to_spanner_ddl_translator",
++        "//third_party/spanner_pg/ddl:spangres_direct_schema_printer_impl",
++        "//third_party/spanner_pg/ddl:spangres_schema_printer",
++        "//third_party/spanner_pg/interface:emulator_parser",
++        "//third_party/spanner_pg/interface:parser_interface",
++        "//third_party/spanner_pg/shims:error_shim",
++        "//third_party/spanner_pg/shims:memory_context_pg_arena",
++    ],
++)
++
++# The DDL proto's descriptor set, which googlesql-sys generates Rust types from.
++filegroup(
++    name = "spanbolt_ddl_descriptors",
++    srcs = ["//backend/schema/ddl:operations_proto"],
++    visibility = ["//visibility:public"],
++)
++# SPANBOLT END
+diff -ruN -x _ a/third_party/spanner_pg/bootstrap_catalog/BUILD b/third_party/spanner_pg/bootstrap_catalog/BUILD
+--- a/third_party/spanner_pg/bootstrap_catalog/BUILD
++++ b/third_party/spanner_pg/bootstrap_catalog/BUILD
+@@ -167,18 +167,16 @@
+     # B back to A.
+     cmd = """\
+         set -e # Exit on error
++        R=$$(echo $(location gen_catalog_info.pl) | sed 's#third_party/spanner_pg/.*##')  # spanbolt: works from an external repository
+ 
+-        INCLUDE_PATH=third_party/spanner_pg/src/include
+-        ENGINE_CATALOG_PATH=third_party/spanner_pg/bootstrap_catalog/spanner_pg_data
++        INCLUDE_PATH=$${R}third_party/spanner_pg/src/include
++        ENGINE_CATALOG_PATH=$${R}third_party/spanner_pg/bootstrap_catalog/spanner_pg_data
+ 
+         # Copies generated files into the engine catalog path
+         cp $(location //third_party/spanner_pg/codegen:pg_aggregate.dat) $$ENGINE_CATALOG_PATH
+         cp $(location //third_party/spanner_pg/codegen:pg_proc.dat) $$ENGINE_CATALOG_PATH
+ 
+-        $(location gen_catalog_info.pl) \
+-            -output /tmp \
+-            --include-path=$$INCLUDE_PATH \
+-            --engine-catalog-path=$$ENGINE_CATALOG_PATH \
++        FILES=(
+             third_party/spanner_pg/src/include/catalog/pg_proc.h \
+             third_party/spanner_pg/src/include/catalog/pg_type.h \
+             third_party/spanner_pg/src/include/catalog/pg_attribute.h \
+@@ -242,6 +240,12 @@
+             third_party/spanner_pg/src/include/catalog/pg_publication_rel.h \
+             third_party/spanner_pg/src/include/catalog/pg_subscription.h \
+             third_party/spanner_pg/src/include/catalog/pg_subscription_rel.h
++        )
++        $(location gen_catalog_info.pl) \
++            -output /tmp \
++            --include-path=$$INCLUDE_PATH \
++            --engine-catalog-path=$$ENGINE_CATALOG_PATH \
++            "$${FILES[@]/#/$$R}"
+ 
+         mv /tmp/bootstrap_catalog_info.h $(location bootstrap_catalog_info.h)
+         mv /tmp/bootstrap_catalog_info.c $(location bootstrap_catalog_info.c)
+diff -ruN -x _ a/third_party/spanner_pg/catalog/BUILD b/third_party/spanner_pg/catalog/BUILD
+--- a/third_party/spanner_pg/catalog/BUILD
++++ b/third_party/spanner_pg/catalog/BUILD
+@@ -610,9 +610,8 @@
+     hdrs = ["spangres_user_catalog.h"],
+     deps = [
+         ":engine_user_catalog",
+-        "//backend/query:queryable_table",
+-        "//backend/query:queryable_udf",
+-        "//backend/schema/catalog:schema",
++        "@@//pg/emulator_backend:queryable_table",
++        "@@//pg/emulator_backend:queryable_udf",
+         "@com_google_absl//absl/container:flat_hash_set",
+         "@com_google_absl//absl/status",
+         "@com_google_absl//absl/strings",
+diff -ruN -x _ a/third_party/spanner_pg/codegen/gen_default_values_embed.py b/third_party/spanner_pg/codegen/gen_default_values_embed.py
+--- a/third_party/spanner_pg/codegen/gen_default_values_embed.py
++++ b/third_party/spanner_pg/codegen/gen_default_values_embed.py
+@@ -63,7 +63,7 @@
+   """
+   # Open textproto file
+   catalog_proto = postgresql_catalog_pb2.CatalogProto()
+-  file_content = Path(CATALOG_FILEPATH).read_text()
++  file_content = Path(os.path.dirname(__file__), os.path.basename(CATALOG_FILEPATH)).read_text()  # spanbolt
+   text_format.Parse(file_content, catalog_proto)
+ 
+   default_values = []
+diff -ruN -x _ a/third_party/spanner_pg/codegen/gen_pg_aggregate.py b/third_party/spanner_pg/codegen/gen_pg_aggregate.py
+--- a/third_party/spanner_pg/codegen/gen_pg_aggregate.py
++++ b/third_party/spanner_pg/codegen/gen_pg_aggregate.py
+@@ -95,7 +95,7 @@
+   """
+   # Open textproto file
+   catalog_proto = postgresql_catalog_pb2.CatalogProto()
+-  file_content = Path(CATALOG_FILEPATH).read_text()
++  file_content = Path(os.path.dirname(__file__), os.path.basename(CATALOG_FILEPATH)).read_text()  # spanbolt
+   text_format.Parse(file_content, catalog_proto)
+ 
+   pg_aggregate_entries = []
+diff -ruN -x _ a/third_party/spanner_pg/codegen/gen_pg_proc.py b/third_party/spanner_pg/codegen/gen_pg_proc.py
+--- a/third_party/spanner_pg/codegen/gen_pg_proc.py
++++ b/third_party/spanner_pg/codegen/gen_pg_proc.py
+@@ -112,7 +112,7 @@
+   """
+   # Open textproto file
+   catalog_proto = postgresql_catalog_pb2.CatalogProto()
+-  file_content = Path(CATALOG_FILEPATH).read_text()
++  file_content = Path(os.path.dirname(__file__), os.path.basename(CATALOG_FILEPATH)).read_text()  # spanbolt
+   text_format.Parse(file_content, catalog_proto)
+ 
+   pg_proc_entries = []
+diff -ruN -x _ a/third_party/spanner_pg/errors/error_generator.bzl b/third_party/spanner_pg/errors/error_generator.bzl
+--- a/third_party/spanner_pg/errors/error_generator.bzl
++++ b/third_party/spanner_pg/errors/error_generator.bzl
+@@ -73,7 +73,7 @@
+         outs = [h_file, cc_file],
+         cmd = (
+             "$(location //third_party/spanner_pg/errors:error_generator)" +
+-            " --google3_root=$(GENDIR)" +
++            " --google3_root=$$(echo $(RULEDIR) | sed 's#/" + package + "$$##')" +  # spanbolt: works from an external repository
+             " --package=" + package +
+             " --namespace=" + namespace +
+             " --file_basename=" + name +
+diff -ruN -x _ a/third_party/spanner_pg/interface/BUILD b/third_party/spanner_pg/interface/BUILD
+--- a/third_party/spanner_pg/interface/BUILD
++++ b/third_party/spanner_pg/interface/BUILD
+@@ -490,7 +490,7 @@
+         "engine_builtin_function_catalog.h",
+     ],
+     deps = [
+-        "//backend/query:function_catalog",
++        "@@//pg/emulator_backend:function_catalog",
+         "@com_google_absl//absl/status",
+         "@com_google_absl//absl/status:statusor",
+         "@com_google_googlesql//googlesql/public:function",
+@@ -508,7 +508,7 @@
+         ":implementations_without_parser",
+         ":interfaces_with_stub_implementations",
+         ":parser_interface",
+-        "//backend/query:function_catalog",
++        "@@//pg/emulator_backend:function_catalog",
+         "//third_party/spanner_pg/bootstrap_catalog:bootstrap_catalog_accessor_impl",
+         "//third_party/spanner_pg/shims:error_shim",
+         "//third_party/spanner_pg/src/backend:backend_with_shims",
+diff -ruN -x _ a/third_party/spanner_pg/postgres_includes/BUILD b/third_party/spanner_pg/postgres_includes/BUILD
+--- a/third_party/spanner_pg/postgres_includes/BUILD
++++ b/third_party/spanner_pg/postgres_includes/BUILD
+@@ -117,7 +117,7 @@
+         "nodes.inc",
+     ],
+     cmd = """\
+-        sed -rn "s/^\\s+T_([A-Za-z0-9_]+)\\s*=.*,$$/NODE(\\1)/p" \
++        sed -En "s/^[[:space:]]+T_([A-Za-z0-9_]+)[[:space:]]*=.*,$$/NODE(\\1)/p" \
+             < $(location //third_party/spanner_pg/src/backend/nodes:nodetags.h) \
+             | sort > $(location nodes.inc)
+     """,
+diff -ruN -x _ a/third_party/spanner_pg/src/backend/BUILD b/third_party/spanner_pg/src/backend/BUILD
+--- a/third_party/spanner_pg/src/backend/BUILD
++++ b/third_party/spanner_pg/src/backend/BUILD
+@@ -85,8 +85,11 @@
+     linkopts = [
+         "-ldl",
+         "-lpthread",
+-        "-lrt",
+-    ],
++    ] + select({
++        # spanbolt: macOS has no librt.
++        "@platforms//os:macos": [],
++        "//conditions:default": ["-lrt"],
++    }),
+     deps = [
+         "//third_party/spanner_pg/src/backend/access/brin",
+         "//third_party/spanner_pg/src/backend/access/common",
+diff -ruN -x _ a/third_party/spanner_pg/src/backend/catalog/BUILD b/third_party/spanner_pg/src/backend/catalog/BUILD
+--- a/third_party/spanner_pg/src/backend/catalog/BUILD
++++ b/third_party/spanner_pg/src/backend/catalog/BUILD
+@@ -203,7 +203,8 @@
+     # included first.  Otherwise genbki.pl will not link
+     # B back to A.
+     cmd = """\
+-        $(location genbki.pl) --output=$(@D) --set-version=13 --include-path=third_party/spanner_pg/src/include \
++        R=$$(echo $(location genbki.pl) | sed 's#third_party/spanner_pg/.*##')  # spanbolt: works from an external repository
++        FILES=(
+             third_party/spanner_pg/src/include/catalog/pg_proc.h \
+             third_party/spanner_pg/src/include/catalog/pg_type.h \
+             third_party/spanner_pg/src/include/catalog/pg_attribute.h \
+@@ -270,6 +271,8 @@
+             third_party/spanner_pg/src/include/catalog/pg_subscription_rel.h \
+             third_party/spanner_pg/src/include/catalog/toasting.h \
+             third_party/spanner_pg/src/include/catalog/indexing.h
++        )
++        $(location genbki.pl) --output=$(@D) --set-version=13 --include-path=$${R}third_party/spanner_pg/src/include "$${FILES[@]/#/$$R}"
+     """,
+     tools = [
+         "genbki.pl",
+diff -ruN -x _ a/third_party/spanner_pg/src/include/pg_config.h b/third_party/spanner_pg/src/include/pg_config.h
+--- a/third_party/spanner_pg/src/include/pg_config.h
++++ b/third_party/spanner_pg/src/include/pg_config.h
+@@ -1056,3 +1056,31 @@
+ /* Define to the type of an unsigned integer type wide enough to hold a
+    pointer, if such a type exists, and if the system does not define it. */
+ /* #undef uintptr_t */
++
++/* SPANBOLT BEGIN */
++/* This file was generated on Linux. Correct what differs on macOS. */
++#ifdef __APPLE__
++#undef HAVE_DECL_STRLCAT
++#define HAVE_DECL_STRLCAT 1
++#undef HAVE_DECL_STRLCPY
++#define HAVE_DECL_STRLCPY 1
++#define HAVE_STRLCAT 1
++#define HAVE_STRLCPY 1
++#undef HAVE_DECL_F_FULLFSYNC
++#define HAVE_DECL_F_FULLFSYNC 1
++#undef HAVE_DECL_FDATASYNC
++#define HAVE_DECL_FDATASYNC 0
++#undef HAVE_DECL_POSIX_FADVISE
++#define HAVE_DECL_POSIX_FADVISE 0
++#undef HAVE_POSIX_FADVISE
++#undef HAVE_POSIX_FALLOCATE
++#undef HAVE_STRCHRNUL
++#undef HAVE_SYNC_FILE_RANGE
++#undef HAVE_SYS_EPOLL_H
++#define HAVE_GETPEEREID 1
++#define HAVE_SYS_UCRED_H 1
++#define LOCALE_T_IN_XLOCALE 1
++#define WCSTOMBS_L_IN_XLOCALE 1
++#define STRERROR_R_INT 1
++#endif
++/* SPANBOLT END */
+diff -ruN -x _ a/third_party/spanner_pg/src/include/pg_config_os.h b/third_party/spanner_pg/src/include/pg_config_os.h
+--- a/third_party/spanner_pg/src/include/pg_config_os.h
++++ b/third_party/spanner_pg/src/include/pg_config_os.h
+@@ -1,3 +1,8 @@
++/* SPANBOLT BEGIN */
++#ifdef __APPLE__
++#include "port/darwin.h"
++#else
++/* SPANBOLT END */
+ /* src/include/port/linux.h */
+ 
+ /*
+@@ -20,3 +25,6 @@
+  * filesystems, because those don't support O_DIRECT.
+  */
+ #define PLATFORM_DEFAULT_SYNC_METHOD	SYNC_METHOD_FDATASYNC
++/* SPANBOLT BEGIN */
++#endif
++/* SPANBOLT END */
+diff -ruN -x _ a/third_party/spanner_pg/src/port/strlcat.c b/third_party/spanner_pg/src/port/strlcat.c
+--- a/third_party/spanner_pg/src/port/strlcat.c
++++ b/third_party/spanner_pg/src/port/strlcat.c
+@@ -21,7 +21,10 @@
+ 
+ #include "c.h"
+ 
++/* SPANBOLT: PostgreSQL builds this file only where libc lacks it. */
++#ifndef HAVE_STRLCAT
+ 
++
+ /*
+  * Appends src to string dst of size siz (unlike strncat, siz is the
+  * full size of dst, not space left).  At most siz-1 characters
+@@ -58,3 +61,5 @@
+ 
+ 	return (dlen + (s - src));	/* count does not include NUL */
+ }
++
++#endif /* HAVE_STRLCAT */
+diff -ruN -x _ a/third_party/spanner_pg/src/port/strlcpy.c b/third_party/spanner_pg/src/port/strlcpy.c
+--- a/third_party/spanner_pg/src/port/strlcpy.c
++++ b/third_party/spanner_pg/src/port/strlcpy.c
+@@ -34,7 +34,10 @@
+ 
+ #include "c.h"
+ 
++/* SPANBOLT: PostgreSQL builds this file only where libc lacks it. */
++#ifndef HAVE_STRLCPY
+ 
++
+ /*
+  * Copy src to string dst of size siz.  At most siz-1 characters
+  * will be copied.  Always NUL terminates (unless siz == 0).
+@@ -69,3 +72,5 @@
+ 
+ 	return (s - src - 1);		/* count does not include NUL */
+ }
++
++#endif /* HAVE_STRLCPY */

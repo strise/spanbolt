@@ -1,4 +1,5 @@
-//! Links the GoogleSQL shim and generates prost types for the resolved AST.
+//! Links the GoogleSQL shim and generates prost types for the resolved AST and for the Cloud
+//! Spanner emulator's DDL proto (the PostgreSQL entry points).
 //!
 //! Where the shim comes from, first match wins (docs/building.md):
 //! 1. `GOOGLESQL_SHIM_DIR` (a directory holding `libgooglesql_shim.so` and the generated protos
@@ -11,7 +12,7 @@
 //!    downloaded from `SPANBOLT_SHIM_URL` (default: the GitHub release; `file://` works) and
 //!    checked against its SHA-256.
 //!
-//! On docs.rs (`DOCS_RS`, no network) nothing is linked and the resolved-AST module is a stub.
+//! On docs.rs (`DOCS_RS`, no network) nothing is linked and the proto modules are stubs.
 
 use std::collections::BTreeMap;
 use std::env;
@@ -28,6 +29,8 @@ const SHIM_SOURCES: &[&str] = &[
     ".bazelversion",
     "BUILD.bazel",
     "MODULE.bazel",
+    "patches",
+    "pg",
     "shim",
     "tools",
 ];
@@ -50,6 +53,20 @@ const DOCS_RS_STUB: &str = "\
 /// from the native shim's `resolved_ast.proto` at build time.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct AnyResolvedStatementProto {}
+";
+
+/// ddl.rs on docs.rs: the real types are generated from the shim's `ddl_operations.fds`.
+const DOCS_RS_DDL_STUB: &str = "\
+/// One DDL statement of the Cloud Spanner emulator. On docs.rs this is a stub: the real types are \
+/// generated from the native shim's `ddl_operations.fds` at build time.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct DdlStatement {}
+/// A list of DDL statements (stub on docs.rs).
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct DdlStatementList {
+    #[prost(message, repeated, tag = \"1\")]
+    pub statement: ::prost::alloc::vec::Vec<DdlStatement>,
+}
 ";
 
 /// The targets with a prebuilt shim, as (os, arch, platform name in the archive, target triple).
@@ -77,6 +94,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=DOCS_RS");
     if env::var_os("DOCS_RS").is_some() {
         fs::write(out.join("googlesql.rs"), DOCS_RS_STUB).expect("write stub");
+        fs::write(out.join("ddl.rs"), DOCS_RS_DDL_STUB).expect("write ddl stub");
         fs::write(out.join("resolved_ast.fds"), b"").expect("write stub descriptors");
         return;
     }
@@ -148,6 +166,33 @@ fn main() {
     let code = struct_field_without_depth_limit(code);
     let code = struct_value_without_depth_limit(array_type_with_depth_count(code));
     fs::write(&generated, code).expect("write googlesql.rs");
+
+    generate_ddl(bin, &out);
+}
+
+/// The emulator's DDL proto (`backend/schema/ddl/operations.proto`), which the PostgreSQL DDL entry
+/// points speak, from the descriptor set the shim build writes next to the library.
+fn generate_ddl(bin: &Path, out: &Path) {
+    let path = bin.join("ddl_operations.fds");
+    println!("cargo:rerun-if-changed={}", path.display());
+    let bytes = fs::read(&path).unwrap_or_else(|e| {
+        panic!(
+            "read {}: {e}; the shim predates the PostgreSQL entry points, rebuild it \
+             (native/googlesql: bazelisk build //:libgooglesql_shim.so) or use the pinned archive",
+            path.display()
+        )
+    });
+    let fds = <prost_types::FileDescriptorSet as prost::Message>::decode(bytes.as_slice())
+        .expect("decode ddl_operations.fds");
+    let ddl_out = out.join("ddl");
+    fs::create_dir_all(&ddl_out).expect("create ddl out dir");
+    prost_build::Config::new()
+        .out_dir(&ddl_out)
+        .compile_fds(fds)
+        .expect("prost codegen for operations.proto");
+    let generated = ddl_out.join("google.spanner.emulator.backend.ddl.rs");
+    fs::copy(&generated, out.join("ddl.rs"))
+        .unwrap_or_else(|e| panic!("copy {}: {e}", generated.display()));
 }
 
 /// `StructFieldProto` as prost-build generates it.

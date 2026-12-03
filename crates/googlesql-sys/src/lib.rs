@@ -2,6 +2,12 @@
 //!
 //! The shim parses and type-checks one statement against a catalog and returns the resolved AST
 //! as a serialized `googlesql.AnyResolvedStatementProto`; [`proto`] holds the prost types.
+//!
+//! The PostgreSQL dialect goes through the Cloud Spanner emulator's translator, linked into the
+//! shim: [`Catalog::analyze_pg`] translates a query or DML statement to the same resolved AST,
+//! [`pg::translate_ddl`] translates DDL to the emulator's DDL proto ([`ddl`]), and
+//! [`pg::print_ddl`] prints that proto back as PostgreSQL DDL. Errors carry the emulator's status
+//! codes and messages.
 
 use std::ffi::c_char;
 use std::ptr::NonNull;
@@ -10,6 +16,13 @@ use std::sync::Arc;
 #[allow(clippy::all, clippy::pedantic, missing_docs, rustdoc::all)]
 pub mod proto {
     include!(concat!(env!("OUT_DIR"), "/googlesql.rs"));
+}
+
+/// The Cloud Spanner emulator's DDL proto (`google.spanner.emulator.backend.ddl`, its
+/// `backend/schema/ddl/operations.proto`), which [`pg::translate_ddl`] and [`pg::print_ddl`] speak.
+#[allow(clippy::all, clippy::pedantic, missing_docs, rustdoc::all)]
+pub mod ddl {
+    include!(concat!(env!("OUT_DIR"), "/ddl.rs"));
 }
 
 /// The serialized `FileDescriptorSet` of `resolved_ast.proto` and its imports, for code that walks
@@ -100,6 +113,15 @@ unsafe extern "C" {
         exact: *const c_char,
         exact_len: usize,
     ) -> RawResult;
+    fn gsql_pg_analyze(
+        catalog: *const RawCatalog,
+        sql: *const c_char,
+        sql_len: usize,
+        params: *const c_char,
+        params_len: usize,
+    ) -> RawResult;
+    fn gsql_pg_translate_ddl(sql: *const c_char, sql_len: usize) -> RawResult;
+    fn gsql_pg_print_ddl(statements: *const u8, len: usize) -> RawResult;
     fn gsql_buf_free(buf: Buf);
 }
 
@@ -429,6 +451,90 @@ impl Catalog {
     ) -> Result<proto::AnyResolvedStatementProto, AnalyzeError> {
         let bytes = self.analyze_raw(sql, params_json)?;
         decode_statement(&bytes)
+    }
+
+    /// Translates one PostgreSQL query or DML statement over the catalog's tables to a GoogleSQL
+    /// resolved AST, as the emulator does for PostgreSQL databases. `params_json` as for
+    /// [`Catalog::analyze`]; PostgreSQL's `$1` is the parameter `p1`, and an undeclared one gets
+    /// the type its use implies. Returns the serialized `AnyResolvedStatementProto`.
+    ///
+    /// Literals of extended types (PG.NUMERIC: `1.5`) have no wire form in the resolved AST yet
+    /// and fail with INVALID_ARGUMENT. The first call in a process builds PostgreSQL's system
+    /// catalog (~0.4 s).
+    pub fn analyze_pg_raw(&self, sql: &str, params_json: &str) -> Result<Vec<u8>, AnalyzeError> {
+        let raw = RawPtr(self.raw);
+        // SAFETY: catalog pointer is live for &self; string pointers valid for their lengths.
+        let r = with_stack_for(sql.len(), move || unsafe {
+            gsql_pg_analyze(
+                raw.get(),
+                sql.as_ptr().cast(),
+                sql.len(),
+                params_json.as_ptr().cast(),
+                params_json.len(),
+            )
+        });
+        result_bytes(r)
+    }
+
+    /// [`Catalog::analyze_pg_raw`], decoded into prost types.
+    pub fn analyze_pg(
+        &self,
+        sql: &str,
+        params_json: &str,
+    ) -> Result<proto::AnyResolvedStatementProto, AnalyzeError> {
+        let bytes = self.analyze_pg_raw(sql, params_json)?;
+        decode_statement(&bytes)
+    }
+}
+
+/// The emulator's PostgreSQL DDL translator and schema printer.
+pub mod pg {
+    use prost::Message;
+
+    use super::{AnalyzeError, ddl, result_bytes, with_stack_for};
+
+    /// Translates one PostgreSQL DDL statement to the emulator's DDL proto, with the emulator's
+    /// translation options and errors (its `ParseDDLByDialect`).
+    pub fn translate_ddl(sql: &str) -> Result<ddl::DdlStatement, AnalyzeError> {
+        // SAFETY: the string pointer is valid for its length.
+        let r = with_stack_for(sql.len(), move || unsafe {
+            super::gsql_pg_translate_ddl(sql.as_ptr().cast(), sql.len())
+        });
+        let bytes = result_bytes(r)?;
+        ddl::DdlStatement::decode(bytes.as_slice()).map_err(|e| AnalyzeError {
+            code: 13,
+            message: format!("decode DDLStatement: {e}"),
+        })
+    }
+
+    /// Prints DDL statements as PostgreSQL DDL with the emulator's schema printer (what its
+    /// GetDatabaseDdl returns for a PostgreSQL database). One statement may print as several.
+    pub fn print_ddl(statements: &[ddl::DdlStatement]) -> Result<Vec<String>, AnalyzeError> {
+        let list = ddl::DdlStatementList {
+            statement: statements.to_vec(),
+        };
+        let bytes = list.encode_to_vec();
+        // SAFETY: the byte pointer is valid for its length.
+        let r = unsafe { super::gsql_pg_print_ddl(bytes.as_ptr(), bytes.len()) };
+        let json = result_bytes(r)?;
+        serde_json::from_slice(&json).map_err(|e| AnalyzeError {
+            code: 13,
+            message: format!("printed DDL is not a JSON array of strings: {e}"),
+        })
+    }
+}
+
+/// The bytes of a shim result, or its status.
+fn result_bytes(r: RawResult) -> Result<Vec<u8>, AnalyzeError> {
+    let bytes = take(r.proto);
+    let error = take(r.error);
+    if r.code == 0 {
+        Ok(bytes)
+    } else {
+        Err(AnalyzeError {
+            code: r.code,
+            message: String::from_utf8_lossy(&error).into_owned(),
+        })
     }
 }
 

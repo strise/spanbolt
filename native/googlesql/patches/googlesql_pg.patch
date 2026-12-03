@@ -1,0 +1,52 @@
+diff -ruN a/googlesql/base/BUILD b/googlesql/base/BUILD
+--- a/googlesql/base/BUILD
++++ b/googlesql/base/BUILD
+@@ -25,6 +25,8 @@
+ package_group(
+     name = "googlesql_implementation",
+     packages = [
++        # spanbolt: spanner_pg (another repository) uses googlesql's internal libraries.
++        "public",
+         "//googlesql/...",
+         "//java/...",
+         "//javatests/...",
+@@ -80,6 +82,12 @@
+     name = "die_if_null",
+     hdrs = ["die_if_null.h"],
+     deps = [":check"],
++)
++
++cc_library(
++    name = "no_destructor",
++    hdrs = ["no_destructor.h"],
++    deps = ["@com_google_absl//absl/base:no_destructor"],
+ )
+ 
+ cc_library(
+diff -ruN a/googlesql/base/no_destructor.h b/googlesql/base/no_destructor.h
+--- a/googlesql/base/no_destructor.h
++++ b/googlesql/base/no_destructor.h
+@@ -0,0 +1,23 @@
++// spanbolt: googlesql_base::NoDestructor, which spanner_pg uses. The Cloud Spanner emulator's own
++// googlesql patch (build/bazel/googlesql.patch) makes it an alias of absl::NoDestructor, but
++// spanner_pg deduces its argument (`NoDestructor(x)`), which clang 18 can't do through an alias
++// template (C++20 P1814, clang 19). A subclass with absl's deduction guide works everywhere.
++#ifndef GOOGLESQL_BASE_NO_DESTRUCTOR_H_
++#define GOOGLESQL_BASE_NO_DESTRUCTOR_H_
++
++#include "absl/base/no_destructor.h"
++
++namespace googlesql_base {
++
++template <typename T>
++class NoDestructor : public absl::NoDestructor<T> {
++ public:
++  using absl::NoDestructor<T>::NoDestructor;
++};
++
++template <typename T>
++NoDestructor(T) -> NoDestructor<T>;
++
++}  // namespace googlesql_base
++
++#endif  // GOOGLESQL_BASE_NO_DESTRUCTOR_H_

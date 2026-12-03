@@ -97,6 +97,10 @@ Linking the emulator's catalog code directly is not worth it. `function_catalog.
 that work. Instead, copy the signatures and the allowlists (Apache-2.0, with attribution) and port
 the validators to Rust over the resolved AST.
 
+Later (#225, #226): the PostgreSQL dialect is the exception. The shim links the emulator's
+PostgreSQL translator (`third_party/spanner_pg`) with our own stand-ins for the four `//backend`
+targets it depends on, rather than the emulator's catalog code. `PG.md` covers it.
+
 ## `reference_impl` as a fallback executor
 
 The official emulator already executes everything this way: `query_engine.cc` uses

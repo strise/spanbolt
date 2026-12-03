@@ -1,0 +1,318 @@
+// The PostgreSQL entry points (gsql_pg_*): the emulator's translator
+// (spanner_pg) through the C ABI the Rust side uses.
+#include <atomic>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "backend/schema/ddl/operations.pb.h"
+#include "googlesql/resolved_ast/resolved_ast.pb.h"
+#include "gtest/gtest.h"
+#include "nlohmann/json.hpp"
+#include "shim/googlesql_shim.h"
+
+namespace {
+
+namespace ddl = ::google::spanner::emulator::backend::ddl;
+
+constexpr char kCatalog[] = R"json({"tables":[
+  {"name":"users","columns":[{"name":"id","type":"INT64"},
+                             {"name":"name","type":"STRING"},
+                             {"name":"score","type":"FLOAT64"}],
+   "primary_key":[0]},
+  {"name":"orders","columns":[{"name":"user_id","type":"INT64"},
+                              {"name":"order_id","type":"INT64"},
+                              {"name":"total","type":"FLOAT64"}],
+   "primary_key":[0,1]},
+  {"name":"prices","columns":[{"name":"id","type":"INT64"},
+                              {"name":"amount","type":"PG.NUMERIC"},
+                              {"name":"doc","type":"PG.JSONB"}],
+   "primary_key":[0]}]})json";
+
+struct Result {
+  int code;
+  std::string proto;
+  std::string error;
+};
+
+Result Take(gsql_result r) {
+  Result out{r.code,
+             std::string(reinterpret_cast<char*>(r.proto.data), r.proto.len),
+             std::string(reinterpret_cast<char*>(r.error.data), r.error.len)};
+  gsql_buf_free(r.proto);
+  gsql_buf_free(r.error);
+  return out;
+}
+
+gsql_catalog* NewCatalog() {
+  gsql_buf error{nullptr, 0};
+  gsql_catalog* catalog =
+      gsql_catalog_new(kCatalog, std::strlen(kCatalog), &error);
+  if (catalog == nullptr) {
+    ADD_FAILURE() << std::string(reinterpret_cast<char*>(error.data),
+                                 error.len);
+    gsql_buf_free(error);
+  }
+  return catalog;
+}
+
+Result PgAnalyze(const gsql_catalog* catalog, const std::string& sql,
+                 const std::string& params = "") {
+  return Take(gsql_pg_analyze(catalog, sql.data(), sql.size(), params.data(),
+                              params.size()));
+}
+
+Result TranslateDdl(const std::string& sql) {
+  return Take(gsql_pg_translate_ddl(sql.data(), sql.size()));
+}
+
+Result PrintDdl(const ddl::DDLStatementList& list) {
+  std::string bytes = list.SerializeAsString();
+  return Take(gsql_pg_print_ddl(reinterpret_cast<const uint8_t*>(bytes.data()),
+                                bytes.size()));
+}
+
+TEST(PgAnalyze, SelectTranslatesToResolvedQuery) {
+  gsql_catalog* catalog = NewCatalog();
+  ASSERT_NE(catalog, nullptr);
+  Result r = PgAnalyze(
+      catalog,
+      "SELECT u.name, count(*) AS n FROM users u JOIN orders o "
+      "ON o.user_id = u.id WHERE u.score > 1 GROUP BY u.name "
+      "ORDER BY n DESC LIMIT 10");
+  ASSERT_EQ(r.code, 0) << r.error;
+  googlesql::AnyResolvedStatementProto proto;
+  ASSERT_TRUE(proto.ParseFromString(r.proto));
+  ASSERT_TRUE(proto.has_resolved_query_stmt_node());
+  const auto& query = proto.resolved_query_stmt_node();
+  ASSERT_EQ(query.output_column_list_size(), 2);
+  EXPECT_EQ(query.output_column_list(0).name(), "name");
+  EXPECT_EQ(query.output_column_list(1).name(), "n");
+  std::string text = proto.DebugString();
+  EXPECT_NE(text.find("users"), std::string::npos);
+  EXPECT_NE(text.find("orders"), std::string::npos);
+  gsql_catalog_free(catalog);
+}
+
+TEST(PgAnalyze, ParametersAreNamedByPosition) {
+  gsql_catalog* catalog = NewCatalog();
+  ASSERT_NE(catalog, nullptr);
+  Result r = PgAnalyze(catalog, "SELECT name FROM users WHERE id = $1",
+                       R"({"p1":"INT64"})");
+  ASSERT_EQ(r.code, 0) << r.error;
+  googlesql::AnyResolvedStatementProto proto;
+  ASSERT_TRUE(proto.ParseFromString(r.proto));
+  EXPECT_NE(proto.DebugString().find("name: \"p1\""), std::string::npos);
+
+  // As in PostgreSQL, the translator infers the type of an undeclared
+  // parameter from its use.
+  Result undeclared = PgAnalyze(catalog, "SELECT name FROM users WHERE id = $1");
+  EXPECT_EQ(undeclared.code, 0) << undeclared.error;
+  Result bad_json = PgAnalyze(catalog, "SELECT 1", "[");
+  EXPECT_EQ(bad_json.code, 3) << bad_json.error;  // INVALID_ARGUMENT
+  gsql_catalog_free(catalog);
+}
+
+TEST(PgAnalyze, DmlTranslatesToResolvedDml) {
+  gsql_catalog* catalog = NewCatalog();
+  ASSERT_NE(catalog, nullptr);
+  Result insert = PgAnalyze(
+      catalog, "INSERT INTO users (id, name) VALUES ($1, 'a') RETURNING id",
+      R"({"p1":"INT64"})");
+  ASSERT_EQ(insert.code, 0) << insert.error;
+  googlesql::AnyResolvedStatementProto proto;
+  ASSERT_TRUE(proto.ParseFromString(insert.proto));
+  EXPECT_TRUE(proto.has_resolved_insert_stmt_node());
+
+  Result update = PgAnalyze(catalog, "UPDATE users SET score = 2 WHERE id = 1");
+  ASSERT_EQ(update.code, 0) << update.error;
+  ASSERT_TRUE(proto.ParseFromString(update.proto));
+  EXPECT_TRUE(proto.has_resolved_update_stmt_node());
+
+  Result del = PgAnalyze(catalog, "DELETE FROM orders WHERE user_id = 1");
+  ASSERT_EQ(del.code, 0) << del.error;
+  ASSERT_TRUE(proto.ParseFromString(del.proto));
+  EXPECT_TRUE(proto.has_resolved_delete_stmt_node());
+  gsql_catalog_free(catalog);
+}
+
+TEST(PgAnalyze, ErrorsComeBackAsStatus) {
+  gsql_catalog* catalog = NewCatalog();
+  ASSERT_NE(catalog, nullptr);
+  Result syntax = PgAnalyze(catalog, "SELEC 1");
+  EXPECT_EQ(syntax.code, 3) << syntax.error;  // INVALID_ARGUMENT
+  EXPECT_NE(syntax.error.find("syntax error"), std::string::npos)
+      << syntax.error;
+  Result missing = PgAnalyze(catalog, "SELECT * FROM nope");
+  EXPECT_NE(missing.code, 0);
+  EXPECT_NE(missing.error.find("nope"), std::string::npos) << missing.error;
+  gsql_catalog_free(catalog);
+}
+
+// PostgreSQL's NUMERIC is a Spanner extended type (PG.NUMERIC). Columns of it
+// translate and serialize, but a PG.NUMERIC literal (`1.5` is NUMERIC in
+// PostgreSQL) can't be written into the resolved AST proto the shim returns:
+// GoogleSQL has no wire form for extended type values (#229).
+TEST(PgAnalyze, ExtendedTypeLiteralsDoNotSerializeYet) {
+  gsql_catalog* catalog = NewCatalog();
+  ASSERT_NE(catalog, nullptr);
+  Result column = PgAnalyze(catalog, "SELECT amount, doc FROM prices WHERE id = 1");
+  EXPECT_EQ(column.code, 0) << column.error;
+  Result literal =
+      PgAnalyze(catalog, "SELECT amount FROM prices WHERE amount > 1.5");
+  EXPECT_EQ(literal.code, 3) << literal.error;  // INVALID_ARGUMENT
+  EXPECT_EQ(literal.error,
+            "PG.NUMERIC does not support serializing value content.");
+  gsql_catalog_free(catalog);
+}
+
+// PostgreSQL's globals and ereport on the analyser threads: several threads
+// translate a mix of good and failing statements at once; each result must
+// match the one-thread result.
+TEST(PgAnalyze, ConcurrentTranslationsMatchSerial) {
+  gsql_catalog* catalog = NewCatalog();
+  ASSERT_NE(catalog, nullptr);
+  const std::vector<std::string> statements = {
+      "SELECT id, name FROM users WHERE id = 1",
+      "SELECT u.name, sum(o.total) FROM users u JOIN orders o "
+      "ON o.user_id = u.id GROUP BY u.name",
+      "SELECT upper(name) || '!' AS shout FROM users ORDER BY score NULLS FIRST",
+      "SELECT CASE WHEN score > 2 THEN 'hi' ELSE 'lo' END FROM users",
+      "SELECT 1 + 'abc'::text",  // type error
+      "SELECT * FROM nope",      // unknown table
+      "SELEC 1",                 // syntax error
+      "SELECT substr(name, 1, 2), length(name) FROM users WHERE name LIKE 'a%'",
+      "SELECT id FROM users WHERE id IN (SELECT user_id FROM orders)",
+      "SELECT 'x'::int8",
+  };
+  std::vector<Result> expected;
+  for (const auto& sql : statements) expected.push_back(PgAnalyze(catalog, sql));
+  int ok = 0;
+  for (const auto& r : expected) ok += r.code == 0;
+  ASSERT_GE(ok, 5);
+  ASSERT_LT(ok, static_cast<int>(statements.size()));
+
+  const char* threads_env = std::getenv("PG_THREADS");
+  const char* rounds_env = std::getenv("PG_ROUNDS");
+  const int threads = threads_env ? std::atoi(threads_env) : 8;
+  const int rounds = rounds_env ? std::atoi(rounds_env) : 50;
+  std::atomic<int> mismatches{0};
+  std::vector<std::thread> pool;
+  for (int t = 0; t < threads; ++t) {
+    pool.emplace_back([&, t] {
+      for (int i = 0; i < rounds; ++i) {
+        size_t k = (t * 7 + i) % statements.size();
+        Result r = PgAnalyze(catalog, statements[k]);
+        if (r.code != expected[k].code || r.proto != expected[k].proto ||
+            r.error != expected[k].error) {
+          if (mismatches.fetch_add(1) < 5) {
+            std::fprintf(stderr, "mismatch on %s: %d %s\n",
+                         statements[k].c_str(), r.code, r.error.c_str());
+          }
+        }
+      }
+    });
+  }
+  for (auto& th : pool) th.join();
+  EXPECT_EQ(mismatches.load(), 0);
+  gsql_catalog_free(catalog);
+}
+
+TEST(PgDdl, CreateTableTranslatesToDdlStatement) {
+  Result r = TranslateDdl(
+      "CREATE TABLE users (id bigint NOT NULL, name varchar(20), "
+      "amount numeric, doc jsonb, PRIMARY KEY (id))");
+  ASSERT_EQ(r.code, 0) << r.error;
+  ddl::DDLStatement statement;
+  ASSERT_TRUE(statement.ParseFromString(r.proto));
+  ASSERT_TRUE(statement.has_create_table()) << statement.DebugString();
+  const ddl::CreateTable& table = statement.create_table();
+  EXPECT_EQ(table.table_name(), "users");
+  ASSERT_EQ(table.column_size(), 4);
+  EXPECT_EQ(table.column(0).column_name(), "id");
+  EXPECT_EQ(table.column(0).type(), ddl::ColumnDefinition::INT64);
+  EXPECT_TRUE(table.column(0).not_null());
+  EXPECT_EQ(table.column(1).type(), ddl::ColumnDefinition::STRING);
+  EXPECT_EQ(table.column(1).length(), 20);
+  EXPECT_EQ(table.column(2).type(), ddl::ColumnDefinition::PG_NUMERIC);
+  EXPECT_EQ(table.column(3).type(), ddl::ColumnDefinition::PG_JSONB);
+  ASSERT_EQ(table.primary_key_size(), 1);
+  EXPECT_EQ(table.primary_key(0).key_name(), "id");
+}
+
+TEST(PgDdl, OtherStatementsTranslate) {
+  ddl::DDLStatement statement;
+  Result index = TranslateDdl("CREATE INDEX users_by_name ON users (name)");
+  ASSERT_EQ(index.code, 0) << index.error;
+  ASSERT_TRUE(statement.ParseFromString(index.proto));
+  EXPECT_TRUE(statement.has_create_index()) << statement.DebugString();
+
+  Result alter = TranslateDdl("ALTER TABLE users ADD COLUMN score float8");
+  ASSERT_EQ(alter.code, 0) << alter.error;
+  ASSERT_TRUE(statement.ParseFromString(alter.proto));
+  EXPECT_TRUE(statement.has_alter_table()) << statement.DebugString();
+
+  Result drop = TranslateDdl("DROP TABLE users");
+  ASSERT_EQ(drop.code, 0) << drop.error;
+  ASSERT_TRUE(statement.ParseFromString(drop.proto));
+  EXPECT_TRUE(statement.has_drop_table()) << statement.DebugString();
+}
+
+// Errors are the emulator's: PostgreSQL's parser message with the emulator's
+// annotation, and the translator's own messages.
+TEST(PgDdl, ErrorsComeBackAsTheEmulatorsStatus) {
+  Result syntax = TranslateDdl("CREATE TABLE (");
+  EXPECT_EQ(syntax.code, 3) << syntax.error;  // INVALID_ARGUMENT
+  EXPECT_NE(syntax.error.find("syntax error"), std::string::npos)
+      << syntax.error;
+  EXPECT_NE(syntax.error.find("failed to parse the DDL statements."),
+            std::string::npos)
+      << syntax.error;
+
+  Result unsupported =
+      TranslateDdl("CREATE TABLE t (id bigint PRIMARY KEY, m money)");
+  EXPECT_NE(unsupported.code, 0);
+  EXPECT_EQ(unsupported.error,
+            "Type <money> is not supported; use numeric or decimal instead.")
+      << unsupported.error;
+}
+
+// The emulator's GetDatabaseDdl for PostgreSQL databases prints with
+// spanner_pg's schema printer; a translated statement prints back.
+TEST(PgDdl, TranslatedStatementsPrintBack) {
+  ddl::DDLStatementList list;
+  for (const char* sql :
+       {"CREATE TABLE users (id bigint NOT NULL, name character varying(20), "
+        "PRIMARY KEY(id))",
+        "CREATE INDEX users_by_name ON users (name)"}) {
+    Result r = TranslateDdl(sql);
+    ASSERT_EQ(r.code, 0) << r.error;
+    ASSERT_TRUE(list.add_statement()->ParseFromString(r.proto));
+  }
+  Result printed = PrintDdl(list);
+  ASSERT_EQ(printed.code, 0) << printed.error;
+  nlohmann::json out = nlohmann::json::parse(printed.proto);
+  ASSERT_TRUE(out.is_array());
+  ASSERT_EQ(out.size(), 2) << printed.proto;
+  std::string table = out[0].get<std::string>();
+  EXPECT_NE(table.find("CREATE TABLE users"), std::string::npos) << table;
+  EXPECT_NE(table.find("character varying(20)"), std::string::npos) << table;
+  EXPECT_NE(table.find("PRIMARY KEY(id)"), std::string::npos) << table;
+  EXPECT_NE(out[1].get<std::string>().find("CREATE INDEX users_by_name"),
+            std::string::npos)
+      << out[1];
+}
+
+TEST(PgDdl, PrintRejectsBytesThatDoNotParse) {
+  const uint8_t garbage[] = {0xff, 0xff, 0xff};
+  Result r = Take(gsql_pg_print_ddl(garbage, sizeof(garbage)));
+  EXPECT_EQ(r.code, 3) << r.error;  // INVALID_ARGUMENT
+  Result empty = Take(gsql_pg_print_ddl(nullptr, 0));
+  EXPECT_EQ(empty.code, 0) << empty.error;
+  EXPECT_EQ(empty.proto, "[]");
+}
+
+}  // namespace

@@ -20,11 +20,14 @@
 #   bin/libgooglesql_shim.so                the shim (Mach-O dylib on darwin, ELF on linux)
 #   bin/resolved_ast.fds                    FileDescriptorSet of resolved_ast.proto with its imports,
 #                                           so building against the archive needs no protoc
+#   bin/ddl_operations.fds                  FileDescriptorSet of the Cloud Spanner emulator's DDL
+#                                           proto (the PostgreSQL DDL entry points)
 #   bin/external/googlesql+/googlesql/**.proto   generated protos (resolved_ast.proto, ...)
 #   src/googlesql/**.proto                  googlesql's hand-written protos
 #   licenses/LICENSE, NOTICE, THIRD_PARTY_NOTICES.md   spanbolt's (the shim is spanbolt code)
 #   licenses/native/<component>/LICENSE     GoogleSQL, Abseil, protobuf, utf8_range, RE2, ICU,
-#                                           nlohmann/json (scripts/native-licenses.sh)
+#                                           nlohmann/json, the Cloud Spanner emulator, PostgreSQL
+#                                           (scripts/native-licenses.sh)
 # Needs protoc 27+ (edition-2023 imports).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -32,7 +35,7 @@ root=$(pwd)
 native="$root/native/googlesql"
 pins="$root/native/googlesql-shim.env"
 # Keep in sync with SHIM_SOURCES in crates/googlesql-sys/build.rs.
-sources=(.bazelrc .bazelversion BUILD.bazel MODULE.bazel shim tools)
+sources=(.bazelrc .bazelversion BUILD.bazel MODULE.bazel patches pg shim tools)
 
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 pin() { sed -n "s/^$1=//p" "$pins" | tail -1; }
@@ -89,6 +92,8 @@ fi
 gsql=$(pin GOOGLESQL_VERSION) shimv=$(pin SHIM_VERSION)
 grep -q "version = \"$gsql\"" "$native/MODULE.bazel" \
   || { echo "GOOGLESQL_VERSION=$gsql is not the googlesql version in MODULE.bazel" >&2; exit 1; }
+emulator=$(sed -n 's|.*strip_prefix = "cloud-spanner-emulator-\(.*\)",|\1|p' "$native/MODULE.bazel")
+[ -n "$emulator" ] || { echo "no cloud-spanner-emulator release in MODULE.bazel" >&2; exit 1; }
 
 if [ -f "$from/bazel-bin/libgooglesql_shim.so" ]; then # a Bazel tree
   bin="$from/bazel-bin"
@@ -115,6 +120,8 @@ trap 'rm -rf "$work"' EXIT
 stage="$work/stage"
 mkdir -p "$stage/bin/external/googlesql+" "$stage/src"
 cp "$bin/libgooglesql_shim.so" "$stage/bin/"
+[ -f "$bin/ddl_operations.fds" ] || { echo "$bin has no ddl_operations.fds (rebuild the shim)" >&2; exit 1; }
+cp "$bin/ddl_operations.fds" "$stage/bin/"
 chmod 0755 "$stage/bin/libgooglesql_shim.so"
 (cd "$gen" && find -L googlesql -name '*.proto' | LC_ALL=C sort | tar -cf - -T - -h) | tar -C "$stage/bin/external/googlesql+" -xf -
 (cd "$src" && find -L googlesql -name '*.proto' | LC_ALL=C sort | tar -cf - -T - -h) | tar -C "$stage/src" -xf -
@@ -134,6 +141,7 @@ protoc="${PROTOC:-protoc}"
 src_hash=$(source_hash)
 cat > "$stage/MANIFEST" <<EOF
 GOOGLESQL_VERSION=$gsql
+SPANNER_EMULATOR_VERSION=$emulator
 SHIM_VERSION=$shimv
 PLATFORM=$platform
 SHIM_SOURCE_SHA256=$src_hash

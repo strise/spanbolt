@@ -13,8 +13,27 @@ bazel_dep(name = "googlesql", version = "2026.11.2", repo_name = "com_google_goo
 archive_override(
     module_name = "googlesql",
     integrity = "sha256-Ub6JK56RcDT1qENhCqavFN+P9z6qkB7dcQlYj9u54a8=",
+    # Opens googlesql's internal libraries to spanner_pg (below); PG.md.
+    patch_strip = 1,
+    patches = ["//patches:googlesql_pg.patch"],
     strip_prefix = "googlesql-2026.11.2",
     urls = ["https://github.com/google/googlesql/archive/refs/tags/2026.11.2.tar.gz"],
+)
+
+# The Cloud Spanner emulator, for its PostgreSQL translator (third_party/spanner_pg): pinned to the
+# release built against the googlesql above. Fetched as a plain repository (its MODULE.bazel is not
+# evaluated), so its BUILD files resolve @com_google_googlesql & co. through this module's repo
+# names. patches/spanner_pg.patch points its //backend dependencies at pg/emulator_backend. Bump
+# both together: docs/building.md.
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+http_archive(
+    name = "spanner_emulator",
+    patch_args = ["-p1"],
+    patches = ["//patches:spanner_pg.patch"],
+    sha256 = "78b54b5478a421d1cc34cb5a0a103b41bbc7f2740190b5bc1dfcf4454d0ab8c0",
+    strip_prefix = "cloud-spanner-emulator-1.5.59",
+    urls = ["https://github.com/GoogleCloudPlatform/cloud-spanner-emulator/archive/refs/tags/v1.5.59.tar.gz"],
 )
 
 # Mirrors googlesql's own root-only override: grpc 1.84.0 still references the
@@ -39,3 +58,39 @@ python.toolchain(
 # ICU's source tree (googlesql's own http_archive): //:icu_data trims its prebuilt data file.
 googlesql_archives = use_extension("@com_google_googlesql//bazel:http_archive_deps.bzl", "googlesql_http_archive_deps")
 use_repo(googlesql_archives, "icu")
+
+# What spanner_pg's BUILD files depend on, under the repo names they use.
+bazel_dep(name = "googleapis", version = "0.0.0-20260929-28769825", repo_name = "com_google_googleapis")
+bazel_dep(name = "googleapis-cc", version = "1.1.5")
+bazel_dep(name = "googletest", version = "1.18.0", repo_name = "com_google_googletest")
+bazel_dep(name = "rules_flex", version = "0.4")
+bazel_dep(name = "rules_bison", version = "0.4")
+bazel_dep(name = "bazel_skylib", version = "1.9.2")
+bazel_dep(name = "rules_proto", version = "7.1.0")
+bazel_dep(name = "lz4", version = "1.10.0.bcr.1")
+bazel_dep(name = "zlib", version = "1.3.2")
+
+# genlex() for PostgreSQL's scanners, as in the emulator's MODULE.bazel.
+http_archive(
+    name = "rules_hdl",
+    sha256 = "046193f4a0b006f43bd5f9615c218d2171d0169e231028a22d8d9c011c675ad6",
+    strip_prefix = "bazel_rules_hdl-8cc8977cc305ed94ec7852495ed576fcbde1c18d",
+    urls = ["https://github.com/hdl/bazel_rules_hdl/archive/8cc8977cc305ed94ec7852495ed576fcbde1c18d.tar.gz"],
+)
+
+http_archive(
+    name = "net_zstd",
+    build_file = "//pg:net_zstd.BUILD",
+    sha256 = "3b1c3b46e416d36931efd34663122d7f51b550c87f74de2d38249516fe7d8be5",
+    strip_prefix = "zstd-1.5.6/lib",
+    urls = ["https://github.com/facebook/zstd/archive/v1.5.6.zip"],
+)
+
+# spanner_pg generates its bootstrap catalog with Jinja templates.
+pip = use_extension("@rules_python//python/extensions:pip.bzl", "pip")
+pip.parse(
+    hub_name = "pypi_cloud_spanner_emulator",
+    python_version = "3.11",
+    requirements_lock = "//pg:requirements.txt",
+)
+use_repo(pip, "pypi_cloud_spanner_emulator")

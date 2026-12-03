@@ -16,7 +16,8 @@ ARG RUNTIME_IMAGE=gcr.io/distroless/cc-debian13:nonroot
 ARG SHIM=bazel
 
 # ---- shim: libgooglesql_shim.so and the protos googlesql-sys generates Rust from ----
-# Output: /out/bin/libgooglesql_shim.so, /out/bin/external/googlesql+/... (generated protos),
+# Output: /out/bin/libgooglesql_shim.so, /out/bin/ddl_operations.fds (the emulator's DDL proto),
+# /out/bin/external/googlesql+/... (generated protos),
 # /out/src/googlesql/... (source protos): the layout scripts/googlesql-env.sh expects.
 # Replace the shim stage with a prebuilt one via `--build-context shim=docker-image://<image>`.
 FROM ${UBUNTU} AS shim-tools
@@ -43,7 +44,7 @@ RUN --mount=type=cache,id=spanbolt-bazel-${TARGETARCH},target=/root/.cache \
     && gen=bazel-bin/external/googlesql+ \
     && src=bazel-src/external/googlesql+ \
     && mkdir -p /out/bin/external/googlesql+ /out/src \
-    && cp bazel-bin/libgooglesql_shim.so /out/bin/ \
+    && cp bazel-bin/libgooglesql_shim.so bazel-bin/ddl_operations.fds /out/bin/ \
     && (cd "$gen" && find googlesql -name '*.proto' | tar -cf - -T - --dereference) \
        | tar -C /out/bin/external/googlesql+ -xf - \
     && (cd "$src" && find googlesql -name '*.proto' | tar -cf - -T - --dereference) \
@@ -57,6 +58,7 @@ COPY native/googlesql/ .
 COPY scripts/native-licenses.sh /usr/local/bin/
 RUN bazel fetch --repo=@@googlesql+ --repo=@@abseil-cpp+ --repo=@@protobuf+ --repo=@@re2+ \
       --repo=@@nlohmann_json+ --repo=@@googlesql++googlesql_http_archive_deps+icu \
+      --repo=@@+http_archive+spanner_emulator \
     && native-licenses.sh "$(bazel info output_base)/external" /out/licenses/native
 
 # bin/resolved_ast.fds, as in a prebuilt archive (scripts/package-shim.sh), so the build stage never

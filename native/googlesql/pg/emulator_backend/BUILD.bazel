@@ -1,0 +1,56 @@
+# Stand-ins for the parts of the emulator's //backend that spanner_pg includes. The emulator's
+# real targets pull in its whole backend (schema, storage, search, remote UDFs, a JavaCC parser);
+# spanner_pg only needs these few declarations. Headers keep the emulator's include paths.
+load("@rules_cc//cc:defs.bzl", "cc_library")
+
+package(default_visibility = ["//visibility:public"])
+
+cc_library(
+    name = "schema",
+    hdrs = [
+        "backend/schema/catalog/column.h",
+        "backend/schema/catalog/schema.h",
+    ],
+    strip_include_prefix = "/pg/emulator_backend",
+    deps = ["@com_google_absl//absl/types:span"],
+)
+
+cc_library(
+    name = "queryable_table",
+    hdrs = ["backend/query/queryable_table.h"],
+    strip_include_prefix = "/pg/emulator_backend",
+    deps = [
+        ":schema",
+        "@com_google_absl//absl/types:span",
+        "@com_google_googlesql//googlesql/public:simple_catalog",
+    ],
+)
+
+cc_library(
+    name = "queryable_udf",
+    hdrs = ["backend/query/queryable_udf.h"],
+    strip_include_prefix = "/pg/emulator_backend",
+    deps = ["@com_google_absl//absl/strings"],
+)
+
+cc_library(
+    name = "function_catalog",
+    srcs = ["function_catalog.cc"],
+    hdrs = [
+        "backend/query/function_catalog.h",
+    ],
+    strip_include_prefix = "/pg/emulator_backend",
+    deps = [
+        ":schema",
+        "@com_google_absl//absl/container:flat_hash_map",
+        "@com_google_absl//absl/container:flat_hash_set",
+        "@com_google_absl//absl/log:check",
+        "@com_google_absl//absl/strings",
+        "@com_google_googlesql//googlesql/public:builtin_function_options",
+        "@com_google_googlesql//googlesql/public:function",
+        "@com_google_googlesql//googlesql/public:language_options",
+        "@com_google_googlesql//googlesql/public:simple_catalog",
+        "@com_google_googlesql//googlesql/public:type",
+        "@spanner_emulator//third_party/spanner_pg:spanbolt_backend_deps",
+    ],
+)

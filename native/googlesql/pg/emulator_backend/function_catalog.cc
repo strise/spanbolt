@@ -1,0 +1,324 @@
+// spanbolt: the function lookup behind spanner_pg's builtin function catalog. Ported from the
+// emulator's backend/query/function_catalog.cc (Apache-2.0): GoogleSQL builtins with Spanner's
+// options, Spanner's own functions, function aliases, AI functions, spanner_pg's PostgreSQL
+// functions and TVFs, and the time-zone dependent PostgreSQL functions. Signatures only: spanbolt
+// evaluates the resolved AST itself, so the emulator's evaluators (and the model, sequence and
+// schema plumbing they need) stay out. Not yet: ML.PREDICT TVFs, search functions.
+#include "backend/query/function_catalog.h"
+
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "googlesql/public/builtin_function_options.h"
+#include "googlesql/public/function.h"
+#include "googlesql/public/language_options.h"
+#include "googlesql/public/simple_catalog.h"
+#include "absl/container/flat_hash_map.h"
+#include "absl/log/check.h"
+#include "absl/strings/ascii.h"
+#include "googlesql/public/function_signature.h"
+#include "third_party/spanner_pg/catalog/emulator_functions.h"
+#include "third_party/spanner_pg/datatypes/extended/pg_jsonb_type.h"
+#include "third_party/spanner_pg/datatypes/extended/pg_numeric_type.h"
+
+namespace google::spanner::emulator::backend {
+namespace {
+
+// The emulator's MakeGoogleSqlLanguageOptions (backend/query/analyzer_options.cc).
+googlesql::LanguageOptions SpannerLanguageOptions() {
+  googlesql::LanguageOptions options;
+  options.set_name_resolution_mode(googlesql::NAME_RESOLUTION_DEFAULT);
+  options.set_product_mode(googlesql::PRODUCT_EXTERNAL);
+  options.SetEnabledLanguageFeatures({
+      googlesql::FEATURE_EXTENDED_TYPES,
+      googlesql::FEATURE_FUNCTION_ARGUMENTS_WITH_DEFAULTS,
+      googlesql::FEATURE_NAMED_ARGUMENTS,
+      googlesql::FEATURE_NUMERIC_TYPE,
+      googlesql::FEATURE_TABLESAMPLE,
+      googlesql::FEATURE_TIMESTAMP_NANOS,
+      googlesql::FEATURE_HAVING_IN_AGGREGATE,
+      googlesql::FEATURE_NULL_HANDLING_MODIFIER_IN_AGGREGATE,
+      googlesql::FEATURE_ORDER_BY_IN_AGGREGATE,
+      googlesql::FEATURE_LIMIT_IN_AGGREGATE,
+      googlesql::FEATURE_ORDER_BY_COLLATE,
+      googlesql::FEATURE_SELECT_STAR_EXCEPT_REPLACE,
+      googlesql::FEATURE_SAFE_FUNCTION_CALL,
+      googlesql::FEATURE_JSON_KEYS_FUNCTION,
+      googlesql::FEATURE_JSON_TYPE,
+      googlesql::FEATURE_JSON_ARRAY_FUNCTIONS,
+      googlesql::FEATURE_JSON_CONSTRUCTOR_FUNCTIONS,
+      googlesql::FEATURE_JSON_CONTAINS_FUNCTION,
+      googlesql::FEATURE_JSON_MUTATOR_FUNCTIONS,
+      googlesql::FEATURE_JSON_STRICT_NUMBER_PARSING,
+      googlesql::FEATURE_JSON_VALUE_EXTRACTION_FUNCTIONS,
+      googlesql::FEATURE_JSON_LAX_VALUE_EXTRACTION_FUNCTIONS,
+      googlesql::FEATURE_DML_RETURNING,
+      googlesql::FEATURE_WITH_EXPRESSION,
+      googlesql::FEATURE_TABLE_VALUED_FUNCTIONS,
+      googlesql::FEATURE_TOKENIZED_SEARCH,
+      googlesql::FEATURE_ADDITIONAL_STRING_FUNCTIONS,
+      googlesql::FEATURE_SEQUENCE_ARG,
+      googlesql::FEATURE_JSON_ARRAY_VALUE_EXTRACTION_FUNCTIONS,
+      googlesql::FEATURE_JSON_MORE_VALUE_EXTRACTION_FUNCTIONS,
+      googlesql::FEATURE_JSON_TYPE_COMPARISON,
+      googlesql::FEATURE_JSON_TYPE_COMPARISON_COERCION,
+      googlesql::FEATURE_CAST_TO_JSON_TYPE,
+      googlesql::FEATURE_ENABLE_FLOAT_DISTANCE_FUNCTIONS,
+      googlesql::FEATURE_DOT_PRODUCT,
+      googlesql::FEATURE_INTERVAL_TYPE,
+      googlesql::FEATURE_UUID_TYPE,
+      googlesql::FEATURE_FOR_UPDATE,
+      googlesql::FEATURE_INLINE_LAMBDA_ARGUMENT,
+      googlesql::FEATURE_IS_DISTINCT,
+  });
+  return options;
+}
+
+struct Functions {
+  absl::flat_hash_map<std::string, std::unique_ptr<googlesql::Function>> by_name;
+  absl::flat_hash_map<std::string, std::unique_ptr<googlesql::TableValuedFunction>>
+      tvfs;
+};
+
+void Put(Functions& f, std::unique_ptr<googlesql::Function> function) {
+  f.by_name[absl::AsciiStrToLower(function->Name())] = std::move(function);
+}
+
+using googlesql::FunctionArgumentType;
+using googlesql::FunctionArgumentTypeOptions;
+using googlesql::FunctionSignature;
+
+std::unique_ptr<googlesql::Function> Scalar(
+    const std::string& name, const std::string& catalog_name,
+    std::vector<FunctionSignature> signatures,
+    googlesql::FunctionOptions options = googlesql::FunctionOptions()) {
+  return std::make_unique<googlesql::Function>(
+      name, catalog_name, googlesql::Function::SCALAR, std::move(signatures),
+      std::move(options));
+}
+
+FunctionArgumentType Named(const googlesql::Type* type, const char* name) {
+  return FunctionArgumentType(
+      type, FunctionArgumentTypeOptions().set_argument_name(
+                name, googlesql::kPositionalOrNamed));
+}
+
+// The emulator's AddSpannerFunctions and AddMlFunctions (common/constants.h
+// names, backend/query/function_catalog.cc signatures).
+void AddSpannerFunctions(Functions& f, googlesql::TypeFactory* types,
+                         const std::string& c) {
+  namespace t = googlesql::types;
+  googlesql::FunctionOptions strict;
+  strict.set_arguments_are_coercible(false);
+  strict.set_supports_safe_error_mode(false);
+  Put(f, Scalar("pending_commit_timestamp", c,
+                {FunctionSignature(t::TimestampType(), {}, nullptr)}));
+  Put(f, Scalar("bit_reverse", c,
+                {FunctionSignature(t::Int64Type(),
+                                   {t::Int64Type(), t::BoolType()}, nullptr)},
+                strict));
+  Put(f, Scalar("get_internal_sequence_state", c,
+                {FunctionSignature(t::Int64Type(),
+                                   {FunctionArgumentType::AnySequence()}, nullptr),
+                 FunctionSignature(t::Int64Type(), {t::StringType()}, nullptr)},
+                strict));
+  Put(f, Scalar("get_table_column_identity_state", c,
+                {FunctionSignature(t::Int64Type(), {t::StringType()}, nullptr)},
+                strict));
+  googlesql::FunctionOptions volatile_strict = strict;
+  volatile_strict.set_volatility(googlesql::FunctionEnums::VOLATILE);
+  Put(f, Scalar("get_next_sequence_value", c,
+                {FunctionSignature(t::Int64Type(),
+                                   {FunctionArgumentType::AnySequence()}, nullptr),
+                 FunctionSignature(t::Int64Type(), {t::StringType()}, nullptr)},
+                volatile_strict));
+
+  googlesql::FunctionOptions safe;
+  safe.set_supports_safe_error_mode(true);
+  Put(f, Scalar("ai.if", c,
+                {FunctionSignature(t::BoolType(),
+                                   {Named(t::StringType(), "prompt")}, nullptr)},
+                safe));
+  Put(f, Scalar("ai.score", c,
+                {FunctionSignature(t::DoubleType(),
+                                   {Named(t::StringType(), "prompt")}, nullptr)},
+                safe));
+  const googlesql::StructType* category = nullptr;
+  CHECK_OK(types->MakeStructType(
+      {{"label", t::StringType()}, {"description", t::StringType()}}, &category));
+  const googlesql::ArrayType* categories = nullptr;
+  CHECK_OK(types->MakeArrayType(category, &categories));
+  const googlesql::Type* jsonb =
+      postgres_translator::spangres::datatypes::GetPgJsonbType();
+  std::vector<FunctionSignature> classify;
+  for (const googlesql::Type* arg :
+       {static_cast<const googlesql::Type*>(t::StringArrayType()),
+        static_cast<const googlesql::Type*>(categories), jsonb}) {
+    classify.emplace_back(
+        t::StringType(),
+        std::vector<FunctionArgumentType>{Named(t::StringType(), "prompt"),
+                                          Named(arg, "categories")},
+        nullptr);
+  }
+  Put(f, Scalar("ai.classify", c, std::move(classify), safe));
+  Put(f, Scalar("ml_predict_row", c,
+                {FunctionSignature(jsonb,
+                                   {Named(t::StringType(), "model_endpoint"),
+                                    Named(jsonb, "args")},
+                                   nullptr),
+                 FunctionSignature(jsonb,
+                                   {Named(jsonb, "model_endpoint"),
+                                    Named(jsonb, "args")},
+                                   nullptr)}));
+}
+
+// The emulator's AddPGLambdaFunctions: PostgreSQL functions whose evaluators
+// read the schema's default time zone, so the emulator defines them itself.
+void AddPGTimeZoneFunctions(Functions& f, const std::string& c) {
+  namespace t = googlesql::types;
+  const googlesql::Type* numeric =
+      postgres_translator::spangres::datatypes::GetPgNumericType();
+  googlesql::FunctionOptions strict;
+  strict.set_arguments_are_coercible(false);
+  strict.set_supports_safe_error_mode(false);
+  std::vector<FunctionSignature> to_char;
+  for (const googlesql::Type* arg :
+       {t::Int64Type(), t::TimestampType(), t::DoubleType(), t::FloatType(),
+        numeric, t::IntervalType()}) {
+    to_char.emplace_back(t::StringType(),
+                         std::vector<FunctionArgumentType>{arg, t::StringType()},
+                         nullptr);
+  }
+  Put(f, Scalar(postgres_translator::kPGToCharFunctionName, c,
+                std::move(to_char), strict));
+  Put(f, Scalar(postgres_translator::kPGExtractFunctionName, c,
+                {FunctionSignature(numeric, {t::StringType(), t::TimestampType()},
+                                   nullptr),
+                 FunctionSignature(numeric, {t::StringType(), t::DateType()},
+                                   nullptr)},
+                strict));
+  Put(f, Scalar(postgres_translator::kPGCastToTimestampFunctionName, c,
+                {FunctionSignature(t::TimestampType(), {t::StringType()},
+                                   nullptr)},
+                strict));
+  Put(f, Scalar(postgres_translator::kPGCastToStringFunctionName, c,
+                {FunctionSignature(t::StringType(), {numeric}, nullptr),
+                 FunctionSignature(t::StringType(), {t::IntervalType()}, nullptr),
+                 FunctionSignature(t::StringType(), {t::UuidType()}, nullptr)},
+                strict));
+  Put(f, Scalar(postgres_translator::kPGTimestamptzTruncFunctionName, c,
+                {FunctionSignature(t::TimestampType(),
+                                   {t::StringType(), t::TimestampType()}, nullptr),
+                 FunctionSignature(t::TimestampType(),
+                                   {t::StringType(), t::TimestampType(),
+                                    t::StringType()},
+                                   nullptr)},
+                strict));
+}
+
+Functions* Build(googlesql::TypeFactory* type_factory,
+                 const std::string& catalog_name) {
+  auto* f = new Functions();
+  googlesql::BuiltinFunctionOptions options(SpannerLanguageOptions());
+  for (auto id : {googlesql::FN_COSINE_DISTANCE_SPARSE_INT64,
+                  googlesql::FN_COSINE_DISTANCE_SPARSE_STRING,
+                  googlesql::FN_EUCLIDEAN_DISTANCE_SPARSE_INT64,
+                  googlesql::FN_EUCLIDEAN_DISTANCE_SPARSE_STRING,
+                  googlesql::FN_INSTR_STRING, googlesql::FN_INSTR_BYTES,
+                  googlesql::FN_TRANSLATE_STRING, googlesql::FN_TRANSLATE_BYTES,
+                  googlesql::FN_INITCAP_STRING}) {
+    options.exclude_function_ids.insert(id);
+  }
+  absl::flat_hash_map<std::string, std::unique_ptr<googlesql::Function>> builtins;
+  absl::flat_hash_map<std::string, const googlesql::Type*> types_unused;
+  CHECK_OK(googlesql::GetBuiltinFunctionsAndTypes(options, *type_factory,
+                                                  builtins, types_unused));
+  for (auto& [name, function] : builtins) Put(*f, std::move(function));
+  AddSpannerFunctions(*f, type_factory, catalog_name);
+
+  // Aliases (AddFunctionAliases).
+  std::vector<std::pair<std::string, std::unique_ptr<googlesql::Function>>> aliases;
+  for (const auto& [name, original] : f->by_name) {
+    if (original->alias_name().empty()) continue;
+    googlesql::FunctionOptions fo = original->function_options();
+    std::string alias = fo.alias_name;
+    fo.set_alias_name("");
+    aliases.emplace_back(alias, std::make_unique<googlesql::Function>(
+                                    original->Name(), original->GetGroup(),
+                                    original->mode(), original->signatures(), fo));
+  }
+  for (auto& [alias, function] : aliases) {
+    f->by_name.emplace(absl::AsciiStrToLower(alias), std::move(function));
+  }
+
+  // PostgreSQL functions (AddSpannerPGFunctions): an existing name gets the
+  // extra signatures instead of being replaced (JSONB).
+  for (auto& function : postgres_translator::GetSpannerPGFunctions(catalog_name)) {
+    auto it = f->by_name.find(absl::AsciiStrToLower(function->Name()));
+    if (it == f->by_name.end()) {
+      Put(*f, std::move(function));
+      continue;
+    }
+    googlesql::FunctionOptions fo = it->second->function_options().Copy();
+    if (function->GetFunctionEvaluatorFactory() != nullptr) {
+      fo.set_evaluator_factory(function->GetFunctionEvaluatorFactory());
+    } else if (function->GetAggregateFunctionEvaluatorFactory() != nullptr) {
+      fo.set_aggregate_function_evaluator_factory(
+          function->GetAggregateFunctionEvaluatorFactory());
+    }
+    auto merged = std::make_unique<googlesql::Function>(
+        it->second->Name(), it->second->GetGroup(), it->second->mode(),
+        function->signatures(), fo);
+    for (const auto& sig : it->second->signatures()) merged->AddSignature(sig);
+    it->second = std::move(merged);
+  }
+  AddPGTimeZoneFunctions(*f, catalog_name);
+  for (auto& tvf : postgres_translator::GetSpannerPGTVFs(catalog_name)) {
+    std::string name = absl::AsciiStrToLower(tvf->FullName());
+    f->tvfs[name] = std::move(tvf);
+  }
+  return f;
+}
+
+const Functions& Shared(googlesql::TypeFactory* type_factory,
+                        const std::string& catalog_name) {
+  // Built on first use and never freed. The type factory must outlive the
+  // process (the shim passes its global one).
+  static const Functions* functions = Build(type_factory, catalog_name);
+  return *functions;
+}
+
+}  // namespace
+
+FunctionCatalog::FunctionCatalog(googlesql::TypeFactory* type_factory,
+                                 const std::string& catalog_name,
+                                 const backend::Schema* schema)
+    : latest_schema_(schema) {
+  Shared(type_factory, catalog_name);
+}
+
+void FunctionCatalog::GetFunction(const std::string& name,
+                                  const googlesql::Function** output) const {
+  const auto& f = Shared(nullptr, "").by_name;
+  auto it = f.find(absl::AsciiStrToLower(name));
+  *output = it == f.end() ? nullptr : it->second.get();
+}
+
+void FunctionCatalog::GetFunctions(
+    absl::flat_hash_set<const googlesql::Function*>* output) const {
+  for (const auto& [name, function] : Shared(nullptr, "").by_name) {
+    output->insert(function.get());
+  }
+}
+
+void FunctionCatalog::GetTableValuedFunction(
+    const std::string& name,
+    const googlesql::TableValuedFunction** output) const {
+  const auto& t = Shared(nullptr, "").tvfs;
+  auto it = t.find(absl::AsciiStrToLower(name));
+  *output = it == t.end() ? nullptr : it->second.get();
+}
+
+}  // namespace google::spanner::emulator::backend

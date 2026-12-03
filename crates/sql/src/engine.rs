@@ -896,6 +896,7 @@ impl Engine {
                     &params,
                     None,
                     db.clock().now(),
+                    database_id(&req.session),
                     mode,
                     sink,
                 )
@@ -916,6 +917,7 @@ impl Engine {
                         &params,
                         Some(rw),
                         db.clock().statement_ts(),
+                        database_id(&req.session),
                         mode,
                         sink,
                     ),
@@ -927,6 +929,7 @@ impl Engine {
                             &params,
                             rw,
                             db.clock().statement_ts(),
+                            database_id(&req.session),
                             false,
                         )
                         .inspect_err(|e| rw.dml_failed(e))?,
@@ -955,6 +958,7 @@ impl Engine {
                         &params,
                         &rw,
                         db.clock().statement_ts(),
+                        database_id(&req.session),
                         true,
                     )?;
                     match rw.commit(&state.catalog, &[]) {
@@ -978,6 +982,7 @@ impl Engine {
         params: &[Value],
         rw: Option<&ReadWriteTxn>,
         now: spanbolt_storage::Timestamp,
+        database: &str,
         mode: pb::execute_sql_request::QueryMode,
         sink: &mut dyn RowSink,
     ) -> Result<Option<pb::ResultSetStats>> {
@@ -996,6 +1001,7 @@ impl Engine {
             params,
             now,
             rw,
+            database,
             with: RefCell::new(Vec::new()),
             memo: RefCell::new(HashMap::new()),
             seq: spanbolt_storage::sequence::SeqCx::new(&state.schema, Some(&draws)),
@@ -1060,6 +1066,7 @@ impl Engine {
                         &params,
                         rw,
                         db.clock().statement_ts(),
+                        database_id(&req.session),
                         false,
                     ),
                     Body::Query { .. } => Err(Error::invalid_argument(
@@ -1161,6 +1168,13 @@ impl Engine {
             Err(_) => (0, 0),
         }
     }
+}
+
+/// The database id in a session name (`projects/p/instances/i/databases/<id>/sessions/s`).
+fn database_id(session: &str) -> &str {
+    session
+        .split_once("/databases/")
+        .map_or("", |(_, rest)| rest.split('/').next().unwrap_or(""))
 }
 
 pub fn rpc_status(e: &Error) -> spanbolt_proto::google::rpc::Status {

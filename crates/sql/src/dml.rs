@@ -782,6 +782,7 @@ pub fn check_partitioned(d: &DmlPlan, emulator_compat: bool) -> Result<()> {
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn execute(
     cat: &SqlCatalog,
     d: &DmlPlan,
@@ -789,6 +790,7 @@ pub fn execute(
     params: &[Value],
     rw: &ReadWriteTxn,
     now: Timestamp,
+    database: &str,
     partitioned: bool,
 ) -> Result<pb::ResultSet> {
     let state = rw.current_state()?;
@@ -800,6 +802,7 @@ pub fn execute(
         params,
         now,
         rw: Some(rw),
+        database,
         with: RefCell::new(Vec::new()),
         memo: RefCell::new(HashMap::new()),
         seq: spanbolt_storage::sequence::SeqCx::new(&state.schema, Some(&draws)),

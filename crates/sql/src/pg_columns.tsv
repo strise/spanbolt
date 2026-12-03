@@ -1,0 +1,578 @@
+# PostgreSQL information_schema and pg_catalog columns of cloud-spanner-emulator 1.5.59
+# (schema, table, column, type, nullable). Read from the emulator's information_schema.columns
+# and the result types of SELECT * on each pg_catalog relation.
+information_schema	change_stream_columns	change_stream_catalog	character varying	YES
+information_schema	change_stream_columns	change_stream_schema	character varying	YES
+information_schema	change_stream_columns	change_stream_name	character varying	YES
+information_schema	change_stream_columns	table_catalog	character varying	YES
+information_schema	change_stream_columns	table_schema	character varying	YES
+information_schema	change_stream_columns	table_name	character varying	YES
+information_schema	change_stream_columns	column_name	character varying	YES
+information_schema	change_stream_options	change_stream_catalog	character varying	YES
+information_schema	change_stream_options	change_stream_schema	character varying	YES
+information_schema	change_stream_options	change_stream_name	character varying	YES
+information_schema	change_stream_options	option_name	character varying	YES
+information_schema	change_stream_options	option_type	character varying	YES
+information_schema	change_stream_options	option_value	character varying	YES
+information_schema	change_stream_tables	change_stream_catalog	character varying	YES
+information_schema	change_stream_tables	change_stream_schema	character varying	YES
+information_schema	change_stream_tables	change_stream_name	character varying	YES
+information_schema	change_stream_tables	table_catalog	character varying	YES
+information_schema	change_stream_tables	table_schema	character varying	YES
+information_schema	change_stream_tables	table_name	character varying	YES
+information_schema	change_stream_tables	all_columns	character varying	YES
+information_schema	change_streams	change_stream_catalog	character varying	YES
+information_schema	change_streams	change_stream_schema	character varying	YES
+information_schema	change_streams	change_stream_name	character varying	YES
+information_schema	change_streams	all	character varying	YES
+information_schema	check_constraints	constraint_catalog	character varying	YES
+information_schema	check_constraints	constraint_schema	character varying	YES
+information_schema	check_constraints	constraint_name	character varying	YES
+information_schema	check_constraints	check_clause	character varying	YES
+information_schema	check_constraints	spanner_state	character varying	YES
+information_schema	column_column_usage	table_catalog	character varying	YES
+information_schema	column_column_usage	table_schema	character varying	YES
+information_schema	column_column_usage	table_name	character varying	YES
+information_schema	column_column_usage	column_name	character varying	YES
+information_schema	column_column_usage	dependent_column	character varying	YES
+information_schema	column_options	table_catalog	character varying	YES
+information_schema	column_options	table_schema	character varying	YES
+information_schema	column_options	table_name	character varying	YES
+information_schema	column_options	column_name	character varying	YES
+information_schema	column_options	option_name	character varying	YES
+information_schema	column_options	option_value	character varying	YES
+information_schema	column_options	option_type	character varying	YES
+information_schema	columns	table_catalog	character varying	YES
+information_schema	columns	table_schema	character varying	YES
+information_schema	columns	table_name	character varying	YES
+information_schema	columns	column_name	character varying	YES
+information_schema	columns	ordinal_position	bigint	YES
+information_schema	columns	column_default	character varying	YES
+information_schema	columns	is_nullable	character varying	YES
+information_schema	columns	data_type	character varying	YES
+information_schema	columns	character_maximum_length	bigint	YES
+information_schema	columns	character_octet_length	bigint	YES
+information_schema	columns	numeric_precision	bigint	YES
+information_schema	columns	numeric_precision_radix	bigint	YES
+information_schema	columns	numeric_scale	bigint	YES
+information_schema	columns	datetime_precision	bigint	YES
+information_schema	columns	interval_type	character varying	YES
+information_schema	columns	interval_precision	bigint	YES
+information_schema	columns	character_set_catalog	character varying	YES
+information_schema	columns	character_set_schema	character varying	YES
+information_schema	columns	character_set_name	character varying	YES
+information_schema	columns	collation_catalog	character varying	YES
+information_schema	columns	collation_schema	character varying	YES
+information_schema	columns	collation_name	character varying	YES
+information_schema	columns	domain_catalog	character varying	YES
+information_schema	columns	domain_schema	character varying	YES
+information_schema	columns	domain_name	character varying	YES
+information_schema	columns	udt_catalog	character varying	YES
+information_schema	columns	udt_schema	character varying	YES
+information_schema	columns	udt_name	character varying	YES
+information_schema	columns	scope_catalog	character varying	YES
+information_schema	columns	scope_schema	character varying	YES
+information_schema	columns	scope_name	character varying	YES
+information_schema	columns	maximum_cardinality	bigint	YES
+information_schema	columns	dtd_identifier	character varying	YES
+information_schema	columns	is_self_referencing	character varying	YES
+information_schema	columns	is_identity	character varying	YES
+information_schema	columns	identity_generation	character varying	YES
+information_schema	columns	identity_start	character varying	YES
+information_schema	columns	identity_increment	character varying	YES
+information_schema	columns	identity_maximum	character varying	YES
+information_schema	columns	identity_minimum	character varying	YES
+information_schema	columns	identity_cycle	character varying	YES
+information_schema	columns	identity_kind	character varying	YES
+information_schema	columns	identity_start_with_counter	character varying	YES
+information_schema	columns	identity_skip_range_min	character varying	YES
+information_schema	columns	identity_skip_range_max	character varying	YES
+information_schema	columns	is_generated	character varying	YES
+information_schema	columns	generation_expression	character varying	YES
+information_schema	columns	on_update_expression	character varying	YES
+information_schema	columns	is_updatable	character varying	YES
+information_schema	columns	spanner_type	character varying	YES
+information_schema	columns	is_stored	character varying	YES
+information_schema	columns	spanner_state	character varying	YES
+information_schema	columns	is_hidden	character varying	YES
+information_schema	constraint_column_usage	table_catalog	character varying	YES
+information_schema	constraint_column_usage	table_schema	character varying	YES
+information_schema	constraint_column_usage	table_name	character varying	YES
+information_schema	constraint_column_usage	column_name	character varying	YES
+information_schema	constraint_column_usage	constraint_catalog	character varying	YES
+information_schema	constraint_column_usage	constraint_schema	character varying	YES
+information_schema	constraint_column_usage	constraint_name	character varying	YES
+information_schema	constraint_table_usage	table_catalog	character varying	YES
+information_schema	constraint_table_usage	table_schema	character varying	YES
+information_schema	constraint_table_usage	table_name	character varying	YES
+information_schema	constraint_table_usage	constraint_catalog	character varying	YES
+information_schema	constraint_table_usage	constraint_schema	character varying	YES
+information_schema	constraint_table_usage	constraint_name	character varying	YES
+information_schema	database_options	catalog_name	character varying	YES
+information_schema	database_options	schema_name	character varying	YES
+information_schema	database_options	option_name	character varying	YES
+information_schema	database_options	option_type	character varying	YES
+information_schema	database_options	option_value	character varying	YES
+information_schema	index_columns	table_catalog	character varying	YES
+information_schema	index_columns	table_schema	character varying	YES
+information_schema	index_columns	table_name	character varying	YES
+information_schema	index_columns	index_name	character varying	YES
+information_schema	index_columns	index_type	character varying	YES
+information_schema	index_columns	column_name	character varying	YES
+information_schema	index_columns	ordinal_position	bigint	YES
+information_schema	index_columns	column_ordering	character varying	YES
+information_schema	index_columns	is_nullable	character varying	YES
+information_schema	index_columns	spanner_type	character varying	YES
+information_schema	indexes	table_catalog	character varying	YES
+information_schema	indexes	table_schema	character varying	YES
+information_schema	indexes	table_name	character varying	YES
+information_schema	indexes	index_name	character varying	YES
+information_schema	indexes	index_type	character varying	YES
+information_schema	indexes	parent_table_name	character varying	YES
+information_schema	indexes	is_unique	character varying	YES
+information_schema	indexes	is_null_filtered	character varying	YES
+information_schema	indexes	index_state	character varying	YES
+information_schema	indexes	spanner_is_managed	character varying	YES
+information_schema	indexes	filter	character varying	YES
+information_schema	indexes	search_partition_by	character varying[]	YES
+information_schema	indexes	search_order_by	character varying[]	YES
+information_schema	key_column_usage	constraint_catalog	character varying	YES
+information_schema	key_column_usage	constraint_schema	character varying	YES
+information_schema	key_column_usage	constraint_name	character varying	YES
+information_schema	key_column_usage	table_catalog	character varying	YES
+information_schema	key_column_usage	table_schema	character varying	YES
+information_schema	key_column_usage	table_name	character varying	YES
+information_schema	key_column_usage	column_name	character varying	YES
+information_schema	key_column_usage	ordinal_position	bigint	YES
+information_schema	key_column_usage	position_in_unique_constraint	bigint	YES
+information_schema	locality_group_options	option_name	character varying	YES
+information_schema	locality_group_options	option_value	character varying	YES
+information_schema	placement_options	placement_name	character varying	YES
+information_schema	placement_options	option_name	character varying	YES
+information_schema	placement_options	option_type	character varying	YES
+information_schema	placement_options	option_value	character varying	YES
+information_schema	placements	placement_name	character varying	YES
+information_schema	placements	is_default	character varying	YES
+information_schema	referential_constraints	constraint_catalog	character varying	YES
+information_schema	referential_constraints	constraint_schema	character varying	YES
+information_schema	referential_constraints	constraint_name	character varying	YES
+information_schema	referential_constraints	unique_constraint_catalog	character varying	YES
+information_schema	referential_constraints	unique_constraint_schema	character varying	YES
+information_schema	referential_constraints	unique_constraint_name	character varying	YES
+information_schema	referential_constraints	match_option	character varying	YES
+information_schema	referential_constraints	update_rule	character varying	YES
+information_schema	referential_constraints	delete_rule	character varying	YES
+information_schema	referential_constraints	spanner_state	character varying	YES
+information_schema	schemata	catalog_name	character varying	YES
+information_schema	schemata	schema_name	character varying	YES
+information_schema	schemata	schema_owner	character varying	YES
+information_schema	schemata	default_character_set_catalog	character varying	YES
+information_schema	schemata	default_character_set_schema	character varying	YES
+information_schema	schemata	default_character_set_name	character varying	YES
+information_schema	schemata	sql_path	character varying	YES
+information_schema	schemata	effective_timestamp	bigint	YES
+information_schema	sequences	sequence_catalog	character varying	YES
+information_schema	sequences	sequence_schema	character varying	YES
+information_schema	sequences	sequence_name	character varying	YES
+information_schema	sequences	data_type	character varying	YES
+information_schema	sequences	numeric_precision	bigint	YES
+information_schema	sequences	numeric_precision_radix	bigint	YES
+information_schema	sequences	numeric_scale	bigint	YES
+information_schema	sequences	start_value	bigint	YES
+information_schema	sequences	minimum_value	bigint	YES
+information_schema	sequences	maximum_value	bigint	YES
+information_schema	sequences	increment	bigint	YES
+information_schema	sequences	cycle_option	character varying	YES
+information_schema	sequences	sequence_kind	character varying	YES
+information_schema	sequences	counter_start_value	bigint	YES
+information_schema	sequences	skip_range_min	bigint	YES
+information_schema	sequences	skip_range_max	bigint	YES
+information_schema	spanner_statistics	catalog_name	character varying	YES
+information_schema	spanner_statistics	schema_name	character varying	YES
+information_schema	spanner_statistics	package_name	character varying	YES
+information_schema	spanner_statistics	allow_gc	character varying	YES
+information_schema	table_constraints	constraint_catalog	character varying	YES
+information_schema	table_constraints	constraint_schema	character varying	YES
+information_schema	table_constraints	constraint_name	character varying	YES
+information_schema	table_constraints	table_catalog	character varying	YES
+information_schema	table_constraints	table_schema	character varying	YES
+information_schema	table_constraints	table_name	character varying	YES
+information_schema	table_constraints	constraint_type	character varying	YES
+information_schema	table_constraints	is_deferrable	character varying	YES
+information_schema	table_constraints	initially_deferred	character varying	YES
+information_schema	table_constraints	enforced	character varying	YES
+information_schema	tables	table_catalog	character varying	YES
+information_schema	tables	table_schema	character varying	YES
+information_schema	tables	table_name	character varying	YES
+information_schema	tables	table_type	character varying	YES
+information_schema	tables	self_referencing_column_name	character varying	YES
+information_schema	tables	reference_generation	character varying	YES
+information_schema	tables	user_defined_type_catalog	character varying	YES
+information_schema	tables	user_defined_type_schema	character varying	YES
+information_schema	tables	user_defined_type_name	character varying	YES
+information_schema	tables	is_insertable_into	character varying	YES
+information_schema	tables	is_typed	character varying	YES
+information_schema	tables	commit_action	character varying	YES
+information_schema	tables	parent_table_name	character varying	YES
+information_schema	tables	on_delete_action	character varying	YES
+information_schema	tables	spanner_state	character varying	YES
+information_schema	tables	interleave_type	character varying	YES
+information_schema	tables	row_deletion_policy_expression	character varying	YES
+information_schema	views	table_catalog	character varying	YES
+information_schema	views	table_schema	character varying	YES
+information_schema	views	table_name	character varying	YES
+information_schema	views	view_definition	character varying	YES
+information_schema	views	check_option	character varying	YES
+information_schema	views	is_updatable	character varying	YES
+information_schema	views	is_insertable_into	character varying	YES
+information_schema	views	is_trigger_updatable	character varying	YES
+information_schema	views	is_trigger_deletable	character varying	YES
+information_schema	views	is_trigger_insertable_into	character varying	YES
+information_schema	views	security_type	character varying	YES
+pg_catalog	pg_am	oid	oid	YES
+pg_catalog	pg_am	amname	character varying	YES
+pg_catalog	pg_am	amtype	character varying	YES
+pg_catalog	pg_attrdef	oid	oid	YES
+pg_catalog	pg_attrdef	adrelid	oid	YES
+pg_catalog	pg_attrdef	adnum	bigint	YES
+pg_catalog	pg_attrdef	adbin	character varying	YES
+pg_catalog	pg_attribute	attrelid	oid	YES
+pg_catalog	pg_attribute	attname	character varying	YES
+pg_catalog	pg_attribute	atttypid	oid	YES
+pg_catalog	pg_attribute	attstattarget	bigint	YES
+pg_catalog	pg_attribute	attlen	bigint	YES
+pg_catalog	pg_attribute	attnum	bigint	YES
+pg_catalog	pg_attribute	attndims	bigint	YES
+pg_catalog	pg_attribute	attcacheoff	bigint	YES
+pg_catalog	pg_attribute	atttypmod	bigint	YES
+pg_catalog	pg_attribute	attbyval	boolean	YES
+pg_catalog	pg_attribute	attalign	character varying	YES
+pg_catalog	pg_attribute	attstorage	character varying	YES
+pg_catalog	pg_attribute	attcompression	character varying	YES
+pg_catalog	pg_attribute	attnotnull	boolean	YES
+pg_catalog	pg_attribute	atthasdef	boolean	YES
+pg_catalog	pg_attribute	atthasmissing	boolean	YES
+pg_catalog	pg_attribute	attidentity	character varying	YES
+pg_catalog	pg_attribute	attgenerated	character varying	YES
+pg_catalog	pg_attribute	attisdropped	boolean	YES
+pg_catalog	pg_attribute	attislocal	boolean	YES
+pg_catalog	pg_attribute	attinhcount	bigint	YES
+pg_catalog	pg_attribute	attcollation	oid	YES
+pg_catalog	pg_attribute	attoptions	character varying	YES
+pg_catalog	pg_attribute	attfdwoptions	character varying	YES
+pg_catalog	pg_available_extension_versions	name	character varying	YES
+pg_catalog	pg_available_extension_versions	version	character varying	YES
+pg_catalog	pg_available_extension_versions	installed	boolean	YES
+pg_catalog	pg_available_extension_versions	superuser	boolean	YES
+pg_catalog	pg_available_extension_versions	trusted	boolean	YES
+pg_catalog	pg_available_extension_versions	relocatable	boolean	YES
+pg_catalog	pg_available_extension_versions	schema	character varying	YES
+pg_catalog	pg_available_extension_versions	requires	character varying[]	YES
+pg_catalog	pg_available_extension_versions	comment	character varying	YES
+pg_catalog	pg_available_extensions	name	character varying	YES
+pg_catalog	pg_available_extensions	default_version	character varying	YES
+pg_catalog	pg_available_extensions	installed_version	character varying	YES
+pg_catalog	pg_available_extensions	comment	character varying	YES
+pg_catalog	pg_backend_memory_contexts	name	character varying	YES
+pg_catalog	pg_backend_memory_contexts	ident	character varying	YES
+pg_catalog	pg_backend_memory_contexts	parent	character varying	YES
+pg_catalog	pg_backend_memory_contexts	level	bigint	YES
+pg_catalog	pg_backend_memory_contexts	total_bytes	bigint	YES
+pg_catalog	pg_backend_memory_contexts	total_nblocks	bigint	YES
+pg_catalog	pg_backend_memory_contexts	free_bytes	bigint	YES
+pg_catalog	pg_backend_memory_contexts	free_chunks	bigint	YES
+pg_catalog	pg_backend_memory_contexts	used_bytes	bigint	YES
+pg_catalog	pg_class	oid	oid	YES
+pg_catalog	pg_class	relname	character varying	YES
+pg_catalog	pg_class	relnamespace	oid	YES
+pg_catalog	pg_class	reltype	oid	YES
+pg_catalog	pg_class	reloftype	oid	YES
+pg_catalog	pg_class	relowner	oid	YES
+pg_catalog	pg_class	relam	oid	YES
+pg_catalog	pg_class	relfilenode	oid	YES
+pg_catalog	pg_class	reltablespace	oid	YES
+pg_catalog	pg_class	relpages	bigint	YES
+pg_catalog	pg_class	reltuples	double precision	YES
+pg_catalog	pg_class	relallvisible	bigint	YES
+pg_catalog	pg_class	reltoastrelid	oid	YES
+pg_catalog	pg_class	relhasindex	boolean	YES
+pg_catalog	pg_class	relisshared	boolean	YES
+pg_catalog	pg_class	relpersistence	character varying	YES
+pg_catalog	pg_class	relkind	character varying	YES
+pg_catalog	pg_class	relnatts	bigint	YES
+pg_catalog	pg_class	relchecks	bigint	YES
+pg_catalog	pg_class	relhasrules	boolean	YES
+pg_catalog	pg_class	relhastriggers	boolean	YES
+pg_catalog	pg_class	relhassubclass	boolean	YES
+pg_catalog	pg_class	relrowsecurity	boolean	YES
+pg_catalog	pg_class	relforcerowsecurity	boolean	YES
+pg_catalog	pg_class	relispopulated	boolean	YES
+pg_catalog	pg_class	relreplident	character varying	YES
+pg_catalog	pg_class	relispartition	boolean	YES
+pg_catalog	pg_class	relrewrite	oid	YES
+pg_catalog	pg_class	relfrozenxid	bigint	YES
+pg_catalog	pg_class	relminmxid	bigint	YES
+pg_catalog	pg_class	reloptions	character varying	YES
+pg_catalog	pg_class	relpartbound	character varying	YES
+pg_catalog	pg_collation	oid	oid	YES
+pg_catalog	pg_collation	collname	character varying	YES
+pg_catalog	pg_collation	collnamespace	oid	YES
+pg_catalog	pg_collation	collowner	oid	YES
+pg_catalog	pg_collation	collprovider	character varying	YES
+pg_catalog	pg_collation	collisdeterministic	boolean	YES
+pg_catalog	pg_collation	collencoding	bigint	YES
+pg_catalog	pg_collation	collcollate	character varying	YES
+pg_catalog	pg_collation	collctype	character varying	YES
+pg_catalog	pg_collation	colliculocale	character varying	YES
+pg_catalog	pg_collation	collversion	character varying	YES
+pg_catalog	pg_config	name	character varying	YES
+pg_catalog	pg_config	setting	character varying	YES
+pg_catalog	pg_constraint	oid	oid	YES
+pg_catalog	pg_constraint	conname	character varying	YES
+pg_catalog	pg_constraint	connamespace	oid	YES
+pg_catalog	pg_constraint	contype	character varying	YES
+pg_catalog	pg_constraint	condeferrable	boolean	YES
+pg_catalog	pg_constraint	condeferred	boolean	YES
+pg_catalog	pg_constraint	convalidated	boolean	YES
+pg_catalog	pg_constraint	conrelid	oid	YES
+pg_catalog	pg_constraint	contypid	oid	YES
+pg_catalog	pg_constraint	conindid	oid	YES
+pg_catalog	pg_constraint	conparentid	oid	YES
+pg_catalog	pg_constraint	confrelid	oid	YES
+pg_catalog	pg_constraint	confupdtype	character varying	YES
+pg_catalog	pg_constraint	confdeltype	character varying	YES
+pg_catalog	pg_constraint	confmatchtype	character varying	YES
+pg_catalog	pg_constraint	conislocal	boolean	YES
+pg_catalog	pg_constraint	coninhcount	bigint	YES
+pg_catalog	pg_constraint	connoinherit	boolean	YES
+pg_catalog	pg_constraint	conkey	bigint[]	YES
+pg_catalog	pg_constraint	confkey	bigint[]	YES
+pg_catalog	pg_constraint	conpfeqop	oid[]	YES
+pg_catalog	pg_constraint	conppeqop	oid[]	YES
+pg_catalog	pg_constraint	conffeqop	oid[]	YES
+pg_catalog	pg_constraint	conexclop	oid[]	YES
+pg_catalog	pg_constraint	conbin	character varying	YES
+pg_catalog	pg_cursors	name	character varying	YES
+pg_catalog	pg_cursors	statement	character varying	YES
+pg_catalog	pg_cursors	is_holdable	boolean	YES
+pg_catalog	pg_cursors	is_binary	boolean	YES
+pg_catalog	pg_cursors	is_scrollable	boolean	YES
+pg_catalog	pg_cursors	creation_time	timestamp with time zone	YES
+pg_catalog	pg_description	objoid	oid	YES
+pg_catalog	pg_description	classoid	oid	YES
+pg_catalog	pg_description	objsubid	bigint	YES
+pg_catalog	pg_description	description	character varying	YES
+pg_catalog	pg_enum	oid	oid	YES
+pg_catalog	pg_enum	enumtypid	oid	YES
+pg_catalog	pg_enum	enumsortorder	double precision	YES
+pg_catalog	pg_enum	enumlabel	character varying	YES
+pg_catalog	pg_extension	oid	oid	YES
+pg_catalog	pg_extension	extname	character varying	YES
+pg_catalog	pg_extension	extowner	oid	YES
+pg_catalog	pg_extension	extnamespace	oid	YES
+pg_catalog	pg_extension	extrelocatable	boolean	YES
+pg_catalog	pg_extension	extversion	character varying	YES
+pg_catalog	pg_extension	extconfig	oid[]	YES
+pg_catalog	pg_extension	extcondition	character varying[]	YES
+pg_catalog	pg_file_settings	sourcefile	character varying	YES
+pg_catalog	pg_file_settings	sourceline	bigint	YES
+pg_catalog	pg_file_settings	seqno	bigint	YES
+pg_catalog	pg_file_settings	name	character varying	YES
+pg_catalog	pg_file_settings	setting	character varying	YES
+pg_catalog	pg_file_settings	applied	boolean	YES
+pg_catalog	pg_file_settings	error	character varying	YES
+pg_catalog	pg_hba_file_rules	line_number	bigint	YES
+pg_catalog	pg_hba_file_rules	type	character varying	YES
+pg_catalog	pg_hba_file_rules	database	character varying[]	YES
+pg_catalog	pg_hba_file_rules	user_name	character varying[]	YES
+pg_catalog	pg_hba_file_rules	address	character varying	YES
+pg_catalog	pg_hba_file_rules	netmask	character varying	YES
+pg_catalog	pg_hba_file_rules	auth_method	character varying	YES
+pg_catalog	pg_hba_file_rules	options	character varying[]	YES
+pg_catalog	pg_hba_file_rules	error	character varying	YES
+pg_catalog	pg_index	indexrelid	oid	YES
+pg_catalog	pg_index	indrelid	oid	YES
+pg_catalog	pg_index	indnatts	bigint	YES
+pg_catalog	pg_index	indnkeyatts	bigint	YES
+pg_catalog	pg_index	indisunique	boolean	YES
+pg_catalog	pg_index	indisprimary	boolean	YES
+pg_catalog	pg_index	indisexclusion	boolean	YES
+pg_catalog	pg_index	indimmediate	boolean	YES
+pg_catalog	pg_index	indisclustered	boolean	YES
+pg_catalog	pg_index	indisvalid	boolean	YES
+pg_catalog	pg_index	indcheckxmin	boolean	YES
+pg_catalog	pg_index	indisready	boolean	YES
+pg_catalog	pg_index	indislive	boolean	YES
+pg_catalog	pg_index	indisreplident	boolean	YES
+pg_catalog	pg_index	indkey	bigint[]	YES
+pg_catalog	pg_index	indcollation	bigint[]	YES
+pg_catalog	pg_index	indclass	bigint[]	YES
+pg_catalog	pg_index	indoption	bigint[]	YES
+pg_catalog	pg_index	indexprs	character varying	YES
+pg_catalog	pg_index	indpred	character varying	YES
+pg_catalog	pg_indexes	schemaname	character varying	YES
+pg_catalog	pg_indexes	tablename	character varying	YES
+pg_catalog	pg_indexes	indexname	character varying	YES
+pg_catalog	pg_indexes	tablespace	character varying	YES
+pg_catalog	pg_indexes	indexdef	character varying	YES
+pg_catalog	pg_language	oid	oid	YES
+pg_catalog	pg_language	lanname	character varying	YES
+pg_catalog	pg_language	lanowner	oid	YES
+pg_catalog	pg_language	lanispl	boolean	YES
+pg_catalog	pg_language	lanpltrusted	boolean	YES
+pg_catalog	pg_language	lanplcallfoid	oid	YES
+pg_catalog	pg_language	laninline	oid	YES
+pg_catalog	pg_language	lanvalidator	oid	YES
+pg_catalog	pg_language	lanacl	character varying	YES
+pg_catalog	pg_matviews	schemaname	character varying	YES
+pg_catalog	pg_matviews	matviewname	character varying	YES
+pg_catalog	pg_matviews	matviewowner	character varying	YES
+pg_catalog	pg_matviews	tablespace	character varying	YES
+pg_catalog	pg_matviews	hasindexes	boolean	YES
+pg_catalog	pg_matviews	ispopulated	boolean	YES
+pg_catalog	pg_matviews	definition	character varying	YES
+pg_catalog	pg_namespace	oid	oid	YES
+pg_catalog	pg_namespace	nspname	character varying	YES
+pg_catalog	pg_namespace	nspowner	oid	YES
+pg_catalog	pg_policies	schemaname	character varying	YES
+pg_catalog	pg_policies	tablename	character varying	YES
+pg_catalog	pg_policies	policyname	character varying	YES
+pg_catalog	pg_policies	permissive	character varying	YES
+pg_catalog	pg_policies	roles	character varying[]	YES
+pg_catalog	pg_policies	cmd	character varying	YES
+pg_catalog	pg_policies	qual	character varying	YES
+pg_catalog	pg_policies	with_check	character varying	YES
+pg_catalog	pg_prepared_xacts	transaction	bigint	YES
+pg_catalog	pg_prepared_xacts	gid	character varying	YES
+pg_catalog	pg_prepared_xacts	prepared	timestamp with time zone	YES
+pg_catalog	pg_prepared_xacts	owner	character varying	YES
+pg_catalog	pg_prepared_xacts	database	character varying	YES
+pg_catalog	pg_proc	oid	oid	YES
+pg_catalog	pg_proc	proname	character varying	YES
+pg_catalog	pg_proc	pronamespace	oid	YES
+pg_catalog	pg_proc	proowner	oid	YES
+pg_catalog	pg_proc	prolang	oid	YES
+pg_catalog	pg_proc	procost	double precision	YES
+pg_catalog	pg_proc	prorows	double precision	YES
+pg_catalog	pg_proc	provariadic	oid	YES
+pg_catalog	pg_proc	prokind	character varying	YES
+pg_catalog	pg_proc	prosecdef	boolean	YES
+pg_catalog	pg_proc	proleakproof	boolean	YES
+pg_catalog	pg_proc	proisstrict	boolean	YES
+pg_catalog	pg_proc	proretset	boolean	YES
+pg_catalog	pg_proc	provolatile	character varying	YES
+pg_catalog	pg_proc	proparallel	character varying	YES
+pg_catalog	pg_proc	pronargs	bigint	YES
+pg_catalog	pg_proc	pronargdefaults	bigint	YES
+pg_catalog	pg_proc	prorettype	oid	YES
+pg_catalog	pg_proc	proargtypes	oid[]	YES
+pg_catalog	pg_proc	proallargtypes	oid[]	YES
+pg_catalog	pg_proc	proargmodes	character varying[]	YES
+pg_catalog	pg_proc	proargnames	character varying[]	YES
+pg_catalog	pg_proc	proargdefaults	character varying	YES
+pg_catalog	pg_proc	protrftypes	oid[]	YES
+pg_catalog	pg_proc	prosrc	character varying	YES
+pg_catalog	pg_proc	probin	character varying	YES
+pg_catalog	pg_proc	prosqlbody	character varying	YES
+pg_catalog	pg_proc	proconfig	character varying[]	YES
+pg_catalog	pg_publication_tables	pubname	character varying	YES
+pg_catalog	pg_publication_tables	schemaname	character varying	YES
+pg_catalog	pg_publication_tables	tablename	character varying	YES
+pg_catalog	pg_range	rngtypid	oid	YES
+pg_catalog	pg_range	rngsubtype	oid	YES
+pg_catalog	pg_range	rngmultitypid	oid	YES
+pg_catalog	pg_range	rngcollation	oid	YES
+pg_catalog	pg_range	rngsubopc	oid	YES
+pg_catalog	pg_range	rngcanonical	bigint	YES
+pg_catalog	pg_range	rngsubdiff	bigint	YES
+pg_catalog	pg_roles	rolname	character varying	YES
+pg_catalog	pg_roles	rolsuper	boolean	YES
+pg_catalog	pg_roles	rolinherit	boolean	YES
+pg_catalog	pg_roles	rolcreaterole	boolean	YES
+pg_catalog	pg_roles	rolcreatedb	boolean	YES
+pg_catalog	pg_roles	rolcanlogin	boolean	YES
+pg_catalog	pg_roles	rolreplication	boolean	YES
+pg_catalog	pg_roles	rolconnlimit	bigint	YES
+pg_catalog	pg_roles	rolpassword	character varying	YES
+pg_catalog	pg_roles	rolvaliduntil	timestamp with time zone	YES
+pg_catalog	pg_roles	rolbypassrls	boolean	YES
+pg_catalog	pg_roles	rolconfig	character varying[]	YES
+pg_catalog	pg_roles	oid	oid	YES
+pg_catalog	pg_rules	schemaname	character varying	YES
+pg_catalog	pg_rules	tablename	character varying	YES
+pg_catalog	pg_rules	rulename	character varying	YES
+pg_catalog	pg_rules	definition	character varying	YES
+pg_catalog	pg_sequence	seqrelid	oid	YES
+pg_catalog	pg_sequence	seqtypid	oid	YES
+pg_catalog	pg_sequence	seqstart	bigint	YES
+pg_catalog	pg_sequence	seqincrement	bigint	YES
+pg_catalog	pg_sequence	seqmax	bigint	YES
+pg_catalog	pg_sequence	seqmin	bigint	YES
+pg_catalog	pg_sequence	seqcache	bigint	YES
+pg_catalog	pg_sequence	seqcycle	boolean	YES
+pg_catalog	pg_sequences	schemaname	character varying	YES
+pg_catalog	pg_sequences	sequencename	character varying	YES
+pg_catalog	pg_sequences	sequenceowner	character varying	YES
+pg_catalog	pg_sequences	start_value	bigint	YES
+pg_catalog	pg_sequences	min_value	bigint	YES
+pg_catalog	pg_sequences	max_value	bigint	YES
+pg_catalog	pg_sequences	increment_by	bigint	YES
+pg_catalog	pg_sequences	cycle	boolean	YES
+pg_catalog	pg_sequences	cache_size	bigint	YES
+pg_catalog	pg_sequences	last_value	bigint	YES
+pg_catalog	pg_settings	name	character varying	YES
+pg_catalog	pg_settings	setting	character varying	YES
+pg_catalog	pg_settings	unit	character varying	YES
+pg_catalog	pg_settings	category	character varying	YES
+pg_catalog	pg_settings	short_desc	character varying	YES
+pg_catalog	pg_settings	extra_desc	character varying	YES
+pg_catalog	pg_settings	context	character varying	YES
+pg_catalog	pg_settings	vartype	character varying	YES
+pg_catalog	pg_settings	source	character varying	YES
+pg_catalog	pg_settings	min_val	character varying	YES
+pg_catalog	pg_settings	max_val	character varying	YES
+pg_catalog	pg_settings	enumvals	character varying[]	YES
+pg_catalog	pg_settings	boot_val	character varying	YES
+pg_catalog	pg_settings	reset_val	character varying	YES
+pg_catalog	pg_settings	sourcefile	character varying	YES
+pg_catalog	pg_settings	sourceline	bigint	YES
+pg_catalog	pg_settings	pending_restart	boolean	YES
+pg_catalog	pg_shmem_allocations	name	character varying	YES
+pg_catalog	pg_shmem_allocations	off	bigint	YES
+pg_catalog	pg_shmem_allocations	size	bigint	YES
+pg_catalog	pg_shmem_allocations	allocated_size	bigint	YES
+pg_catalog	pg_tables	schemaname	character varying	YES
+pg_catalog	pg_tables	tablename	character varying	YES
+pg_catalog	pg_tables	tableowner	character varying	YES
+pg_catalog	pg_tables	tablespace	character varying	YES
+pg_catalog	pg_tables	hasindexes	boolean	YES
+pg_catalog	pg_tables	hasrules	boolean	YES
+pg_catalog	pg_tables	hastriggers	boolean	YES
+pg_catalog	pg_tables	rowsecurity	boolean	YES
+pg_catalog	pg_type	oid	oid	YES
+pg_catalog	pg_type	typname	character varying	YES
+pg_catalog	pg_type	typnamespace	oid	YES
+pg_catalog	pg_type	typowner	oid	YES
+pg_catalog	pg_type	typlen	bigint	YES
+pg_catalog	pg_type	typbyval	boolean	YES
+pg_catalog	pg_type	typtype	character varying	YES
+pg_catalog	pg_type	typcategory	character varying	YES
+pg_catalog	pg_type	typispreferred	boolean	YES
+pg_catalog	pg_type	typisdefined	boolean	YES
+pg_catalog	pg_type	typdelim	character varying	YES
+pg_catalog	pg_type	typrelid	oid	YES
+pg_catalog	pg_type	typelem	oid	YES
+pg_catalog	pg_type	typarray	oid	YES
+pg_catalog	pg_type	typalign	character varying	YES
+pg_catalog	pg_type	typstorage	character varying	YES
+pg_catalog	pg_type	typnotnull	boolean	YES
+pg_catalog	pg_type	typbasetype	oid	YES
+pg_catalog	pg_type	typtypmod	bigint	YES
+pg_catalog	pg_type	typndims	bigint	YES
+pg_catalog	pg_type	typcollation	oid	YES
+pg_catalog	pg_type	typdefaultbin	character varying	YES
+pg_catalog	pg_type	typdefault	character varying	YES
+pg_catalog	pg_views	schemaname	character varying	YES
+pg_catalog	pg_views	viewname	character varying	YES
+pg_catalog	pg_views	viewowner	character varying	YES
+pg_catalog	pg_views	definition	character varying	YES

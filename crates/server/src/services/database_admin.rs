@@ -94,6 +94,14 @@ pub fn apply_ddl(
             steps.push((schema.clone(), checks));
         }
     }
+    if schema.dialect == Dialect::PostgreSql
+        && let Ok(pg) = spanbolt_storage::pg::pg_ddl()
+    {
+        pg.after_batch(&mut schema);
+        if let Some(last) = steps.last_mut() {
+            last.0 = schema.clone();
+        }
+    }
     if !has_rows {
         return state
             .with_schema_drawing(schema, now, draws)
@@ -423,6 +431,7 @@ fn apply_pg_schema(
         Err(e) if e.code() != tonic::Code::Unimplemented => return Err(e),
         _ => {}
     }
+    pg.after_apply(schema, &stmt);
     check_index_determinism(schema, &stmt)?;
     Ok(checks)
 }

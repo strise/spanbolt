@@ -63,9 +63,13 @@ the C ABI.
   (`crates/storage/src/pg_numeric.rs`), jsonb as normalised text (`pg_jsonb.rs`) and oid as an
   INT64 typed `PG.OID`; casts between them and the plain types are in `crates/sql/src/func_pg.rs`.
   Arithmetic, jsonb operators and the other `pg.*` functions on them are UNIMPLEMENTED until #230.
-- The emulator groups numeric values by their text (`GROUP BY` puts `1.5` and `1.50` apart);
-  Cloud Spanner and spanbolt group by value, also under `--emulator-compat`
-  (`pg/numeric/group_by_value`).
+- The emulator hashes numerics by their text in GROUP BY, DISTINCT, equality joins and
+  UNION/INTERSECT/EXCEPT, so `1.5` and `1.50` stay apart there; `=` and `IN` compare by value.
+  `--emulator-compat` does the same (`Key::grouping` in `crates/sql/src/value_ops.rs`); Cloud
+  Spanner and spanbolt's default compare by value everywhere (`pg/numeric/*_by_value`). Not copied:
+  with `ORDER BY` on the grouping column the emulator merged `1.5` with `1.50` but not `0` with
+  `0.0` in one probe, which no rule explains. Production refuses `count` over a numeric
+  (`Postgres function count(numeric) is not supported`), and so does the default mode.
 - Every translation calls `SetLatestSchema` on spanner_pg's process-wide system catalog, with the
   schema its function catalog carries. Ours carries none (`nullptr`), so concurrent translations
   against different databases don't interfere. If database state is ever needed (default time

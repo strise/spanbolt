@@ -297,12 +297,12 @@ impl Op for Aggregate {
             for g in &self.group {
                 gk.push(g(cx, &e)?);
             }
-            let key = Key(gk);
+            let key = Key::grouping(gk.clone(), cx.cat.emulator_compat);
             let idx = match groups.get(&key) {
                 Some(&i) => i,
                 None => {
                     let i = order.len();
-                    order.push((key.0.clone(), self.aggs.iter().map(Acc::new).collect()));
+                    order.push((gk, self.aggs.iter().map(Acc::new).collect()));
                     groups.insert(key, i);
                     i
                 }
@@ -372,7 +372,8 @@ fn finish(cx: &Cx, env: &Env, spec: &AggSpec, acc: Acc) -> Result<Value> {
     }
     if spec.distinct {
         let mut seen = HashSet::new();
-        rows.retain(|(a, _)| seen.insert(Key(a[..1.min(a.len())].to_vec())));
+        let text = cx.cat.emulator_compat;
+        rows.retain(|(a, _)| seen.insert(Key::grouping(a[..1.min(a.len())].to_vec(), text)));
     }
     if !spec.order.is_empty() {
         rows.sort_by(|a, b| compare_keys(&spec.order, &a.1, &b.1));

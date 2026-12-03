@@ -1,5 +1,5 @@
-//! PostgreSQL-dialect databases over gRPC: CreateDatabase, DDL, GetDatabaseDdl, clones and
-//! snapshots.
+//! PostgreSQL-dialect databases over gRPC: CreateDatabase, DDL, GetDatabaseDdl, clones,
+//! snapshots, queries and DML.
 #![cfg(feature = "googlesql")]
 
 use std::sync::Arc;
@@ -284,32 +284,255 @@ async fn clone_and_snapshot_keep_the_dialect_and_schema() {
     .unwrap_or_else(|e| panic!("{e}"));
 }
 
+impl Env {
+    async fn session(&self, db: &str) -> String {
+        SpannerClient::new(self.channel.clone())
+            .create_session(pb::CreateSessionRequest {
+                database: format!("{INST}/databases/{db}"),
+                session: None,
+            })
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .into_inner()
+            .name
+    }
+}
+
+fn begin_rw() -> Option<pb::TransactionSelector> {
+    Some(pb::TransactionSelector {
+        selector: Some(pb::transaction_selector::Selector::Begin(
+            pb::TransactionOptions {
+                mode: Some(pb::transaction_options::Mode::ReadWrite(Default::default())),
+                ..Default::default()
+            },
+        )),
+    })
+}
+
+fn text(v: &prost_types::Value) -> String {
+    use prost_types::value::Kind;
+    match &v.kind {
+        Some(Kind::StringValue(s)) => s.clone(),
+        Some(Kind::NumberValue(n)) => n.to_string(),
+        Some(Kind::BoolValue(b)) => b.to_string(),
+        _ => "NULL".into(),
+    }
+}
+
+fn rows(rows: &[prost_types::ListValue]) -> Vec<String> {
+    rows.iter()
+        .map(|r| r.values.iter().map(text).collect::<Vec<_>>().join("|"))
+        .collect()
+}
+
 #[tokio::test]
-async fn sql_on_a_postgresql_database_is_unimplemented() {
+async fn queries_dml_streaming_and_partitions() {
     let env = env(false).await;
-    env.create("pgdb", &[SINGERS])
+    // Production takes no schema with CreateDatabase on a PostgreSQL database.
+    env.create("pgdb", &[])
         .await
         .unwrap_or_else(|e| panic!("{e}"));
+    env.ddl("pgdb", &[SINGERS])
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let session = env.session("pgdb").await;
     let mut sp = SpannerClient::new(env.channel.clone());
-    let session = sp
-        .create_session(pb::CreateSessionRequest {
-            database: format!("{INST}/databases/pgdb"),
-            session: None,
+    let rs = sp
+        .execute_sql(pb::ExecuteSqlRequest {
+            session: session.clone(),
+            transaction: begin_rw(),
+            sql: "INSERT INTO singers (id, name) VALUES ($1, 'Ann'), (2, 'Bob') \
+                  RETURNING id, score"
+                .into(),
+            params: Some(prost_types::Struct {
+                fields: [(
+                    "p1".to_string(),
+                    prost_types::Value {
+                        kind: Some(prost_types::value::Kind::StringValue("1".into())),
+                    },
+                )]
+                .into(),
+            }),
+            ..Default::default()
+        })
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .into_inner();
+    assert_eq!(rows(&rs.rows), ["1|2", "2|2"]);
+    let txn = rs.metadata.and_then(|m| m.transaction).map(|t| t.id);
+    sp.commit(pb::CommitRequest {
+        session: session.clone(),
+        transaction: txn.map(pb::commit_request::Transaction::TransactionId),
+        ..Default::default()
+    })
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let sql = "SELECT id, name FROM singers ORDER BY name DESC NULLS LAST";
+    let mut stream = sp
+        .execute_streaming_sql(pb::ExecuteSqlRequest {
+            session: session.clone(),
+            sql: sql.into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .into_inner();
+    let mut values = Vec::new();
+    while let Some(part) = stream.message().await.unwrap_or_else(|e| panic!("{e}")) {
+        assert!(!part.chunked_value);
+        values.extend(part.values.iter().map(text));
+    }
+    assert_eq!(values, ["2", "Bob", "1", "Ann"]);
+
+    let ro = sp
+        .begin_transaction(pb::BeginTransactionRequest {
+            session: session.clone(),
+            options: Some(pb::TransactionOptions {
+                mode: Some(pb::transaction_options::Mode::ReadOnly(Default::default())),
+                ..Default::default()
+            }),
+            ..Default::default()
         })
         .await
         .unwrap_or_else(|e| panic!("{e}"))
         .into_inner()
-        .name;
-    let e = sp
-        .execute_sql(pb::ExecuteSqlRequest {
-            session,
-            sql: "SELECT 1".into(),
+        .id;
+    let selector = Some(pb::TransactionSelector {
+        selector: Some(pb::transaction_selector::Selector::Id(ro)),
+    });
+    let parts = sp
+        .partition_query(pb::PartitionQueryRequest {
+            session: session.clone(),
+            transaction: selector.clone(),
+            sql: "SELECT name FROM singers WHERE id = 2".into(),
             ..Default::default()
         })
         .await
-        .err()
-        .map(|e| e.code());
-    assert_eq!(e, Some(Code::Unimplemented));
+        .unwrap_or_else(|e| panic!("{e}"))
+        .into_inner()
+        .partitions;
+    assert_eq!(parts.len(), 1);
+    let rs = sp
+        .execute_sql(pb::ExecuteSqlRequest {
+            session,
+            transaction: selector,
+            sql: "SELECT name FROM singers WHERE id = 2".into(),
+            partition_token: parts[0].partition_token.clone(),
+            ..Default::default()
+        })
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .into_inner();
+    assert_eq!(rows(&rs.rows), ["Bob"]);
+}
+
+/// Queries on two databases that share a table name but not its columns translate in parallel,
+/// each against its own schema (#240: database state goes only in the per-call catalog). Each
+/// statement text is new, so every query is translated rather than served from the plan cache.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn parallel_queries_on_two_databases_see_their_own_schema() {
+    let env = Arc::new(env(false).await);
+    for (db, table) in [
+        (
+            "qa",
+            "CREATE TABLE t (id bigint PRIMARY KEY, v bigint, only_a bigint)",
+        ),
+        (
+            "qb",
+            "CREATE TABLE t (id bigint PRIMARY KEY, v text, only_b bool)",
+        ),
+    ] {
+        env.create(db, &[]).await.unwrap_or_else(|e| panic!("{e}"));
+        env.ddl(db, &[table])
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    for (db, row) in [("qa", "(1, 7, 8)"), ("qb", "(1, 'seven', true)")] {
+        let session = env.session(db).await;
+        let mut sp = SpannerClient::new(env.channel.clone());
+        let rs = sp
+            .execute_sql(pb::ExecuteSqlRequest {
+                session: session.clone(),
+                transaction: begin_rw(),
+                sql: format!("INSERT INTO t VALUES {row}"),
+                ..Default::default()
+            })
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .into_inner();
+        sp.commit(pb::CommitRequest {
+            session,
+            transaction: rs
+                .metadata
+                .and_then(|m| m.transaction)
+                .map(|t| pb::commit_request::Transaction::TransactionId(t.id)),
+            ..Default::default()
+        })
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    }
+    let mut tasks = Vec::new();
+    for i in 0..32 {
+        let env = env.clone();
+        tasks.push(tokio::spawn(async move {
+            let a = i % 2 == 0;
+            let db = if a { "qa" } else { "qb" };
+            let session = env.session(db).await;
+            let mut sp = SpannerClient::new(env.channel.clone());
+            let mut failures = Vec::new();
+            for j in 0..8 {
+                let (mine, other) = if a {
+                    ("only_a", "only_b")
+                } else {
+                    ("only_b", "only_a")
+                };
+                let rs = sp
+                    .execute_sql(pb::ExecuteSqlRequest {
+                        session: session.clone(),
+                        sql: format!("SELECT v, {mine}, {i} * 100 + {j} AS k FROM t WHERE id = 1"),
+                        ..Default::default()
+                    })
+                    .await;
+                match rs {
+                    Ok(rs) => {
+                        let rs = rs.into_inner();
+                        let code = rs
+                            .metadata
+                            .and_then(|m| m.row_type)
+                            .and_then(|t| t.fields.first().and_then(|f| f.r#type.clone()))
+                            .map(|t| t.code);
+                        let want = if a {
+                            (pb::TypeCode::Int64, format!("7|8|{}", i * 100 + j))
+                        } else {
+                            (pb::TypeCode::String, format!("seven|true|{}", i * 100 + j))
+                        };
+                        if code != Some(want.0 as i32) || rows(&rs.rows) != [want.1.clone()] {
+                            failures.push(format!("{db}: {code:?} {:?}", rows(&rs.rows)));
+                        }
+                    }
+                    Err(e) => failures.push(format!("{db}: {e}")),
+                }
+                let wrong = sp
+                    .execute_sql(pb::ExecuteSqlRequest {
+                        session: session.clone(),
+                        sql: format!("SELECT {other}, {i} * 100 + {j} FROM t"),
+                        ..Default::default()
+                    })
+                    .await
+                    .err()
+                    .map(|e| e.code());
+                if wrong != Some(Code::InvalidArgument) {
+                    failures.push(format!("{db} saw {other}: {wrong:?}"));
+                }
+            }
+            failures
+        }));
+    }
+    for t in tasks {
+        let failures = t.await.unwrap_or_else(|e| panic!("{e}"));
+        assert!(failures.is_empty(), "{failures:?}");
+    }
 }
 
 /// spanner_pg keeps a process-wide "latest schema" in its function catalog. Translations against

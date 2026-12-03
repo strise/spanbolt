@@ -589,16 +589,9 @@ fn mutations_label(ms: &[pb::Mutation]) -> String {
 }
 
 impl SpannerService {
-    /// The session `name`, for a query, read or write. A PostgreSQL database takes DDL only
-    /// until its queries and mutations land (#228).
+    /// The session `name`, for a query, read or write.
     fn data_session(&self, name: &str) -> Result<Arc<Session>, Status> {
-        let session = self.emu.session(name)?;
-        if session.db.latest().state.schema.dialect == spanbolt_ddl::Dialect::PostgreSql {
-            return Err(unimplemented(
-                "Querying, reading or writing a PostgreSQL-dialect database",
-            ));
-        }
-        Ok(session)
+        self.emu.session(name)
     }
 
     /// ExecuteStreamingSql, with each PartialResultSet already encoded (see [`crate::wire`]).

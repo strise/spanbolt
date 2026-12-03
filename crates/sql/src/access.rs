@@ -283,8 +283,8 @@ impl Op for TableScan {
                 let mut buf = Vec::with_capacity(32);
                 Ok(Box::new(entries.filter_map(move |entry| {
                     buf.clear();
-                    for (&p, &desc) in pk_entry_pos.iter().zip(&tm.pk_desc) {
-                        if let Err(e) = encode_part(&mut buf, &entry[p], desc) {
+                    for (&p, &order) in pk_entry_pos.iter().zip(&tm.pk_order) {
+                        if let Err(e) = encode_part(&mut buf, &entry[p], order) {
                             return Some(Err(e));
                         }
                     }

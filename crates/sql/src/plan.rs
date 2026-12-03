@@ -135,11 +135,15 @@ fn concat_operands<'a>(
     }
 }
 
-/// Production Spanner's error for an ORDER BY item with a non-default NULLS order: only
-/// `ASC NULLS FIRST` and `DESC NULLS LAST` are accepted.
-fn check_null_order(it: &ResolvedOrderByItemProto) -> Result<bool> {
+/// Whether an ORDER BY item sorts NULLs first. A GoogleSQL statement gets production Spanner's
+/// error for a non-default NULLS order: only `ASC NULLS FIRST` and `DESC NULLS LAST` are
+/// accepted. PostgreSQL's `NULLS FIRST`/`LAST` work in either direction; its default is
+/// `ASC NULLS LAST`, which the translator spells out.
+fn check_null_order(it: &ResolvedOrderByItemProto, pg: bool) -> Result<bool> {
     let desc = it.is_descending == Some(true);
     match it.null_order.and_then(|n| NullOrderMode::try_from(n).ok()) {
+        Some(NullOrderMode::NullsFirst) if pg => Ok(true),
+        Some(NullOrderMode::NullsLast) if pg => Ok(false),
         Some(NullOrderMode::NullsFirst) if desc => Err(non_default_null_order()),
         Some(NullOrderMode::NullsLast) if !desc => Err(non_default_null_order()),
         _ => Ok(!desc),
@@ -987,6 +991,11 @@ impl<'c> Planner<'c> {
         }
     }
 
+    /// The statement is PostgreSQL, translated by spanner_pg.
+    pub fn pg(&self) -> bool {
+        self.cat.schema.dialect == spanbolt_ddl::Dialect::PostgreSql
+    }
+
     /// Checks a statement's own hints and sets the rules for the hints inside it.
     pub fn statement_hints(&mut self, node: Node, hints: &[ResolvedOptionProto]) -> Result<()> {
         self.hint_rules = HintRules::statement(self.opts.emulator_compat, hints)?;
@@ -1366,7 +1375,7 @@ impl<'c> Planner<'c> {
                 .find(id)
                 .ok_or_else(|| Error::internal("ORDER BY column not found"))?;
             let desc = it.is_descending == Some(true);
-            let nulls_first = check_null_order(it)?;
+            let nulls_first = check_null_order(it, self.pg())?;
             keys.push(SortKey {
                 expr: Arc::new(move |_: &Cx, e: &Env| Ok(e.get(d, i).clone())),
                 desc,
@@ -1725,9 +1734,9 @@ impl<'c> Planner<'c> {
                 }
             }
         };
-        let key_desc: Vec<bool> = match source_ix {
-            None => tm.pk_desc.clone(),
-            Some(ix) => storage.index(ix).key_desc.clone(),
+        let key_order: Vec<spanbolt_storage::key::SortOrder> = match source_ix {
+            None => tm.pk_order.clone(),
+            Some(ix) => storage.index(ix).key_order.clone(),
         };
         // A key or range bound that reads the outer row makes the scan a per-row lookup already.
         let access_correlated = choice.parts.iter().any(|p| match p {
@@ -1755,7 +1764,7 @@ impl<'c> Planner<'c> {
         let range = match choice.range {
             None => None,
             Some((lo, hi)) => {
-                let desc = key_desc.get(parts.len()).copied().unwrap_or(false);
+                let desc = key_order.get(parts.len()).is_some_and(|o| o.is_desc());
                 let mut b = |x: Option<(&AnyResolvedExprProto, bool)>| -> Result<Option<Bound>> {
                     x.map(|(e, inclusive)| {
                         Ok(Bound {
@@ -2376,7 +2385,10 @@ impl<'c> Planner<'c> {
             return Err(unimplemented("This aggregate modifier"));
         }
         crate::validate::function(full_fn_name(base))?;
-        let kind = AggKind::parse(fn_name(base))?;
+        let kind = match AggKind::parse(fn_name(base))? {
+            AggKind::PgAvg if !self.opts.emulator_compat => AggKind::PgMean,
+            kind => kind,
+        };
         let mut args = Vec::new();
         for a in &base.argument_list {
             args.push(self.expr(a, scope)?);
@@ -2388,7 +2400,7 @@ impl<'c> Planner<'c> {
                 .find(id)
                 .ok_or_else(|| Error::internal("aggregate ORDER BY column not found"))?;
             let desc = it.is_descending == Some(true);
-            let nulls_first = check_null_order(it)?;
+            let nulls_first = check_null_order(it, self.pg())?;
             order.push(SortKey {
                 expr: Arc::new(move |_: &Cx, e: &Env| Ok(e.get(d, i).clone())),
                 desc,
@@ -2907,6 +2919,9 @@ impl<'c> Planner<'c> {
         };
         if let Some(ev) = self.graph_call(&name, b, scope)? {
             return Ok(ev);
+        }
+        if let Some(v) = crate::func_pg::numeric_literal_cast(&name, b, self.opts.emulator_compat) {
+            return Ok(Arc::new(move |_: &Cx, _: &Env| v.clone()));
         }
         let safe = b.error_mode.and_then(|m| ErrorMode::try_from(m).ok())
             == Some(ErrorMode::SafeErrorMode);

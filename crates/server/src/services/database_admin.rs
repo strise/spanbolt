@@ -21,6 +21,9 @@ pub struct DatabaseAdminService {
 
 const TYPE_PREFIX: &str = "type.googleapis.com/google.spanner.admin.database.v1.";
 
+/// Cloud Spanner's error for a PostgreSQL create statement without a valid database id.
+const PG_INVALID_CREATE: &str = "Invalid create statement. Database ids should be 2-30 characters long, contain only lowercase letters, numbers, underscores or hyphens, start with a letter and cannot end with an underscore or hyphen. Example of valid create statement: CREATE DATABASE \"my-database\"";
+
 /// `emulator_compat`: the emulator leaves `version_retention_period` empty; production reports
 /// the option, or its default of one hour.
 fn to_proto(entry: &DatabaseEntry, emulator_compat: bool) -> da::Database {
@@ -517,10 +520,26 @@ impl DatabaseAdmin for DatabaseAdminService {
     ) -> Result<Response<Operation>, Status> {
         let req = req.into_inner();
         let postgresql = req.database_dialect == da::DatabaseDialect::Postgresql as i32;
+        let compat = self.emu.emulator_compat;
         let id = if postgresql {
-            spanbolt_storage::pg::pg_ddl()
-                .and_then(|pg| pg.database_id(&req.create_statement))
-                .map_err(to_status)?
+            let pg = spanbolt_storage::pg::pg_ddl().map_err(to_status)?;
+            let id = pg.database_id(&req.create_statement);
+            if compat {
+                id.map_err(to_status)?
+            } else {
+                // Cloud Spanner words every bad create statement of a PostgreSQL database alike,
+                // and takes its schema only through UpdateDatabaseDdl (the emulator applies it).
+                let id = match id {
+                    Ok(id) if names::validate_database_id(&id).is_ok() => id,
+                    _ => return Err(Status::invalid_argument(PG_INVALID_CREATE)),
+                };
+                if !req.extra_statements.is_empty() {
+                    return Err(Status::invalid_argument(
+                        "DDL statements other than <CREATE DATABASE> are not allowed in database creation request for PostgreSQL-enabled databases.",
+                    ));
+                }
+                id
+            }
         } else {
             names::parse_create_database(&req.create_statement)?
         };

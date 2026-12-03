@@ -1,6 +1,7 @@
 //! A PostgreSQL database's system relations: `information_schema` and the `pg_catalog` views
 //! without `oid` columns. Production's relations and columns (`pg_columns_spanner.tsv`) by default,
-//! the emulator's (1.5.59, `pg_columns.tsv`) with `--emulator-compat`.
+//! the emulator's (1.5.59, `pg_columns.tsv`) with `--emulator-compat`. Production also lists its
+//! `spanner_sys` views and their columns (`pg_spanner_sys_columns.tsv`) in information_schema.
 //!
 //! The emulator builds both dialects' INFORMATION_SCHEMA in one pass with spelling switches
 //! (`backend/query/information_schema_catalog.cc`), so most relations reuse the GoogleSQL rows
@@ -128,12 +129,14 @@ fn pg_type_of_ddl(t: &str) -> String {
         "INT64" => ColumnType::Int64,
         "FLOAT32" => ColumnType::Float32,
         "FLOAT64" => ColumnType::Float64,
-        "NUMERIC" | "PG.NUMERIC" => ColumnType::Numeric,
+        "NUMERIC" => ColumnType::Numeric,
+        "PG.NUMERIC" => ColumnType::PgNumeric,
+        "PG.JSONB" => ColumnType::PgJsonb,
         "STRING" => ColumnType::String(len),
         "BYTES" => ColumnType::Bytes(len),
         "DATE" => ColumnType::Date,
         "TIMESTAMP" => ColumnType::Timestamp,
-        "JSON" | "PG.JSONB" => ColumnType::Json,
+        "JSON" => ColumnType::Json,
         "INTERVAL" => ColumnType::Interval,
         "UUID" => ColumnType::Uuid,
         "TOKENLIST" => ColumnType::TokenList,
@@ -142,7 +145,7 @@ fn pg_type_of_ddl(t: &str) -> String {
     pg_type(&ty)
 }
 
-/// A column's `information_schema.columns` facts that depend on its type:
+/// A system column's `information_schema.columns` facts that depend on its type:
 /// `numeric_precision`, `numeric_precision_radix`, `numeric_scale`.
 fn numeric_facts(t: &ColumnType) -> [(&'static str, Value); 3] {
     let (precision, radix) = match t {
@@ -530,15 +533,41 @@ fn tables(cat: &SqlCatalog, out: &mut Vec<Named>) {
         let (sch, name) = split(&v.name);
         out.push(view_row(sch, name, true));
     }
-    let optimizer = if cat.emulator_compat {
-        "SUPPORTED_OPTIMIZER_VERSIONS"
+    if cat.emulator_compat {
+        out.push(view_row(
+            "spanner_sys",
+            "SUPPORTED_OPTIMIZER_VERSIONS",
+            false,
+        ));
     } else {
-        "supported_optimizer_versions"
-    };
-    out.push(view_row("spanner_sys", optimizer, false));
+        let mut last = "";
+        for (table, ..) in spanner_sys_columns() {
+            if *table != last {
+                out.push(view_row("spanner_sys", table, false));
+                last = table;
+            }
+        }
+    }
     for t in info_schema_relations(cat.emulator_compat) {
         out.push(view_row("information_schema", &t.name, false));
     }
+}
+
+/// Production's `spanner_sys` views and their columns (`pg_spanner_sys_columns.tsv`): table,
+/// column, type, nullable, in column order.
+fn spanner_sys_columns() -> &'static [(&'static str, &'static str, &'static str, bool)] {
+    static COLUMNS: LazyLock<Vec<(&'static str, &'static str, &'static str, bool)>> =
+        LazyLock::new(|| {
+            include_str!("pg_spanner_sys_columns.tsv")
+                .lines()
+                .filter(|l| !l.starts_with('#') && !l.is_empty())
+                .filter_map(|l| {
+                    let mut p = l.split('\t');
+                    Some((p.next()?, p.next()?, p.next()?, p.next()? == "YES"))
+                })
+                .collect()
+        });
+    &COLUMNS
 }
 
 /// A view's `information_schema.tables` row. The emulator leaves `interleave_type` unset on
@@ -638,7 +667,20 @@ fn columns(cat: &SqlCatalog, out: &mut Vec<Named>) {
             out.push(r);
         }
     }
-    // The emulator lists its information_schema columns; production its pg_catalog ones too.
+    // The emulator lists its information_schema columns; production its pg_catalog and
+    // spanner_sys ones too.
+    let system_column = |sch: &str, table: &str, c: &str, pos: usize, pg: &str, nullable: bool| {
+        let mut r = column_base(sch, table, c, pos);
+        set(&mut r, "is_nullable", yes_no(nullable));
+        set(&mut r, "spanner_state", Value::Null);
+        let data = if pg.ends_with("[]") { "ARRAY" } else { pg };
+        set(&mut r, "data_type", s(data));
+        set(&mut r, "spanner_type", s(pg));
+        for (n, v) in numeric_facts(&system_type(pg)) {
+            set(&mut r, n, v);
+        }
+        r
+    };
     for t in pg_info_tables(cat.emulator_compat) {
         if t.schema == InfoSchema::PgCatalog && cat.emulator_compat {
             continue;
@@ -649,16 +691,16 @@ fn columns(cat: &SqlCatalog, out: &mut Vec<Named>) {
             "information_schema"
         };
         for (pos, ((c, _, nullable), pg)) in t.columns.iter().zip(&t.pg_types).enumerate() {
-            let mut r = column_base(sch, &t.name, c, pos);
-            set(&mut r, "is_nullable", yes_no(*nullable));
-            set(&mut r, "spanner_state", Value::Null);
-            let data = if pg.ends_with("[]") { "ARRAY" } else { pg };
-            set(&mut r, "data_type", s(data));
-            set(&mut r, "spanner_type", s(pg));
-            for (n, v) in numeric_facts(&system_type(pg)) {
-                set(&mut r, n, v);
-            }
-            out.push(r);
+            out.push(system_column(sch, &t.name, c, pos, pg, *nullable));
+        }
+    }
+    if !cat.emulator_compat {
+        let mut pos = 0;
+        let mut last = "";
+        for (table, c, pg, nullable) in spanner_sys_columns() {
+            pos = if *table == last { pos + 1 } else { 0 };
+            last = table;
+            out.push(system_column("spanner_sys", table, c, pos, pg, *nullable));
         }
     }
 }
@@ -871,4 +913,30 @@ fn pg_catalog(cat: &SqlCatalog, view: &str) -> Vec<Named> {
         _ => {}
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn postgresql_types_keep_their_postgresql_names() {
+        let arr = |t: ColumnType| ColumnType::Array(Box::new(t));
+        assert_eq!(pg_type(&ColumnType::PgNumeric), "numeric");
+        assert_eq!(pg_type(&ColumnType::PgJsonb), "jsonb");
+        assert_eq!(pg_type(&arr(ColumnType::PgNumeric)), "numeric[]");
+        assert_eq!(pg_type(&arr(ColumnType::PgJsonb)), "jsonb[]");
+        assert_eq!(pg_type_of_ddl("PG.NUMERIC"), "numeric");
+        assert_eq!(pg_type_of_ddl("ARRAY<PG.JSONB>"), "jsonb[]");
+    }
+
+    #[test]
+    fn spanner_sys_lists_productions_views() {
+        let mut views: Vec<&str> = spanner_sys_columns().iter().map(|c| c.0).collect();
+        views.dedup();
+        assert_eq!(views.len(), 52);
+        assert_eq!(views.first(), Some(&"active_batch_operations"));
+        assert_eq!(views.last(), Some(&"vector_index_metrics_history"));
+        assert_eq!(spanner_sys_columns().len(), 574);
+    }
 }

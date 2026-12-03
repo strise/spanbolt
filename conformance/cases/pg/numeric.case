@@ -521,3 +521,238 @@ expect:
   ["40","4.0"]
 expect@spanner:
   same
+
+case param_form_leading_zeros
+query:
+  SELECT $1::numeric AS a
+params:
+  @p1 PG_NUMERIC = "0012.3400"
+expect:
+  columns: a PG_NUMERIC
+  ["12.3400"]
+expect@spanner:
+  same
+
+case param_form_exponent
+query:
+  SELECT $1::numeric AS a
+params:
+  @p1 PG_NUMERIC = "-1e-3"
+expect:
+  columns: a PG_NUMERIC
+  ["-0.001"]
+expect@spanner:
+  same
+
+case param_form_nan_lowercase
+query:
+  SELECT $1::numeric AS a
+params:
+  @p1 PG_NUMERIC = "nan"
+expect:
+  columns: a PG_NUMERIC
+  ["NaN"]
+expect@spanner:
+  same
+
+case param_form_plus_sign
+query:
+  SELECT $1::numeric AS a
+params:
+  @p1 PG_NUMERIC = "+1.5"
+expect:
+  columns: a PG_NUMERIC
+  ["1.5"]
+expect@spanner:
+  same
+
+case param_form_bare_fraction
+query:
+  SELECT $1::numeric AS a
+params:
+  @p1 PG_NUMERIC = ".5"
+expect:
+  columns: a PG_NUMERIC
+  ["0.5"]
+expect@spanner:
+  same
+
+case param_form_trailing_point
+query:
+  SELECT $1::numeric AS a
+params:
+  @p1 PG_NUMERIC = "5."
+expect:
+  columns: a PG_NUMERIC
+  ["5"]
+expect@spanner:
+  same
+
+case param_form_underscore
+query:
+  SELECT $1::numeric AS a
+params:
+  @p1 PG_NUMERIC = "1_000.5"
+expect:
+  columns: a PG_NUMERIC
+  ["1000.5"]
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: invalidCharacter _ found in 1_000.5
+
+case param_form_whitespace
+query:
+  SELECT $1::numeric AS a
+params:
+  @p1 PG_NUMERIC = " 1.5"
+expect:
+  columns: a PG_NUMERIC
+  ["1.5"]
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: invalidCharacter found in 1.5
+
+case param_form_negative_zero
+query:
+  SELECT $1::numeric AS a
+params:
+  @p1 PG_NUMERIC = "-0"
+expect:
+  columns: a PG_NUMERIC
+  ["0"]
+expect@spanner:
+  same
+
+case param_form_many_digits
+query:
+  SELECT $1::numeric AS a
+params:
+  @p1 PG_NUMERIC = "123456789012345678901234567890.123456789012345678901234567890"
+expect:
+  columns: a PG_NUMERIC
+  ["123456789012345678901234567890.123456789012345678901234567890"]
+expect@spanner:
+  same
+
+case param_array_forms
+query:
+  SELECT $1::numeric[] AS b
+params:
+  @p1 ARRAY<PG_NUMERIC> = ["NaN", null, "-1e-3", "1.50"]
+expect:
+  columns: b ARRAY<PG_NUMERIC>
+  [["NaN",null,"-0.001","1.50"]]
+expect@spanner:
+  same
+
+case mutation_form_trailing_zeros
+insert nums cols=id,n:
+  [50, "1.2300"]
+read nums cols=id,n:
+  [50]
+expect:
+  columns: id INT64, n PG_NUMERIC
+  ["50","1.2300"]
+expect@spanner:
+  same
+
+case mutation_form_negative_zero
+insert nums cols=id,n:
+  [51, "-0"]
+read nums cols=id,n:
+  [51]
+expect:
+  columns: id INT64, n PG_NUMERIC
+  ["51","0"]
+expect@spanner:
+  same
+
+case mutation_form_nan_lowercase
+insert nums cols=id,n:
+  [52, "nan"]
+read nums cols=id,n:
+  [52]
+expect:
+  columns: id INT64, n PG_NUMERIC
+  ["52","NaN"]
+expect@spanner:
+  same
+
+case mutation_form_underscore
+insert nums cols=id,n:
+  [53, "1_000.5"]
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: invalidCharacter _ found in 1_000.5
+read nums cols=id,n:
+  [53]
+expect:
+  columns: id INT64, n PG_NUMERIC
+  ["53","1000.5"]
+expect@spanner:
+  columns: id INT64, n PG_NUMERIC
+
+case mutation_form_exponent
+insert nums cols=id,n:
+  [54, "1e2"]
+read nums cols=id,n:
+  [54]
+expect:
+  columns: id INT64, n PG_NUMERIC
+  ["54","100"]
+expect@spanner:
+  same
+
+case mutation_form_whitespace
+insert nums cols=id,n:
+  [55, " 1.5"]
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: invalidCharacter found in 1.5
+read nums cols=id,n:
+  [55]
+expect:
+  columns: id INT64, n PG_NUMERIC
+  ["55","1.5"]
+expect@spanner:
+  columns: id INT64, n PG_NUMERIC
+
+case mutation_form_leading_zeros
+insert nums cols=id,n:
+  [56, "007.10"]
+read nums cols=id,n:
+  [56]
+expect:
+  columns: id INT64, n PG_NUMERIC
+  ["56","7.10"]
+expect@spanner:
+  same
+
+case cast_with_typmod_in_precision
+query:
+  SELECT 1.005::numeric(5,2) AS a, 1.5::numeric(4) AS c, 'NaN'::numeric(3,1) AS d, 0.001::numeric(3,3) AS e
+expect:
+  columns: a PG_NUMERIC, c PG_NUMERIC, d PG_NUMERIC, e PG_NUMERIC
+  ["1.01","2","NaN","0.001"]
+expect@spanner:
+  same
+
+case cast_scale_above_precision
+query:
+  SELECT 0.001::numeric(2,3)
+expect:
+  columns: numeric PG_NUMERIC
+  ["0.001"]
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: NUMERIC scale 3 must be between 0 and precision 2
+
+case cast_nan_to_bigint_literal
+query:
+  SELECT 'NaN'::numeric::bigint
+expect:
+  error: OUT_OF_RANGE
+  message: [ERROR] cannot convert NaN to bigint
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Cannot cast from NaN

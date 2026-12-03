@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Smoke test for the spanbolt image: start it, wait for the Testcontainers ready line, run the REST
 # calls a typical e2e setup script makes (create instance and databases, update and get DDL, sessions, SQL), the Python
-# and Go clients, and the conformance `select` cases against it.
+# and Go clients, psql through PGAdapter on a PostgreSQL-dialect database, and the conformance
+# `select` cases against it.
 #
 #   scripts/docker-smoke.sh                     # image spanbolt:latest
 #   IMAGE=spanbolt:arm64 scripts/docker-smoke.sh
 #   SMOKE_GRPC=127.0.0.1:9010 SMOKE_REST=127.0.0.1:9020 scripts/docker-smoke.sh   # no Docker
 #   SMOKE_GO=0 scripts/docker-smoke.sh          # skip the Go client (needs `go` on PATH otherwise)
+#   SMOKE_PGADAPTER=0 scripts/docker-smoke.sh   # skip PGAdapter (needs Docker and `psql` on PATH otherwise)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -22,6 +24,7 @@ if [ -z "${SMOKE_GRPC:-}" ]; then
   trap 'docker rm -f "$CONTAINER" >/dev/null 2>&1 || true' EXIT
   t0=$(python3 -c 'import time; print(time.time())')
   docker run -d --name "$CONTAINER" -p 127.0.0.1::9010 -p 127.0.0.1::9020 "$IMAGE" >/dev/null
+  CONTAINER_STARTED=1
   # The same wait Testcontainers' SpannerEmulatorContainer uses.
   for _ in $(seq 1 300); do
     if docker logs "$CONTAINER" 2>&1 | grep -Eq 'Cloud Spanner emulator running\.'; then break; fi
@@ -149,6 +152,73 @@ EOF
 if [ "${SMOKE_GO:-1}" != 0 ]; then
   step "Go client (cloud.google.com/go/spanner, scripts/go-smoke)"
   (cd scripts/go-smoke && SPANNER_EMULATOR_HOST="$SMOKE_GRPC" go run . -project "$PROJECT" -instance "$INSTANCE")
+fi
+
+if [ "${SMOKE_PGADAPTER:-1}" != 0 ]; then
+  step "PGAdapter and psql (PostgreSQL-dialect database)"
+  PGADAPTER_IMAGE="${PGADAPTER_IMAGE:-gcr.io/cloud-spanner-pg-adapter/pgadapter:v0.57.0}"
+  PGA="pgadapter-smoke-$$"
+  NET="spanbolt-smoke-$$"
+  # autoConfigEmulator: plain text, no credentials, and the instance and the PostgreSQL database
+  # are created on first connect.
+  pga_args=(-p "$PROJECT" -i pg-smoke -r autoConfigEmulator=true -x)
+  if [ -n "${CONTAINER_STARTED:-}" ]; then
+    # PGAdapter reaches the spanbolt container over a network of their own.
+    docker network create "$NET" >/dev/null
+    docker network connect "$NET" "$CONTAINER"
+    trap 'docker rm -f "$PGA" "$CONTAINER" >/dev/null 2>&1 || true; docker network rm "$NET" >/dev/null 2>&1 || true' EXIT
+    docker run -d --name "$PGA" --network "$NET" -p 127.0.0.1::5432 "$PGADAPTER_IMAGE" \
+      "${pga_args[@]}" -e "$CONTAINER:9010" >/dev/null
+  else
+    # A server on this host: it must listen where Docker's host gateway reaches it.
+    trap 'docker rm -f "$PGA" >/dev/null 2>&1 || true' EXIT
+    docker run -d --name "$PGA" --add-host=host.docker.internal:host-gateway -p 127.0.0.1::5432 \
+      "$PGADAPTER_IMAGE" "${pga_args[@]}" -e "host.docker.internal:${SMOKE_GRPC##*:}" >/dev/null
+  fi
+  for _ in $(seq 1 300); do
+    if docker logs "$PGA" 2>&1 | grep -q 'Server started on port'; then break; fi
+    sleep 0.1
+  done
+  docker logs "$PGA" 2>&1 | grep -q 'Server started on port' || { docker logs "$PGA"; fail "PGAdapter did not start"; }
+  PGPORT=$(docker port "$PGA" 5432/tcp | head -1 | cut -d: -f2)
+  pg() { PGPASSWORD=smoke psql -X -q -v ON_ERROR_STOP=1 -At -h 127.0.0.1 -p "$PGPORT" -U smoke -d pgsmoke "$@"; }
+  expect() { # <expected output> <what>; stdin: the psql output
+    local got; got=$(cat)
+    [ "$got" = "$1" ] || fail "$2: expected [$1], got [$got]"
+    echo "$2: ok"
+  }
+  pg -c "CREATE TABLE singers (id bigint PRIMARY KEY, name varchar(100), score numeric, info jsonb, born date, tags text[])" \
+     -c "CREATE INDEX singers_by_name ON singers (name)"
+  # Simple query protocol, then extended (psql's \bind: PGAdapter describes the statement in
+  # QueryMode PLAN before it binds $1).
+  pg <<'EOF'
+INSERT INTO singers VALUES (1, 'Ann', 1.5, '{"b": 2, "a": 1}', '1990-01-02', ARRAY['x', 'y']), (2, 'Bob', NULL, NULL, NULL, NULL);
+INSERT INTO singers (id, name, score) VALUES ($1, $2, $3) \bind 3 'Cy' 2.25 \g
+BEGIN;
+UPDATE singers SET name = upper(name) WHERE id = 1;
+COMMIT;
+BEGIN;
+DELETE FROM singers;
+ROLLBACK;
+EOF
+  pg -c "SELECT id, name, score, info, born, tags FROM singers ORDER BY id" | expect \
+'1|ANN|1.5|{"a": 1, "b": 2}|1990-01-02|{"x","y"}
+2|Bob||||
+3|Cy|2.25|||' "rows"
+  printf '%s\n' 'SELECT name FROM singers WHERE id = $1 \bind 3 \g' | pg | expect "Cy" "parameter"
+  pg -c "UPDATE singers SET score = score * 2 WHERE id = 1 RETURNING id, score" | expect "1|3.0" "returning"
+  pg -c "SELECT count(*), sum(score) FROM singers" | expect "3|5.25" "aggregate"
+  pg -c "SELECT column_name, spanner_type FROM information_schema.columns WHERE table_name = 'singers' ORDER BY ordinal_position" | expect \
+'id|bigint
+name|character varying(100)
+score|numeric
+info|jsonb
+born|date
+tags|character varying[]' "information_schema"
+  pg -c '\d singers' | grep -q '^score|numeric|' || fail "psql \\d singers: $(pg -c '\d singers')"
+  echo "psql \\d: ok"
+  pg -c "SHOW DATABASE DDL" | grep -q 'CREATE INDEX singers_by_name ON singers' || fail "SHOW DATABASE DDL"
+  echo "SHOW DATABASE DDL: ok"
 fi
 
 step "conformance: --tag select (default mode, so Cloud Spanner expectations)"

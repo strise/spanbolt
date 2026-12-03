@@ -207,3 +207,30 @@ fn bench_pg_latency() {
         );
     }
 }
+
+#[test]
+fn expressions_translate_as_the_emulator_keeps_them() {
+    let catalog = catalog();
+    let t = catalog
+        .pg_translate_expression("users", "id > 0 and name <> ''")
+        .expect("translate");
+    assert_eq!(t.pg, "((id > '0'::bigint) AND (name <> ''::text))");
+    assert!(!t.googlesql.is_empty(), "{t:?}");
+    let missing = catalog
+        .pg_translate_expression("users", "nope > 1")
+        .unwrap_err();
+    assert_eq!(missing.code, 3, "{missing}");
+    assert!(missing.message.contains("nope"), "{missing}");
+}
+
+#[test]
+fn views_translate_as_the_emulator_keeps_them() {
+    let t = catalog()
+        .pg_translate_view("SELECT id, upper(name) AS n FROM users WHERE score > 1")
+        .expect("translate");
+    assert_eq!(
+        t.pg,
+        "SELECT id, upper(name) AS n FROM users WHERE (score > ('1'::bigint)::double precision)"
+    );
+    assert!(t.googlesql.contains("users"), "{t:?}");
+}

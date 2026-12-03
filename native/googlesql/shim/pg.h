@@ -37,6 +37,23 @@ absl::StatusOr<std::string> TranslateDdl(const std::string& sql);
 // backend/schema/printer/print_ddl.cc). Returns a JSON array of statements.
 absl::StatusOr<std::string> PrintDdl(const std::string& statements);
 
+// Translates a DEFAULT, generated column or CHECK expression of `table` (a
+// table of `tables`, by its full name) as the emulator's
+// TranslatePostgreSqlExpression does (backend/schema/updater/
+// schema_updater.cc), with its error mapping. Returns a JSON object:
+// {"pg": the expression as PostgreSQL deparses it, which GetDatabaseDdl
+// prints, "googlesql": its GoogleSQL translation}.
+absl::StatusOr<std::string> TranslateExpression(
+    const std::string& expression, const std::string& table,
+    googlesql::Catalog* tables, googlesql::AnalyzerOptions options);
+
+// Translates the query of a view over `tables` as the emulator's
+// TranslatePostgreSqlQueryInView does, with its error mapping. Returns the
+// same JSON object as TranslateExpression.
+absl::StatusOr<std::string> TranslateView(const std::string& query,
+                                          googlesql::EnumerableCatalog* tables,
+                                          googlesql::AnalyzerOptions options);
+
 }  // namespace spanbolt::pg
 
 #endif  // SPANBOLT_GOOGLESQL_SHIM_PG_H_

@@ -91,10 +91,10 @@
     "ddl": {
       "error": 0,
       "fail": 12,
-      "pass": 725,
+      "pass": 730,
       "skipped": 1,
       "total": 750,
-      "unimplemented": 12
+      "unimplemented": 7
     },
     "diverges-from-emulator": {
       "error": 0,
@@ -307,9 +307,9 @@
     "pg": {
       "error": 0,
       "fail": 9,
-      "pass": 195,
+      "pass": 233,
       "skipped": 0,
-      "total": 214,
+      "total": 252,
       "unimplemented": 10
     },
     "pipe": {
@@ -368,12 +368,20 @@
       "total": 60,
       "unimplemented": 0
     },
+    "sequence": {
+      "error": 0,
+      "fail": 0,
+      "pass": 87,
+      "skipped": 0,
+      "total": 87,
+      "unimplemented": 0
+    },
     "sql": {
       "error": 0,
       "fail": 46,
-      "pass": 4222,
+      "pass": 4271,
       "skipped": 4,
-      "total": 4296,
+      "total": 4345,
       "unimplemented": 24
     },
     "string": {
@@ -4214,17 +4222,17 @@
       ]
     },
     {
-      "detail": "setup: CreateDatabase: UNIMPLEMENTED: GET_NEXT_SEQUENCE_VALUE is not supported by spanbolt yet.",
+      "detail": null,
       "name": "ddl/sequence_dependencies/drop_sequence_used_by_default",
-      "status": "unimplemented",
+      "status": "pass",
       "tags": [
         "ddl"
       ]
     },
     {
-      "detail": "setup: CreateDatabase: UNIMPLEMENTED: GET_NEXT_SEQUENCE_VALUE is not supported by spanbolt yet.",
+      "detail": null,
       "name": "ddl/sequence_dependencies/drop_sequence_free_control",
-      "status": "unimplemented",
+      "status": "pass",
       "tags": [
         "ddl"
       ]
@@ -4774,25 +4782,25 @@
       ]
     },
     {
-      "detail": "line 160: UNIMPLEMENTED: GET_NEXT_SEQUENCE_VALUE is not supported by spanbolt yet.",
+      "detail": null,
       "name": "ddl/unsupported/sequence_next_value",
-      "status": "unimplemented",
+      "status": "pass",
       "tags": [
         "ddl"
       ]
     },
     {
-      "detail": "line 171: UNIMPLEMENTED: GET_INTERNAL_SEQUENCE_STATE is not supported by spanbolt yet.",
+      "detail": null,
       "name": "ddl/unsupported/sequence_internal_state",
-      "status": "unimplemented",
+      "status": "pass",
       "tags": [
         "ddl"
       ]
     },
     {
-      "detail": "line 180: UNIMPLEMENTED: GET_NEXT_SEQUENCE_VALUE is not supported by spanbolt yet.",
+      "detail": null,
       "name": "ddl/unsupported/sequence_default",
-      "status": "unimplemented",
+      "status": "pass",
       "tags": [
         "ddl"
       ]
@@ -9186,6 +9194,348 @@
       "status": "pass",
       "tags": [
         "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/sequences/nextval_first",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/sequences/nextval_name_case_insensitive",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/sequences/nextval_twice_in_one_row",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/sequences/nextval_start_counter",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/sequences/nextval_skip_range",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/sequences/nextval_exhausted",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/sequences/nextval_single_use_read_only",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/sequences/nextval_read_only_txn",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/sequences/nextval_unknown_sequence",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/sequences/nextval_null_name",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/sequences/nextval_name_from_column",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/sequences/nextval_unknown_name_from_column",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/sequences/nextval_bigint_argument",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/sequences/internal_state_after_nextval",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/sequences/internal_state_unused",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/sequences/internal_state_unknown_sequence",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/sequences/internal_state_unqualified",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/sequences/values_survive_rollback",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/sequences/alter_restart_counter",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/sequences/alter_skip_range",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/sequences/insert_mutation_default_key",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/sequences/insert_default_key_returning",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/sequences/insert_default_keyword_returning",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/sequences/insert_explicit_nextval",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/sequences/insert_nonkey_default_returning_matches_stored",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/sequences/update_with_nextval",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/sequences/pdml_update_with_nextval",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/sequences/batch_dml_inserts",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/sequences/identity_mutation_and_dml",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/sequences/identity_start_counter",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/sequences/identity_explicit_value",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/sequences/identity_default_keyword",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/sequences/default_unknown_sequence_ddl",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/sequences/check_constraint_with_nextval",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/sequences/generated_column_with_nextval",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/sequences/view_with_nextval",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/sequences/add_column_default_backfills",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/sequences/drop_sequence_used_by_default",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "sequence"
       ]
     },
     {
@@ -45739,6 +46089,447 @@
     },
     {
       "detail": null,
+      "name": "sql/sequences/next_value_first",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/next_value_lowercase_function",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/next_value_per_row",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/next_value_twice_in_one_row",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/next_value_start_with_counter",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/next_value_skip_range",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/next_value_exhausted",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/next_value_single_use_read_only",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/next_value_read_only_txn",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/next_value_unknown_sequence",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/next_value_string_argument",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/next_value_not_a_sequence",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/next_value_in_string_and_comment_untouched",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/next_value_error_location_after_call",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/internal_state_after_next",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/internal_state_started_unused",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/internal_state_unknown_sequence",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/values_survive_rollback",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/restart_counter_with_alter",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/skip_range_set_by_alter",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/drop_and_recreate_starts_over",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/insert_mutation_default_key",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/dml_insert_default_key_then_return",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/dml_insert_default_keyword_then_return",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/dml_insert_nonkey_default_then_return_matches_stored",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/dml_insert_nonkey_default_in_txn",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/dml_insert_explicit_next_value",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/dml_update_with_next_value",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/pdml_update_with_next_value",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/batch_dml_inserts",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/dml_insert_select_rows",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/identity_mutation_and_dml",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/identity_start_counter",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/identity_counters_are_per_column",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/identity_explicit_value",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/identity_added_column_counter_fresh",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/default_unknown_sequence_ddl",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/check_constraint_with_next_value",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/generated_column_with_next_value",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/view_with_next_value",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/add_column_default_backfills",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/drop_sequence_used_by_identity_free",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/named_schema_sequence",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/quoted_sequence_name",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences/next_value_with_comment_inside_call",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences_prelude/state_continues_after_prelude",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences_prelude/next_value_continues_after_prelude",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences_prelude/identity_continues_after_prelude",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/sequences_prelude/cases_do_not_share_counters",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "sequence"
+      ]
+    },
+    {
+      "detail": null,
       "name": "sql/snippet_cuts/sentence_end",
       "status": "pass",
       "tags": [
@@ -51281,14 +52072,14 @@
       ]
     }
   ],
-  "target": "127.0.0.1:62831",
+  "target": "127.0.0.1:52646",
   "totals": {
     "error": 0,
     "fail": 76,
-    "pass": 5471,
+    "pass": 5563,
     "skipped": 24,
-    "total": 5617,
-    "unimplemented": 46
+    "total": 5704,
+    "unimplemented": 41
   },
   "unimplemented": "skip"
 }

@@ -972,6 +972,17 @@ fn translate_expressions(schema: &Schema, stmt: &mut Statement, production: bool
                     view.name
                 ))
             })?;
+            // The emulator analyses a view as a read-only query, where nextval is not allowed.
+            if !production
+                && crate::seq_calls::as_null_ints(&tr.googlesql, true)
+                    .is_some_and(|r| r.calls.iter().any(|c| c.f == crate::seq_calls::SeqFn::Next))
+            {
+                return Err(Error::invalid_argument(format!(
+                    "Error analyzing the definition of view `{}`: {}",
+                    view.name,
+                    crate::prepared::read_only_sequence_message(true)
+                )));
+            }
             view.sql = tr.googlesql;
             view.origin = Some(tr.pg);
             Ok(())

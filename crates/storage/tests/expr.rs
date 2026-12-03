@@ -25,6 +25,7 @@ impl ExprEvaluator for Toy {
         row: &[Value],
         _ty: &ColumnType,
         _now: Timestamp,
+        _seq: &spanbolt_storage::sequence::SeqCx,
     ) -> Result<Value> {
         if expr == "NEXT()" {
             return Ok(Value::Int64(

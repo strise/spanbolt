@@ -40,6 +40,23 @@ pub fn check(
     } else {
         String::new()
     };
+    // Sequence calls: the emulator allows none that draws a value in a view; Cloud Spanner does,
+    // and the view is checked with an INT64 in their place.
+    let calls = crate::seq_calls::as_null_ints(
+        body,
+        cat.schema.dialect == spanbolt_ddl::Dialect::PostgreSql,
+    );
+    if let Some(r) = &calls {
+        if !strict_case && r.calls.iter().any(|c| c.f == crate::seq_calls::SeqFn::Next) {
+            return Err(Error::invalid_argument(
+                crate::prepared::read_only_sequence_message(true),
+            ));
+        }
+        if let Some((_, e)) = crate::seq_calls::missing(body, &r.calls, &cat.schema, strict_case) {
+            return Err(e);
+        }
+    }
+    let body = calls.as_ref().map_or(body, |r| r.sql.as_str());
     let stmt = cat.gsql.analyze_view(body, &exact).map_err(|e| {
         let at = e.message.rfind(" [at ").map_or("", |i| &e.message[i..]);
         if e.message.starts_with("Query parameter '") {

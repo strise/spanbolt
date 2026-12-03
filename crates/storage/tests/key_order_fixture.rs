@@ -112,6 +112,7 @@ fn write_fixture() {
             name: "db".into(),
             commit_ts: Timestamp { secs: 1, nanos: 0 },
             state: Arc::new(st.clone()),
+            sequences: Vec::new(),
         }],
         ..Default::default()
     };

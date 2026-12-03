@@ -10,10 +10,10 @@
     },
     "aggregate": {
       "error": 0,
-      "fail": 1,
-      "pass": 58,
+      "fail": 3,
+      "pass": 74,
       "skipped": 0,
-      "total": 59,
+      "total": 77,
       "unimplemented": 0
     },
     "api": {
@@ -91,9 +91,9 @@
     "ddl": {
       "error": 0,
       "fail": 8,
-      "pass": 745,
+      "pass": 750,
       "skipped": 10,
-      "total": 770,
+      "total": 775,
       "unimplemented": 7
     },
     "diverges-from-emulator": {
@@ -315,9 +315,9 @@
     "pg": {
       "error": 0,
       "fail": 0,
-      "pass": 699,
+      "pass": 719,
       "skipped": 1,
-      "total": 700,
+      "total": 720,
       "unimplemented": 0
     },
     "pg-ddl": {
@@ -376,6 +376,14 @@
       "total": 114,
       "unimplemented": 0
     },
+    "query": {
+      "error": 0,
+      "fail": 0,
+      "pass": 15,
+      "skipped": 0,
+      "total": 15,
+      "unimplemented": 0
+    },
     "read": {
       "error": 0,
       "fail": 2,
@@ -426,10 +434,10 @@
     },
     "sql": {
       "error": 0,
-      "fail": 23,
-      "pass": 4310,
+      "fail": 25,
+      "pass": 4326,
       "skipped": 3,
-      "total": 4345,
+      "total": 4363,
       "unimplemented": 9
     },
     "string": {
@@ -7913,6 +7921,141 @@
     },
     {
       "detail": null,
+      "name": "pg/avg_float/running_mean_last_digit",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "query"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/avg_float/values_in_another_order",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "query"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/avg_float/negative_zero",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "query"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/avg_float/cancellation",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "query"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/avg_float/real_wider_than_float32",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "query"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/avg_float/overflow",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "query"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/avg_float/values_in_a_third_order",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "query"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/avg_float/grouped",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "query"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/avg_float/real_cast_to_double",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "query"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/avg_float/negative_values",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "query"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/avg_float/infinity_then_finite",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "query"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/avg_float/two_infinities",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "query"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/avg_float/opposite_infinities",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "query"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/avg_float/opposite_extremes",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "query"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/avg_float/nan",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "query"
+      ]
+    },
+    {
+      "detail": null,
       "name": "pg/catalog_numeric_jsonb/columns",
       "status": "pass",
       "tags": [
@@ -8552,6 +8695,51 @@
     {
       "detail": null,
       "name": "pg/ddl_indexes/where_other_than_is_not_null",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_interleave_on_delete/create_table",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_interleave_on_delete/set_on_delete_no_action",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_interleave_on_delete/set_on_delete_cascade_then_no_action",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_interleave_on_delete/set_interleave_without_on_delete",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_interleave_on_delete/set_interleave_no_action_on_implicit",
       "status": "pass",
       "tags": [
         "pg",
@@ -14804,6 +14992,168 @@
     },
     {
       "detail": null,
+      "name": "sql/avg_float/running_mean_last_digit",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "aggregate"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/avg_float/values_in_another_order",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "aggregate"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/avg_float/negative_zero",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "aggregate"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/avg_float/cancellation",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "aggregate"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/avg_float/real_wider_than_float32",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "aggregate"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/avg_float/values_in_a_third_order",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "aggregate"
+      ]
+    },
+    {
+      "detail": "line 102:\n  rows (unordered): expected 1, got 1\n    - [1.7e+308,3.0000000054977558e+38]\n    + [\"Infinity\",3.0000000054977558e+38]",
+      "name": "sql/avg_float/overflow",
+      "status": "fail",
+      "tags": [
+        "sql",
+        "aggregate"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/avg_float/grouped",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "aggregate"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/avg_float/negative_values",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "aggregate"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/avg_float/infinity_then_finite",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "aggregate"
+      ]
+    },
+    {
+      "detail": "line 149:\n  rows (unordered): expected 1, got 1\n    - [\"NaN\",\"NaN\"]\n    + [\"Infinity\",\"Infinity\"]",
+      "name": "sql/avg_float/two_infinities",
+      "status": "fail",
+      "tags": [
+        "sql",
+        "aggregate"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/avg_float/opposite_infinities",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "aggregate"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/avg_float/opposite_extremes",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "aggregate"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/avg_float/nan",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "aggregate"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/avg_float/int64",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "aggregate"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/avg_float/int64_column",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "aggregate"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/avg_float/int64_overflow",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "aggregate"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/avg_float/array_order",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "aggregate"
+      ]
+    },
+    {
+      "detail": null,
       "name": "sql/batch/batch_all_ok",
       "status": "pass",
       "tags": [
@@ -15222,7 +15572,7 @@
       ]
     },
     {
-      "detail": "line 259:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-12-03T22:55:00.689388Z\"]",
+      "detail": "line 259:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-12-03T23:09:47.590183Z\"]",
       "name": "sql/commit_timestamp_columns/add_column_on_update",
       "status": "fail",
       "tags": [
@@ -15432,7 +15782,7 @@
       ]
     },
     {
-      "detail": "line 558:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-12-03T22:55:00.694683Z\"]",
+      "detail": "line 558:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-12-03T23:09:47.652632Z\"]",
       "name": "sql/commit_timestamp_columns/add_column_default_pending",
       "status": "fail",
       "tags": [
@@ -15452,7 +15802,7 @@
       ]
     },
     {
-      "detail": "line 12:\n  status: expected FAILED_PRECONDITION, got OK\nline 19:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-12-03T22:55:00.696026Z\"]",
+      "detail": "line 12:\n  status: expected FAILED_PRECONDITION, got OK\nline 19:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-12-03T23:09:47.650151Z\"]",
       "name": "sql/commit_timestamp_generated_key/mutation_insert",
       "status": "fail",
       "tags": [
@@ -15461,7 +15811,7 @@
       ]
     },
     {
-      "detail": "line 28:\n  status: expected FAILED_PRECONDITION, got OK\nline 35:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-12-03T22:55:00.695762Z\"]",
+      "detail": "line 28:\n  status: expected FAILED_PRECONDITION, got OK\nline 35:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-12-03T23:09:47.652527Z\"]",
       "name": "sql/commit_timestamp_generated_key/mutation_insert_or_update",
       "status": "fail",
       "tags": [
@@ -56328,13 +56678,13 @@
       ]
     }
   ],
-  "target": "127.0.0.1:64440",
+  "target": "127.0.0.1:53869",
   "totals": {
     "error": 0,
-    "fail": 30,
-    "pass": 6127,
+    "fail": 32,
+    "pass": 6163,
     "skipped": 22,
-    "total": 6195,
+    "total": 6233,
     "unimplemented": 16
   },
   "unimplemented": "skip"

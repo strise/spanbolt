@@ -1,0 +1,109 @@
+# PostgreSQL DDL (#258): when GetDatabaseDdl prints an interleaved table's ON DELETE NO ACTION.
+# Production leaves out the NO ACTION a CREATE TABLE got by default, and prints one that a
+# statement spelt out.
+dialect: postgresql
+tags: ddl
+schema:
+  CREATE TABLE p (id bigint PRIMARY KEY);
+  CREATE TABLE implicit (id bigint, cid bigint, PRIMARY KEY (id, cid)) INTERLEAVE IN PARENT p;
+  CREATE TABLE explicit (id bigint, cid bigint, PRIMARY KEY (id, cid)) INTERLEAVE IN PARENT p ON DELETE NO ACTION;
+  CREATE TABLE cascade (id bigint, cid bigint, PRIMARY KEY (id, cid)) INTERLEAVE IN PARENT p ON DELETE CASCADE
+
+case create_table
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE p (\n  id bigint NOT NULL,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE implicit (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE NO ACTION"
+  "CREATE TABLE explicit (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE NO ACTION"
+  "CREATE TABLE cascade (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE CASCADE"
+expect@spanner:
+  statements:
+  "CREATE TABLE p (\n  id bigint NOT NULL,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE cascade (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE CASCADE"
+  "CREATE TABLE explicit (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE NO ACTION"
+  "CREATE TABLE implicit (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p"
+
+case set_on_delete_no_action
+ddl:
+  ALTER TABLE cascade SET ON DELETE NO ACTION
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE p (\n  id bigint NOT NULL,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE implicit (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE NO ACTION"
+  "CREATE TABLE explicit (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE NO ACTION"
+  "CREATE TABLE cascade (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE NO ACTION"
+expect@spanner:
+  statements:
+  "CREATE TABLE p (\n  id bigint NOT NULL,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE cascade (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE NO ACTION"
+  "CREATE TABLE explicit (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE NO ACTION"
+  "CREATE TABLE implicit (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p"
+
+case set_on_delete_cascade_then_no_action
+ddl:
+  ALTER TABLE implicit SET ON DELETE CASCADE
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE p (\n  id bigint NOT NULL,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE implicit (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE CASCADE"
+  "CREATE TABLE explicit (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE NO ACTION"
+  "CREATE TABLE cascade (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE CASCADE"
+expect@spanner:
+  statements:
+  "CREATE TABLE p (\n  id bigint NOT NULL,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE cascade (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE CASCADE"
+  "CREATE TABLE explicit (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE NO ACTION"
+  "CREATE TABLE implicit (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE CASCADE"
+ddl:
+  ALTER TABLE implicit SET ON DELETE NO ACTION
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE p (\n  id bigint NOT NULL,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE implicit (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE NO ACTION"
+  "CREATE TABLE explicit (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE NO ACTION"
+  "CREATE TABLE cascade (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE CASCADE"
+expect@spanner:
+  statements:
+  "CREATE TABLE p (\n  id bigint NOT NULL,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE cascade (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE CASCADE"
+  "CREATE TABLE explicit (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE NO ACTION"
+  "CREATE TABLE implicit (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE NO ACTION"
+
+case set_interleave_without_on_delete
+ddl:
+  ALTER TABLE cascade SET INTERLEAVE IN PARENT p;
+  ALTER TABLE explicit SET INTERLEAVE IN PARENT p
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE p (\n  id bigint NOT NULL,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE implicit (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE NO ACTION"
+  "CREATE TABLE explicit (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE NO ACTION"
+  "CREATE TABLE cascade (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE NO ACTION"
+expect@spanner:
+  statements:
+  "CREATE TABLE p (\n  id bigint NOT NULL,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE cascade (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p"
+  "CREATE TABLE explicit (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p"
+  "CREATE TABLE implicit (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p"
+
+case set_interleave_no_action_on_implicit
+ddl:
+  ALTER TABLE implicit SET INTERLEAVE IN PARENT p ON DELETE NO ACTION
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE p (\n  id bigint NOT NULL,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE implicit (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE NO ACTION"
+  "CREATE TABLE explicit (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE NO ACTION"
+  "CREATE TABLE cascade (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE CASCADE"
+expect@spanner:
+  statements:
+  "CREATE TABLE p (\n  id bigint NOT NULL,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE cascade (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE CASCADE"
+  "CREATE TABLE explicit (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE NO ACTION"
+  "CREATE TABLE implicit (\n  id bigint NOT NULL,\n  cid bigint NOT NULL,\n  PRIMARY KEY(id, cid)\n) INTERLEAVE IN PARENT p ON DELETE NO ACTION"

@@ -10,10 +10,17 @@ get_ddl
 expect:
   statements:
   "ALTER DATABASE <dbid> SET \"spanner.default_sequence_kind\" = 'bit_reversed_positive'"
+expect@spanner:
+  statements:
+  "ALTER DATABASE \"<dbid>\" SET \"spanner.version_retention_period\" = '2d'"
+  "ALTER DATABASE \"<dbid>\" SET \"spanner.default_sequence_kind\" = 'bit_reversed_positive'"
 get_database
 expect:
   columns: version_retention_period STRING
   [""]
+expect@spanner:
+  columns: version_retention_period STRING
+  ["2d"]
 
 case default_time_zone
 ddl:
@@ -22,12 +29,18 @@ get_ddl
 expect:
   statements:
   "ALTER DATABASE <dbid> SET \"spanner.default_time_zone\" = 'Europe/Oslo'"
+expect@spanner:
+  statements:
+  "ALTER DATABASE \"<dbid>\" SET \"spanner.default_time_zone\" = 'Europe/Oslo'"
 
 case unknown_option
 ddl:
   ALTER DATABASE "<dbid>" SET spanner.nope = 'x'
 expect:
   error: FAILED_PRECONDITION
+  message: Database option <spanner.nope> is not supported.
+expect@spanner:
+  error: INVALID_ARGUMENT
   message: Database option <spanner.nope> is not supported.
 
 case reset_default_leader
@@ -36,6 +49,8 @@ ddl:
 expect:
   error: FAILED_PRECONDITION
   message: Alter Database Option has null value.
+expect@spanner:
+  ok
 
 case create_role
 ddl:
@@ -43,12 +58,17 @@ ddl:
 expect:
   error: FAILED_PRECONDITION
   message: Statement is not supported.
+expect@spanner:
+  ok
 
 case create_function
 ddl:
   CREATE FUNCTION f() RETURNS bigint LANGUAGE SQL AS 'SELECT 1'
 expect:
   error: FAILED_PRECONDITION
+  message: AS clause is supported only for REMOTE functions.
+expect@spanner:
+  error: INVALID_ARGUMENT
   message: AS clause is supported only for REMOTE functions.
 
 case analyze
@@ -57,3 +77,5 @@ ddl:
 expect:
   error: FAILED_PRECONDITION
   message: <ANALYZE> statement is not supported.
+expect@spanner:
+  ok

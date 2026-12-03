@@ -11,6 +11,10 @@ expect:
   statements:
   "CREATE SEQUENCE seq BIT_REVERSED_POSITIVE START COUNTER WITH 50 SKIP RANGE 1 1000"
   "CREATE SEQUENCE other BIT_REVERSED_POSITIVE START COUNTER WITH 1"
+expect@spanner:
+  statements:
+  "CREATE SEQUENCE other BIT_REVERSED_POSITIVE START COUNTER WITH 1"
+  "CREATE SEQUENCE seq BIT_REVERSED_POSITIVE START COUNTER WITH 50 SKIP RANGE 1 1000"
 ddl:
   ALTER SEQUENCE seq NO SKIP RANGE;
   ALTER SEQUENCE seq RESTART COUNTER WITH 7;
@@ -18,11 +22,18 @@ ddl:
 expect:
   error: FAILED_PRECONDITION
   message: Optional clause <NO SKIP RANGE> is not supported in <ALTER SEQUENCE> statement.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Optional clause <NO SKIP RANGE> is not supported in <ALTER SEQUENCE> statement.
 get_ddl
 expect:
   statements:
   "CREATE SEQUENCE seq BIT_REVERSED_POSITIVE START COUNTER WITH 50 SKIP RANGE 1 1000"
   "CREATE SEQUENCE other BIT_REVERSED_POSITIVE START COUNTER WITH 1"
+expect@spanner:
+  statements:
+  "CREATE SEQUENCE other BIT_REVERSED_POSITIVE START COUNTER WITH 1"
+  "CREATE SEQUENCE seq BIT_REVERSED_POSITIVE START COUNTER WITH 50 SKIP RANGE 1 1000"
 
 case sequence_default
 ddl:
@@ -33,6 +44,8 @@ expect:
   statements:
   "CREATE SEQUENCE seq BIT_REVERSED_POSITIVE START COUNTER WITH 1"
   "CREATE TABLE t (\n  id bigint DEFAULT nextval('seq'::text) NOT NULL,\n  v character varying,\n  PRIMARY KEY(id)\n)"
+expect@spanner:
+  same
 
 case sequence_without_kind
 ddl:
@@ -40,6 +53,9 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: The sequence does not have a valid sequence kind. Please specify the sequence kind explicitly or set the database option `default_sequence_kind`.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: seq does not have a valid sequence kind. Please specify the sequence kind explicitly or set the database option `default_sequence_kind`.
 
 case duplicate_sequence
 ddl:
@@ -49,6 +65,8 @@ ddl:
 expect:
   error: FAILED_PRECONDITION
   message: Duplicate name in schema: seq.
+expect@spanner:
+  same
 
 case drop_unknown_sequence
 ddl:
@@ -56,3 +74,6 @@ ddl:
 expect:
   error: NOT_FOUND
   message: Sequence not found: nope
+expect@spanner:
+  error: NOT_FOUND
+  message: nope

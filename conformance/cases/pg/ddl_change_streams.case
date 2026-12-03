@@ -14,6 +14,11 @@ expect:
   "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying,\n  score bigint,\n  PRIMARY KEY(id)\n)"
   "CREATE TABLE albums (\n  id bigint NOT NULL,\n  title character varying,\n  PRIMARY KEY(id)\n)"
   "CREATE CHANGE STREAM cs\nFOR singers, albums(title)\nWITH (value_capture_type = 'NEW_VALUES', retention_period = '36h')"
+expect@spanner:
+  statements:
+  "CREATE TABLE albums (\n  id bigint NOT NULL,\n  title character varying,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying,\n  score bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE CHANGE STREAM cs\nFOR singers, albums(title)\nWITH (value_capture_type = 'NEW_VALUES', retention_period = '36h')"
 
 case alter_and_drop
 ddl:
@@ -26,6 +31,11 @@ expect:
   "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying,\n  score bigint,\n  PRIMARY KEY(id)\n)"
   "CREATE TABLE albums (\n  id bigint NOT NULL,\n  title character varying,\n  PRIMARY KEY(id)\n)"
   "CREATE CHANGE STREAM cs\nFOR singers(name)\nWITH (retention_period = '7d', exclude_insert = true)"
+expect@spanner:
+  statements:
+  "CREATE TABLE albums (\n  id bigint NOT NULL,\n  title character varying,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying,\n  score bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE CHANGE STREAM cs\nFOR singers(name)\nWITH (retention_period = '7d', exclude_insert = true)"
 ddl:
   ALTER CHANGE STREAM cs RESET (retention_period);
   ALTER CHANGE STREAM cs DROP FOR ALL
@@ -35,6 +45,11 @@ expect:
   "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying,\n  score bigint,\n  PRIMARY KEY(id)\n)"
   "CREATE TABLE albums (\n  id bigint NOT NULL,\n  title character varying,\n  PRIMARY KEY(id)\n)"
   "CREATE CHANGE STREAM cs\nWITH (retention_period = '7d', exclude_insert = true)"
+expect@spanner:
+  statements:
+  "CREATE TABLE albums (\n  id bigint NOT NULL,\n  title character varying,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying,\n  score bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE CHANGE STREAM cs\nWITH (exclude_insert = true)"
 ddl:
   DROP CHANGE STREAM cs
 get_ddl
@@ -42,12 +57,19 @@ expect:
   statements:
   "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying,\n  score bigint,\n  PRIMARY KEY(id)\n)"
   "CREATE TABLE albums (\n  id bigint NOT NULL,\n  title character varying,\n  PRIMARY KEY(id)\n)"
+expect@spanner:
+  statements:
+  "CREATE TABLE albums (\n  id bigint NOT NULL,\n  title character varying,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying,\n  score bigint,\n  PRIMARY KEY(id)\n)"
 
 case unknown_table
 ddl:
   CREATE CHANGE STREAM cs FOR nope
 expect:
   error: FAILED_PRECONDITION
+  message: Change Stream cs cannot track nope because either Change Streams do not track database objects of this type, or this Table does not exist.
+expect@spanner:
+  error: INVALID_ARGUMENT
   message: Change Stream cs cannot track nope because either Change Streams do not track database objects of this type, or this Table does not exist.
 
 case bad_option
@@ -56,3 +78,6 @@ ddl:
 expect:
   error: FAILED_PRECONDITION
   message: Invalid time duration format: forever.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: ChangeStream cs has invalid retention_period option: forever. Invalid time duration format

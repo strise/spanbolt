@@ -14,6 +14,11 @@ expect:
   "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying(100),\n  d date,\n  active boolean,\n  tx character varying,\n  PRIMARY KEY(id)\n)"
   "CREATE TABLE albums (\n  id bigint NOT NULL,\n  aid bigint NOT NULL,\n  title character varying,\n  PRIMARY KEY(id, aid)\n) INTERLEAVE IN PARENT singers ON DELETE NO ACTION"
   "CREATE INDEX zz ON singers (name)"
+expect@spanner:
+  statements:
+  "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying(100),\n  d date,\n  active boolean,\n  tx character varying,\n  PRIMARY KEY(id)\n)"
+  "CREATE INDEX zz ON singers (name)"
+  "CREATE TABLE albums (\n  id bigint NOT NULL,\n  aid bigint NOT NULL,\n  title character varying,\n  PRIMARY KEY(id, aid)\n) INTERLEAVE IN PARENT singers"
 
 case unique_include_where
 ddl:
@@ -24,6 +29,11 @@ expect:
   "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying(100),\n  d date,\n  active boolean,\n  tx character varying,\n  PRIMARY KEY(id)\n)"
   "CREATE TABLE albums (\n  id bigint NOT NULL,\n  aid bigint NOT NULL,\n  title character varying,\n  PRIMARY KEY(id, aid)\n) INTERLEAVE IN PARENT singers ON DELETE NO ACTION"
   "CREATE UNIQUE INDEX idx ON singers (name DESC NULLS LAST, d) INCLUDE (active) WHERE (d IS NOT NULL AND name IS NOT NULL)"
+expect@spanner:
+  statements:
+  "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying(100),\n  d date,\n  active boolean,\n  tx character varying,\n  PRIMARY KEY(id)\n)"
+  "CREATE UNIQUE INDEX idx ON singers (name DESC NULLS LAST, d) INCLUDE (active) WHERE (d IS NOT NULL AND name IS NOT NULL)"
+  "CREATE TABLE albums (\n  id bigint NOT NULL,\n  aid bigint NOT NULL,\n  title character varying,\n  PRIMARY KEY(id, aid)\n) INTERLEAVE IN PARENT singers"
 
 case orders
 ddl:
@@ -34,6 +44,11 @@ expect:
   "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying(100),\n  d date,\n  active boolean,\n  tx character varying,\n  PRIMARY KEY(id)\n)"
   "CREATE TABLE albums (\n  id bigint NOT NULL,\n  aid bigint NOT NULL,\n  title character varying,\n  PRIMARY KEY(id, aid)\n) INTERLEAVE IN PARENT singers ON DELETE NO ACTION"
   "CREATE INDEX o ON singers (name DESC, d NULLS FIRST, tx DESC, active)"
+expect@spanner:
+  statements:
+  "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying(100),\n  d date,\n  active boolean,\n  tx character varying,\n  PRIMARY KEY(id)\n)"
+  "CREATE INDEX o ON singers (name DESC, d NULLS FIRST, tx DESC, active)"
+  "CREATE TABLE albums (\n  id bigint NOT NULL,\n  aid bigint NOT NULL,\n  title character varying,\n  PRIMARY KEY(id, aid)\n) INTERLEAVE IN PARENT singers"
 
 case interleaved_index
 ddl:
@@ -43,6 +58,11 @@ expect:
   statements:
   "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying(100),\n  d date,\n  active boolean,\n  tx character varying,\n  PRIMARY KEY(id)\n)"
   "CREATE TABLE albums (\n  id bigint NOT NULL,\n  aid bigint NOT NULL,\n  title character varying,\n  PRIMARY KEY(id, aid)\n) INTERLEAVE IN PARENT singers ON DELETE NO ACTION"
+  "CREATE INDEX albums_by_title ON albums (id, title) INTERLEAVE IN singers"
+expect@spanner:
+  statements:
+  "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying(100),\n  d date,\n  active boolean,\n  tx character varying,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE albums (\n  id bigint NOT NULL,\n  aid bigint NOT NULL,\n  title character varying,\n  PRIMARY KEY(id, aid)\n) INTERLEAVE IN PARENT singers"
   "CREATE INDEX albums_by_title ON albums (id, title) INTERLEAVE IN singers"
 
 case alter_index_include
@@ -56,6 +76,11 @@ expect:
   "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying(100),\n  d date,\n  active boolean,\n  tx character varying,\n  PRIMARY KEY(id)\n)"
   "CREATE TABLE albums (\n  id bigint NOT NULL,\n  aid bigint NOT NULL,\n  title character varying,\n  PRIMARY KEY(id, aid)\n) INTERLEAVE IN PARENT singers ON DELETE NO ACTION"
   "CREATE INDEX i ON singers (name) INCLUDE (active)"
+expect@spanner:
+  statements:
+  "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying(100),\n  d date,\n  active boolean,\n  tx character varying,\n  PRIMARY KEY(id)\n)"
+  "CREATE INDEX i ON singers (name) INCLUDE (active)"
+  "CREATE TABLE albums (\n  id bigint NOT NULL,\n  aid bigint NOT NULL,\n  title character varying,\n  PRIMARY KEY(id, aid)\n) INTERLEAVE IN PARENT singers"
 
 case if_not_exists_and_drop
 ddl:
@@ -70,12 +95,20 @@ expect:
   "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying(100),\n  d date,\n  active boolean,\n  tx character varying,\n  PRIMARY KEY(id)\n)"
   "CREATE TABLE albums (\n  id bigint NOT NULL,\n  aid bigint NOT NULL,\n  title character varying,\n  PRIMARY KEY(id, aid)\n) INTERLEAVE IN PARENT singers ON DELETE NO ACTION"
   "CREATE INDEX i ON singers (name)"
+expect@spanner:
+  statements:
+  "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying(100),\n  d date,\n  active boolean,\n  tx character varying,\n  PRIMARY KEY(id)\n)"
+  "CREATE INDEX i ON singers (name)"
+  "CREATE TABLE albums (\n  id bigint NOT NULL,\n  aid bigint NOT NULL,\n  title character varying,\n  PRIMARY KEY(id, aid)\n) INTERLEAVE IN PARENT singers"
 
 case unknown_column
 ddl:
   CREATE INDEX i ON singers (nope)
 expect:
   error: INVALID_ARGUMENT
+  message: Index i specifies key column nope which does not exist in the index's base table.
+expect@spanner:
+  error: FAILED_PRECONDITION
   message: Index i specifies key column nope which does not exist in the index's base table.
 
 case duplicate_index
@@ -86,6 +119,8 @@ ddl:
 expect:
   error: FAILED_PRECONDITION
   message: Duplicate name in schema: i.
+expect@spanner:
+  same
 
 case drop_indexed_column
 ddl:
@@ -95,10 +130,16 @@ ddl:
 expect:
   error: FAILED_PRECONDITION
   message: Cannot drop column name from table singers because it is used by index i.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot drop column name from table singers because it is used by index i.
 
 case where_other_than_is_not_null
 ddl:
   CREATE INDEX i ON singers (name) WHERE d > '2020-01-01'
 expect:
   error: FAILED_PRECONDITION
+  message: <WHERE> clause of <CREATE INDEX> statement supports only conjunction of <column IS NOT NULL> expressions using <AND>, where <column> is part of an index.
+expect@spanner:
+  error: INVALID_ARGUMENT
   message: <WHERE> clause of <CREATE INDEX> statement supports only conjunction of <column IS NOT NULL> expressions using <AND>, where <column> is part of an index.

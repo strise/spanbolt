@@ -1398,8 +1398,8 @@ async fn json_numbers_spanner_cannot_hold_exactly_are_rejected_in_mutations() {
     let env = json_env(false).await;
     let session = env.session(DB).await;
     for doc in [
-        r#"{"lat":59.86062832}"#,
-        r#"{"a":{"b":[1,1.63488]}}"#,
+        r#"{"x":69.83048462}"#,
+        r#"{"a":{"b":[1,24.40564]}}"#,
         "0.10000000000000001",
         "18446744073709551616",
     ] {
@@ -1410,7 +1410,7 @@ async fn json_numbers_spanner_cannot_hold_exactly_are_rejected_in_mutations() {
         assert!(e.message().contains("cannot round-trip"), "{doc}: {e}");
     }
     let array = Value {
-        kind: Some(Kind::ListValue(row(&["1", r#"{"lat":59.86062832}"#]))),
+        kind: Some(Kind::ListValue(row(&["1", r#"{"x":69.83048462}"#]))),
     };
     let e = write_json(&env, &session, "Docs", array)
         .await
@@ -1418,11 +1418,8 @@ async fn json_numbers_spanner_cannot_hold_exactly_are_rejected_in_mutations() {
     assert_eq!(e.code(), Code::OutOfRange);
 
     for (doc, stored) in [
-        (
-            r#"{"lat":59.860628319999996}"#,
-            r#"{"lat":59.860628319999996}"#,
-        ),
-        (r#"{"lat":"59.86062832"}"#, r#"{"lat":"59.86062832"}"#),
+        (r#"{"x":69.83048461999999}"#, r#"{"x":69.83048461999999}"#),
+        (r#"{"x":"69.83048462"}"#, r#"{"x":"69.83048462"}"#),
         (r#"{"b":1.0E7,"a":0.50}"#, r#"{"a":0.5,"b":10000000.0}"#),
         ("18446744073709551615", "18446744073709551615"),
         ("1e300", "1e+300"),
@@ -1438,11 +1435,11 @@ async fn json_numbers_spanner_cannot_hold_exactly_are_rejected_in_mutations() {
 async fn emulator_compat_rounds_json_numbers_in_mutations() {
     let env = json_env(true).await;
     let session = env.session(DB).await;
-    write_json(&env, &session, "Doc", s(r#"{"lat":59.86062832}"#))
+    write_json(&env, &session, "Doc", s(r#"{"x":69.83048462}"#))
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(
         stored_json(&env, &session).await,
-        r#"{"lat":59.860628319999996}"#
+        r#"{"x":69.83048461999999}"#
     );
 }

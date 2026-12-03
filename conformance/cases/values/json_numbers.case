@@ -10,61 +10,61 @@ schema:
     AJ ARRAY<JSON>,
   ) PRIMARY KEY (K)
 
-case literal_shortest_lat
+case literal_shortest_a
 query:
-  SELECT TO_JSON_STRING(JSON '59.86062832')
+  SELECT TO_JSON_STRING(JSON '69.83048462')
 expect:
   error: INVALID_ARGUMENT
-  message: Invalid JSON literal: Input number: 59.86062832 cannot round-trip through string representation [at 1:23]
+  message: Invalid JSON literal: Input number: 69.83048462 cannot round-trip through string representation [at 1:23]
 
-case parse_json_shortest_lat
+case parse_json_shortest_a
 query:
-  SELECT TO_JSON_STRING(PARSE_JSON('59.86062832'))
+  SELECT TO_JSON_STRING(PARSE_JSON('69.83048462'))
 expect:
   error: OUT_OF_RANGE
-  message: Invalid input to PARSE_JSON: Input number: 59.86062832 cannot round-trip through string representation
+  message: Invalid input to PARSE_JSON: Input number: 69.83048462 cannot round-trip through string representation
 
-case literal_grisu_lat
+case literal_grisu_a
 query:
-  SELECT TO_JSON_STRING(JSON '59.860628319999996')
+  SELECT TO_JSON_STRING(JSON '69.83048461999999')
 expect:
   columns: STRING
-  ["59.860628319999996"]
+  ["69.83048461999999"]
 
-case parse_json_grisu_lat
+case parse_json_grisu_a
 query:
-  SELECT TO_JSON_STRING(PARSE_JSON('59.860628319999996'))
+  SELECT TO_JSON_STRING(PARSE_JSON('69.83048461999999'))
 expect:
   columns: STRING
-  ["59.860628319999996"]
+  ["69.83048461999999"]
 
-case literal_shortest_ratio
+case literal_shortest_b
 query:
-  SELECT TO_JSON_STRING(JSON '1.63488')
+  SELECT TO_JSON_STRING(JSON '24.40564')
 expect:
   error: INVALID_ARGUMENT
-  message: Invalid JSON literal: Input number: 1.63488 cannot round-trip through string representation [at 1:23]
+  message: Invalid JSON literal: Input number: 24.40564 cannot round-trip through string representation [at 1:23]
 
-case parse_json_shortest_ratio
+case parse_json_shortest_b
 query:
-  SELECT TO_JSON_STRING(PARSE_JSON('1.63488'))
+  SELECT TO_JSON_STRING(PARSE_JSON('24.40564'))
 expect:
   error: OUT_OF_RANGE
-  message: Invalid input to PARSE_JSON: Input number: 1.63488 cannot round-trip through string representation
+  message: Invalid input to PARSE_JSON: Input number: 24.40564 cannot round-trip through string representation
 
-case literal_grisu_ratio
+case literal_grisu_b
 query:
-  SELECT TO_JSON_STRING(JSON '1.6348800000000001')
+  SELECT TO_JSON_STRING(JSON '24.405639999999998')
 expect:
   columns: STRING
-  ["1.6348800000000001"]
+  ["24.405639999999998"]
 
-case parse_json_grisu_ratio
+case parse_json_grisu_b
 query:
-  SELECT TO_JSON_STRING(PARSE_JSON('1.6348800000000001'))
+  SELECT TO_JSON_STRING(PARSE_JSON('24.405639999999998'))
 expect:
   columns: STRING
-  ["1.6348800000000001"]
+  ["24.405639999999998"]
 
 case literal_tenth
 query:
@@ -122,33 +122,33 @@ expect:
   columns: STRING
   ["0.5"]
 
-case literal_coordinate
+case literal_shortest_c
 query:
-  SELECT TO_JSON_STRING(JSON '33.73712901271956')
+  SELECT TO_JSON_STRING(JSON '31.07381335')
 expect:
   error: INVALID_ARGUMENT
-  message: Invalid JSON literal: Input number: 33.73712901271956 cannot round-trip through string representation [at 1:23]
+  message: Invalid JSON literal: Input number: 31.07381335 cannot round-trip through string representation [at 1:23]
 
-case parse_json_coordinate
+case parse_json_shortest_c
 query:
-  SELECT TO_JSON_STRING(PARSE_JSON('33.73712901271956'))
+  SELECT TO_JSON_STRING(PARSE_JSON('31.07381335'))
 expect:
   error: OUT_OF_RANGE
-  message: Invalid input to PARSE_JSON: Input number: 33.73712901271956 cannot round-trip through string representation
+  message: Invalid input to PARSE_JSON: Input number: 31.07381335 cannot round-trip through string representation
 
-case literal_ratio_2
+case literal_shortest_d
 query:
-  SELECT TO_JSON_STRING(JSON '7.5096908')
+  SELECT TO_JSON_STRING(JSON '2.955956158')
 expect:
   error: INVALID_ARGUMENT
-  message: Invalid JSON literal: Input number: 7.5096908 cannot round-trip through string representation [at 1:23]
+  message: Invalid JSON literal: Input number: 2.955956158 cannot round-trip through string representation [at 1:23]
 
-case parse_json_ratio_2
+case parse_json_shortest_d
 query:
-  SELECT TO_JSON_STRING(PARSE_JSON('7.5096908'))
+  SELECT TO_JSON_STRING(PARSE_JSON('2.955956158'))
 expect:
   error: OUT_OF_RANGE
-  message: Invalid input to PARSE_JSON: Input number: 7.5096908 cannot round-trip through string representation
+  message: Invalid input to PARSE_JSON: Input number: 2.955956158 cannot round-trip through string representation
 
 case literal_integer
 query:
@@ -234,49 +234,49 @@ expect:
   columns: STRING
   ["18446744073709551615"]
 
-case mutation_shortest_lat
+case mutation_shortest_a
 insert T cols=K,J:
-  [1, "{\"v\":59.86062832}"]
+  [1, "{\"v\":69.83048462}"]
 expect:
   ok
 query:
   SELECT TO_JSON_STRING(J) FROM T
 expect:
   columns: STRING
-  ["{\"v\":59.860628319999996}"]
+  ["{\"v\":69.83048461999999}"]
 
-case mutation_grisu_lat
+case mutation_grisu_a
 insert T cols=K,J:
-  [1, "{\"v\":59.860628319999996}"]
+  [1, "{\"v\":69.83048461999999}"]
 expect:
   ok
 query:
   SELECT TO_JSON_STRING(J) FROM T
 expect:
   columns: STRING
-  ["{\"v\":59.860628319999996}"]
+  ["{\"v\":69.83048461999999}"]
 
-case mutation_shortest_ratio
+case mutation_shortest_b
 insert T cols=K,J:
-  [1, "{\"v\":1.63488}"]
+  [1, "{\"v\":24.40564}"]
 expect:
   ok
 query:
   SELECT TO_JSON_STRING(J) FROM T
 expect:
   columns: STRING
-  ["{\"v\":1.6348800000000001}"]
+  ["{\"v\":24.405639999999998}"]
 
-case mutation_grisu_ratio
+case mutation_grisu_b
 insert T cols=K,J:
-  [1, "{\"v\":1.6348800000000001}"]
+  [1, "{\"v\":24.405639999999998}"]
 expect:
   ok
 query:
   SELECT TO_JSON_STRING(J) FROM T
 expect:
   columns: STRING
-  ["{\"v\":1.6348800000000001}"]
+  ["{\"v\":24.405639999999998}"]
 
 case mutation_tenth
 insert T cols=K,J:
@@ -322,27 +322,27 @@ expect:
   columns: STRING
   ["{\"v\":0.5}"]
 
-case mutation_coordinate
+case mutation_shortest_c
 insert T cols=K,J:
-  [1, "{\"v\":33.73712901271956}"]
+  [1, "{\"v\":31.07381335}"]
 expect:
   ok
 query:
   SELECT TO_JSON_STRING(J) FROM T
 expect:
   columns: STRING
-  ["{\"v\":33.737129012719564}"]
+  ["{\"v\":31.073813350000002}"]
 
-case mutation_ratio_2
+case mutation_shortest_d
 insert T cols=K,J:
-  [1, "{\"v\":7.5096908}"]
+  [1, "{\"v\":2.955956158}"]
 expect:
   ok
 query:
   SELECT TO_JSON_STRING(J) FROM T
 expect:
   columns: STRING
-  ["{\"v\":7.5096908000000004}"]
+  ["{\"v\":2.9559561579999998}"]
 
 case mutation_integer
 insert T cols=K,J:
@@ -410,57 +410,57 @@ expect:
   columns: STRING
   ["{\"v\":18446744073709551615}"]
 
-case mutation_array_shortest_lat
+case mutation_array_shortest_a
 insert T cols=K,AJ:
-  [1, ["{\"lat\":59.86062832}"]]
+  [1, ["{\"x\":69.83048462}"]]
 expect:
   ok
 query:
   SELECT TO_JSON_STRING(AJ[OFFSET(0)]) FROM T
 expect:
   columns: STRING
-  ["{\"lat\":59.860628319999996}"]
+  ["{\"x\":69.83048461999999}"]
 
-case mutation_nested_shortest_lat
+case mutation_nested_shortest_a
 insert T cols=K,J:
-  [1, "{\"address\":{\"coordinates\":[10.7, 59.86062832]},\"name\":\"1.63488\"}"]
+  [1, "{\"p\":{\"q\":[10.7, 69.83048462]},\"s\":\"24.40564\"}"]
 expect:
   ok
 query:
   SELECT TO_JSON_STRING(J) FROM T
 expect:
   columns: STRING
-  ["{\"address\":{\"coordinates\":[10.7,59.860628319999996]},\"name\":\"1.63488\"}"]
+  ["{\"p\":{\"q\":[10.7,69.83048461999999]},\"s\":\"24.40564\"}"]
 
 case mutation_string_number_kept
 insert T cols=K,J:
-  [1, "{\"lat\":\"59.86062832\"}"]
+  [1, "{\"x\":\"69.83048462\"}"]
 expect:
   ok
 query:
   SELECT TO_JSON_STRING(J) FROM T
 expect:
   columns: STRING
-  ["{\"lat\":\"59.86062832\"}"]
+  ["{\"x\":\"69.83048462\"}"]
 
-case dml_param_shortest_lat
+case dml_param_shortest_a
 dml:
   INSERT INTO T (K, J) VALUES (1, @j)
 params:
-  @j JSON = "{\"lat\":59.86062832}"
+  @j JSON = "{\"x\":69.83048462}"
 expect:
   count: 1
 query:
   SELECT TO_JSON_STRING(J) FROM T
 expect:
   columns: STRING
-  ["{\"lat\":59.860628319999996}"]
+  ["{\"x\":69.83048461999999}"]
 
-case query_param_shortest_lat
+case query_param_shortest_a
 query:
   SELECT TO_JSON_STRING(@j)
 params:
-  @j JSON = "{\"lat\":59.86062832}"
+  @j JSON = "{\"x\":69.83048462}"
 expect:
   columns: STRING
-  ["{\"lat\":59.860628319999996}"]
+  ["{\"x\":69.83048461999999}"]

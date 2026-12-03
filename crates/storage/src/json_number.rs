@@ -2,7 +2,7 @@
 //!
 //! The printer is a port of nlohmann/json 3.12.0 `detail::to_chars` (Grisu2, `dtoa_impl`),
 //! Copyright 2013-2025 Niels Lohmann, MIT License. Its digits are not always the shortest that
-//! round-trip: 59.86062832 prints as 59.860628319999996.
+//! round-trip: 69.83048462 prints as 69.83048461999999.
 
 /// `f * 2^e`.
 #[derive(Clone, Copy)]
@@ -267,7 +267,7 @@ fn grisu2(value: f64) -> (Vec<u8>, i32) {
     (digits, exp)
 }
 
-/// The text GoogleSQL's JSON type prints for a finite double: `100.0`, `59.860628319999996`,
+/// The text GoogleSQL's JSON type prints for a finite double: `100.0`, `69.83048461999999`,
 /// `1e-05`, `1.2345678901234568e+29`.
 pub fn double_text(value: f64) -> String {
     const MIN_EXP: i32 = -4;
@@ -392,8 +392,8 @@ mod tests {
 
     #[test]
     fn prints_like_nlohmann() {
-        assert_eq!(double_text(59.86062832), "59.860628319999996");
-        assert_eq!(double_text(1.63488), "1.6348800000000001");
+        assert_eq!(double_text(69.83048462), "69.83048461999999");
+        assert_eq!(double_text(24.40564), "24.405639999999998");
         assert_eq!(double_text(0.1), "0.1");
         assert_eq!(double_text(100.0), "100.0");
         assert_eq!(double_text(-0.0), "-0.0");
@@ -413,8 +413,8 @@ mod tests {
     #[test]
     fn exactness() {
         for ok in [
-            "59.860628319999996",
-            "1.6348800000000001",
+            "69.83048461999999",
+            "24.405639999999998",
             "0.1",
             "1.0E7",
             "0.50",
@@ -427,8 +427,8 @@ mod tests {
             assert!(exact(ok), "{ok}");
         }
         for bad in [
-            "59.86062832",
-            "1.63488",
+            "69.83048462",
+            "24.40564",
             "0.10000000000000001",
             "18446744073709551616",
             "1.2345678901234567890123",
@@ -440,11 +440,11 @@ mod tests {
     #[test]
     fn finds_the_first_inexact_number() {
         assert_eq!(
-            first_inexact_number(r#"{"a":"1.63488","lat":59.86062832,"b":[1.63488]}"#),
-            Some("59.86062832")
+            first_inexact_number(r#"{"a":"24.40564","x":69.83048462,"b":[24.40564]}"#),
+            Some("69.83048462")
         );
         assert_eq!(
-            first_inexact_number(r#"{"a\"1.63488":59.860628319999996,"b":[1,0.5,-2e3]}"#),
+            first_inexact_number(r#"{"a\"24.40564":69.83048461999999,"b":[1,0.5,-2e3]}"#),
             None
         );
     }

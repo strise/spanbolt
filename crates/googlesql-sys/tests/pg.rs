@@ -63,20 +63,21 @@ fn query_errors_are_the_emulators_status() {
     assert!(missing.message.contains("nope"), "{missing}");
 }
 
-/// #229 picks a wire form for extended type values; until then their literals fail.
+/// The patched spanner_pg serializes a PG.NUMERIC or PG.JSONB value as its normalized text.
 #[test]
-fn pg_numeric_literals_do_not_serialize_yet() {
+fn pg_numeric_literals_serialize_as_text() {
     let catalog = catalog();
     catalog
         .analyze_pg("SELECT amount, doc FROM prices", "")
         .expect("columns of extended types");
-    let literal = catalog
-        .analyze_pg("SELECT amount FROM prices WHERE amount > 1.5", "")
-        .unwrap_err();
-    assert_eq!(literal.code, 3, "{literal}");
-    assert_eq!(
-        literal.message,
-        "PG.NUMERIC does not support serializing value content."
+    let stmt = catalog
+        .analyze_pg("SELECT amount FROM prices WHERE amount > 1.50", "")
+        .expect("a NUMERIC literal serializes");
+    let text = format!("{stmt:?}");
+    assert!(text.contains("StringValue(\"1.50\")"), "{text}");
+    assert!(
+        text.contains("extended_type_name: Some(\"PG.NUMERIC\")"),
+        "{text}"
     );
 }
 

@@ -394,7 +394,22 @@ pub fn normalize_json_first_key(s: &str) -> Option<String> {
     let mut de = serde_json::Deserializer::from_str(s);
     let v = FirstKey.deserialize(&mut de).ok()?;
     de.end().ok()?;
-    serde_json::to_string(&v).ok()
+    let mut out = Vec::with_capacity(s.len());
+    serde::Serialize::serialize(
+        &v,
+        &mut serde_json::Serializer::with_formatter(&mut out, JsonDoubles),
+    )
+    .ok()?;
+    String::from_utf8(out).ok()
+}
+
+/// Compact JSON whose doubles print as GoogleSQL's JSON type prints them.
+struct JsonDoubles;
+
+impl serde_json::ser::Formatter for JsonDoubles {
+    fn write_f64<W: ?Sized + std::io::Write>(&mut self, w: &mut W, v: f64) -> std::io::Result<()> {
+        w.write_all(crate::json_number::double_text(v).as_bytes())
+    }
 }
 
 #[derive(Clone, Copy)]

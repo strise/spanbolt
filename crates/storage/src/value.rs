@@ -511,8 +511,7 @@ pub static BASE64: base64::engine::GeneralPurpose = base64::engine::GeneralPurpo
 
 /// Normalizes JSON the way Spanner stores it: keys sorted, no insignificant whitespace.
 pub fn normalize_json(s: &str) -> Option<String> {
-    let v: serde_json::Value = serde_json::from_str(s).ok()?;
-    serde_json::to_string(&v).ok()
+    crate::wire::normalize_json_first_key(s)
 }
 
 pub fn type_name(ty: &ColumnType) -> String {

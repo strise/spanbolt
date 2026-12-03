@@ -202,6 +202,40 @@ pub fn prod_write_error(
     e
 }
 
+/// Production Spanner's error for a write of a JSON number that its JSON type can't hold exactly,
+/// such as `59.86062832`, which it prints as `59.860628319999996`. The emulator accepts and rounds it.
+pub fn prod_json_number_error(
+    cat: &spanbolt_storage::Catalog,
+    w: &pb::mutation::Write,
+) -> Option<spanbolt_storage::Error> {
+    use prost_types::value::Kind;
+    use spanbolt_storage::json_number::first_inexact_number;
+    let tm = cat.table(cat.table_id(&w.table)?);
+    let cols: Vec<_> = w.columns.iter().map(|n| tm.column(n)).collect();
+    let inexact = |v: &prost_types::Value| match &v.kind {
+        Some(Kind::StringValue(s)) => first_inexact_number(s).map(str::to_string),
+        _ => None,
+    };
+    for row in &w.values {
+        for (v, c) in row.values.iter().zip(&cols) {
+            let number = match (&tm.columns[(*c)?].ty, &v.kind) {
+                (ColumnType::Json, _) => inexact(v),
+                (ColumnType::Array(e), Some(Kind::ListValue(l))) if **e == ColumnType::Json => {
+                    l.values.iter().find_map(inexact)
+                }
+                _ => None,
+            };
+            if let Some(n) = number {
+                return Some(spanbolt_storage::Error::new(
+                    spanbolt_storage::Code::OutOfRange,
+                    format!("Input number: {n} cannot round-trip through string representation"),
+                ));
+            }
+        }
+    }
+    None
+}
+
 /// Why production Spanner's NUMERIC parser rejects `s`, for the plain decimal forms recorded
 /// from it; `None` for anything else (exponents), which keeps the emulator's message.
 fn numeric_parse_error(s: &str) -> Option<String> {

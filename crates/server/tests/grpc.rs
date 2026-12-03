@@ -1322,3 +1322,127 @@ async fn idle_read_only_txn_unpins_and_still_reads_its_snapshot() {
     assert_eq!(rows(&rs), vec![vec!["1", "odd", "100"]]);
     assert!(pinned(&env), "pinned again while in use");
 }
+
+/// A server with table `J (Id INT64, Doc JSON)` in `DB`.
+async fn json_env(emulator_compat: bool) -> Env {
+    let mut emu = Emulator::default();
+    emu.emulator_compat = emulator_compat;
+    let server = spanbolt_server::spawn("127.0.0.1:0", Arc::new(emu))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let channel = Channel::from_shared(format!("http://{}", server.addr))
+        .unwrap_or_else(|e| panic!("{e}"))
+        .connect()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    InstanceAdminClient::new(channel.clone())
+        .create_instance(ia::CreateInstanceRequest {
+            parent: "projects/p".into(),
+            instance_id: "inst".into(),
+            instance: Some(ia::Instance {
+                config: "projects/p/instanceConfigs/emulator-config".into(),
+                node_count: 1,
+                ..Default::default()
+            }),
+        })
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    DatabaseAdminClient::new(channel.clone())
+        .create_database(da::CreateDatabaseRequest {
+            parent: "projects/p/instances/inst".into(),
+            create_statement: "CREATE DATABASE `db`".into(),
+            extra_statements: vec![
+                "CREATE TABLE J (Id INT64 NOT NULL, Doc JSON, Docs ARRAY<JSON>) PRIMARY KEY (Id)"
+                    .into(),
+            ],
+            ..Default::default()
+        })
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    Env { server, channel }
+}
+
+async fn write_json(env: &Env, session: &str, col: &str, v: Value) -> Result<(), tonic::Status> {
+    let values = vec![ListValue {
+        values: vec![s("1"), v],
+    }];
+    env.spanner()
+        .commit(pb::CommitRequest {
+            session: session.into(),
+            transaction: single_use_rw(),
+            mutations: vec![upsert("J", &["Id", col], values)],
+            ..Default::default()
+        })
+        .await
+        .map(|_| ())
+}
+
+async fn stored_json(env: &Env, session: &str) -> String {
+    let rs = env
+        .spanner()
+        .read(pb::ReadRequest {
+            session: session.into(),
+            table: "J".into(),
+            columns: vec!["Doc".into()],
+            key_set: keys(&["1"]),
+            ..Default::default()
+        })
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .into_inner();
+    rows(&rs)[0][0].clone()
+}
+
+#[tokio::test]
+async fn json_numbers_spanner_cannot_hold_exactly_are_rejected_in_mutations() {
+    let env = json_env(false).await;
+    let session = env.session(DB).await;
+    for doc in [
+        r#"{"lat":59.86062832}"#,
+        r#"{"a":{"b":[1,1.63488]}}"#,
+        "0.10000000000000001",
+        "18446744073709551616",
+    ] {
+        let e = write_json(&env, &session, "Doc", s(doc))
+            .await
+            .expect_err(doc);
+        assert_eq!(e.code(), Code::OutOfRange, "{doc}: {e}");
+        assert!(e.message().contains("cannot round-trip"), "{doc}: {e}");
+    }
+    let array = Value {
+        kind: Some(Kind::ListValue(row(&["1", r#"{"lat":59.86062832}"#]))),
+    };
+    let e = write_json(&env, &session, "Docs", array)
+        .await
+        .expect_err("array");
+    assert_eq!(e.code(), Code::OutOfRange);
+
+    for (doc, stored) in [
+        (
+            r#"{"lat":59.860628319999996}"#,
+            r#"{"lat":59.860628319999996}"#,
+        ),
+        (r#"{"lat":"59.86062832"}"#, r#"{"lat":"59.86062832"}"#),
+        (r#"{"b":1.0E7,"a":0.50}"#, r#"{"a":0.5,"b":10000000.0}"#),
+        ("18446744073709551615", "18446744073709551615"),
+        ("1e300", "1e+300"),
+    ] {
+        write_json(&env, &session, "Doc", s(doc))
+            .await
+            .unwrap_or_else(|e| panic!("{doc}: {e}"));
+        assert_eq!(stored_json(&env, &session).await, stored, "{doc}");
+    }
+}
+
+#[tokio::test]
+async fn emulator_compat_rounds_json_numbers_in_mutations() {
+    let env = json_env(true).await;
+    let session = env.session(DB).await;
+    write_json(&env, &session, "Doc", s(r#"{"lat":59.86062832}"#))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        stored_json(&env, &session).await,
+        r#"{"lat":59.860628319999996}"#
+    );
+}

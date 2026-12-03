@@ -4,6 +4,7 @@
 pub mod catalog;
 pub mod error;
 pub mod expr;
+pub mod json_number;
 pub mod key;
 pub mod pending;
 pub mod snapshot;

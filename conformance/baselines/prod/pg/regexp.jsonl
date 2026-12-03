@@ -1,0 +1,7 @@
+{"name":"pg/regexp/ilike","status":"pass"}
+{"name":"pg/regexp/invalid_regex","status":"pass"}
+{"name":"pg/regexp/quote_ident","status":"pass"}
+{"name":"pg/regexp/regex_match_operators","status":"pass"}
+{"name":"pg/regexp/regexp_match","status":"pass"}
+{"name":"pg/regexp/regexp_split_to_array","status":"pass"}
+{"name":"pg/regexp/substring_pattern","status":"pass"}

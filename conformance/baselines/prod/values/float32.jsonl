@@ -1,0 +1,6 @@
+{"name":"values/float32/max","status":"pass"}
+{"name":"values/float32/nan","status":"pass"}
+{"name":"values/float32/neg_inf","status":"pass"}
+{"name":"values/float32/one_point_five","status":"pass"}
+{"name":"values/float32/overflow","status":"pass"}
+{"name":"values/float32/point_one","status":"pass"}

@@ -1,0 +1,9 @@
+{"name":"pg/ddl_views/create_and_replace","status":"pass"}
+{"name":"pg/ddl_views/drop_table_with_two_views","status":"pass"}
+{"name":"pg/ddl_views/drop_table_with_two_views_created_out_of_order","status":"pass"}
+{"name":"pg/ddl_views/drop_unknown_view","status":"pass"}
+{"name":"pg/ddl_views/drop_view","status":"pass"}
+{"name":"pg/ddl_views/duplicate_view","status":"pass"}
+{"name":"pg/ddl_views/unknown_column","status":"pass"}
+{"name":"pg/ddl_views/unknown_table","status":"pass"}
+{"name":"pg/ddl_views/without_security_invoker","status":"pass"}

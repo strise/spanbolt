@@ -1,0 +1,10 @@
+{"name":"pg/ddl_indexes/alter_index_include","status":"pass"}
+{"name":"pg/ddl_indexes/drop_indexed_column","status":"pass"}
+{"name":"pg/ddl_indexes/duplicate_index","status":"pass"}
+{"name":"pg/ddl_indexes/if_not_exists_and_drop","status":"pass"}
+{"name":"pg/ddl_indexes/interleaved_index","status":"pass"}
+{"name":"pg/ddl_indexes/orders","status":"pass"}
+{"name":"pg/ddl_indexes/plain_index","status":"pass"}
+{"name":"pg/ddl_indexes/unique_include_where","status":"pass"}
+{"name":"pg/ddl_indexes/unknown_column","status":"pass"}
+{"name":"pg/ddl_indexes/where_other_than_is_not_null","status":"pass"}

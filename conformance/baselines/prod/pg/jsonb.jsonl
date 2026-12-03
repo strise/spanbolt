@@ -1,0 +1,27 @@
+{"name":"pg/jsonb/cast_object_to_bigint","status":"pass"}
+{"name":"pg/jsonb/cast_string_to_boolean","status":"pass"}
+{"name":"pg/jsonb/casts_from_text","status":"pass"}
+{"name":"pg/jsonb/casts_to_scalars","status":"pass"}
+{"name":"pg/jsonb/casts_to_text","status":"pass"}
+{"name":"pg/jsonb/equality","status":"unimplemented","detail":"line 196: UNIMPLEMENTED: Postgres function jsonb_eq(jsonb, jsonb) is not supported"}
+{"name":"pg/jsonb/index_key_rejected","status":"pass"}
+{"name":"pg/jsonb/insert_params","status":"pass"}
+{"name":"pg/jsonb/insert_values","status":"pass"}
+{"name":"pg/jsonb/invalid_literal","status":"pass"}
+{"name":"pg/jsonb/key_order_and_duplicates","status":"pass"}
+{"name":"pg/jsonb/mutation_invalid","status":"pass"}
+{"name":"pg/jsonb/mutation_normalises","status":"pass"}
+{"name":"pg/jsonb/mutation_nul_rejected","status":"pass"}
+{"name":"pg/jsonb/non_ascii_escape","status":"pass"}
+{"name":"pg/jsonb/nul_rejected","status":"pass"}
+{"name":"pg/jsonb/numbers","status":"pass"}
+{"name":"pg/jsonb/order_by_jsonb","status":"unimplemented","detail":"line 182: UNIMPLEMENTED: Queries containing a ORDER BY clause on column with Type jsonb are not supported"}
+{"name":"pg/jsonb/param_invalid","status":"pass"}
+{"name":"pg/jsonb/param_null","status":"pass"}
+{"name":"pg/jsonb/param_round_trip","status":"pass"}
+{"name":"pg/jsonb/primary_key_rejected","status":"pass"}
+{"name":"pg/jsonb/read_all","status":"pass"}
+{"name":"pg/jsonb/select_all","status":"pass"}
+{"name":"pg/jsonb/storing_in_index","status":"pass"}
+{"name":"pg/jsonb/strings","status":"pass"}
+{"name":"pg/jsonb/update_returning","status":"pass"}

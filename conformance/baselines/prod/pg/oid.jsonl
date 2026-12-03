@@ -1,0 +1,10 @@
+{"name":"pg/oid/array_column_rejected","status":"pass"}
+{"name":"pg/oid/bigint_out_of_range","status":"pass"}
+{"name":"pg/oid/column_rejected","status":"pass"}
+{"name":"pg/oid/comparison","status":"pass"}
+{"name":"pg/oid/from_bad_text","status":"pass"}
+{"name":"pg/oid/from_column","status":"pass"}
+{"name":"pg/oid/literals","status":"pass"}
+{"name":"pg/oid/param_invalid","status":"pass"}
+{"name":"pg/oid/param_null","status":"pass"}
+{"name":"pg/oid/param_round_trip","status":"pass"}

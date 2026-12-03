@@ -1,0 +1,11 @@
+{"name":"pg/ddl_database/analyze","status":"pass"}
+{"name":"pg/ddl_database/create_function","status":"pass"}
+{"name":"pg/ddl_database/create_role","status":"pass"}
+{"name":"pg/ddl_database/default_time_zone","status":"pass"}
+{"name":"pg/ddl_database/optimizer_options","status":"pass"}
+{"name":"pg/ddl_database/options","status":"pass"}
+{"name":"pg/ddl_database/reset_default_leader","status":"pass"}
+{"name":"pg/ddl_database/reset_retention","status":"pass"}
+{"name":"pg/ddl_database/reset_time_zone","status":"pass"}
+{"name":"pg/ddl_database/retention_below_range","status":"pass"}
+{"name":"pg/ddl_database/unknown_option","status":"pass"}

@@ -1,0 +1,8 @@
+{"name":"pg/holdout_pg_queries/select/all_plain_types","status":"pass"}
+{"name":"pg/holdout_pg_queries/select/identifiers_and_expressions","status":"pass"}
+{"name":"pg/holdout_pg_queries/select/joins","status":"pass"}
+{"name":"pg/holdout_pg_queries/select/key_and_index_lookups","status":"pass"}
+{"name":"pg/holdout_pg_queries/select/limit_offset","status":"pass"}
+{"name":"pg/holdout_pg_queries/select/order_by_nulls","status":"pass"}
+{"name":"pg/holdout_pg_queries/select/order_by_text_and_bytea","status":"pass"}
+{"name":"pg/holdout_pg_queries/select/params_of_each_plain_type","status":"pass"}

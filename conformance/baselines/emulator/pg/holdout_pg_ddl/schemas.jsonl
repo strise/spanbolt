@@ -1,0 +1,3 @@
+{"name":"pg/holdout_pg_ddl/schemas/create_schema_with_objects","status":"pass"}
+{"name":"pg/holdout_pg_ddl/schemas/drop_schema","status":"pass"}
+{"name":"pg/holdout_pg_ddl/schemas/schema_errors","status":"pass"}

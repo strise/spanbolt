@@ -1,0 +1,13 @@
+{"name":"pg/ddl_alter/add_and_drop_columns","status":"pass"}
+{"name":"pg/ddl_alter/add_not_null_column_without_default","status":"pass"}
+{"name":"pg/ddl_alter/alter_column","status":"pass"}
+{"name":"pg/ddl_alter/alter_unknown_column","status":"pass"}
+{"name":"pg/ddl_alter/alter_unknown_table","status":"pass"}
+{"name":"pg/ddl_alter/check_on_unknown_column","status":"pass"}
+{"name":"pg/ddl_alter/column_check_in_add_column","status":"pass"}
+{"name":"pg/ddl_alter/constraints","status":"pass"}
+{"name":"pg/ddl_alter/drop_key_column","status":"pass"}
+{"name":"pg/ddl_alter/drop_parent_with_child","status":"pass"}
+{"name":"pg/ddl_alter/interleave_on_delete","status":"pass"}
+{"name":"pg/ddl_alter/rename_and_synonym","status":"pass"}
+{"name":"pg/ddl_alter/ttl","status":"pass"}

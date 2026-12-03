@@ -1,0 +1,8 @@
+{"name":"ddl/change_stream_options/alter_options_merge","status":"pass"}
+{"name":"ddl/change_stream_options/bool_option_types","status":"pass"}
+{"name":"ddl/change_stream_options/retention_checked_before_value_capture_type","status":"pass"}
+{"name":"ddl/change_stream_options/retention_period","status":"pass"}
+{"name":"ddl/change_stream_options/retention_period_upper_bound","status":"pass"}
+{"name":"ddl/change_stream_options/string_option_types","status":"pass"}
+{"name":"ddl/change_stream_options/unknown_option","status":"pass"}
+{"name":"ddl/change_stream_options/value_capture_type","status":"pass"}

@@ -1,0 +1,8 @@
+{"name":"sql/information_schema_fk/constraint_column_usage","status":"pass"}
+{"name":"sql/information_schema_fk/constraint_table_usage","status":"pass"}
+{"name":"sql/information_schema_fk/index_columns","status":"pass"}
+{"name":"sql/information_schema_fk/indexes","status":"pass"}
+{"name":"sql/information_schema_fk/key_column_usage","status":"pass"}
+{"name":"sql/information_schema_fk/mito_foreign_key_targets","status":"pass"}
+{"name":"sql/information_schema_fk/referential_constraints","status":"pass"}
+{"name":"sql/information_schema_fk/table_constraints","status":"pass"}

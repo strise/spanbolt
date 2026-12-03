@@ -1,0 +1,3 @@
+{"name":"mutations/fk_violation_wording/composite_key_dml","status":"pass"}
+{"name":"mutations/fk_violation_wording/composite_key_insert","status":"pass"}
+{"name":"mutations/fk_violation_wording/named_schema_key_insert","status":"pass"}

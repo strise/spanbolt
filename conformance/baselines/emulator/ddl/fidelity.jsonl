@@ -1,0 +1,10 @@
+{"name":"ddl/fidelity/add_check_on_satisfying_rows","status":"pass"}
+{"name":"ddl/fidelity/add_check_on_violating_rows","status":"pass"}
+{"name":"ddl/fidelity/filtered_index_where_conjunction","status":"pass"}
+{"name":"ddl/fidelity/filtered_index_where_lowercase","status":"pass"}
+{"name":"ddl/fidelity/filtered_index_where_missing_column","status":"pass"}
+{"name":"ddl/fidelity/filtered_index_where_not_null_filter","status":"pass"}
+{"name":"ddl/fidelity/filtered_index_where_or","status":"pass"}
+{"name":"ddl/fidelity/filtered_index_where_parens","status":"pass"}
+{"name":"ddl/fidelity/filtered_index_where_quoted","status":"pass"}
+{"name":"ddl/fidelity/filtered_index_where_via_ddl","status":"pass"}

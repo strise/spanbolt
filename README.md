@@ -199,7 +199,7 @@ and error codes:
 cargo run --release -p spanbolt-conformance -- check --target 127.0.0.1:9010
 ```
 
-`conformance/baseline.json` and `baseline-prod.json` record each case's status in each mode;
+`conformance/baselines/<mode>/` records each case's status in each mode, one file per case file;
 `scripts/gate.sh` fails when a passing case stops passing. Recording new cases: `crates/conformance/README.md`.
 
 ## Layout

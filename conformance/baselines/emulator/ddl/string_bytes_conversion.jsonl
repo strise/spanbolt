@@ -1,0 +1,5 @@
+{"name":"ddl/string_bytes_conversion/bytes_to_string","status":"pass"}
+{"name":"ddl/string_bytes_conversion/bytes_to_string_by_characters","status":"pass"}
+{"name":"ddl/string_bytes_conversion/bytes_to_string_invalid_utf8","status":"pass"}
+{"name":"ddl/string_bytes_conversion/string_to_bytes","status":"pass"}
+{"name":"ddl/string_bytes_conversion/string_to_shorter_bytes","status":"pass"}

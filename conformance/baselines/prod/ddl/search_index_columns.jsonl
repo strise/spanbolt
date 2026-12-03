@@ -1,0 +1,3 @@
+{"name":"ddl/search_index_columns/int64_column","status":"pass"}
+{"name":"ddl/search_index_columns/string_and_tokenlist_columns","status":"pass"}
+{"name":"ddl/search_index_columns/tokenlist_storing_control","status":"pass"}

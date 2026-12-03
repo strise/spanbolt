@@ -1,0 +1,10 @@
+{"name":"pg/ddl_sequences/alter_skip_range_reversed","status":"pass"}
+{"name":"pg/ddl_sequences/create_alter_drop","status":"pass"}
+{"name":"pg/ddl_sequences/drop_sequence_after_default_dropped","status":"pass"}
+{"name":"pg/ddl_sequences/drop_sequence_used_by_default","status":"pass"}
+{"name":"pg/ddl_sequences/drop_sequence_used_by_two_defaults","status":"pass"}
+{"name":"pg/ddl_sequences/drop_unknown_sequence","status":"pass"}
+{"name":"pg/ddl_sequences/duplicate_sequence","status":"pass"}
+{"name":"pg/ddl_sequences/sequence_default","status":"pass"}
+{"name":"pg/ddl_sequences/sequence_without_kind","status":"pass"}
+{"name":"pg/ddl_sequences/skip_range_reversed","status":"pass"}

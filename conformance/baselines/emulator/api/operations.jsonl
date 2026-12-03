@@ -1,0 +1,6 @@
+{"name":"api/operations/get_operation_after_drop_database","status":"pass"}
+{"name":"api/operations/get_operation_while_database_exists","status":"pass"}
+{"name":"api/operations/list_database_operations_after_drop_database","status":"pass"}
+{"name":"api/operations/list_database_operations_while_database_exists","status":"pass"}
+{"name":"api/operations/list_operations_after_drop_database","status":"pass"}
+{"name":"api/operations/list_operations_while_database_exists","status":"pass"}

@@ -1,0 +1,17 @@
+{"name":"pg/numeric_math/abs_ceil_floor_trunc","status":"pass"}
+{"name":"pg/numeric_math/add_subtract_multiply","status":"pass"}
+{"name":"pg/numeric_math/divide","status":"pass"}
+{"name":"pg/numeric_math/divide_by_zero","status":"pass"}
+{"name":"pg/numeric_math/double_arithmetic","status":"pass"}
+{"name":"pg/numeric_math/double_divide_by_zero","status":"pass"}
+{"name":"pg/numeric_math/double_overflow","status":"pass"}
+{"name":"pg/numeric_math/mixed_with_bigint","status":"pass"}
+{"name":"pg/numeric_math/modulo_and_div","status":"pass"}
+{"name":"pg/numeric_math/modulo_by_zero","status":"pass"}
+{"name":"pg/numeric_math/nan_arithmetic","status":"pass"}
+{"name":"pg/numeric_math/numeric_overflow","status":"pass"}
+{"name":"pg/numeric_math/numeric_params","status":"pass"}
+{"name":"pg/numeric_math/real_arithmetic","status":"pass"}
+{"name":"pg/numeric_math/real_overflow","status":"pass"}
+{"name":"pg/numeric_math/round_unsupported","status":"pass"}
+{"name":"pg/numeric_math/sum_avg_numeric","status":"pass"}

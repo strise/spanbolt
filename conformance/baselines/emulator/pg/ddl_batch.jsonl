@@ -1,0 +1,4 @@
+{"name":"pg/ddl_batch/duplicate_column_third","status":"pass"}
+{"name":"pg/ddl_batch/index_on_jsonb","status":"pass"}
+{"name":"pg/ddl_batch/missing_table","status":"pass"}
+{"name":"pg/ddl_batch/syntax_error","status":"pass"}

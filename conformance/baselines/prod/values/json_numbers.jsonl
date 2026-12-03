@@ -1,0 +1,53 @@
+{"name":"values/json_numbers/dml_param_shortest_a","status":"pass"}
+{"name":"values/json_numbers/literal_above_uint64","status":"pass"}
+{"name":"values/json_numbers/literal_exponent","status":"pass"}
+{"name":"values/json_numbers/literal_grisu_a","status":"pass"}
+{"name":"values/json_numbers/literal_grisu_b","status":"pass"}
+{"name":"values/json_numbers/literal_integer","status":"pass"}
+{"name":"values/json_numbers/literal_large","status":"pass"}
+{"name":"values/json_numbers/literal_negative_zero","status":"pass"}
+{"name":"values/json_numbers/literal_shortest_a","status":"pass"}
+{"name":"values/json_numbers/literal_shortest_b","status":"pass"}
+{"name":"values/json_numbers/literal_shortest_c","status":"pass"}
+{"name":"values/json_numbers/literal_shortest_d","status":"pass"}
+{"name":"values/json_numbers/literal_smallest_subnormal","status":"pass"}
+{"name":"values/json_numbers/literal_tenth","status":"pass"}
+{"name":"values/json_numbers/literal_tenth_long","status":"pass"}
+{"name":"values/json_numbers/literal_trailing_zero","status":"pass"}
+{"name":"values/json_numbers/literal_uint64_max","status":"pass"}
+{"name":"values/json_numbers/mutation_above_uint64","status":"fail","detail":"line 392:\n  status: expected OK, got OUT_OF_RANGE\nline 396:\n  rows (unordered): expected 1, got 0\n    - [\"{\\\"v\\\":1.8446744073709552e+19}\"]"}
+{"name":"values/json_numbers/mutation_array_shortest_a","status":"fail","detail":"line 414:\n  status: expected OK, got OUT_OF_RANGE\nline 418:\n  rows (unordered): expected 1, got 0\n    - [\"{\\\"x\\\":69.83048461999999}\"]"}
+{"name":"values/json_numbers/mutation_exponent","status":"pass"}
+{"name":"values/json_numbers/mutation_grisu_a","status":"pass"}
+{"name":"values/json_numbers/mutation_grisu_b","status":"pass"}
+{"name":"values/json_numbers/mutation_integer","status":"pass"}
+{"name":"values/json_numbers/mutation_large","status":"pass"}
+{"name":"values/json_numbers/mutation_negative_zero","status":"pass"}
+{"name":"values/json_numbers/mutation_nested_shortest_a","status":"fail","detail":"line 425:\n  status: expected OK, got OUT_OF_RANGE\nline 429:\n  rows (unordered): expected 1, got 0\n    - [\"{\\\"p\\\":{\\\"q\\\":[10.7,69.83048461999999]},\\\"s\\\":\\\"24.40564\\\"}\"]"}
+{"name":"values/json_numbers/mutation_shortest_a","status":"fail","detail":"line 238:\n  status: expected OK, got OUT_OF_RANGE\nline 242:\n  rows (unordered): expected 1, got 0\n    - [\"{\\\"v\\\":69.83048461999999}\"]"}
+{"name":"values/json_numbers/mutation_shortest_b","status":"fail","detail":"line 260:\n  status: expected OK, got OUT_OF_RANGE\nline 264:\n  rows (unordered): expected 1, got 0\n    - [\"{\\\"v\\\":24.405639999999998}\"]"}
+{"name":"values/json_numbers/mutation_shortest_c","status":"fail","detail":"line 326:\n  status: expected OK, got OUT_OF_RANGE\nline 330:\n  rows (unordered): expected 1, got 0\n    - [\"{\\\"v\\\":31.073813350000002}\"]"}
+{"name":"values/json_numbers/mutation_shortest_d","status":"fail","detail":"line 337:\n  status: expected OK, got OUT_OF_RANGE\nline 341:\n  rows (unordered): expected 1, got 0\n    - [\"{\\\"v\\\":2.9559561579999998}\"]"}
+{"name":"values/json_numbers/mutation_smallest_subnormal","status":"pass"}
+{"name":"values/json_numbers/mutation_string_number_kept","status":"pass"}
+{"name":"values/json_numbers/mutation_tenth","status":"pass"}
+{"name":"values/json_numbers/mutation_tenth_long","status":"fail","detail":"line 293:\n  status: expected OK, got OUT_OF_RANGE\nline 297:\n  rows (unordered): expected 1, got 0\n    - [\"{\\\"v\\\":0.1}\"]"}
+{"name":"values/json_numbers/mutation_trailing_zero","status":"pass"}
+{"name":"values/json_numbers/mutation_uint64_max","status":"pass"}
+{"name":"values/json_numbers/parse_json_above_uint64","status":"pass"}
+{"name":"values/json_numbers/parse_json_exponent","status":"pass"}
+{"name":"values/json_numbers/parse_json_grisu_a","status":"pass"}
+{"name":"values/json_numbers/parse_json_grisu_b","status":"pass"}
+{"name":"values/json_numbers/parse_json_integer","status":"pass"}
+{"name":"values/json_numbers/parse_json_large","status":"pass"}
+{"name":"values/json_numbers/parse_json_negative_zero","status":"pass"}
+{"name":"values/json_numbers/parse_json_shortest_a","status":"pass"}
+{"name":"values/json_numbers/parse_json_shortest_b","status":"pass"}
+{"name":"values/json_numbers/parse_json_shortest_c","status":"pass"}
+{"name":"values/json_numbers/parse_json_shortest_d","status":"pass"}
+{"name":"values/json_numbers/parse_json_smallest_subnormal","status":"pass"}
+{"name":"values/json_numbers/parse_json_tenth","status":"pass"}
+{"name":"values/json_numbers/parse_json_tenth_long","status":"pass"}
+{"name":"values/json_numbers/parse_json_trailing_zero","status":"pass"}
+{"name":"values/json_numbers/parse_json_uint64_max","status":"pass"}
+{"name":"values/json_numbers/query_param_shortest_a","status":"pass"}

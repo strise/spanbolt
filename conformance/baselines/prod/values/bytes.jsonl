@@ -1,0 +1,6 @@
+{"name":"values/bytes/bad_base64","status":"pass"}
+{"name":"values/bytes/binary","status":"pass"}
+{"name":"values/bytes/empty","status":"pass"}
+{"name":"values/bytes/len_ok","status":"pass"}
+{"name":"values/bytes/too_long","status":"pass"}
+{"name":"values/bytes/unpadded","status":"pass"}

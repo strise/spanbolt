@@ -1,0 +1,17 @@
+{"name":"sql/json/ifnull_json_query_array","status":"pass"}
+{"name":"sql/json/json_big_numbers","status":"pass"}
+{"name":"sql/json/json_compare_error","status":"pass"}
+{"name":"sql/json/json_invalid_path","status":"pass"}
+{"name":"sql/json/json_literal_normalisation","status":"pass"}
+{"name":"sql/json/json_param","status":"pass"}
+{"name":"sql/json/json_query","status":"pass"}
+{"name":"sql/json/json_query_array","status":"pass"}
+{"name":"sql/json/json_set_remove","status":"pass"}
+{"name":"sql/json/json_subscripts","status":"pass"}
+{"name":"sql/json/json_type_and_keys","status":"pass"}
+{"name":"sql/json/json_typed_accessors","status":"pass"}
+{"name":"sql/json/json_value_non_scalar","status":"pass"}
+{"name":"sql/json/json_value_paths","status":"pass"}
+{"name":"sql/json/parse_json_and_to_json","status":"pass"}
+{"name":"sql/json/to_json_row","status":"pass"}
+{"name":"sql/json/to_json_subquery_row","status":"pass"}

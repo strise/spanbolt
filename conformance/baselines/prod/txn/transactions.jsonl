@@ -1,0 +1,30 @@
+{"name":"txn/transactions/batch_dml_in_txn_visible","status":"pass"}
+{"name":"txn/transactions/blind_writes_both_commit","status":"skipped","detail":"the emulator allows one read-write transaction at a time and aborts the other; spanbolt runs them concurrently by design (DESIGN.md goal 4)"}
+{"name":"txn/transactions/commit_ts_ordering","status":"pass"}
+{"name":"txn/transactions/disjoint_rows_both_commit","status":"skipped","detail":"the emulator allows one read-write transaction at a time and aborts the other; spanbolt runs them concurrently by design (DESIGN.md goal 4)"}
+{"name":"txn/transactions/dml_conflict","status":"skipped","detail":"the emulator allows one read-write transaction at a time and aborts the other; spanbolt runs them concurrently by design (DESIGN.md goal 4)"}
+{"name":"txn/transactions/dml_insert_then_read_api","status":"pass"}
+{"name":"txn/transactions/dml_then_rollback","status":"pass"}
+{"name":"txn/transactions/exact_staleness_before_database","status":"pass"}
+{"name":"txn/transactions/exact_staleness_zero","status":"pass"}
+{"name":"txn/transactions/max_staleness_in_begin_rejected","status":"pass"}
+{"name":"txn/transactions/max_staleness_single_use","status":"pass"}
+{"name":"txn/transactions/min_read_timestamp_in_begin_rejected","status":"pass"}
+{"name":"txn/transactions/mutation_and_dml_same_txn","status":"pass"}
+{"name":"txn/transactions/mutations_not_visible_before_commit","status":"pass"}
+{"name":"txn/transactions/negative_staleness","status":"pass"}
+{"name":"txn/transactions/other_txn_does_not_see_uncommitted","status":"skipped","detail":"the emulator allows one read-write transaction at a time and aborts the other; spanbolt runs them concurrently by design (DESIGN.md goal 4)"}
+{"name":"txn/transactions/query_in_read_write_txn","status":"pass"}
+{"name":"txn/transactions/read_only_txn_commit_without_mutations","status":"pass"}
+{"name":"txn/transactions/read_only_txn_rejects_commit_with_mutations","status":"pass"}
+{"name":"txn/transactions/read_only_txn_rejects_dml","status":"pass"}
+{"name":"txn/transactions/read_only_txn_snapshot","status":"pass"}
+{"name":"txn/transactions/read_then_concurrent_commit","status":"skipped","detail":"the emulator allows one read-write transaction at a time and aborts the other; spanbolt runs them concurrently by design (DESIGN.md goal 4)"}
+{"name":"txn/transactions/read_timestamp_in_future","status":"pass"}
+{"name":"txn/transactions/read_write_idle_over_10s","status":"pass"}
+{"name":"txn/transactions/read_your_writes_dml","status":"pass"}
+{"name":"txn/transactions/rollback_discards_mutations","status":"pass"}
+{"name":"txn/transactions/stale_query","status":"pass"}
+{"name":"txn/transactions/stale_read_at_commit_timestamp","status":"pass"}
+{"name":"txn/transactions/stale_read_only_txn_at_timestamp","status":"pass"}
+{"name":"txn/transactions/write_write_conflict","status":"skipped","detail":"the emulator allows one read-write transaction at a time and aborts the other; spanbolt runs them concurrently by design (DESIGN.md goal 4)"}

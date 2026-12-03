@@ -1,0 +1,6 @@
+{"name":"ddl/index_nullability/non_unique_index_add_not_null","status":"pass"}
+{"name":"ddl/index_nullability/null_filtered_index_add_not_null","status":"pass"}
+{"name":"ddl/index_nullability/storing_column_add_not_null","status":"pass"}
+{"name":"ddl/index_nullability/unique_index_add_not_null","status":"pass"}
+{"name":"ddl/index_nullability/unique_index_drop_not_null","status":"pass"}
+{"name":"ddl/index_nullability/unique_index_same_nullability","status":"pass"}

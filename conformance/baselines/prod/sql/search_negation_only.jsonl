@@ -1,0 +1,4 @@
+{"name":"sql/search_negation_only/double_hyphen","status":"pass"}
+{"name":"sql/search_negation_only/negation_score","status":"pass"}
+{"name":"sql/search_negation_only/negations","status":"pass"}
+{"name":"sql/search_negation_only/stopwords_and_null","status":"pass"}

@@ -1,0 +1,4 @@
+{"name":"pg/jsonb_functions/concat_and_delete","status":"pass"}
+{"name":"pg/jsonb_functions/containment_and_existence","status":"pass"}
+{"name":"pg/jsonb_functions/delete_index","status":"pass"}
+{"name":"pg/jsonb_functions/field_access","status":"pass"}

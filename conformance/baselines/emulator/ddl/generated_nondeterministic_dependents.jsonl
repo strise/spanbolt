@@ -1,0 +1,9 @@
+{"name":"ddl/generated_nondeterministic_dependents/check_on_virtual_chain","status":"pass"}
+{"name":"ddl/generated_nondeterministic_dependents/create_table_index_on_virtual_current_timestamp","status":"pass"}
+{"name":"ddl/generated_nondeterministic_dependents/index_on_virtual_deterministic_control","status":"pass"}
+{"name":"ddl/generated_nondeterministic_dependents/index_storing_virtual_current_timestamp","status":"pass"}
+{"name":"ddl/generated_nondeterministic_dependents/stored_generate_uuid_in_create_table_check","status":"pass"}
+{"name":"ddl/generated_nondeterministic_dependents/stored_new_uuid","status":"pass"}
+{"name":"ddl/generated_nondeterministic_dependents/stored_on_virtual_chain","status":"pass"}
+{"name":"ddl/generated_nondeterministic_dependents/stored_on_virtual_subquery_control","status":"pass"}
+{"name":"ddl/generated_nondeterministic_dependents/virtual_current_timestamp_primary_key","status":"pass"}

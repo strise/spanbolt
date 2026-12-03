@@ -1,0 +1,3 @@
+{"name":"sql/dml_default_keys_more/dml_insert_identity_key_then_return","status":"pass"}
+{"name":"sql/dml_default_keys_more/dml_insert_or_ignore_default_key_then_return","status":"pass"}
+{"name":"sql/dml_default_keys_more/dml_insert_or_update_key_literal_names_column","status":"pass"}

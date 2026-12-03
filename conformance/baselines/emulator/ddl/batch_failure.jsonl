@@ -1,0 +1,7 @@
+{"name":"ddl/batch_failure/drop_then_missing_table","status":"pass"}
+{"name":"ddl/batch_failure/duplicate_name_in_third_statement","status":"pass"}
+{"name":"ddl/batch_failure/not_null_on_nulls_in_second_statement","status":"pass"}
+{"name":"ddl/batch_failure/schema_error_in_first_statement","status":"pass"}
+{"name":"ddl/batch_failure/schema_error_in_second_statement","status":"pass"}
+{"name":"ddl/batch_failure/syntax_error_in_second_statement","status":"pass"}
+{"name":"ddl/batch_failure/unique_index_on_duplicates_in_second_statement","status":"pass"}

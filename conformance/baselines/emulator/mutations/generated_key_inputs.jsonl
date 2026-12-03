@@ -1,0 +1,14 @@
+{"name":"mutations/generated_key_inputs/generated_key_input_all_given","status":"pass"}
+{"name":"mutations/generated_key_inputs/generated_key_input_default_explicit_dml","status":"pass"}
+{"name":"mutations/generated_key_inputs/generated_key_input_default_omitted_dml","status":"pass"}
+{"name":"mutations/generated_key_inputs/generated_key_input_default_omitted_insert","status":"pass"}
+{"name":"mutations/generated_key_inputs/generated_key_input_generated_dml","status":"pass"}
+{"name":"mutations/generated_key_inputs/generated_key_input_generated_insert","status":"pass"}
+{"name":"mutations/generated_key_inputs/generated_key_input_generated_insert_select_dml","status":"pass"}
+{"name":"mutations/generated_key_inputs/generated_key_input_named_in_literal_dml","status":"pass"}
+{"name":"mutations/generated_key_inputs/generated_key_input_omitted_dml","status":"pass"}
+{"name":"mutations/generated_key_inputs/generated_key_input_omitted_insert","status":"pass"}
+{"name":"mutations/generated_key_inputs/generated_key_input_omitted_insert_or_update","status":"pass"}
+{"name":"mutations/generated_key_inputs/generated_key_input_omitted_insert_or_update_dml","status":"pass"}
+{"name":"mutations/generated_key_inputs/generated_key_input_omitted_replace","status":"pass"}
+{"name":"mutations/generated_key_inputs/generated_key_input_omitted_update","status":"pass"}

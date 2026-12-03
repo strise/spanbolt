@@ -13,7 +13,7 @@ bazel_dep(name = "googlesql", version = "2026.11.2", repo_name = "com_google_goo
 archive_override(
     module_name = "googlesql",
     integrity = "sha256-Ub6JK56RcDT1qENhCqavFN+P9z6qkB7dcQlYj9u54a8=",
-    # Opens googlesql's internal libraries to spanner_pg (below); pg/README.md.
+    # Opens googlesql's internal libraries to spanner_pg (below); PG.md.
     patch_strip = 1,
     patches = ["//patches:googlesql_pg.patch"],
     strip_prefix = "googlesql-2026.11.2",

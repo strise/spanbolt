@@ -1,8 +1,8 @@
 # Licenses in spanbolt distributions
 
 spanbolt is Apache-2.0 (`LICENSE`, `NOTICE`). `THIRD_PARTY_NOTICES.md` is the inventory of the
-third-party code it builds on. Apache-2.0 §4, MIT, BSD, ISC and the ICU (Unicode-3.0) license
-require their texts in binary distributions, so the Docker image and the prebuilt shim archive carry
+third-party code it builds on. Apache-2.0 §4, MIT, BSD, ISC, the ICU (Unicode-3.0) license and
+the PostgreSQL License require their texts in binary distributions, so the Docker image and the prebuilt shim archive carry
 them:
 
 | Where | Contents |
@@ -11,7 +11,8 @@ them:
 | Shim archive: `licenses/` | `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md`, `native/` |
 
 `native/<component>/LICENSE` covers what is linked into `libgooglesql_shim`: GoogleSQL, Abseil,
-protobuf, utf8_range, RE2, ICU and nlohmann/json, copied from the Bazel external repositories the
+protobuf, utf8_range, RE2, ICU, nlohmann/json, the Cloud Spanner emulator (its PostgreSQL
+translator, `spanner_emulator`) and the PostgreSQL code bundled in it (`postgresql`), copied from the Bazel external repositories the
 shim was built from by `scripts/native-licenses.sh`. `scripts/package-shim.sh` runs it on a Bazel
 tree (`--licenses DIR` for a prefix without `licenses/native/`); the Dockerfile's `shim-licenses`
 stage runs it after `bazel fetch` of those repositories.

@@ -22,6 +22,8 @@ licenses=(
   re2            re2+/LICENSE
   icu            googlesql++googlesql_http_archive_deps+icu/LICENSE
   nlohmann_json  nlohmann_json+/LICENSE.MIT
+  spanner_emulator  +http_archive+spanner_emulator/LICENSE
+  postgresql     +http_archive+spanner_emulator/third_party/spanner_pg/LICENSE
 )
 
 missing=0
@@ -47,4 +49,7 @@ copied from the Bazel repositories the shim was built from:
   re2            RE2                                      BSD-3-Clause
   icu            ICU, code and data                       Unicode-3.0 (ICU License)
   nlohmann_json  nlohmann/json                            MIT
+  spanner_emulator  Cloud Spanner Emulator (spanner_pg)   Apache-2.0
+  postgresql     PostgreSQL, as bundled in spanner_pg     PostgreSQL License, with the notices
+                                                          of the code PostgreSQL includes
 EOF

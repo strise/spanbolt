@@ -1,7 +1,8 @@
 # Building spanbolt
 
 spanbolt's SQL engine calls GoogleSQL's analyser, a C++ library, through a small shim
-(`native/googlesql`, `libgooglesql_shim.so`). The Rust build links a prebuilt shim. The shim takes
+(`native/googlesql`, `libgooglesql_shim.so`). The shim also carries the Cloud Spanner emulator's
+PostgreSQL translator (`native/googlesql/PG.md`). The Rust build links a prebuilt shim. The shim takes
 about 25 minutes and a lot of memory to build with Bazel, so normally you download it instead.
 
 ```sh
@@ -36,10 +37,11 @@ needs glibc 2.38+ (Ubuntu 24.04, Debian 13). The server needs zoneinfo for `Amer
 If none applies, the build stops with the options above. A published crate has no
 `native/googlesql`, so only 1 and 3 apply: `googlesql-sys` ships `googlesql-shim.env` (a symlink to
 `native/googlesql-shim.env` in the repository, a plain file in the `.crate`) and skips the source
-check. On docs.rs (`DOCS_RS`) the build script links nothing and stubs the resolved-AST types. Two more switches:
+check. On docs.rs (`DOCS_RS`) the build script links nothing and stubs the resolved-AST and DDL
+types. Two more switches:
 
 - The download path refuses an archive whose shim sources (`native/googlesql`: `shim/`, `tools/`,
-  `BUILD.bazel`, `MODULE.bazel`, `.bazelrc`, `.bazelversion`) differ from the ones it was built
+  `patches/`, `pg/`, `BUILD.bazel`, `MODULE.bazel`, `.bazelrc`, `.bazelversion`) differ from the ones it was built
   from, because it would be stale. `SPANBOLT_SHIM_ALLOW_STALE=1` uses it anyway.
 - `PROTOC` picks the protoc binary for the Bazel and prefix paths without `bin/resolved_ast.fds`
   (a system protoc, 27+), and for `spanbolt-proto` (default: the vendored one).
@@ -66,6 +68,7 @@ Needs `bazelisk` and clang (Xcode on macOS; clang 18 on Linux, where gcc 13 need
 ```sh
 cd native/googlesql
 bazelisk build //:libgooglesql_shim.so      # cold ~25 min on a 12-core Mac; seconds when cached
+bazelisk test //:pg_test                    # the PostgreSQL entry points through the C ABI
 ```
 
 Memory bounds the build: googlesql's generated sources need 5+ GB per compile job. On Linux use
@@ -96,6 +99,7 @@ Repackaging the same files gives the same bytes. Contents, no top directory:
 | `MANIFEST` | versions, platform, source hash, protoc version |
 | `bin/libgooglesql_shim.so` | the shim (a Mach-O dylib on macOS) |
 | `bin/resolved_ast.fds` | descriptor set of `resolved_ast.proto` and its imports, so no protoc is needed |
+| `bin/ddl_operations.fds` | descriptor set of the Cloud Spanner emulator's DDL proto (`backend/schema/ddl/operations.proto`), which the PostgreSQL DDL entry points speak |
 | `bin/external/googlesql+/googlesql/**.proto` | generated protos (`resolved_ast.proto`, `resolved_node_kind.proto`) |
 | `src/googlesql/**.proto` | googlesql's hand-written protos |
 | `licenses/` | spanbolt's `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md`, and `native/<component>/LICENSE` for the libraries linked into the shim (`docs/licenses.md`) |
@@ -117,6 +121,31 @@ After changing the shim or upgrading googlesql:
    `docker build --platform linux/arm64 --target shim -o type=local,dest=out . && scripts/package-shim.sh --from out/out --platform linux-arm64 --pin`).
 3. Commit `native/googlesql-shim.env`. Until the archives are published, point
    `SPANBOLT_SHIM_URL` at them (`file:///path/to/dist`).
+
+### Bumping the Cloud Spanner emulator
+
+The PostgreSQL translator comes from a Cloud Spanner emulator release, pinned in
+`native/googlesql/MODULE.bazel` next to googlesql (`http_archive(name = "spanner_emulator")`). Each
+emulator release is built against one googlesql release (the emulator's own `MODULE.bazel`), so
+bump them together when googlesql moves:
+
+1. Pick the emulator release whose `MODULE.bazel` names the googlesql version you are on (or moving
+   to). Set its `strip_prefix`, `urls` and `sha256` (`curl -fsSL <url> | shasum -a 256`).
+2. Rebase `patches/spanner_pg.patch` onto it (`native/googlesql/PG.md`, "Changing the patch"). The
+   hunks that usually move are the `# SPANBOLT` facade targets in `third_party/spanner_pg/BUILD`
+   and the label rewires to `pg/emulator_backend`. Compare the emulator's `MODULE.bazel` with ours
+   for new dependencies spanner_pg needs (bazel_deps, `pg/requirements.txt`, `net_zstd`).
+3. Diff the emulator's `//backend` sources that `pg/emulator_backend` stands in for
+   (`backend/query/function_catalog.cc`, `queryable_table.h`, `queryable_udf.h`,
+   `backend/schema/catalog/schema.h`), and port changes to the stand-ins. Check that
+   `DdlOptions()` in `shim/pg.cc` still matches the emulator's `ParseDDLByDialect`
+   (`backend/schema/updater/schema_updater.cc`), and that `MapQueryError` still matches
+   `MapSpangresQueryErrorToSpannerError`.
+4. If googlesql changed, check whether `patches/googlesql_pg.patch` still applies and is still
+   needed.
+5. `bazelisk test //:pg_test`, then bump `SHIM_VERSION` and build the archives as above. The archive's
+   `MANIFEST` records `SPANNER_EMULATOR_VERSION`. Update the emulator version in
+   `THIRD_PARTY_NOTICES.md`.
 
 ## Docker
 

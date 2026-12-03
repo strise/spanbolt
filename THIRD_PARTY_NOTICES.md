@@ -25,9 +25,12 @@ Linked in statically (checked against the symbols of the macOS arm64 build):
 | RE2 | 2025-11-05 | BSD-3-Clause |
 | ICU (code and trimmed `icudt76l.dat`) | 76 | Unicode-3.0 (ICU License) |
 | nlohmann/json | 3.12.0 | MIT |
+| Cloud Spanner Emulator: its PostgreSQL translator (`third_party/spanner_pg`) and DDL proto | 1.5.59 | Apache-2.0 |
+| PostgreSQL (parser, catalog and utilities, as bundled in `third_party/spanner_pg`) | as in emulator 1.5.59 | PostgreSQL License (its `LICENSE` also carries the notices of code PostgreSQL includes) |
 
 gRPC, BoringSSL and c-ares appear in `MODULE.bazel.lock` as transitive build dependencies but are
-not linked into the shim. Build-only tools (rules_cc, rules_python, platforms, flex, bison) are
+not linked into the shim. Neither are zstd, LZ4 and zlib, which spanner_pg's build depends on:
+its PostgreSQL is configured without compression. Build-only tools (rules_cc, rules_python, platforms, flex, bison) are
 not shipped.
 
 The Docker image also contains the distroless base image (`gcr.io/distroless/cc-debian13`: glibc,

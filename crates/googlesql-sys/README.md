@@ -2,7 +2,9 @@
 
 Rust bindings to a small C++ shim around Google's [GoogleSQL](https://github.com/google/googlesql)
 analyser: build a catalog, analyse one statement against it, get the resolved AST back as prost
-types. Part of [spanbolt](https://github.com/strise/spanbolt), a fast drop-in replacement for the
+types. The shim also links the Cloud Spanner emulator's PostgreSQL translator: PostgreSQL queries
+and DML translate to the same resolved AST, PostgreSQL DDL to the emulator's DDL proto, and that
+proto prints back as PostgreSQL DDL. Part of [spanbolt](https://github.com/strise/spanbolt), a fast drop-in replacement for the
 Google Cloud Spanner emulator; the API follows spanbolt's needs and may change in any release.
 
 ## The native library

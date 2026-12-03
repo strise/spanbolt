@@ -48,7 +48,7 @@ cc_library(
         "@com_google_googlesql//googlesql/base:ret_check",
         "@com_google_googlesql//googlesql/base:status",
         # The PostgreSQL dialect: the Cloud Spanner emulator's translator (spanner_pg), always
-        # compiled in, with our stand-ins for the emulator's //backend (pg/README.md).
+        # compiled in, with our stand-ins for the emulator's //backend (PG.md).
         "//pg/emulator_backend:function_catalog",
         "//pg/emulator_backend:queryable_table",
         "@spanner_emulator//third_party/spanner_pg:spanbolt",
@@ -91,6 +91,9 @@ cc_binary(
 cc_test(
     name = "pg_test",
     srcs = ["shim/pg_test.cc"],
+    # Linked like the shim. Linked dynamically against each library, googlesql's date_time_util
+    # misses compiler-rt's __muloti4 under clang 18 on Linux.
+    linkstatic = True,
     deps = [
         ":shim",
         "@com_google_googlesql//googlesql/resolved_ast:resolved_ast_cc_proto",

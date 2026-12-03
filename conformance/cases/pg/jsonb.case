@@ -1,0 +1,313 @@
+# PostgreSQL's jsonb (#229): mutations, reads, queries, DML and parameters, normalisation like
+# PostgreSQL (key order, duplicate keys, numbers), casts, and jsonb in keys and indexes.
+dialect: postgresql
+schema:
+  CREATE TABLE docs (
+    id bigint NOT NULL,
+    j jsonb,
+    js jsonb[],
+    PRIMARY KEY (id)
+  )
+insert docs cols=id,j,js:
+  [1, "{\"b\": 1, \"a\": [1, 2.50], \"aa\": null}", ["{}", null, "[]"]]
+  [2, "null", null]
+  [3, "\"x\\ny\"", []]
+  [4, null, null]
+  [5, "  [true,false , -0, 1e2, 0.10]  ", null]
+
+case read_all
+read docs cols=id,j,js:
+  all
+expect:
+  columns: id INT64, j PG_JSONB, js ARRAY<PG_JSONB>
+  ["1","{\"a\": [1, 2.50], \"b\": 1, \"aa\": null}",["{}",null,"[]"]]
+  ["2","null",null]
+  ["3","\"x\\ny\"",[]]
+  ["4",null,null]
+  ["5","[true, false, 0, 100, 0.10]",null]
+expect@spanner:
+  same
+
+case select_all
+query:
+  SELECT id, j, js FROM docs ORDER BY id
+expect:
+  columns: id INT64, j PG_JSONB, js ARRAY<PG_JSONB>
+  ["1","{\"a\": [1, 2.50], \"b\": 1, \"aa\": null}",["{}",null,"[]"]]
+  ["2","null",null]
+  ["3","\"x\\ny\"",[]]
+  ["4",null,null]
+  ["5","[true, false, 0, 100, 0.10]",null]
+expect@spanner:
+  same
+
+case key_order_and_duplicates
+query:
+  SELECT '{"zz": 1, "a": {"y": 2, "x": 1}, "b": 2, "a": 3, "": 0}'::jsonb AS j
+expect:
+  columns: j PG_JSONB
+  ["{\"\": 0, \"a\": 3, \"b\": 2, \"zz\": 1}"]
+expect@spanner:
+  same
+
+case numbers
+query:
+  SELECT '[1, -0, 1.0, 1e2, 1.5e-3, 12345678901234567890, -9223372036854775808, 0.000]'::jsonb AS j
+expect:
+  columns: j PG_JSONB
+  ["[1, 0, 1.0, 100, 0.0015, 12345678901234567890, -9223372036854775808, 0.000]"]
+expect@spanner:
+  same
+
+case strings
+query:
+  SELECT '["a\"b", "\u0001", "tab\there", "é", "\/", "\u0041"]'::jsonb AS j
+expect:
+  columns: j PG_JSONB
+  ["[\"a\\\"b\", \"\\u0001\", \"tab\\there\", \"é\", \"/\", \"A\"]"]
+expect@spanner:
+  same
+
+case non_ascii_escape
+query:
+  SELECT '"\u00e9"'::jsonb AS j
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] unsupported Unicode escape sequence Detail: Unicode escape value could not be translated to the server's encoding SQL_ASCII. Context Message: JSON data, line 1: "\u00e9...
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: [ERROR] unsupported Unicode escape sequence\nDetail: Unicode escape value could not be translated to the server\'s encoding SQL_ASCII.\nContext Message: JSON data, line 1: \"\\u00e9...
+
+case nul_rejected
+query:
+  SELECT '"\u0000"'::jsonb
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] unsupported Unicode escape sequence Detail: \u0000 cannot be converted to text. Context Message: JSON data, line 1: "\u0000...
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: [ERROR] unsupported Unicode escape sequence\nDetail: \\u0000 cannot be converted to text.\nContext Message: JSON data, line 1: \"\\u0000...
+
+case invalid_literal
+query:
+  SELECT '{"a": }'::jsonb
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid input syntax for type json Detail: Expected JSON value, but found "}". Context Message: JSON data, line 1: {"a": }
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid input syntax for type json\nDetail: Expected JSON value, but found \"}\".\nContext Message: JSON data, line 1: {\"a\": }
+
+case param_round_trip
+query:
+  SELECT $1::jsonb AS a, $2::jsonb[] AS b
+params:
+  @p1 PG_JSONB = "{\"b\":1,\"a\":2,\"b\":3}"
+  @p2 ARRAY<PG_JSONB> = ["[1,2]", null]
+expect:
+  columns: a PG_JSONB, b ARRAY<PG_JSONB>
+  ["{\"a\": 2, \"b\": 3}",["[1, 2]",null]]
+expect@spanner:
+  same
+
+case param_null
+query:
+  SELECT $1::jsonb IS NULL AS x
+params:
+  @p1 PG_JSONB = null
+expect:
+  columns: x BOOL
+  [true]
+expect@spanner:
+  same
+
+case param_invalid
+query:
+  SELECT $1::jsonb
+params:
+  @p1 PG_JSONB = "{nope"
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse {nope as a JSONB. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Request contains an invalid argument.
+
+case casts_to_text
+query:
+  SELECT j::text AS t FROM docs WHERE id = 1
+expect:
+  columns: t STRING
+  ["{\"a\": [1, 2.50], \"b\": 1, \"aa\": null}"]
+expect@spanner:
+  same
+
+case casts_from_text
+query:
+  SELECT ('{"b": 1, "a": 2}'::text)::jsonb AS j
+expect:
+  columns: j PG_JSONB
+  ["{\"a\": 2, \"b\": 1}"]
+expect@spanner:
+  same
+
+case casts_to_scalars
+query:
+  SELECT 'true'::jsonb::boolean AS b, '12.5'::jsonb::bigint AS i, '-2.5'::jsonb::bigint AS n, '1.25'::jsonb::float8 AS d, '1.25'::jsonb::real AS r
+expect:
+  columns: b BOOL, i INT64, n INT64, d FLOAT64, r FLOAT32
+  [true,"13","-3",1.25,1.25]
+expect@spanner:
+  same
+
+case cast_object_to_bigint
+query:
+  SELECT '{"a": 1}'::jsonb::bigint
+expect:
+  error: INVALID_ARGUMENT
+  message: cannot cast jsonb object to type bigint
+expect@spanner:
+  same
+
+case cast_string_to_boolean
+query:
+  SELECT '"t"'::jsonb::boolean
+expect:
+  error: INVALID_ARGUMENT
+  message: cannot cast jsonb string to type boolean
+expect@spanner:
+  same
+
+case order_by_jsonb
+query:
+  SELECT id FROM docs ORDER BY j
+expect:
+  error: UNIMPLEMENTED
+  message: Queries containing a ORDER BY clause on column with Type jsonb are not supported
+expect@spanner:
+  columns: id INT64
+  ["2"]
+  ["3"]
+  ["5"]
+  ["1"]
+  ["4"]
+
+case equality
+query:
+  SELECT id FROM docs WHERE j = '[]'::jsonb
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function jsonb_eq(jsonb, jsonb) is not supported
+expect@spanner:
+  columns: id INT64
+
+case insert_values
+dml:
+  INSERT INTO docs (id, j, js) VALUES (10, '{"b": [1, {"d": 1, "c": 2}], "a": 1}', ARRAY['1'::jsonb, NULL])
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT id, j, js FROM docs WHERE id = 10
+expect:
+  columns: id INT64, j PG_JSONB, js ARRAY<PG_JSONB>
+  ["10","{\"a\": 1, \"b\": [1, {\"c\": 2, \"d\": 1}]}",["1",null]]
+expect@spanner:
+  same
+
+case insert_params
+dml:
+  INSERT INTO docs (id, j, js) VALUES ($1, $2, $3)
+params:
+  @p1 INT64 = 11
+  @p2 PG_JSONB = "{\"k\": \"v\", \"a\": [ ]}"
+  @p3 ARRAY<PG_JSONB> = ["{\"y\":1,\"x\":2}"]
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT id, j, js FROM docs WHERE id = 11
+expect:
+  columns: id INT64, j PG_JSONB, js ARRAY<PG_JSONB>
+  ["11","{\"a\": [], \"k\": \"v\"}",["{\"x\": 2, \"y\": 1}"]]
+expect@spanner:
+  same
+
+case update_returning
+dml:
+  UPDATE docs SET j = $1 WHERE id = 2 RETURNING id, j
+params:
+  @p1 PG_JSONB = "[3, 2, 1]"
+expect:
+  count: 1
+  columns: id INT64, j PG_JSONB
+  ["2","[3, 2, 1]"]
+expect@spanner:
+  same
+
+case mutation_normalises
+insert docs cols=id,j:
+  [20, "{\"b\":1,   \"a\" : 2, \"b\": 3}"]
+  [21, "1.50"]
+  [22, "\"\\u00e9\""]
+read docs cols=id,j:
+  range [20] .. [22]
+expect:
+  columns: id INT64, j PG_JSONB
+  ["20","{\"a\": 2, \"b\": 3}"]
+  ["21","1.50"]
+  ["22","\"é\""]
+expect@spanner:
+  same
+
+case mutation_invalid
+insert docs cols=id,j:
+  [30, "{nope"]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse {nope as a JSONB. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Request contains an invalid argument.
+
+case mutation_nul_rejected
+insert docs cols=id,j:
+  [31, "\"\\u0000\""]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse "\u0000" as a JSONB. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Request contains an invalid argument.
+
+case primary_key_rejected
+ddl:
+  CREATE TABLE jkey (k jsonb NOT NULL, PRIMARY KEY (k))
+expect:
+  error: INVALID_ARGUMENT
+  message: Column jkey.k has type PG.JSONB, but is part of the primary key.
+expect@spanner:
+  same
+
+case index_key_rejected
+ddl:
+  CREATE INDEX docs_by_j ON docs (j)
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot reference PG.JSONB j in the creation of index docs_by_j.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Index docs_by_j is defined on a column of unsupported type PG.JSONB.
+
+case storing_in_index
+ddl:
+  CREATE INDEX docs_by_id ON docs (id) INCLUDE (j)
+read docs cols=id,j index=docs_by_id:
+  [1]
+expect:
+  columns: id INT64, j PG_JSONB
+  ["1","{\"a\": [1, 2.50], \"b\": 1, \"aa\": null}"]
+expect@spanner:
+  same

@@ -6,6 +6,7 @@ use std::time::Duration;
 use arc_swap::ArcSwap;
 use parking_lot::{Mutex, RwLock};
 use spanbolt_ddl::Schema;
+use spanbolt_storage::sequence::{Draws, Sequences};
 use spanbolt_storage::{
     Catalog, DbState, Error, Key, Mutation, Result, Span, Target, Timestamp, Writer,
 };
@@ -157,6 +158,9 @@ pub struct CommitInput<'a> {
     /// How many leading `mutations` re-apply the transaction's DML, which counted towards the
     /// mutation limit statement by statement.
     pub dml_ops: usize,
+    /// The sequence values the DML drew for DEFAULTs and identity columns when it ran, in order:
+    /// re-applying it stores the same ones.
+    pub drawn: &'a [i64],
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -178,6 +182,9 @@ pub struct Database {
     commit: Mutex<CommitLog>,
     abort_next: AtomicU32,
     dropped: AtomicBool,
+    /// Sequence counters. Outside the versions: values drawn stay used whatever happens to the
+    /// transaction that drew them.
+    sequences: Arc<Sequences>,
 }
 
 impl std::fmt::Debug for Database {
@@ -250,7 +257,24 @@ impl Database {
             commit: Mutex::new(CommitLog::default()),
             abort_next: AtomicU32::new(0),
             dropped: AtomicBool::new(false),
+            sequences: Arc::new(Sequences::new()),
         }
+    }
+
+    /// The database's sequence counters.
+    pub fn sequences(&self) -> &Arc<Sequences> {
+        &self.sequences
+    }
+
+    /// Sets the sequence counters (snapshot load).
+    pub fn with_sequences(mut self, sequences: Sequences) -> Database {
+        self.sequences = Arc::new(sequences);
+        self
+    }
+
+    /// Draws straight from the counters, for writes outside a transaction (schema backfills).
+    pub fn draws(&self) -> Draws {
+        Draws::Live(self.sequences.clone())
     }
 
     pub fn clock(&self) -> &Arc<Clock> {
@@ -262,11 +286,13 @@ impl Database {
     }
 
     /// Copy-on-write clone: shares the latest state, O(1). It is created now: a read before
-    /// that sees its tables empty.
+    /// that sees its tables empty. Its sequence counters start where this database's are and go
+    /// on independently.
     pub fn clone_database(&self) -> Database {
         let latest = self.latest();
         let created = empty_at(&latest, self.clock.now().max(latest.ts));
         Database::with_created(self.clock.clone(), latest, created)
+            .with_sequences(self.sequences.copy())
     }
 
     pub fn mark_dropped(&self) {
@@ -446,13 +472,17 @@ impl Database {
             None => None,
         };
         let ts = self.clock.next_commit_ts();
-        let mut w = Writer::new(&latest.state, ts).with_now(self.clock.now());
+        let replay = Arc::new(std::sync::Mutex::new(input.drawn.iter().copied().collect()));
+        let mut w = Writer::new(&latest.state, ts)
+            .with_now(self.clock.now())
+            .with_draws(Draws::Replay(self.sequences.clone(), replay));
         let (dml, rest) = input
             .mutations
             .split_at(input.dml_ops.min(input.mutations.len()));
         for m in dml {
             w.apply(m)?;
         }
+        w.set_draws(Some(self.draws()));
         let before_rest = w.mutation_count();
         for (i, m) in rest.iter().enumerate() {
             if let Err(e) = w.apply(m) {
@@ -479,7 +509,11 @@ impl Database {
         let mut log = self.commit.lock();
         let latest = self.latest();
         let schema = f(&latest.state)?;
-        let state = latest.state.with_schema_at(schema, self.clock.now())?;
+        let state =
+            latest
+                .state
+                .with_schema_drawing(schema, self.clock.now(), Some(&self.draws()))?;
+        self.follow_schema(&latest.state, &state);
         let ts = self.clock.next_commit_ts();
         self.publish(&mut log, ts, state, WriteLog::Schema { ddl: None });
         Ok(ts)
@@ -487,7 +521,8 @@ impl Database {
 
     /// Replaces the whole state (schema and migrated data) with what `f` derives from the latest
     /// one, under the same rules as `update_schema`. `f` also returns the DDL it applied, which
-    /// the transactions this change aborts are told about.
+    /// the transactions this change aborts are told about. Backfills in `f` draw sequence values
+    /// from [`Database::draws`].
     pub fn update_state(
         &self,
         f: impl FnOnce(&DbState) -> Result<(DbState, String)>,
@@ -495,11 +530,20 @@ impl Database {
         let mut log = self.commit.lock();
         let latest = self.latest();
         let (mut state, ddl) = f(&latest.state)?;
+        self.follow_schema(&latest.state, &state);
         let ts = self.clock.next_commit_ts();
         Arc::make_mut(&mut state.schema).ddl_timestamp = Some(ts.as_micros());
         let ddl = (!ddl.is_empty()).then(|| Arc::from(ddl));
         self.publish(&mut log, ts, state, WriteLog::Schema { ddl });
         Ok(ts)
+    }
+
+    /// Drops and restarts sequence counters as a schema change from `before` to `after` asks.
+    fn follow_schema(&self, before: &DbState, after: &DbState) {
+        if !Arc::ptr_eq(&before.schema, &after.schema) {
+            self.sequences
+                .schema_changed(&before.schema, &after.schema, !after.prod_messages);
+        }
     }
 
     fn publish(&self, log: &mut CommitLog, ts: Timestamp, state: DbState, written: WriteLog) {

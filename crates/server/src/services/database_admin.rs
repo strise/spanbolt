@@ -6,6 +6,7 @@ use spanbolt_proto::database_admin::database_admin_server::DatabaseAdmin;
 use spanbolt_proto::google::iam::v1 as iam;
 use spanbolt_proto::longrunning::Operation;
 use spanbolt_storage::expr::{SchemaChange, expr_evaluator};
+use spanbolt_storage::sequence::Draws;
 use spanbolt_storage::{DbState, Timestamp};
 use tonic::{Request, Response, Status};
 
@@ -73,12 +74,14 @@ impl DdlFailure {
 /// row-dependent checks and data migration against the rows moved to each intermediate schema.
 /// Nothing is applied on failure.
 /// `now` is `CURRENT_TIMESTAMP()` for the DEFAULT values backfilled into existing rows.
-/// `descriptors` is the request's `proto_descriptors`, for its proto bundle statements.
+/// `descriptors` is the request's `proto_descriptors`, for its proto bundle statements. Backfilled
+/// DEFAULTs and identity columns draw sequence values from `draws`.
 pub fn apply_ddl(
     state: &DbState,
     statements: &[String],
     descriptors: &Arc<Vec<u8>>,
     now: Timestamp,
+    draws: Option<&Draws>,
 ) -> Result<DbState, DdlFailure> {
     let has_rows = state.row_count() > 0;
     let mut schema = (*state.schema).clone();
@@ -91,15 +94,23 @@ pub fn apply_ddl(
             steps.push((schema.clone(), checks));
         }
     }
+    if schema.dialect == Dialect::PostgreSql
+        && let Ok(pg) = spanbolt_storage::pg::pg_ddl()
+    {
+        pg.after_batch(&mut schema);
+        if let Some(last) = steps.last_mut() {
+            last.0 = schema.clone();
+        }
+    }
     if !has_rows {
         return state
-            .with_schema_at(schema, now)
+            .with_schema_drawing(schema, now, draws)
             .map_err(|e| DdlFailure::Schema(0, to_status(e)));
     }
     let mut migrated = state.clone();
     for (i, (schema, checks)) in steps.into_iter().enumerate() {
         let next = migrated
-            .with_schema_at(schema, now)
+            .with_schema_drawing(schema, now, draws)
             .map_err(|e| DdlFailure::Data(i, to_status(e)))?;
         for check in &checks {
             next.run_data_check(check)
@@ -238,10 +249,10 @@ fn validate_exprs(
         return Ok(());
     };
     for (expr, kind) in &work {
-        ev.validate(expr, tm, kind).map_err(to_status)?;
+        ev.validate(expr, tm, kind, schema).map_err(to_status)?;
     }
     for (expr, kind) in &dependents {
-        if let Err(e) = ev.validate(expr, tm, kind) {
+        if let Err(e) = ev.validate(expr, tm, kind, schema) {
             if e.code == spanbolt_storage::Code::Unimplemented {
                 return Err(to_status(e));
             }
@@ -403,7 +414,7 @@ fn apply_pg_schema(
     let pg = spanbolt_storage::pg::pg_ddl().map_err(to_status)?;
     let stmt = pg
         .statement(schema, sql, emulator_compat)
-        .map_err(to_status)?;
+        .map_err(|e| to_status(prod_pg_type_error(e, emulator_compat)))?;
     let checks = schema.data_checks(&stmt);
     reject_not_null_without_default(&stmt, &checks)?;
     if emulator_compat {
@@ -420,8 +431,25 @@ fn apply_pg_schema(
         Err(e) if e.code() != tonic::Code::Unimplemented => return Err(e),
         _ => {}
     }
+    pg.after_apply(schema, &stmt);
     check_index_determinism(schema, &stmt)?;
     Ok(checks)
+}
+
+/// spanner_pg refuses a type Spanner lacks (`oid`) or a type modifier (`numeric(10,2)`) with
+/// FAILED_PRECONDITION; production with INVALID_ARGUMENT and the same words.
+fn prod_pg_type_error(
+    e: spanbolt_storage::Error,
+    emulator_compat: bool,
+) -> spanbolt_storage::Error {
+    use spanbolt_storage::Code;
+    let m = &e.message;
+    let unsupported = (m.starts_with("Type <") && m.ends_with("> is not supported."))
+        || m.starts_with("Type modifier is not supported for type <");
+    if !emulator_compat && e.code == Code::FailedPrecondition && unsupported {
+        return spanbolt_storage::Error::invalid_argument(e.message);
+    }
+    e
 }
 
 /// Cloud Spanner refuses a TTL on a table with an interleaved descendant that doesn't cascade
@@ -655,6 +683,7 @@ impl DatabaseAdmin for DatabaseAdminService {
                 &req.extra_statements,
                 &Arc::new(req.proto_descriptors.clone()),
                 self.emu.clock.now(),
+                None,
             )
             .map_err(DdlFailure::into_status)?;
             self.emu.new_database((*state.schema).clone())
@@ -755,7 +784,7 @@ impl DatabaseAdmin for DatabaseAdminService {
                 if postgresql {
                     spanbolt_storage::pg::pg_ddl()
                         .and_then(|pg| pg.check_syntax(sql))
-                        .map_err(to_status)?;
+                        .map_err(|e| to_status(prod_pg_type_error(e, false)))?;
                 } else {
                     spanbolt_ddl::parse_statement(sql).map_err(|e| to_status(e.into()))?;
                 }
@@ -765,18 +794,20 @@ impl DatabaseAdmin for DatabaseAdminService {
         let mut op_error: Option<(usize, Status)> = None;
         let now = self.emu.clock.now();
         let descriptors = Arc::new(req.proto_descriptors.clone());
+        let draws = entry.db.draws();
         let result = entry.db.update_state(|s| {
-            let (mut keep, mut status) = match apply_ddl(s, &req.statements, &descriptors, now) {
-                Ok(next) => return Ok((next, req.statements.join("; "))),
-                Err(DdlFailure::Schema(_, e))
-                    if compat || e.code() == tonic::Code::Unimplemented =>
-                {
-                    let err = spanbolt_storage::Error::new(code_of(&e), e.message());
-                    schema_error = Some(e);
-                    return Err(err);
-                }
-                Err(DdlFailure::Schema(i, e) | DdlFailure::Data(i, e)) => (i, e),
-            };
+            let (mut keep, mut status) =
+                match apply_ddl(s, &req.statements, &descriptors, now, Some(&draws)) {
+                    Ok(next) => return Ok((next, req.statements.join("; "))),
+                    Err(DdlFailure::Schema(_, e))
+                        if compat || e.code() == tonic::Code::Unimplemented =>
+                    {
+                        let err = spanbolt_storage::Error::new(code_of(&e), e.message());
+                        schema_error = Some(e);
+                        return Err(err);
+                    }
+                    Err(DdlFailure::Schema(i, e) | DdlFailure::Data(i, e)) => (i, e),
+                };
             // The statements before the failing one. A schema failure is found before the rows
             // are checked, so they can still fail on the rows of an earlier statement: then that
             // one is the error, and fewer statements are kept.
@@ -784,7 +815,7 @@ impl DatabaseAdmin for DatabaseAdminService {
                 if keep == 0 {
                     break None;
                 }
-                match apply_ddl(s, &req.statements[..keep], &descriptors, now) {
+                match apply_ddl(s, &req.statements[..keep], &descriptors, now, Some(&draws)) {
                     Ok(next) => break Some(next),
                     Err(DdlFailure::Schema(i, e) | DdlFailure::Data(i, e)) => {
                         keep = i;

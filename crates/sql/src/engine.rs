@@ -599,7 +599,7 @@ impl Engine {
             );
         }
         let params_json = serde_json::to_string(&decl).unwrap_or_else(|_| "{}".into());
-        let p = self.prepare_sql(cat, st.sql, params_json)?;
+        let p = self.prepare_sql(cat, st.sql, params_json, true)?;
         if let Some(e) = &p.needs_optimizer_version
             && !st.optimizer_version
         {
@@ -617,23 +617,33 @@ impl Engine {
     }
 
     /// Prepares `sql` with parameter types given as the shim's JSON (`{"name": "TYPE"}`).
+    /// `check_sequences`: the sequences the statement calls must be in the catalog's schema (not
+    /// for schema expressions, whose catalog lacks them; DDL checked their names).
     pub(crate) fn prepare_sql(
         &self,
         cat: &SqlCatalog,
         sql: &str,
         params_json: String,
+        check_sequences: bool,
     ) -> Result<Arc<Prepared>> {
         let key = (sql.to_string(), params_json);
         if let Some(p) = cat.cached(&key) {
             return Ok(p);
         }
-        let p = Arc::new(self.plan(cat, sql, &key.1)?);
+        let p = Arc::new(self.plan(cat, sql, &key.1, check_sequences)?);
         cat.store(key, p.clone());
         Ok(p)
     }
 
-    fn plan(&self, cat: &SqlCatalog, sql: &str, params_json: &str) -> Result<Prepared> {
-        let stmt = crate::analyze::statement(cat, sql, params_json)?;
+    fn plan(
+        &self,
+        cat: &SqlCatalog,
+        sql: &str,
+        params_json: &str,
+        check_sequences: bool,
+    ) -> Result<Prepared> {
+        let sequences = check_sequences.then_some(&*cat.schema);
+        let stmt = crate::analyze::statement(cat, sql, params_json, sequences)?;
         let mut planner = Planner::new(cat, self.opts);
         match stmt.node {
             Some(StmtNode::ResolvedQueryStmtNode(q)) => {
@@ -743,6 +753,7 @@ impl Engine {
                     reads_info_schema: planner.reads_info_schema,
                     needs_optimizer_version,
                     for_update: planner.for_update,
+                    draws_sequence: planner.draws_sequence,
                     pg: cat.schema.dialect == spanbolt_ddl::Dialect::PostgreSql,
                 })
             }
@@ -761,6 +772,7 @@ impl Engine {
                     reads_info_schema: planner.reads_info_schema,
                     needs_optimizer_version,
                     for_update: planner.for_update,
+                    draws_sequence: planner.draws_sequence,
                     pg: cat.schema.dialect == spanbolt_ddl::Dialect::PostgreSql,
                 })
             }
@@ -796,9 +808,21 @@ impl Engine {
                     .map(|(_, t)| t)
             });
             let val = match declared {
-                Some(_) => {
-                    Value::from_proto(v, &param.ty).map_err(|m| param_error(v, &param.ty, m))?
+                Some(_) if !self.opts.emulator_compat && pg_numeric_type(&param.ty) => {
+                    if let Some(e) = spanbolt_storage::wire::prod_pg_numeric_error(v) {
+                        return Err(e);
+                    }
+                    Value::from_proto(v, &param.ty).map_err(|m| {
+                        prod_param_error(v, &param.ty, &param.name, param_error(v, &param.ty, m))
+                    })?
                 }
+                Some(_) => Value::from_proto(v, &param.ty).map_err(|m| {
+                    let e = param_error(v, &param.ty, m);
+                    match self.opts.emulator_compat {
+                        true => e,
+                        false => prod_param_error(v, &param.ty, &param.name, e),
+                    }
+                })?,
                 None => untyped(v, &param.ty)?,
             };
             out.push(val);
@@ -865,12 +889,14 @@ impl Engine {
                 t.check_expired()?;
                 let params = self.bind(&p, &st)?;
                 self.run_query(
+                    db,
                     &cat,
                     &state,
                     &p,
                     &params,
                     None,
                     db.clock().now(),
+                    database_id(&req.session),
                     mode,
                     sink,
                 )
@@ -887,12 +913,14 @@ impl Engine {
                 let params = self.bind(&p, &st)?;
                 match &p.body {
                     Body::Query { .. } => self.run_query(
+                        db,
                         &cat,
                         &state,
                         &p,
                         &params,
                         Some(rw),
                         db.clock().statement_ts(),
+                        database_id(&req.session),
                         mode,
                         sink,
                     ),
@@ -904,6 +932,7 @@ impl Engine {
                             &params,
                             rw,
                             db.clock().statement_ts(),
+                            database_id(&req.session),
                             false,
                         )
                         .inspect_err(|e| rw.dml_failed(e))?,
@@ -932,6 +961,7 @@ impl Engine {
                         &params,
                         &rw,
                         db.clock().statement_ts(),
+                        database_id(&req.session),
                         true,
                     )?;
                     match rw.commit(&state.catalog, &[]) {
@@ -948,12 +978,14 @@ impl Engine {
     #[allow(clippy::too_many_arguments)]
     fn run_query(
         &self,
+        db: &Database,
         cat: &SqlCatalog,
         state: &DbState,
         p: &Prepared,
         params: &[Value],
         rw: Option<&ReadWriteTxn>,
         now: spanbolt_storage::Timestamp,
+        database: &str,
         mode: pb::execute_sql_request::QueryMode,
         sink: &mut dyn RowSink,
     ) -> Result<Option<pb::ResultSetStats>> {
@@ -965,14 +997,17 @@ impl Engine {
         if mode == QueryMode::Plan {
             return Ok(Some(stats(None)));
         }
+        let draws = db.draws();
         let cx = Cx {
             state,
             cat,
             params,
             now,
             rw,
+            database,
             with: RefCell::new(Vec::new()),
             memo: RefCell::new(HashMap::new()),
+            seq: spanbolt_storage::sequence::SeqCx::new(&state.schema, Some(&draws)),
         };
         for r in op.open(&cx, &Env::EMPTY)? {
             let r = r?;
@@ -1034,6 +1069,7 @@ impl Engine {
                         &params,
                         rw,
                         db.clock().statement_ts(),
+                        database_id(&req.session),
                         false,
                     ),
                     Body::Query { .. } => Err(Error::invalid_argument(
@@ -1135,6 +1171,13 @@ impl Engine {
             Err(_) => (0, 0),
         }
     }
+}
+
+/// The database id in a session name (`projects/p/instances/i/databases/<id>/sessions/s`).
+fn database_id(session: &str) -> &str {
+    session
+        .split_once("/databases/")
+        .map_or("", |(_, rest)| rest.split('/').next().unwrap_or(""))
 }
 
 pub fn rpc_status(e: &Error) -> spanbolt_proto::google::rpc::Status {
@@ -1241,6 +1284,30 @@ fn param_error(v: &prost_types::Value, ty: &Type, msg: String) -> Error {
             Error::failed_precondition(format!("Could not parse {s} as an integer"))
         }
         _ => Error::failed_precondition(msg),
+    }
+}
+
+fn pg_numeric_type(ty: &Type) -> bool {
+    match ty {
+        Type::Array(t) => **t == Type::PgNumeric,
+        t => *t == Type::PgNumeric,
+    }
+}
+
+/// Production Spanner's error for a parameter of a PostgreSQL type that doesn't decode (`e` is the
+/// emulator's).
+fn prod_param_error(v: &prost_types::Value, ty: &Type, name: &str, e: Error) -> Error {
+    let elem = match ty {
+        Type::Array(t) => t,
+        t => t,
+    };
+    match elem {
+        Type::PgNumeric => spanbolt_storage::wire::prod_pg_numeric_error(v).unwrap_or(e),
+        Type::PgJsonb => Error::invalid_argument("Request contains an invalid argument."),
+        Type::PgOid => Error::invalid_argument(format!(
+            "Invalid value for bind parameter {name}: Expected PG_OID."
+        )),
+        _ => e,
     }
 }
 

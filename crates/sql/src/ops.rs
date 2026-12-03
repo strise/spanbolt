@@ -253,7 +253,7 @@ fn eval_key(cx: &Cx, env: &Env, row: &[Value], keys: &[Eval]) -> Result<Option<K
         }
         k.push(v);
     }
-    Ok(Some(Key(k)))
+    Ok(Some(Key::grouping(k, cx.cat.emulator_compat)))
 }
 
 impl Op for HashJoin {
@@ -743,6 +743,7 @@ pub struct SetOp {
 
 impl Op for SetOp {
     fn open<'a>(&'a self, cx: &'a Cx<'a>, env: &'a Env<'a>) -> Result<RowIter<'a>> {
+        let text = cx.cat.emulator_compat;
         let Some((first, others)) = self.inputs.split_first() else {
             return Ok(Box::new(std::iter::empty()));
         };
@@ -771,7 +772,7 @@ impl Op for SetOp {
                             }
                         })
                         .filter(move |r| match r {
-                            Ok(r) => seen.insert(Key(r.clone())),
+                            Ok(r) => seen.insert(Key::grouping(r.clone(), text)),
                             Err(_) => true,
                         }),
                 )
@@ -783,14 +784,14 @@ impl Op for SetOp {
                 for o in others {
                     let mut c: HashMap<Key, usize> = HashMap::new();
                     for r in o.open(cx, env)? {
-                        *c.entry(Key(r?)).or_default() += 1;
+                        *c.entry(Key::grouping(r?, text)).or_default() += 1;
                     }
                     counts.push(c);
                 }
                 let intersect = self.kind == SetKind::IntersectAll;
                 Box::new(first.open(cx, env)?.filter(move |r| {
                     let Ok(r) = r else { return true };
-                    let k = Key(r.clone());
+                    let k = Key::grouping(r.clone(), text);
                     counts.iter_mut().all(|c| match c.get_mut(&k) {
                         Some(n) if *n > 0 => {
                             *n -= 1;
@@ -805,7 +806,7 @@ impl Op for SetOp {
                 for o in others {
                     sets.push(
                         o.open(cx, env)?
-                            .map(|r| r.map(Key))
+                            .map(|r| r.map(|r| Key::grouping(r, text)))
                             .collect::<Result<_>>()?,
                     );
                 }
@@ -813,7 +814,7 @@ impl Op for SetOp {
                 let mut seen = HashSet::new();
                 Box::new(first.open(cx, env)?.filter(move |r| {
                     let Ok(r) = r else { return true };
-                    let k = Key(r.clone());
+                    let k = Key::grouping(r.clone(), text);
                     let keep = if intersect {
                         sets.iter().all(|o| o.contains(&k))
                     } else {
@@ -914,7 +915,7 @@ impl Op for Generated {
                     if let Some(hits) = info.by_table_name(&name) {
                         let hits = hits.to_vec();
                         return Ok(Box::new(
-                            hits.into_iter().map(move |i| Ok(info.rows[i].clone())),
+                            hits.into_iter().map(move |i| Ok(info.row(i, cx.database))),
                         ));
                     }
                 }
@@ -922,7 +923,7 @@ impl Op for Generated {
             }
         }
         Ok(Box::new(
-            (0..info.rows.len()).map(move |i| Ok(info.rows[i].clone())),
+            (0..info.rows.len()).map(move |i| Ok(info.row(i, cx.database))),
         ))
     }
     fn describe(&self, out: &mut String, d: usize) {

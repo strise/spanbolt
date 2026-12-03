@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use parking_lot::Mutex;
+use spanbolt_storage::sequence::Draws;
 use spanbolt_storage::{
     Catalog, DbState, Error, KeySet, Mutation, Result, Span, TableId, Target, Timestamp, Writer,
 };
@@ -29,6 +30,8 @@ struct Inner {
     local: Option<Arc<DbState>>,
     reads: ReadSet,
     dml: Vec<Mutation>,
+    /// The sequence values `dml` drew for DEFAULTs and identity columns, in order.
+    drawn: Vec<i64>,
     /// `(table, column)`s DML wrote with the commit timestamp: unreadable until commit.
     pending: Vec<(TableId, usize)>,
     commit: Option<CommitOutcome>,
@@ -61,6 +64,7 @@ impl ReadWriteTxn {
                 local: None,
                 reads: ReadSet::default(),
                 dml: Vec::new(),
+                drawn: Vec::new(),
                 pending: Vec::new(),
                 commit: None,
                 invalid: None,
@@ -189,10 +193,12 @@ impl ReadWriteTxn {
         let (state, ts) = self.view(&mut inner);
         // The commit timestamp isn't chosen yet; it will exceed everything the clock handed out.
         let clock = self.db.clock();
+        let drawn = Arc::new(std::sync::Mutex::new(Vec::new()));
         let mut w = Writer::new(&state, ts)
             .with_max_ts(clock.write_horizon())
             .with_now(clock.now())
-            .with_dml();
+            .with_dml()
+            .with_draws(Draws::Record(self.db.sequences().clone(), drawn.clone()));
         for m in &ops {
             w.apply(m)?;
         }
@@ -214,6 +220,9 @@ impl ReadWriteTxn {
             inner.reads.record(t, &[Span::Point(k)]);
         }
         inner.dml.extend(ops);
+        inner
+            .drawn
+            .extend(drawn.lock().unwrap_or_else(|e| e.into_inner()).iter());
         Ok(())
     }
 
@@ -246,6 +255,7 @@ impl ReadWriteTxn {
             catalog,
             mutations: muts,
             dml_ops,
+            drawn: &inner.drawn,
         });
         match &result {
             Ok(c) => {

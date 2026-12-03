@@ -47,10 +47,16 @@ pub struct Cx<'a> {
     pub now: Timestamp,
     /// Read-write transactions record what the statement reads.
     pub rw: Option<&'a ReadWriteTxn>,
+    /// The database id (`projects/../databases/<id>`): a PostgreSQL database's system relations
+    /// name it as their catalog. Empty where no statement runs (schema expressions).
+    pub database: &'a str,
     /// Materialised WITH entries, innermost last.
     pub with: RefCell<Vec<(String, Rc<Vec<Row>>)>>,
     /// Results of uncorrelated subqueries and decorrelated scans, keyed by node address.
     pub memo: RefCell<HashMap<usize, Rc<Memo>>>,
+    /// Sequences: what `GET_NEXT_SEQUENCE_VALUE` draws from and `GET_INTERNAL_SEQUENCE_STATE`
+    /// reads.
+    pub seq: spanbolt_storage::sequence::SeqCx<'a>,
 }
 
 pub enum Memo {

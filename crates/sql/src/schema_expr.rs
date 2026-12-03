@@ -254,6 +254,12 @@ impl SchemaExprs {
         if let Some(of) = of
             && let Some(f) = uses.non_deterministic()
         {
+            // The emulator's catalog registers the sequence function under its own namespace.
+            let f = if compat && f == crate::expr_uses::GET_NEXT_SEQUENCE_VALUE {
+                format!("SPANNER:{f}")
+            } else {
+                f.to_string()
+            };
             return Err(wrap(&format!(
                 "Expression is non-deterministic due to the use of non-deterministic function `{}`. Expression of {of} must yield the same value for the same dependent column values. Non-deterministic functions inside the expressions are not allowed.",
                 f.to_ascii_uppercase()
@@ -309,7 +315,7 @@ impl SchemaExprs {
             return false;
         };
         let sql = format!("SELECT ({expr}) FROM UNNEST(@__row)");
-        let Ok(stmt) = crate::analyze::statement(&cat, &sql, &row_param(table)) else {
+        let Ok(stmt) = crate::analyze::statement(&cat, &sql, &row_param(table), None) else {
             return false;
         };
         let uses = Uses::of_row_query(&stmt);
@@ -367,7 +373,13 @@ impl ExprEvaluator for SchemaExprs {
         self.engine.check_view_dependents(before, after, change)
     }
 
-    fn validate(&self, expr: &str, table: &TableMeta, kind: &ExprKind) -> Result<()> {
+    fn validate(
+        &self,
+        expr: &str,
+        table: &TableMeta,
+        kind: &ExprKind,
+        schema: &spanbolt_ddl::Schema,
+    ) -> Result<()> {
         // Generated columns are analysed with their parentheses, as the emulator reports them.
         let text = match kind {
             ExprKind::Generated {
@@ -408,8 +420,15 @@ impl ExprEvaluator for SchemaExprs {
                 },
             )
         };
+        // A PostgreSQL database's `nextval('nope')`: the error is the DDL's own, unescaped.
+        if schema.dialect == spanbolt_ddl::Dialect::PostgreSql
+            && let Some(r) = crate::seq_calls::rewrite(expr, true)
+            && let Some((_, e)) = crate::seq_calls::missing(expr, &r.calls, schema, !compat)
+        {
+            return Err(Error::invalid_argument(prefixed(&e.message)));
+        }
         let cat = self.catalog(table)?;
-        let stmt = match crate::analyze::statement(&cat, &sql, &row_param(table)) {
+        let stmt = match crate::analyze::statement(&cat, &sql, &row_param(table), Some(schema)) {
             Ok(s) => s,
             Err(e) if e.code == spanbolt_storage::Code::Unimplemented => return Err(e),
             Err(e) => return Err(wrap(&e.message)),
@@ -456,7 +475,8 @@ impl ExprEvaluator for SchemaExprs {
                     // coercion does.
                     let nulls = vec![Value::Null; table.columns.len()];
                     let now = spanbolt_storage::Timestamp::system_now();
-                    return match self.eval(expr, table, &nulls, ty, now) {
+                    let seq = spanbolt_storage::sequence::SeqCx::new(&self.state.schema, None);
+                    return match self.eval(expr, table, &nulls, ty, now, &seq) {
                         Ok(_) => Ok(()),
                         Err(_) => Err(wrap(&format!(
                             "Could not cast literal {} to type {} [at 1:{at}]",
@@ -482,6 +502,7 @@ impl ExprEvaluator for SchemaExprs {
         row: &[Value],
         ty: &ColumnType,
         now: spanbolt_storage::Timestamp,
+        seq: &spanbolt_storage::sequence::SeqCx,
     ) -> Result<Value> {
         let params = row_param(table);
         let sql = format!(
@@ -489,7 +510,7 @@ impl ExprEvaluator for SchemaExprs {
             sql_type(ty)
         );
         let cat = self.catalog(table)?;
-        let p = self.engine.prepare_sql(&cat, &sql, params)?;
+        let p = self.engine.prepare_sql(&cat, &sql, params, false)?;
         let Body::Query { op, positions } = &p.body else {
             return Err(Error::internal("schema expression is not a query"));
         };
@@ -501,8 +522,10 @@ impl ExprEvaluator for SchemaExprs {
             params: &params,
             now,
             rw: None,
+            database: "",
             with: RefCell::new(Vec::new()),
             memo: RefCell::new(HashMap::new()),
+            seq: *seq,
         };
         let mut it = op.open(&cx, &Env::EMPTY)?;
         let first = it.next().transpose()?;

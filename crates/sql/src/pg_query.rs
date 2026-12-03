@@ -16,12 +16,28 @@ fn map_error(e: googlesql_sys::AnalyzeError) -> Error {
         14 => Code::Unavailable,
         _ => Code::InvalidArgument,
     };
-    Error::new(code, e.message)
+    // RET_CHECK messages name the source file; ours sits in Bazel's external repository.
+    let message = e
+        .message
+        .replace("external/+http_archive+spanner_emulator/", "");
+    Error::new(code, message)
 }
 
 /// Production C-escapes a PostgreSQL error that spans lines (`column \"nope\" does not
 /// exist\nHint: ...`, backslashes and all); the emulator returns it as the translator words it.
 fn prod_message(mut e: Error, emulator: bool) -> Error {
+    // A numeric literal spanner_pg folds and its numeric parser refuses (Infinity) is refused by
+    // production's own parser first.
+    if !emulator
+        && e.message.contains("pg_numeric_parse.cc")
+        && let Some(text) = e
+            .message
+            .split_once("Invalid NUMERIC value: ")
+            .map(|(_, t)| t.strip_suffix('.').unwrap_or(t))
+        && let Some(m) = spanbolt_storage::pg_numeric::prod_invalid_character(text)
+    {
+        return Error::invalid_argument(m);
+    }
     if !emulator && e.message.contains('\n') {
         let mut out = String::with_capacity(e.message.len() + 8);
         for c in e.message.chars() {
@@ -42,26 +58,12 @@ fn prod_message(mut e: Error, emulator: bool) -> Error {
     e
 }
 
-/// The catalog gives the translator the database's own tables only; PostgreSQL's
-/// information_schema and pg_catalog views come later (#231).
-fn system_relation(e: Error) -> Error {
-    let m = &e.message;
-    for schema in ["information_schema", "pg_catalog"] {
-        if let Some(rest) = m.strip_prefix(&format!("relation \"{schema}."))
-            && let Some((name, _)) = rest.split_once('"')
-        {
-            return crate::types::unimplemented(format!("The PostgreSQL view {schema}.{name}"));
-        }
-    }
-    e
-}
-
 /// Translates one PostgreSQL statement to a resolved AST.
 pub fn statement(cat: &SqlCatalog, sql: &str, params: &str) -> Result<AnyResolvedStatementProto> {
     let bytes = cat
         .gsql
         .analyze_pg_raw(sql, params)
-        .map_err(|e| system_relation(prod_message(map_error(e), cat.emulator_compat)))?;
+        .map_err(|e| prod_message(map_error(e), cat.emulator_compat))?;
     googlesql_sys::with_stack_for(sql.len(), || {
         crate::limits::check(&bytes, cat.emulator_compat)
     })?;

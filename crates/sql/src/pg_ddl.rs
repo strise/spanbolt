@@ -465,8 +465,8 @@ fn column_type(c: &pb::ColumnDefinition) -> Result<ColumnType> {
                 .ok_or_else(|| Error::internal("ARRAY column without an element type"))?;
             ColumnType::Array(Box::new(column_type(sub)?))
         }
-        T::PgNumeric => return Err(unimplemented("The PostgreSQL numeric type")),
-        T::PgJsonb => return Err(unimplemented("The PostgreSQL jsonb type")),
+        T::PgNumeric => ColumnType::PgNumeric,
+        T::PgJsonb => ColumnType::PgJsonb,
         other => {
             return Err(unimplemented(format!(
                 "The column type {}",
@@ -972,6 +972,17 @@ fn translate_expressions(schema: &Schema, stmt: &mut Statement, production: bool
                     view.name
                 ))
             })?;
+            // The emulator analyses a view as a read-only query, where nextval is not allowed.
+            if !production
+                && crate::seq_calls::as_null_ints(&tr.googlesql, true)
+                    .is_some_and(|r| r.calls.iter().any(|c| c.f == crate::seq_calls::SeqFn::Next))
+            {
+                return Err(Error::invalid_argument(format!(
+                    "Error analyzing the definition of view `{}`: {}",
+                    view.name,
+                    crate::prepared::read_only_sequence_message(true)
+                )));
+            }
             view.sql = tr.googlesql;
             view.origin = Some(tr.pg);
             Ok(())
@@ -1050,7 +1061,9 @@ fn type_definition(ty: &ColumnType, c: &mut pb::ColumnDefinition) {
             T::Array
         }
         ColumnType::Struct(_) => T::Struct,
-        ColumnType::Proto(_) | ColumnType::Enum(_) => T::None,
+        ColumnType::PgNumeric => T::PgNumeric,
+        ColumnType::PgJsonb => T::PgJsonb,
+        ColumnType::Proto(_) | ColumnType::Enum(_) | ColumnType::PgOid => T::None,
     };
     c.set_type(t);
 }
@@ -1625,6 +1638,8 @@ pub fn decode_schema(bytes: &[u8]) -> Result<Schema> {
         schema
             .apply_emulator_compat(&stmt)
             .map_err(|e| Error::failed_precondition(format!("Snapshot schema: {e}")))?;
+        crate::pg_oids::assign(&mut schema, &stmt);
+        crate::pg_oids::finish_batch(&mut schema);
     }
     Ok(schema)
 }
@@ -1653,6 +1668,12 @@ impl spanbolt_storage::pg::PgDdl for PgDdl {
         database_id: &str,
     ) -> Result<Vec<String>> {
         get_ddl(schema, emulator_compat, database_id)
+    }
+    fn after_apply(&self, schema: &mut Schema, stmt: &Statement) {
+        crate::pg_oids::assign(schema, stmt);
+    }
+    fn after_batch(&self, schema: &mut Schema) {
+        crate::pg_oids::finish_batch(schema);
     }
     fn encode(&self, schema: &Schema) -> Vec<u8> {
         encode_schema(schema)

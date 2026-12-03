@@ -70,7 +70,9 @@ pub fn encode_part(buf: &mut Vec<u8>, v: &Value, order: SortOrder) -> Result<()>
         | Value::Interval(_)
         | Value::TokenList(_)
         | Value::Array(_)
-        | Value::Struct(_) => {
+        | Value::Struct(_)
+        | Value::PgNumeric(_)
+        | Value::PgJsonb(_) => {
             return Err(Error::invalid_argument(
                 "Value of this type cannot be used in a key",
             ));

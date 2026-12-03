@@ -8,7 +8,23 @@ use prost_types::value::Kind;
 use spanbolt_ddl::ColumnType;
 
 use crate::error::{Error, Result};
-use crate::value::{BASE64, Date, Interval, Numeric, Timestamp, Value, parse_uuid, type_name};
+use crate::value::{
+    BASE64, Date, Interval, Numeric, PgNumeric, Timestamp, Value, parse_uuid, type_name,
+};
+
+/// Production Spanner's error for a PG.NUMERIC value, or array of them, its own parser rejects
+/// (`pg_numeric::prod_invalid_character`); `None` leaves the emulator's error.
+pub fn prod_pg_numeric_error(v: &prost_types::Value) -> Option<Error> {
+    let text = |v: &prost_types::Value| match &v.kind {
+        Some(Kind::StringValue(s)) => crate::pg_numeric::prod_invalid_character(s),
+        _ => None,
+    };
+    let m = match &v.kind {
+        Some(Kind::ListValue(l)) => l.values.iter().find_map(text),
+        _ => text(v),
+    }?;
+    Some(Error::new(crate::error::Code::OutOfRange, m))
+}
 
 /// Decodes the wire encoding of a value of type `ty`. Parse failures are FAILED_PRECONDITION,
 /// except out-of-range dates (INVALID_ARGUMENT), as in the emulator.
@@ -87,6 +103,28 @@ pub fn decode(v: &prost_types::Value, ty: &ColumnType) -> Result<Value> {
                     "Could not parse {s} as a JSON. See https://cloud.google.com/spanner/docs/data-types for more details"
                 ))
             })?))
+        }
+        ColumnType::PgNumeric => {
+            let s = need_str()?;
+            Value::PgNumeric(PgNumeric::parse(s).map_err(|_| {
+                Error::failed_precondition(format!(
+                    "Could not parse {s} as a PG.NUMERIC. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details"
+                ))
+            })?)
+        }
+        ColumnType::PgJsonb => {
+            let s = need_str()?;
+            Value::PgJsonb(Arc::from(crate::pg_jsonb::normalize(s).map_err(|_| {
+                Error::failed_precondition(format!(
+                    "Could not parse {s} as a JSONB. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details"
+                ))
+            })?))
+        }
+        ColumnType::PgOid => {
+            let s = need_str()?;
+            Value::Int64(s.parse().map_err(|_| {
+                Error::failed_precondition(format!("Could not parse {s} as PG.OID "))
+            })?)
         }
         ColumnType::Interval => {
             let s = need_str()?;

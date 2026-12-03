@@ -13,6 +13,11 @@ pub fn spanner_type(t: &ColumnType) -> pb::Type {
         code: c as i32,
         ..Default::default()
     };
+    let annotated = |c: C, a: pb::TypeAnnotationCode| pb::Type {
+        code: c as i32,
+        type_annotation: a as i32,
+        ..Default::default()
+    };
     match t {
         ColumnType::Bool => code(C::Bool),
         ColumnType::Int64 => code(C::Int64),
@@ -26,6 +31,10 @@ pub fn spanner_type(t: &ColumnType) -> pb::Type {
         ColumnType::Json => code(C::Json),
         ColumnType::Interval => code(C::Interval),
         ColumnType::Uuid => code(C::Uuid),
+        // PostgreSQL's types: a type code plus an annotation.
+        ColumnType::PgNumeric => annotated(C::Numeric, pb::TypeAnnotationCode::PgNumeric),
+        ColumnType::PgJsonb => annotated(C::Json, pb::TypeAnnotationCode::PgJsonb),
+        ColumnType::PgOid => annotated(C::Int64, pb::TypeAnnotationCode::PgOid),
         ColumnType::Proto(name) => pb::Type {
             code: C::Proto as i32,
             proto_type_fqn: name.clone(),
@@ -169,8 +178,9 @@ fn prod_value_error(
 
 /// Production Spanner's error for a write whose value doesn't decode as its column's type (`e` is
 /// the emulator-worded one): `Invalid value for column C in table T: Expected BOOL.`, naming the
-/// element type for an ARRAY column. A NUMERIC or JSON string that doesn't parse gets its parser's
-/// error instead. Only runs on a failed write.
+/// element type for an ARRAY column. A NUMERIC, PG.NUMERIC or JSON string that doesn't parse gets
+/// its parser's error instead, and PG.JSONB values a bare INVALID_ARGUMENT. Only runs on a failed
+/// write.
 pub fn prod_write_error(
     cat: &spanbolt_storage::Catalog,
     w: &pb::mutation::Write,
@@ -224,6 +234,15 @@ fn prod_decode_error(
         ColumnType::Array(t) => t.as_ref(),
         t => t,
     };
+    match elem {
+        ColumnType::PgNumeric => return spanbolt_storage::wire::prod_pg_numeric_error(v),
+        ColumnType::PgJsonb => {
+            return Some(Error::invalid_argument(
+                "Request contains an invalid argument.",
+            ));
+        }
+        _ => {}
+    }
     let expected = match elem {
         ColumnType::Bytes(_) => "Base64 encoded BYTES".to_string(),
         ColumnType::Proto(_) => "Base64 encoded PROTO".to_string(),
@@ -252,6 +271,32 @@ fn json_parse_error(s: &str) -> Option<String> {
         let _ = s;
         None
     }
+}
+
+/// Production Spanner's error for a write of PG.NUMERIC text its own parser rejects, such as
+/// `1_000.5` or ` 1.5`, which PostgreSQL's parser (the emulator's) takes.
+pub fn prod_pg_numeric_error(
+    cat: &spanbolt_storage::Catalog,
+    w: &pb::mutation::Write,
+) -> Option<spanbolt_storage::Error> {
+    let tm = cat.table(cat.table_id(&w.table)?);
+    let cols: Vec<_> = w.columns.iter().map(|n| tm.column(n)).collect();
+    let numeric = |c: &Option<usize>| {
+        c.is_some_and(|c| match &tm.columns[c].ty {
+            ColumnType::Array(e) => **e == ColumnType::PgNumeric,
+            t => *t == ColumnType::PgNumeric,
+        })
+    };
+    if !cols.iter().any(numeric) {
+        return None;
+    }
+    w.values.iter().find_map(|row| {
+        row.values
+            .iter()
+            .zip(&cols)
+            .filter(|(_, c)| numeric(c))
+            .find_map(|(v, _)| spanbolt_storage::wire::prod_pg_numeric_error(v))
+    })
 }
 
 /// Production Spanner's error for a write of a JSON number that its JSON type can't hold exactly,

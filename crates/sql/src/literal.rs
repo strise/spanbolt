@@ -65,6 +65,11 @@ pub fn value(v: Option<&ValueProto>, ty: &Type) -> Result<Value> {
         (V::EnumValue(i), _) => Value::Int64(*i as i64),
         (V::DoubleValue(f), _) => Value::Float64(*f),
         (V::FloatValue(f), _) => Value::Float32(*f),
+        // The shim serializes PostgreSQL's numeric and jsonb literals as their normalized text.
+        (V::StringValue(s), Type::PgNumeric) => Value::PgNumeric(
+            spanbolt_storage::value::PgNumeric::from_normalized(Arc::from(s.as_str())),
+        ),
+        (V::StringValue(s), Type::PgJsonb) => Value::PgJsonb(Arc::from(s.as_str())),
         (V::StringValue(s), _) => Value::String(Arc::from(s.as_str())),
         (V::BytesValue(b), _) => Value::Bytes(Arc::from(b.as_slice())),
         (V::ProtoValue(b), _) => Value::Bytes(Arc::from(b.as_slice())),

@@ -299,10 +299,8 @@ absl::StatusOr<const googlesql::Type*> ColumnType(const std::string& name) {
   }
   const googlesql::Type* type = nullptr;
   // The PostgreSQL dialect's extended types.
-  if (name == "PG.NUMERIC") {
-    type = spanbolt::pg::NumericType();
-  } else if (name == "PG.JSONB") {
-    type = spanbolt::pg::JsonbType();
+  if (const googlesql::Type* pg = spanbolt::pg::ExtendedType(name)) {
+    type = pg;
   } else if (name == kFileDescriptorSetType) {
     // INFORMATION_SCHEMA.SCHEMATA.PROTO_BUNDLE, the one PROTO column. Made
     // directly: Spanner's language options name no proto types, so the
@@ -475,8 +473,12 @@ absl::Status AddParameters(const gsql_catalog& cat,
       options.set_allow_undeclared_parameters(true);
       continue;
     }
-    auto type = ParseType(type_name.get<std::string>(), cat.options,
-                          cat.catalog.get(), factory);
+    // The PostgreSQL dialect's extended types have no GoogleSQL type name.
+    const std::string& text = type_name.get_ref<const std::string&>();
+    absl::StatusOr<const googlesql::Type*> type = spanbolt::pg::ExtendedType(text);
+    if (*type == nullptr) {
+      type = ParseType(text, cat.options, cat.catalog.get(), factory);
+    }
     if (!type.ok()) return type.status();
     absl::Status s = options.AddQueryParameter(name, *type);
     if (!s.ok()) return s;

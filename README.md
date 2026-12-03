@@ -60,9 +60,10 @@ suite and the conformance cases exercise.
   DDL (tables, indexes, views, sequences, change streams, schemas, `ALTER DATABASE ... SET
   spanner.*`) through the emulator's PostgreSQL translator, with `GetDatabaseDdl` in PostgreSQL
   form; mutations, the Read API, and queries and DML over `bigint`, `double precision`, `real`,
-  `boolean`, `text`/`varchar`, `bytea`, `date` and `timestamptz`. Not yet supported, and so
-  `UNIMPLEMENTED`: `numeric` and `jsonb` columns and values, most PostgreSQL functions (`ILIKE`,
-  `EXTRACT`, `to_char`, ...), and `information_schema` / `pg_catalog`.
+  `boolean`, `text`/`varchar`, `bytea`, `date` and `timestamptz`, and every `information_schema`
+  and `pg_catalog` relation the emulator serves, oids included (PGAdapter connects and `psql`'s
+  `\d` works). Not yet supported, and so `UNIMPLEMENTED`: `numeric` and `jsonb` columns and
+  values, and most PostgreSQL functions (`ILIKE`, `EXTRACT`, `to_char`, ...).
 - Not supported: `APPROX_*` distance functions with `options`, backups, IAM policies, the
   emulator's own command-line flags (see below for what to use instead), change stream reads (`READ_<stream>`), sequence values
   (`GET_NEXT_SEQUENCE_VALUE`; sequences themselves are stored), `ListDatabaseRoles`, and these

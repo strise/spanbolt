@@ -484,6 +484,7 @@ fn snapshot_round_trip() {
             name: "db".into(),
             commit_ts: Timestamp { secs: 5, nanos: 6 },
             state: Arc::new(st.clone()),
+            sequences: vec![("#identity:t.id".into(), 3), ("seq".into(), i64::MAX)],
         }],
     };
     let mut buf = Vec::new();
@@ -504,7 +505,46 @@ fn snapshot_round_trip() {
     for i in 0..st.catalog.indexes.len() {
         assert_eq!(st.index_entries(i), db.state.index_entries(i));
     }
+    assert_eq!(db.sequences, img.databases[0].sequences);
     assert!(snapshot::read_from(&b"SPANBOLTgarbage"[..]).is_err());
+}
+
+/// Format 3 and 4 files still load. Version 5 only adds value tags (PostgreSQL numeric and jsonb)
+/// that these rows don't use, so a version 5 file with its version set to 4 is a version 4 file.
+/// Version 4 only appends the counters to each database, so with its version set to 3 and its one
+/// database's empty counter list cut off it is a version 3 file, whose databases load without
+/// counters.
+#[test]
+fn snapshot_versions_3_and_4_load() {
+    let st = seeded();
+    let img = snapshot::InstanceImage {
+        name: "projects/p/instances/i".into(),
+        databases: vec![snapshot::DatabaseImage {
+            name: "db".into(),
+            commit_ts: Timestamp { secs: 1, nanos: 0 },
+            state: Arc::new(st.clone()),
+            sequences: Vec::new(),
+        }],
+        ..Default::default()
+    };
+    let mut buf = Vec::new();
+    snapshot::write_to(&mut buf, std::slice::from_ref(&img)).unwrap_or_else(|e| panic!("{e}"));
+    let mut data = zstd::decode_all(&buf[8..]).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!((data[0], data.last().copied()), (5, Some(0)));
+    for version in [4, 3] {
+        data[0] = version;
+        if version == 3 {
+            data.pop();
+        }
+        let mut old = b"SPANBOLT".to_vec();
+        old.extend(zstd::encode_all(&data[..], 3).unwrap_or_else(|e| panic!("{e}")));
+        let loaded = snapshot::read_from(&old[..]).unwrap_or_else(|e| panic!("{e}"));
+        let db = &loaded[0].databases[0];
+        assert!(db.sequences.is_empty());
+        for t in 0..st.catalog.tables.len() {
+            assert_eq!(st.rows(t), db.state.rows(t));
+        }
+    }
 }
 
 /// A snapshot keeps what `--emulator-compat` prints and production's form loses: change streams
@@ -526,6 +566,7 @@ fn snapshot_keeps_emulator_order() {
             name: "db".into(),
             commit_ts: Timestamp { secs: 1, nanos: 0 },
             state: Arc::new(st.clone()),
+            sequences: Vec::new(),
         }],
         ..Default::default()
     };
@@ -820,6 +861,7 @@ fn snapshot_keeps_the_proto_bundle() {
             name: "db".into(),
             commit_ts: Timestamp { secs: 1, nanos: 0 },
             state: Arc::new(st.clone()),
+            sequences: Vec::new(),
         }],
         ..Default::default()
     };

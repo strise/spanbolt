@@ -1,0 +1,115 @@
+# PostgreSQL CREATE/DROP SCHEMA and objects in named schemas (#227), with GetDatabaseDdl after each
+# change.
+dialect: postgresql
+tags: pg-ddl
+
+case create_schema_with_objects
+ddl:
+  CREATE SCHEMA sales
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE SCHEMA sales"
+expect@spanner:
+  same
+ddl:
+  CREATE TABLE sales.orders (
+    order_id bigint NOT NULL,
+    customer text,
+    PRIMARY KEY (order_id)
+  );
+  CREATE INDEX orders_by_customer ON sales.orders (customer);
+  CREATE VIEW sales.order_customers SQL SECURITY INVOKER AS SELECT o.order_id, o.customer FROM sales.orders o;
+  CREATE SEQUENCE sales.order_ids BIT_REVERSED_POSITIVE
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE SCHEMA sales"
+  "CREATE SEQUENCE sales.order_ids BIT_REVERSED_POSITIVE START COUNTER WITH 1"
+  "CREATE TABLE sales.orders (\n  order_id bigint NOT NULL,\n  customer character varying,\n  PRIMARY KEY(order_id)\n)"
+  "CREATE INDEX orders_by_customer ON sales.orders (customer)"
+  "CREATE VIEW sales.order_customers WITH (security_invoker) AS SELECT order_id, customer FROM sales.orders o"
+expect@spanner:
+  same
+
+case drop_schema
+ddl:
+  CREATE SCHEMA tmp;
+  CREATE TABLE tmp.t (
+    id bigint NOT NULL,
+    PRIMARY KEY (id)
+  )
+expect:
+  ok
+expect@spanner:
+  same
+ddl:
+  DROP SCHEMA tmp
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot drop schema tmp while it has dependencies. Dependent tables:tmp.t
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot drop schema tmp because there are still other schema objects defined within it.
+ddl:
+  DROP TABLE tmp.t;
+  DROP SCHEMA tmp
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+expect@spanner:
+  same
+
+case schema_errors
+ddl:
+  CREATE TABLE missing.t (
+    id bigint NOT NULL,
+    PRIMARY KEY (id)
+  )
+expect:
+  error: NOT_FOUND
+  message: Schema not found: missing
+expect@spanner:
+  error: NOT_FOUND
+  message: Schema `missing` not found.
+ddl:
+  CREATE SCHEMA dup;
+  CREATE SCHEMA dup
+expect:
+  error: FAILED_PRECONDITION
+  message: Duplicate name in schema: dup.
+expect@spanner:
+  same
+ddl:
+  DROP SCHEMA no_such_schema
+expect:
+  error: NOT_FOUND
+  message: Schema not found: no_such_schema
+expect@spanner:
+  error: NOT_FOUND
+  message: Schema `no_such_schema` not found.
+ddl:
+  CREATE SCHEMA pg_reserved
+expect:
+  error: INVALID_ARGUMENT
+  message: 'pg_' is not supported as a prefix for a schema name.
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+expect@spanner:
+  statements:
+  "CREATE SCHEMA dup"

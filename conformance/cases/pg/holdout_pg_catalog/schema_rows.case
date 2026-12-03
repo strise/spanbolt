@@ -1,0 +1,538 @@
+# #231: information_schema and pg_catalog rows reflect a PostgreSQL database's schema: tables,
+# interleaving, columns with defaults and generated columns, indexes, constraints, views and
+# sequences. Queries leave out table_catalog (the database id) and per-database OIDs.
+dialect: postgresql
+tags: catalog
+schema:
+  CREATE TABLE singers (
+    singer_id bigint NOT NULL,
+    first_name character varying(100),
+    last_name character varying NOT NULL,
+    full_name character varying GENERATED ALWAYS AS (first_name || ' ' || last_name) STORED,
+    rating numeric,
+    info jsonb,
+    active boolean DEFAULT true,
+    born date,
+    created timestamp with time zone,
+    photo bytea,
+    score double precision,
+    score4 real,
+    tags character varying[],
+    PRIMARY KEY (singer_id),
+    CONSTRAINT rating_positive CHECK (rating > 0)
+  );
+  CREATE TABLE albums (
+    singer_id bigint NOT NULL,
+    album_id bigint NOT NULL,
+    title text,
+    released date,
+    PRIMARY KEY (singer_id, album_id)
+  ) INTERLEAVE IN PARENT singers ON DELETE CASCADE;
+  CREATE TABLE concerts (
+    concert_id bigint NOT NULL,
+    singer_id bigint,
+    venue character varying(50),
+    PRIMARY KEY (concert_id),
+    CONSTRAINT fk_concerts_singers FOREIGN KEY (singer_id) REFERENCES singers (singer_id)
+  );
+  CREATE UNIQUE INDEX singers_by_name ON singers (last_name, first_name);
+  CREATE INDEX albums_by_title ON albums (singer_id, title DESC) INCLUDE (released) INTERLEAVE IN singers;
+  CREATE INDEX concerts_by_venue ON concerts (venue) WHERE venue IS NOT NULL;
+  CREATE VIEW singer_names SQL SECURITY INVOKER AS SELECT s.singer_id, s.first_name, s.last_name FROM singers s;
+  CREATE SEQUENCE ticket_ids BIT_REVERSED_POSITIVE SKIP RANGE 1 1000 START COUNTER WITH 50
+
+case information_schema_tables_public
+query:
+  SELECT table_schema, table_name, table_type, parent_table_name, on_delete_action, spanner_state, interleave_type, is_insertable_into
+  FROM information_schema.tables
+  WHERE table_schema = 'public'
+  ORDER BY table_name
+expect:
+  columns: table_schema STRING, table_name STRING, table_type STRING, parent_table_name STRING, on_delete_action STRING, spanner_state STRING, interleave_type STRING, is_insertable_into STRING
+  ["public","albums","BASE TABLE","singers","CASCADE","COMMITTED","IN PARENT",""]
+  ["public","concerts","BASE TABLE",null,null,"COMMITTED",null,""]
+  ["public","singer_names","VIEW",null,null,null,null,""]
+  ["public","singers","BASE TABLE",null,null,"COMMITTED",null,""]
+expect@spanner:
+  columns: table_schema STRING, table_name STRING, table_type STRING, parent_table_name STRING, on_delete_action STRING, spanner_state STRING, interleave_type STRING, is_insertable_into STRING
+  ["public","albums","BASE TABLE","singers","CASCADE","COMMITTED","IN PARENT",null]
+  ["public","concerts","BASE TABLE",null,null,"COMMITTED",null,null]
+  ["public","singer_names","VIEW",null,null,null,null,null]
+  ["public","singers","BASE TABLE",null,null,"COMMITTED",null,null]
+
+case information_schema_columns_public
+query:
+  SELECT table_name, column_name, ordinal_position, column_default, is_nullable, data_type,
+    character_maximum_length, numeric_precision, numeric_precision_radix, numeric_scale,
+    spanner_type, is_generated, generation_expression, is_stored, is_identity
+  FROM information_schema.columns
+  WHERE table_schema = 'public'
+  ORDER BY table_name, ordinal_position
+expect:
+  columns: table_name STRING, column_name STRING, ordinal_position INT64, column_default STRING, is_nullable STRING, data_type STRING, character_maximum_length INT64, numeric_precision INT64, numeric_precision_radix INT64, numeric_scale INT64, spanner_type STRING, is_generated STRING, generation_expression STRING, is_stored STRING, is_identity STRING
+  ["albums","singer_id","1",null,"NO","bigint",null,"64","2","0","bigint","NEVER",null,null,"NO"]
+  ["albums","album_id","2",null,"NO","bigint",null,"64","2","0","bigint","NEVER",null,null,"NO"]
+  ["albums","title","3",null,"YES","character varying",null,null,null,null,"character varying","NEVER",null,null,"NO"]
+  ["albums","released","4",null,"YES","date",null,null,null,null,"date","NEVER",null,null,"NO"]
+  ["concerts","concert_id","1",null,"NO","bigint",null,"64","2","0","bigint","NEVER",null,null,"NO"]
+  ["concerts","singer_id","2",null,"YES","bigint",null,"64","2","0","bigint","NEVER",null,null,"NO"]
+  ["concerts","venue","3",null,"YES","character varying","50",null,null,null,"character varying(50)","NEVER",null,null,"NO"]
+  ["singer_names","singer_id","1",null,"YES","bigint",null,"64","2","0","bigint","NEVER",null,null,"NO"]
+  ["singer_names","first_name","2",null,"YES","character varying",null,null,null,null,"character varying","NEVER",null,null,"NO"]
+  ["singer_names","last_name","3",null,"YES","character varying",null,null,null,null,"character varying","NEVER",null,null,"NO"]
+  ["singers","singer_id","1",null,"NO","bigint",null,"64","2","0","bigint","NEVER",null,null,"NO"]
+  ["singers","first_name","2",null,"YES","character varying","100",null,null,null,"character varying(100)","NEVER",null,null,"NO"]
+  ["singers","last_name","3",null,"NO","character varying",null,null,null,null,"character varying","NEVER",null,null,"NO"]
+  ["singers","full_name","4",null,"YES","character varying",null,null,null,null,"character varying","ALWAYS","((first_name || ' '::text) || last_name)","YES","NO"]
+  ["singers","rating","5",null,"YES","numeric",null,null,"10",null,"numeric","NEVER",null,null,"NO"]
+  ["singers","info","6",null,"YES","jsonb",null,null,null,null,"jsonb","NEVER",null,null,"NO"]
+  ["singers","active","7","true","YES","boolean",null,null,null,null,"boolean","NEVER",null,null,"NO"]
+  ["singers","born","8",null,"YES","date",null,null,null,null,"date","NEVER",null,null,"NO"]
+  ["singers","created","9",null,"YES","timestamp with time zone",null,null,null,null,"timestamp with time zone","NEVER",null,null,"NO"]
+  ["singers","photo","10",null,"YES","bytea",null,null,null,null,"bytea","NEVER",null,null,"NO"]
+  ["singers","score","11",null,"YES","double precision",null,"53","2",null,"double precision","NEVER",null,null,"NO"]
+  ["singers","score4","12",null,"YES","real",null,"24","2",null,"real","NEVER",null,null,"NO"]
+  ["singers","tags","13",null,"YES","ARRAY",null,null,null,null,"character varying[]","NEVER",null,null,"NO"]
+expect@spanner:
+  same
+
+case information_schema_indexes_public
+query:
+  SELECT table_name, index_name, index_type, parent_table_name, is_unique, is_null_filtered, index_state, spanner_is_managed, filter
+  FROM information_schema.indexes
+  WHERE table_schema = 'public'
+  ORDER BY table_name, index_name
+expect:
+  columns: table_name STRING, index_name STRING, index_type STRING, parent_table_name STRING, is_unique STRING, is_null_filtered STRING, index_state STRING, spanner_is_managed STRING, filter STRING
+  ["albums","PRIMARY_KEY","PRIMARY_KEY","","YES","NO",null,"NO",null]
+  ["albums","albums_by_title","INDEX","singers","NO","NO","READ_WRITE","NO",null]
+  ["concerts","IDX_concerts_singer_id_N_E92CCCE963BE681C","INDEX","","NO","YES","READ_WRITE","YES",null]
+  ["concerts","PRIMARY_KEY","PRIMARY_KEY","","YES","NO",null,"NO",null]
+  ["concerts","concerts_by_venue","INDEX","","NO","NO","READ_WRITE","NO","venue IS NOT NULL"]
+  ["singers","PRIMARY_KEY","PRIMARY_KEY","","YES","NO",null,"NO",null]
+  ["singers","singers_by_name","INDEX","","YES","NO","READ_WRITE","NO","first_name IS NOT NULL AND last_name IS NOT NULL"]
+expect@spanner:
+  columns: table_name STRING, index_name STRING, index_type STRING, parent_table_name STRING, is_unique STRING, is_null_filtered STRING, index_state STRING, spanner_is_managed STRING, filter STRING
+  ["albums","PRIMARY_KEY","PRIMARY_KEY","","YES","NO",null,"NO",null]
+  ["albums","albums_by_title","INDEX","singers","NO","NO","READ_WRITE","NO",null]
+  ["concerts","IDX_concerts_singer_id_N_E69EF1394455F7E2","INDEX","","NO","YES","READ_WRITE","YES","singer_id IS NOT NULL"]
+  ["concerts","PRIMARY_KEY","PRIMARY_KEY","","YES","NO",null,"NO",null]
+  ["concerts","concerts_by_venue","INDEX","","NO","NO","READ_WRITE","NO","venue IS NOT NULL"]
+  ["singers","PRIMARY_KEY","PRIMARY_KEY","","YES","NO",null,"NO",null]
+  ["singers","singers_by_name","INDEX","","YES","NO","READ_WRITE","NO","first_name IS NOT NULL AND last_name IS NOT NULL"]
+query:
+  SELECT table_name, index_name, index_type, column_name, ordinal_position, column_ordering, is_nullable, spanner_type
+  FROM information_schema.index_columns
+  WHERE table_schema = 'public'
+  ORDER BY table_name, index_name, column_name
+expect:
+  columns: table_name STRING, index_name STRING, index_type STRING, column_name STRING, ordinal_position INT64, column_ordering STRING, is_nullable STRING, spanner_type STRING
+  ["albums","PRIMARY_KEY","PRIMARY_KEY","album_id","2","ASC","NO","bigint"]
+  ["albums","PRIMARY_KEY","PRIMARY_KEY","singer_id","1","ASC","NO","bigint"]
+  ["albums","albums_by_title","INDEX","released",null,null,"YES","date"]
+  ["albums","albums_by_title","INDEX","singer_id","1","ASC","NO","bigint"]
+  ["albums","albums_by_title","INDEX","title","2","DESC","YES","character varying"]
+  ["concerts","IDX_concerts_singer_id_N_E92CCCE963BE681C","INDEX","singer_id","1","ASC NULLS FIRST","NO","bigint"]
+  ["concerts","PRIMARY_KEY","PRIMARY_KEY","concert_id","1","ASC","NO","bigint"]
+  ["concerts","concerts_by_venue","INDEX","venue","1","ASC","NO","character varying(50)"]
+  ["singers","PRIMARY_KEY","PRIMARY_KEY","singer_id","1","ASC","NO","bigint"]
+  ["singers","singers_by_name","INDEX","first_name","2","ASC","NO","character varying(100)"]
+  ["singers","singers_by_name","INDEX","last_name","1","ASC","NO","character varying"]
+expect@spanner:
+  columns: table_name STRING, index_name STRING, index_type STRING, column_name STRING, ordinal_position INT64, column_ordering STRING, is_nullable STRING, spanner_type STRING
+  ["albums","PRIMARY_KEY","PRIMARY_KEY","album_id","2","ASC","NO","bigint"]
+  ["albums","PRIMARY_KEY","PRIMARY_KEY","singer_id","1","ASC","NO","bigint"]
+  ["albums","albums_by_title","INDEX","released",null,null,"YES","date"]
+  ["albums","albums_by_title","INDEX","singer_id","1","ASC","NO","bigint"]
+  ["albums","albums_by_title","INDEX","title","2","DESC","YES","character varying"]
+  ["concerts","IDX_concerts_singer_id_N_E69EF1394455F7E2","INDEX","singer_id","1","ASC NULLS FIRST","NO","bigint"]
+  ["concerts","PRIMARY_KEY","PRIMARY_KEY","concert_id","1","ASC","NO","bigint"]
+  ["concerts","concerts_by_venue","INDEX","venue","1","ASC","NO","character varying(50)"]
+  ["singers","PRIMARY_KEY","PRIMARY_KEY","singer_id","1","ASC","NO","bigint"]
+  ["singers","singers_by_name","INDEX","first_name","2","ASC","NO","character varying(100)"]
+  ["singers","singers_by_name","INDEX","last_name","1","ASC","NO","character varying"]
+
+case information_schema_constraints_public
+query:
+  SELECT table_name, constraint_name, constraint_type, is_deferrable, initially_deferred, enforced
+  FROM information_schema.table_constraints
+  WHERE table_schema = 'public'
+  ORDER BY table_name, constraint_name
+expect:
+  columns: table_name STRING, constraint_name STRING, constraint_type STRING, is_deferrable STRING, initially_deferred STRING, enforced STRING
+  ["albums","CK_IS_NOT_NULL_albums_album_id","CHECK","NO","NO","YES"]
+  ["albums","CK_IS_NOT_NULL_albums_singer_id","CHECK","NO","NO","YES"]
+  ["albums","PK_albums","PRIMARY KEY","NO","NO","YES"]
+  ["concerts","CK_IS_NOT_NULL_concerts_concert_id","CHECK","NO","NO","YES"]
+  ["concerts","PK_concerts","PRIMARY KEY","NO","NO","YES"]
+  ["concerts","fk_concerts_singers","FOREIGN KEY","NO","NO","YES"]
+  ["singers","CK_IS_NOT_NULL_singers_last_name","CHECK","NO","NO","YES"]
+  ["singers","CK_IS_NOT_NULL_singers_singer_id","CHECK","NO","NO","YES"]
+  ["singers","PK_singers","PRIMARY KEY","NO","NO","YES"]
+  ["singers","rating_positive","CHECK","NO","NO","YES"]
+expect@spanner:
+  same
+query:
+  SELECT constraint_name, table_name, column_name, ordinal_position, position_in_unique_constraint
+  FROM information_schema.key_column_usage
+  WHERE table_schema = 'public'
+  ORDER BY constraint_name, ordinal_position
+expect:
+  columns: constraint_name STRING, table_name STRING, column_name STRING, ordinal_position INT64, position_in_unique_constraint INT64
+  ["PK_albums","albums","singer_id","1",null]
+  ["PK_albums","albums","album_id","2",null]
+  ["PK_concerts","concerts","concert_id","1",null]
+  ["PK_singers","singers","singer_id","1",null]
+  ["fk_concerts_singers","concerts","singer_id","1","1"]
+expect@spanner:
+  same
+query:
+  SELECT constraint_name, unique_constraint_name, match_option, update_rule, delete_rule, spanner_state
+  FROM information_schema.referential_constraints
+  ORDER BY constraint_name
+expect:
+  columns: constraint_name STRING, unique_constraint_name STRING, match_option STRING, update_rule STRING, delete_rule STRING, spanner_state STRING
+  ["fk_concerts_singers","PK_singers","NONE","NO ACTION","NO ACTION","COMMITTED"]
+expect@spanner:
+  same
+query:
+  SELECT constraint_name, check_clause, spanner_state
+  FROM information_schema.check_constraints
+  WHERE constraint_schema = 'public'
+  ORDER BY constraint_name
+expect:
+  columns: constraint_name STRING, check_clause STRING, spanner_state STRING
+  ["CK_IS_NOT_NULL_albums_album_id","album_id IS NOT NULL","COMMITTED"]
+  ["CK_IS_NOT_NULL_albums_singer_id","singer_id IS NOT NULL","COMMITTED"]
+  ["CK_IS_NOT_NULL_concerts_concert_id","concert_id IS NOT NULL","COMMITTED"]
+  ["CK_IS_NOT_NULL_singers_last_name","last_name IS NOT NULL","COMMITTED"]
+  ["CK_IS_NOT_NULL_singers_singer_id","singer_id IS NOT NULL","COMMITTED"]
+  ["rating_positive","(rating > ('0'::bigint)::numeric)","COMMITTED"]
+expect@spanner:
+  same
+query:
+  SELECT table_name, column_name, constraint_name
+  FROM information_schema.constraint_column_usage
+  WHERE table_schema = 'public'
+  ORDER BY constraint_name, column_name
+expect:
+  columns: table_name STRING, column_name STRING, constraint_name STRING
+  ["albums","album_id","CK_IS_NOT_NULL_albums_album_id"]
+  ["albums","singer_id","CK_IS_NOT_NULL_albums_singer_id"]
+  ["concerts","concert_id","CK_IS_NOT_NULL_concerts_concert_id"]
+  ["singers","last_name","CK_IS_NOT_NULL_singers_last_name"]
+  ["singers","singer_id","CK_IS_NOT_NULL_singers_singer_id"]
+  ["albums","album_id","PK_albums"]
+  ["albums","singer_id","PK_albums"]
+  ["concerts","concert_id","PK_concerts"]
+  ["singers","singer_id","PK_singers"]
+  ["singers","singer_id","fk_concerts_singers"]
+  ["singers","rating","rating_positive"]
+expect@spanner:
+  same
+query:
+  SELECT table_name, constraint_name
+  FROM information_schema.constraint_table_usage
+  WHERE table_schema = 'public'
+  ORDER BY constraint_name, table_name
+expect:
+  columns: table_name STRING, constraint_name STRING
+  ["albums","PK_albums"]
+  ["concerts","PK_concerts"]
+  ["singers","PK_singers"]
+  ["singers","fk_concerts_singers"]
+expect@spanner:
+  same
+
+case information_schema_views_and_sequences
+query:
+  SELECT table_schema, table_name, view_definition, security_type
+  FROM information_schema.views
+  WHERE table_schema = 'public'
+  ORDER BY table_name
+expect:
+  columns: table_schema STRING, table_name STRING, view_definition STRING, security_type STRING
+  ["public","singer_names","SELECT singer_id, first_name, last_name FROM singers s","INVOKER"]
+expect@spanner:
+  same
+query:
+  SELECT sequence_schema, sequence_name, data_type, sequence_kind, skip_range_min, skip_range_max, counter_start_value, start_value, minimum_value, maximum_value, increment, cycle_option
+  FROM information_schema.sequences
+  ORDER BY sequence_name
+expect:
+  columns: sequence_schema STRING, sequence_name STRING, data_type STRING, sequence_kind STRING, skip_range_min INT64, skip_range_max INT64, counter_start_value INT64, start_value INT64, minimum_value INT64, maximum_value INT64, increment INT64, cycle_option STRING
+  ["public","ticket_ids","INT64","bit_reversed_positive","1","1000","50",null,null,null,null,"NO"]
+expect@spanner:
+  same
+query:
+  SELECT table_name, column_name, dependent_column
+  FROM information_schema.column_column_usage
+  WHERE table_schema = 'public'
+  ORDER BY table_name, column_name, dependent_column
+expect:
+  columns: table_name STRING, column_name STRING, dependent_column STRING
+  ["singers","first_name","full_name"]
+  ["singers","last_name","full_name"]
+expect@spanner:
+  same
+
+case pg_class_and_namespace_public
+query:
+  SELECT c.relname, c.relkind, c.relnatts, c.relpersistence, c.relhasindex, c.relchecks, c.relispartition
+  FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = 'public'
+  ORDER BY c.relname
+expect:
+  columns: relname STRING, relkind STRING, relnatts INT64, relpersistence STRING, relhasindex BOOL, relchecks INT64, relispartition BOOL
+  ["IDX_concerts_singer_id_N_E92CCCE963BE681C","i","1","p",false,"0",null]
+  ["PK_albums","i","2","p",false,"0",null]
+  ["PK_concerts","i","1","p",false,"0",null]
+  ["PK_singers","i","1","p",false,"0",null]
+  ["albums","r","4","p",true,"0",null]
+  ["albums_by_title","i","3","p",false,"0",null]
+  ["concerts","r","3","p",true,"0",null]
+  ["concerts_by_venue","i","1","p",false,"0",null]
+  ["singer_names","v","3","p",false,"0",null]
+  ["singers","r","13","p",true,"1",null]
+  ["singers_by_name","i","2","p",false,"0",null]
+  ["ticket_ids","S",null,"p",false,"0",null]
+expect@spanner:
+  columns: relname STRING, relkind STRING, relnatts INT64, relpersistence STRING, relhasindex BOOL, relchecks INT64, relispartition BOOL
+  ["IDX_concerts_singer_id_N_E69EF1394455F7E2","i","1","p",false,"0",null]
+  ["PK_albums","i","2","p",false,"0",null]
+  ["PK_concerts","i","1","p",false,"0",null]
+  ["PK_singers","i","1","p",false,"0",null]
+  ["albums","r","4","p",true,"0",null]
+  ["albums_by_title","i","3","p",false,"0",null]
+  ["concerts","r","3","p",true,"0",null]
+  ["concerts_by_venue","i","1","p",false,"0",null]
+  ["singer_names","v","3","p",false,"0",null]
+  ["singers","r","13","p",true,"1",null]
+  ["singers_by_name","i","2","p",false,"0",null]
+  ["ticket_ids","S",null,"p",false,"0",null]
+query:
+  SELECT oid, nspname FROM pg_catalog.pg_namespace ORDER BY nspname
+expect:
+  columns: oid PG_OID, nspname STRING
+  ["75003","information_schema"]
+  ["11","pg_catalog"]
+  ["2200","public"]
+  ["50000","spanner"]
+  ["75004","spanner_sys"]
+expect@spanner:
+  columns: oid PG_OID, nspname STRING
+  ["50080","ai"]
+  ["50088","hll_count"]
+  ["75003","information_schema"]
+  ["11","pg_catalog"]
+  ["2200","public"]
+  ["50000","spanner"]
+  ["75004","spanner_sys"]
+
+case pg_attribute_public
+query:
+  SELECT c.relname, a.attname, a.attnum, t.typname, a.atttypid, a.atttypmod, a.attnotnull, a.atthasdef, a.attgenerated, a.attisdropped, a.attidentity, a.attlen, a.attndims
+  FROM pg_catalog.pg_attribute a
+  JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+  LEFT JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
+  WHERE n.nspname = 'public'
+  ORDER BY c.relname, a.attnum
+expect:
+  columns: relname STRING, attname STRING, attnum INT64, typname STRING, atttypid PG_OID, atttypmod INT64, attnotnull BOOL, atthasdef BOOL, attgenerated STRING, attisdropped BOOL, attidentity STRING, attlen INT64, attndims INT64
+  ["IDX_concerts_singer_id_N_E92CCCE963BE681C","singer_id","1","int8","20",null,true,false,"\u0000",false,"\u0000",null,"0"]
+  ["PK_albums","singer_id","1","int8","20",null,true,false,"\u0000",false,"\u0000",null,"0"]
+  ["PK_albums","album_id","2","int8","20",null,true,false,"\u0000",false,"\u0000",null,"0"]
+  ["PK_concerts","concert_id","1","int8","20",null,true,false,"\u0000",false,"\u0000",null,"0"]
+  ["PK_singers","singer_id","1","int8","20",null,true,false,"\u0000",false,"\u0000",null,"0"]
+  ["albums","singer_id","1","int8","20",null,true,false,"\u0000",false,"\u0000",null,"0"]
+  ["albums","album_id","2","int8","20",null,true,false,"\u0000",false,"\u0000",null,"0"]
+  ["albums","title","3","varchar","1043",null,false,false,"\u0000",false,"\u0000",null,"0"]
+  ["albums","released","4","date","1082",null,false,false,"\u0000",false,"\u0000",null,"0"]
+  ["albums_by_title","singer_id","1","int8","20",null,true,false,"\u0000",false,"\u0000",null,"0"]
+  ["albums_by_title","title","2","varchar","1043",null,false,false,"\u0000",false,"\u0000",null,"0"]
+  ["albums_by_title","released","4","date","1082",null,false,false,"\u0000",false,"\u0000",null,"0"]
+  ["concerts","concert_id","1","int8","20",null,true,false,"\u0000",false,"\u0000",null,"0"]
+  ["concerts","singer_id","2","int8","20",null,false,false,"\u0000",false,"\u0000",null,"0"]
+  ["concerts","venue","3","varchar","1043",null,false,false,"\u0000",false,"\u0000",null,"0"]
+  ["concerts_by_venue","venue","1","varchar","1043",null,true,false,"\u0000",false,"\u0000",null,"0"]
+  ["singer_names","singer_id","1","int8","20",null,false,false,"\u0000",false,"\u0000",null,"0"]
+  ["singer_names","first_name","2","varchar","1043",null,false,false,"\u0000",false,"\u0000",null,"0"]
+  ["singer_names","last_name","3","varchar","1043",null,false,false,"\u0000",false,"\u0000",null,"0"]
+  ["singers","singer_id","1","int8","20",null,true,false,"\u0000",false,"\u0000",null,"0"]
+  ["singers","first_name","2","varchar","1043",null,false,false,"\u0000",false,"\u0000",null,"0"]
+  ["singers","last_name","3","varchar","1043",null,true,false,"\u0000",false,"\u0000",null,"0"]
+  ["singers","full_name","4","varchar","1043",null,false,false,"s",false,"\u0000",null,"0"]
+  ["singers","rating","5","numeric","1700",null,false,false,"\u0000",false,"\u0000",null,"0"]
+  ["singers","info","6","jsonb","3802",null,false,false,"\u0000",false,"\u0000",null,"0"]
+  ["singers","active","7","bool","16",null,false,true,"\u0000",false,"\u0000",null,"0"]
+  ["singers","born","8","date","1082",null,false,false,"\u0000",false,"\u0000",null,"0"]
+  ["singers","created","9","timestamptz","1184",null,false,false,"\u0000",false,"\u0000",null,"0"]
+  ["singers","photo","10","bytea","17",null,false,false,"\u0000",false,"\u0000",null,"0"]
+  ["singers","score","11","float8","701",null,false,false,"\u0000",false,"\u0000",null,"0"]
+  ["singers","score4","12","float4","700",null,false,false,"\u0000",false,"\u0000",null,"0"]
+  ["singers","tags","13","_varchar","1015",null,false,false,"\u0000",false,"\u0000",null,"1"]
+  ["singers_by_name","last_name","1","varchar","1043",null,true,false,"\u0000",false,"\u0000",null,"0"]
+  ["singers_by_name","first_name","2","varchar","1043",null,true,false,"\u0000",false,"\u0000",null,"0"]
+expect@spanner:
+  columns: relname STRING, attname STRING, attnum INT64, typname STRING, atttypid PG_OID, atttypmod INT64, attnotnull BOOL, atthasdef BOOL, attgenerated STRING, attisdropped BOOL, attidentity STRING, attlen INT64, attndims INT64
+  ["IDX_concerts_singer_id_N_E69EF1394455F7E2","singer_id","1","int8","20",null,true,false,"\u0000",false,"\u0000",null,"0"]
+  ["PK_albums","singer_id","1","int8","20",null,true,false,"\u0000",false,"\u0000",null,"0"]
+  ["PK_albums","album_id","2","int8","20",null,true,false,"\u0000",false,"\u0000",null,"0"]
+  ["PK_concerts","concert_id","1","int8","20",null,true,false,"\u0000",false,"\u0000",null,"0"]
+  ["PK_singers","singer_id","1","int8","20",null,true,false,"\u0000",false,"\u0000",null,"0"]
+  ["albums","singer_id","1","int8","20",null,true,false,"\u0000",false,"\u0000",null,"0"]
+  ["albums","album_id","2","int8","20",null,true,false,"\u0000",false,"\u0000",null,"0"]
+  ["albums","title","3","varchar","1043",null,false,false,"\u0000",false,"\u0000",null,"0"]
+  ["albums","released","4","date","1082",null,false,false,"\u0000",false,"\u0000",null,"0"]
+  ["albums_by_title","singer_id","1","int8","20",null,true,false,"\u0000",false,"\u0000",null,"0"]
+  ["albums_by_title","title","2","varchar","1043",null,false,false,"\u0000",false,"\u0000",null,"0"]
+  ["albums_by_title","released","4","date","1082",null,false,false,"\u0000",false,"\u0000",null,"0"]
+  ["concerts","concert_id","1","int8","20",null,true,false,"\u0000",false,"\u0000",null,"0"]
+  ["concerts","singer_id","2","int8","20",null,false,false,"\u0000",false,"\u0000",null,"0"]
+  ["concerts","venue","3","varchar","1043",null,false,false,"\u0000",false,"\u0000",null,"0"]
+  ["concerts_by_venue","venue","1","varchar","1043",null,true,false,"\u0000",false,"\u0000",null,"0"]
+  ["singer_names","singer_id","1","int8","20",null,false,false,"\u0000",false,"\u0000",null,"0"]
+  ["singer_names","first_name","2","varchar","1043",null,false,false,"\u0000",false,"\u0000",null,"0"]
+  ["singer_names","last_name","3","varchar","1043",null,false,false,"\u0000",false,"\u0000",null,"0"]
+  ["singers","singer_id","1","int8","20",null,true,false,"\u0000",false,"\u0000",null,"0"]
+  ["singers","first_name","2","varchar","1043",null,false,false,"\u0000",false,"\u0000",null,"0"]
+  ["singers","last_name","3","varchar","1043",null,true,false,"\u0000",false,"\u0000",null,"0"]
+  ["singers","full_name","4","varchar","1043",null,false,false,"s",false,"\u0000",null,"0"]
+  ["singers","rating","5","numeric","1700",null,false,false,"\u0000",false,"\u0000",null,"0"]
+  ["singers","info","6","jsonb","3802",null,false,false,"\u0000",false,"\u0000",null,"0"]
+  ["singers","active","7","bool","16",null,false,true,"\u0000",false,"\u0000",null,"0"]
+  ["singers","born","8","date","1082",null,false,false,"\u0000",false,"\u0000",null,"0"]
+  ["singers","created","9","timestamptz","1184",null,false,false,"\u0000",false,"\u0000",null,"0"]
+  ["singers","photo","10","bytea","17",null,false,false,"\u0000",false,"\u0000",null,"0"]
+  ["singers","score","11","float8","701",null,false,false,"\u0000",false,"\u0000",null,"0"]
+  ["singers","score4","12","float4","700",null,false,false,"\u0000",false,"\u0000",null,"0"]
+  ["singers","tags","13","_varchar","1015",null,false,false,"\u0000",false,"\u0000",null,"1"]
+  ["singers_by_name","last_name","1","varchar","1043",null,true,false,"\u0000",false,"\u0000",null,"0"]
+  ["singers_by_name","first_name","2","varchar","1043",null,true,false,"\u0000",false,"\u0000",null,"0"]
+query:
+  SELECT c.relname, a.attname, d.adnum, d.adbin
+  FROM pg_catalog.pg_attrdef d
+  JOIN pg_catalog.pg_class c ON c.oid = d.adrelid
+  JOIN pg_catalog.pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
+  ORDER BY c.relname, d.adnum
+expect:
+  columns: relname STRING, attname STRING, adnum INT64, adbin STRING
+  ["singers","full_name","4","((first_name || ' '::text) || last_name)"]
+  ["singers","active","7","true"]
+expect@spanner:
+  same
+
+case pg_index_and_constraint_public
+query:
+  SELECT ic.relname AS index_name, tc.relname AS table_name, i.indnatts, i.indnkeyatts, i.indisunique, i.indisprimary, i.indkey, i.indisvalid, i.indpred
+  FROM pg_catalog.pg_index i
+  JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid
+  JOIN pg_catalog.pg_class tc ON tc.oid = i.indrelid
+  JOIN pg_catalog.pg_namespace n ON n.oid = tc.relnamespace
+  WHERE n.nspname = 'public'
+  ORDER BY tc.relname, ic.relname
+expect:
+  columns: index_name STRING, table_name STRING, indnatts INT64, indnkeyatts INT64, indisunique BOOL, indisprimary BOOL, indkey ARRAY<INT64>, indisvalid BOOL, indpred STRING
+  ["PK_albums","albums","2","2",true,true,["1","2"],true,null]
+  ["albums_by_title","albums","3","2",false,false,["1","3","4"],true,null]
+  ["IDX_concerts_singer_id_N_E92CCCE963BE681C","concerts","1","1",false,false,["2"],true,null]
+  ["PK_concerts","concerts","1","1",true,true,["1"],true,null]
+  ["concerts_by_venue","concerts","1","1",false,false,["3"],true,null]
+  ["PK_singers","singers","1","1",true,true,["1"],true,null]
+  ["singers_by_name","singers","2","2",true,false,["3","2"],true,null]
+expect@spanner:
+  columns: index_name STRING, table_name STRING, indnatts INT64, indnkeyatts INT64, indisunique BOOL, indisprimary BOOL, indkey ARRAY<INT64>, indisvalid BOOL, indpred STRING
+  ["PK_albums","albums","2","2",true,true,["1","2"],true,null]
+  ["albums_by_title","albums","3","2",false,false,["1","3","4"],true,null]
+  ["IDX_concerts_singer_id_N_E69EF1394455F7E2","concerts","1","1",false,false,["2"],true,null]
+  ["PK_concerts","concerts","1","1",true,true,["1"],true,null]
+  ["concerts_by_venue","concerts","1","1",false,false,["3"],true,null]
+  ["PK_singers","singers","1","1",true,true,["1"],true,null]
+  ["singers_by_name","singers","2","2",true,false,["3","2"],true,null]
+query:
+  SELECT co.conname, co.contype, c.relname, co.conkey, fc.relname AS ref_table, co.confkey, co.confupdtype, co.confdeltype, co.confmatchtype, co.condeferrable, co.convalidated, co.conbin
+  FROM pg_catalog.pg_constraint co
+  JOIN pg_catalog.pg_class c ON c.oid = co.conrelid
+  LEFT JOIN pg_catalog.pg_class fc ON fc.oid = co.confrelid
+  JOIN pg_catalog.pg_namespace n ON n.oid = co.connamespace
+  WHERE n.nspname = 'public'
+  ORDER BY c.relname, co.conname
+expect:
+  columns: conname STRING, contype STRING, relname STRING, conkey ARRAY<INT64>, ref_table STRING, confkey ARRAY<INT64>, confupdtype STRING, confdeltype STRING, confmatchtype STRING, condeferrable BOOL, convalidated BOOL, conbin STRING
+  ["PK_albums","p","albums",["1","2"],null,null," "," ",null,null,true,null]
+  ["PK_concerts","p","concerts",["1"],null,null," "," ",null,null,true,null]
+  ["fk_concerts_singers","f","concerts",["2"],"singers",["1"]," ","a",null,null,true,null]
+  ["PK_singers","p","singers",["1"],null,null," "," ",null,null,true,null]
+  ["rating_positive","c","singers",["5"],null,null," "," ",null,null,true,null]
+expect@spanner:
+  columns: conname STRING, contype STRING, relname STRING, conkey ARRAY<INT64>, ref_table STRING, confkey ARRAY<INT64>, confupdtype STRING, confdeltype STRING, confmatchtype STRING, condeferrable BOOL, convalidated BOOL, conbin STRING
+  ["PK_albums","p","albums",["1","2"],null,null," "," ",null,null,true,null]
+  ["PK_concerts","p","concerts",["1"],null,null," "," ",null,null,true,null]
+  ["fk_concerts_singers","f","concerts",["2"],"singers",["1"],"a","a",null,null,true,null]
+  ["PK_singers","p","singers",["1"],null,null," "," ",null,null,true,null]
+  ["rating_positive","c","singers",["5"],null,null," "," ",null,null,true,null]
+
+case pg_catalog_views_public
+query:
+  SELECT schemaname, tablename, tableowner, tablespace, hasindexes, hasrules, hastriggers, rowsecurity
+  FROM pg_catalog.pg_tables
+  WHERE schemaname = 'public'
+  ORDER BY tablename
+expect:
+  columns: schemaname STRING, tablename STRING, tableowner STRING, tablespace STRING, hasindexes BOOL, hasrules BOOL, hastriggers BOOL, rowsecurity BOOL
+  ["public","albums",null,null,true,null,null,null]
+  ["public","concerts",null,null,true,null,null,null]
+  ["public","singers",null,null,true,null,null,null]
+expect@spanner:
+  same
+query:
+  SELECT schemaname, viewname, viewowner, definition
+  FROM pg_catalog.pg_views
+  WHERE schemaname = 'public'
+  ORDER BY viewname
+expect:
+  columns: schemaname STRING, viewname STRING, viewowner STRING, definition STRING
+  ["public","singer_names",null,"SELECT singer_id, first_name, last_name FROM singers s"]
+expect@spanner:
+  same
+query:
+  SELECT schemaname, tablename, indexname, tablespace, indexdef
+  FROM pg_catalog.pg_indexes
+  WHERE schemaname = 'public'
+  ORDER BY tablename, indexname
+expect:
+  columns: schemaname STRING, tablename STRING, indexname STRING, tablespace STRING, indexdef STRING
+  ["public","albums","PK_albums",null,null]
+  ["public","albums","albums_by_title",null,null]
+  ["public","concerts","IDX_concerts_singer_id_N_E92CCCE963BE681C",null,null]
+  ["public","concerts","PK_concerts",null,null]
+  ["public","concerts","concerts_by_venue",null,null]
+  ["public","singers","PK_singers",null,null]
+  ["public","singers","singers_by_name",null,null]
+expect@spanner:
+  columns: schemaname STRING, tablename STRING, indexname STRING, tablespace STRING, indexdef STRING
+  ["public","albums","PK_albums",null,null]
+  ["public","albums","albums_by_title",null,null]
+  ["public","concerts","IDX_concerts_singer_id_N_E69EF1394455F7E2",null,null]
+  ["public","concerts","PK_concerts",null,null]
+  ["public","concerts","concerts_by_venue",null,null]
+  ["public","singers","PK_singers",null,null]
+  ["public","singers","singers_by_name",null,null]
+query:
+  SELECT schemaname, sequencename, sequenceowner, start_value, min_value, max_value, increment_by, cycle, cache_size, last_value
+  FROM pg_catalog.pg_sequences
+  ORDER BY sequencename
+expect:
+  columns: schemaname STRING, sequencename STRING, sequenceowner STRING, start_value INT64, min_value INT64, max_value INT64, increment_by INT64, cycle BOOL, cache_size INT64, last_value INT64
+  ["public","ticket_ids",null,"50",null,null,null,false,"1000",null]
+expect@spanner:
+  same
+query:
+  SELECT seqstart, seqincrement, seqmax, seqmin, seqcache, seqcycle
+  FROM pg_catalog.pg_sequence
+expect:
+  columns: seqstart INT64, seqincrement INT64, seqmax INT64, seqmin INT64, seqcache INT64, seqcycle BOOL
+  ["50",null,null,null,"1000",false]
+expect@spanner:
+  same

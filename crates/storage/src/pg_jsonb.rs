@@ -29,6 +29,13 @@ pub enum ParseError {
 
 /// The normalised text of a jsonb document.
 pub fn normalize(s: &str) -> Result<String, ParseError> {
+    let v = parse(s)?;
+    let mut out = String::with_capacity(s.len());
+    v.print(&mut out);
+    Ok(out)
+}
+
+fn parse(s: &str) -> Result<Node, ParseError> {
     let mut p = Parser {
         b: s.as_bytes(),
         i: 0,
@@ -39,9 +46,44 @@ pub fn normalize(s: &str) -> Result<String, ParseError> {
     if p.i != p.b.len() {
         return Err(ParseError::Syntax);
     }
-    let mut out = String::with_capacity(s.len());
-    v.print(&mut out);
-    Ok(out)
+    Ok(v)
+}
+
+/// What a jsonb that `jsonb_array_elements` can't unpack holds instead of an array.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotAnArray {
+    Object,
+    Scalar,
+    /// Not jsonb text at all.
+    Invalid,
+}
+
+/// The elements of a jsonb array, each as normalised text.
+pub fn array_elements(s: &str) -> Result<Vec<String>, NotAnArray> {
+    match parse(s) {
+        Ok(Node::Array(items)) => Ok(items.iter().map(Node::text).collect()),
+        Ok(Node::Object(_)) => Err(NotAnArray::Object),
+        Ok(_) => Err(NotAnArray::Scalar),
+        Err(_) => Err(NotAnArray::Invalid),
+    }
+}
+
+/// PostgreSQL's `jsonb || jsonb`: two objects merge, the right one's value winning a shared key;
+/// anything else is the elements of both, left first, an object or a scalar counting as a
+/// one-element array.
+pub fn concat(left: &str, right: &str) -> Result<String, ParseError> {
+    let node = match (parse(left)?, parse(right)?) {
+        (Node::Object(mut l), Node::Object(r)) => {
+            l.extend(r);
+            Node::Object(l)
+        }
+        (l, r) => {
+            let mut items = l.into_items();
+            items.extend(r.into_items());
+            Node::Array(items)
+        }
+    };
+    Ok(node.text())
 }
 
 /// PostgreSQL's `jsonb_cmp` (`compareJsonbContainers`, `utils/adt/jsonb_util.c`) over two
@@ -55,7 +97,7 @@ pub fn cmp(a: &str, b: &str) -> Ordering {
     if a == b {
         return Ordering::Equal;
     }
-    match (parse_normalized(a), parse_normalized(b)) {
+    match (parse(a).ok(), parse(b).ok()) {
         (Some(x), Some(y)) => cmp_top(&x, &y),
         _ => a.cmp(b),
     }
@@ -64,19 +106,10 @@ pub fn cmp(a: &str, b: &str) -> Ordering {
 /// Hashes a normalised document consistently with [`cmp`]: documents that compare equal hash
 /// alike (`1.0` and `1`).
 pub fn hash_value<H: Hasher>(s: &str, h: &mut H) {
-    match parse_normalized(s) {
+    match parse(s).ok() {
         Some(n) => n.hash_value(h),
         None => s.hash(h),
     }
-}
-
-fn parse_normalized(s: &str) -> Option<Node> {
-    let mut p = Parser {
-        b: s.as_bytes(),
-        i: 0,
-    };
-    p.ws();
-    p.value(0).ok()
 }
 
 fn cmp_top(a: &Node, b: &Node) -> Ordering {
@@ -186,6 +219,19 @@ impl Node {
                     v.hash_value(h);
                 }
             }
+        }
+    }
+
+    fn text(&self) -> String {
+        let mut out = String::new();
+        self.print(&mut out);
+        out
+    }
+
+    fn into_items(self) -> Vec<Node> {
+        match self {
+            Node::Array(items) => items,
+            other => vec![other],
         }
     }
 
@@ -475,6 +521,45 @@ impl Parser<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Recorded from production (`conformance/cases/pg/function_fidelity.case`).
+    #[test]
+    fn concatenates_left_operand_first() {
+        for (l, r, want) in [
+            ("[5, 6]", "7", "[5, 6, 7]"),
+            (r#"{"q": 1}"#, "[2]", r#"[{"q": 1}, 2]"#),
+            (r#""t""#, "8", r#"["t", 8]"#),
+            ("[1]", r#"{"w": 0}"#, r#"[1, {"w": 0}]"#),
+            ("3", "[4]", "[3, 4]"),
+            ("0", r#"[7, "eight"]"#, r#"[0, 7, "eight"]"#),
+            (
+                r#"{"a": 1, "b": 2}"#,
+                r#"{"b": 3, "c": 4}"#,
+                r#"{"a": 1, "b": 3, "c": 4}"#,
+            ),
+            ("{}", "{}", "{}"),
+            ("[]", "[]", "[]"),
+        ] {
+            assert_eq!(concat(l, r).as_deref(), Ok(want), "{l} || {r}");
+        }
+    }
+
+    #[test]
+    fn unpacks_arrays_only() {
+        assert_eq!(
+            array_elements(r#"[1, "two", null, {"n": [1]}]"#),
+            Ok(vec![
+                "1".into(),
+                r#""two""#.into(),
+                "null".into(),
+                r#"{"n": [1]}"#.into()
+            ])
+        );
+        assert_eq!(array_elements("[]"), Ok(vec![]));
+        assert_eq!(array_elements(r#"{"a": 1}"#), Err(NotAnArray::Object));
+        assert_eq!(array_elements("5"), Err(NotAnArray::Scalar));
+        assert_eq!(array_elements("null"), Err(NotAnArray::Scalar));
+    }
 
     #[test]
     fn normalizes_like_the_emulator() {

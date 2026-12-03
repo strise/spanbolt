@@ -156,3 +156,54 @@ fn translated_ddl_prints_back() {
         Vec::<String>::new()
     );
 }
+
+/// `cargo test --release -p googlesql-sys --test pg -- --ignored --nocapture bench`
+#[test]
+#[ignore]
+fn bench_pg_latency() {
+    use std::time::Instant;
+    let catalog = catalog();
+    let sql = [
+        "SELECT name, score FROM users WHERE id = $1 ORDER BY score DESC",
+        "SELECT upper(name) || '!' FROM users WHERE name LIKE 'a%' LIMIT 10",
+        "UPDATE users SET score = score + 1 WHERE id = $1",
+    ];
+    let params = r#"{"p1":"INT64"}"#;
+    let t = Instant::now();
+    catalog.analyze_pg_raw(sql[0], params).expect("first");
+    println!("first translation: {:?}", t.elapsed());
+    let mut v: Vec<_> = (0..2000)
+        .map(|i| {
+            let t = Instant::now();
+            catalog
+                .analyze_pg_raw(sql[i % sql.len()], params)
+                .expect("warm");
+            t.elapsed()
+        })
+        .collect();
+    v.sort();
+    println!(
+        "warm p50 {:?} p99 {:?}",
+        v[v.len() / 2],
+        v[v.len() * 99 / 100]
+    );
+    for threads in [1usize, 2, 4, 8] {
+        let n = 300;
+        let t = Instant::now();
+        std::thread::scope(|s| {
+            for _ in 0..threads {
+                s.spawn(|| {
+                    for i in 0..n {
+                        catalog
+                            .analyze_pg_raw(sql[i % sql.len()], params)
+                            .expect("bench");
+                    }
+                });
+            }
+        });
+        println!(
+            "{threads} threads: {:.0} translations/s",
+            (threads * n) as f64 / t.elapsed().as_secs_f64()
+        );
+    }
+}

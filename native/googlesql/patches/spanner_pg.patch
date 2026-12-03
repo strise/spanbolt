@@ -143,6 +143,46 @@ diff -ruN -x _ a/third_party/spanner_pg/codegen/gen_pg_proc.py b/third_party/spa
    text_format.Parse(file_content, catalog_proto)
  
    pg_proc_entries = []
+diff -ruN -x _ a/third_party/spanner_pg/datatypes/extended/pg_jsonb_type.cc b/third_party/spanner_pg/datatypes/extended/pg_jsonb_type.cc
+--- a/third_party/spanner_pg/datatypes/extended/pg_jsonb_type.cc
++++ b/third_party/spanner_pg/datatypes/extended/pg_jsonb_type.cc
+@@ -225,11 +225,13 @@
+     return normalized_jsonb;
+   }
+ 
++  // SPANBOLT: the normalized text, so a resolved AST holding a literal of
++  // this type serializes (the emulator never serializes one).
+   absl::Status SerializeValueContent(const ValueContent& value,
+                                      ValueProto* value_proto) const override {
+-    return absl::InvalidArgumentError(
+-        StrCat(ShortTypeName(/*unused=*/googlesql::PRODUCT_EXTERNAL),
+-               " does not support serializing value content."));
++    value_proto->set_string_value(
++        std::string(value.GetAs<PgJsonbRef*>()->value()));
++    return absl::OkStatus();
+   }
+ 
+   absl::Status DeserializeValueContent(const ValueProto& value_proto,
+diff -ruN -x _ a/third_party/spanner_pg/datatypes/extended/pg_numeric_type.cc b/third_party/spanner_pg/datatypes/extended/pg_numeric_type.cc
+--- a/third_party/spanner_pg/datatypes/extended/pg_numeric_type.cc
++++ b/third_party/spanner_pg/datatypes/extended/pg_numeric_type.cc
+@@ -335,11 +335,13 @@
+     return normalized;
+   }
+ 
++  // SPANBOLT: the normalized text, so a resolved AST holding a literal of
++  // this type serializes (the emulator never serializes one).
+   absl::Status SerializeValueContent(const ValueContent& value,
+                                      ValueProto* value_proto) const override {
+-    return absl::InvalidArgumentError(
+-        absl::StrCat(ShortTypeName(/*unused=*/googlesql::PRODUCT_EXTERNAL),
+-                     " does not support serializing value content."));
++    value_proto->set_string_value(
++        std::string(value.GetAs<PgNumericRef*>()->value()));
++    return absl::OkStatus();
+   }
+ 
+   absl::Status DeserializeValueContent(const ValueProto& value_proto,
 diff -ruN -x _ a/third_party/spanner_pg/errors/error_generator.bzl b/third_party/spanner_pg/errors/error_generator.bzl
 --- a/third_party/spanner_pg/errors/error_generator.bzl
 +++ b/third_party/spanner_pg/errors/error_generator.bzl

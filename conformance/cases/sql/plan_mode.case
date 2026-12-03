@@ -1,0 +1,266 @@
+# ExecuteSql in QueryMode PLAN (JDBC's analyzeQuery/analyzeUpdate, PGAdapter's describe): the
+# result has the columns and, in `undeclared_parameters`, each parameter the request didn't type
+# with the type the analyser inferred. It returns no rows; a DML plan changes nothing and counts 0.
+schema:
+  CREATE TABLE T (
+    Id INT64 NOT NULL,
+    V STRING(MAX),
+    N NUMERIC,
+    J JSON,
+    D DATE,
+    B BOOL,
+    Ts TIMESTAMP,
+    F FLOAT64,
+    F32 FLOAT32,
+    Bs BYTES(MAX),
+    Arr ARRAY<INT64>,
+  ) PRIMARY KEY (Id)
+insert T cols=Id,V:
+  [1, "one"]
+
+case select_where_param
+query plan:
+  SELECT V FROM T WHERE Id = @id
+expect:
+  columns: V STRING
+  undeclared: id INT64
+expect@spanner:
+  same
+
+case select_untyped_param
+query plan:
+  SELECT @x
+expect:
+  columns: INT64
+  undeclared: x INT64
+expect@spanner:
+  same
+
+case select_arithmetic_and_untyped
+query plan:
+  SELECT @a + 1, @b
+expect:
+  columns: INT64, INT64
+  undeclared: a INT64, b INT64
+expect@spanner:
+  same
+
+case select_types
+query plan:
+  SELECT Id FROM T WHERE N = @n AND D = @d AND B = @b AND Ts = @ts AND F = @f AND F32 = @f32 AND Bs = @bs AND V = @v
+expect:
+  columns: Id INT64
+  undeclared: b BOOL, bs BYTES, d DATE, f FLOAT64, f32 FLOAT32, n NUMERIC, ts TIMESTAMP, v STRING
+expect@spanner:
+  same
+
+case select_in_unnest
+query plan:
+  SELECT Id FROM T WHERE Id IN UNNEST(@ids)
+expect:
+  columns: Id INT64
+  undeclared: ids ARRAY<INT64>
+expect@spanner:
+  same
+
+case select_array_function
+query plan:
+  SELECT ARRAY_LENGTH(@a)
+expect:
+  columns: INT64
+  undeclared: a ARRAY<INT64>
+expect@spanner:
+  same
+
+case select_struct_field_of_untyped
+query plan:
+  SELECT @s.x
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot access field x on parameter s whose type is unknown [at 1:11]
+expect@spanner:
+  same
+
+case select_limit_offset
+query plan:
+  SELECT V FROM T WHERE Id > @lo ORDER BY Id LIMIT @lim OFFSET @off
+expect:
+  columns: V STRING
+  undeclared: lim INT64, lo INT64, off INT64
+expect@spanner:
+  same
+
+case select_param_name_case
+query plan:
+  SELECT V FROM T WHERE Id = @MixedCase
+expect:
+  columns: V STRING
+  undeclared: mixedcase INT64
+expect@spanner:
+  same
+
+case select_no_params
+query plan:
+  SELECT Id, V FROM T
+expect:
+  columns: Id INT64, V STRING
+expect@spanner:
+  same
+
+case select_declared_param
+query plan:
+  SELECT V FROM T WHERE Id = @id
+params:
+  @id INT64 = 1
+expect:
+  columns: V STRING
+  undeclared: id INT64
+expect@spanner:
+  columns: V STRING
+
+case select_declared_and_undeclared
+query plan:
+  SELECT V FROM T WHERE Id = @id AND V = @v
+params:
+  @id INT64 = 1
+expect:
+  columns: V STRING
+  undeclared: id INT64, v STRING
+expect@spanner:
+  columns: V STRING
+  undeclared: v STRING
+
+case select_bad_sql
+query plan:
+  SELECT Nope FROM T WHERE Id = @id
+expect:
+  error: INVALID_ARGUMENT
+  message: Unrecognized name: Nope [at 1:8]
+expect@spanner:
+  same
+
+case insert_plan_changes_nothing
+dml plan:
+  INSERT INTO T (Id, V, J, Arr) VALUES (@id, @v, @j, @arr)
+expect:
+  count: 0
+  undeclared: arr ARRAY<INT64>, id INT64, j JSON, v STRING
+expect@spanner:
+  same
+query:
+  SELECT COUNT(*) FROM T
+expect:
+  columns: INT64
+  ["1"]
+expect@spanner:
+  same
+
+case insert_literal_plan_changes_nothing
+dml plan:
+  INSERT INTO T (Id, V) VALUES (2, 'two')
+expect:
+  count: 0
+expect@spanner:
+  same
+query:
+  SELECT COUNT(*) FROM T
+expect:
+  columns: INT64
+  ["1"]
+expect@spanner:
+  same
+
+case update_then_return_plan
+dml plan:
+  UPDATE T SET V = @v WHERE Id = @id THEN RETURN Id, V
+expect:
+  count: 0
+  columns: Id INT64, V STRING
+  undeclared: id INT64, v STRING
+expect@spanner:
+  same
+query:
+  SELECT V FROM T WHERE Id = 1
+expect:
+  columns: V STRING
+  ["one"]
+expect@spanner:
+  same
+
+case delete_plan_in_transaction
+begin txn=a
+dml plan txn=a:
+  DELETE FROM T WHERE Id = @id
+expect:
+  count: 0
+  undeclared: id INT64
+expect@spanner:
+  same
+dml txn=a:
+  UPDATE T SET V = 'uno' WHERE Id = 1
+expect:
+  count: 1
+expect@spanner:
+  same
+commit txn=a
+query:
+  SELECT Id, V FROM T ORDER BY Id
+expect:
+  columns: Id INT64, V STRING
+  ["1","uno"]
+expect@spanner:
+  same
+
+# NORMAL mode: `undeclared` reports `undeclared_parameters` of an ordinary query or DML.
+case normal_typed_params
+query undeclared:
+  SELECT V FROM T WHERE Id = @id
+params:
+  @id INT64 = 1
+expect:
+  columns: V STRING
+  undeclared: id INT64
+  ["one"]
+expect@spanner:
+  columns: V STRING
+  ["one"]
+
+case normal_untyped_param
+query undeclared:
+  SELECT V FROM T WHERE Id = @id
+params:
+  @id ? = 1
+expect:
+  columns: V STRING
+  undeclared: id INT64
+  ["one"]
+expect@spanner:
+  same
+
+case normal_typed_and_untyped
+query undeclared:
+  SELECT V FROM T WHERE Id = @id AND V = @v
+params:
+  @id INT64 = 1
+  @v ? = "one"
+expect:
+  columns: V STRING
+  undeclared: id INT64, v STRING
+  ["one"]
+expect@spanner:
+  columns: V STRING
+  undeclared: v STRING
+  ["one"]
+
+case normal_dml_untyped
+dml undeclared:
+  UPDATE T SET V = @v WHERE Id = @id
+params:
+  @id INT64 = 1
+  @v ? = "uno"
+expect:
+  count: 1
+  undeclared: id INT64, v STRING
+expect@spanner:
+  count: 1
+  undeclared: v STRING

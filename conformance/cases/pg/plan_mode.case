@@ -1,0 +1,246 @@
+# ExecuteSql in QueryMode PLAN on a PostgreSQL database: what PGAdapter's describe step (and JDBC's
+# analyzeQuery/analyzeUpdate) sends before it binds `$n`. The result has the columns and, in
+# `undeclared_parameters`, each parameter with the type the translator inferred; it returns no rows,
+# and a DML plan changes nothing and counts 0 rows.
+dialect: postgresql
+schema:
+  CREATE TABLE t (
+    id bigint NOT NULL,
+    v varchar,
+    n numeric,
+    j jsonb,
+    d date,
+    b boolean,
+    ts timestamptz,
+    f double precision,
+    r real,
+    bs bytea,
+    arr bigint[],
+    PRIMARY KEY (id)
+  )
+insert t cols=id,v:
+  [1, "one"]
+
+case select_where_param
+query plan:
+  SELECT v FROM t WHERE id = $1
+expect:
+  columns: v STRING
+  undeclared: p1 INT64
+expect@spanner:
+  same
+
+case select_untyped_param
+query plan:
+  SELECT $1
+expect:
+  columns: ?column? STRING
+  undeclared: p1 STRING
+expect@spanner:
+  same
+
+case select_cast_and_untyped
+query plan:
+  SELECT $1::bigint + 1, $2
+expect:
+  columns: ?column? INT64, ?column? STRING
+  undeclared: p1 INT64, p2 STRING
+expect@spanner:
+  same
+
+case select_types
+query plan:
+  SELECT id FROM t WHERE n = $1 AND d = $2 AND b = $3 AND ts = $4 AND f = $5 AND r = $6 AND bs = $7
+expect:
+  columns: id INT64
+  undeclared: p1 PG_NUMERIC, p2 DATE, p3 BOOL, p4 TIMESTAMP, p5 FLOAT64, p6 FLOAT32, p7 BYTES
+expect@spanner:
+  same
+
+case select_any_array
+query plan:
+  SELECT id FROM t WHERE id = ANY($1)
+expect:
+  columns: id INT64
+  undeclared: p1 ARRAY<INT64>
+expect@spanner:
+  same
+
+case select_limit_offset
+query plan:
+  SELECT v FROM t WHERE id > $1 ORDER BY id LIMIT $2 OFFSET $3
+expect:
+  columns: v STRING
+  undeclared: p1 INT64, p2 INT64, p3 INT64
+expect@spanner:
+  same
+
+case select_ten_params
+query plan:
+  SELECT id FROM t WHERE id IN ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+expect:
+  columns: id INT64
+  undeclared: p1 INT64, p10 INT64, p2 INT64, p3 INT64, p4 INT64, p5 INT64, p6 INT64, p7 INT64, p8 INT64, p9 INT64
+expect@spanner:
+  same
+
+case select_no_params
+query plan:
+  SELECT id, v FROM t
+expect:
+  columns: id INT64, v STRING
+expect@spanner:
+  same
+
+case select_declared_param
+query plan:
+  SELECT v FROM t WHERE id = $1
+params:
+  @p1 INT64 = 1
+expect:
+  columns: v STRING
+  undeclared: p1 INT64
+expect@spanner:
+  same
+
+case select_declared_and_undeclared
+query plan:
+  SELECT v FROM t WHERE id = $1 AND v = $2
+params:
+  @p1 INT64 = 1
+expect:
+  columns: v STRING
+  undeclared: p1 INT64, p2 STRING
+expect@spanner:
+  same
+
+case select_bad_sql
+query plan:
+  SELECT nope FROM t WHERE id = $1
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] column "nope" does not exist
+expect@spanner:
+  same
+
+case insert_plan_changes_nothing
+dml plan:
+  INSERT INTO t (id, v, j, arr) VALUES ($1, $2, $3, $4)
+expect:
+  count: 0
+  undeclared: p1 INT64, p2 STRING, p3 PG_JSONB, p4 ARRAY<INT64>
+expect@spanner:
+  same
+query:
+  SELECT count(*) FROM t
+expect:
+  columns: count INT64
+  ["1"]
+expect@spanner:
+  same
+
+case insert_literal_plan_changes_nothing
+dml plan:
+  INSERT INTO t (id, v) VALUES (2, 'two')
+expect:
+  count: 0
+expect@spanner:
+  same
+query:
+  SELECT count(*) FROM t
+expect:
+  columns: count INT64
+  ["1"]
+expect@spanner:
+  same
+
+case update_returning_plan
+dml plan:
+  UPDATE t SET v = $1 WHERE id = $2 RETURNING id, v
+expect:
+  count: 0
+  columns: id INT64, v STRING
+  undeclared: p1 STRING, p2 INT64
+expect@spanner:
+  same
+query:
+  SELECT v FROM t WHERE id = 1
+expect:
+  columns: v STRING
+  ["one"]
+expect@spanner:
+  same
+
+case delete_plan_in_transaction
+begin txn=a
+dml plan txn=a:
+  DELETE FROM t WHERE id = $1
+expect:
+  count: 0
+  undeclared: p1 INT64
+expect@spanner:
+  same
+dml txn=a:
+  UPDATE t SET v = 'uno' WHERE id = 1
+expect:
+  count: 1
+expect@spanner:
+  same
+commit txn=a
+query:
+  SELECT id, v FROM t ORDER BY id
+expect:
+  columns: id INT64, v STRING
+  ["1","uno"]
+expect@spanner:
+  same
+
+# NORMAL mode: `undeclared` reports `undeclared_parameters` of an ordinary query or DML.
+case normal_typed_params
+query undeclared:
+  SELECT v FROM t WHERE id = $1
+params:
+  @p1 INT64 = 1
+expect:
+  columns: v STRING
+  undeclared: p1 INT64
+  ["one"]
+expect@spanner:
+  same
+
+case normal_untyped_param
+query undeclared:
+  SELECT v FROM t WHERE id = $1
+params:
+  @p1 ? = 1
+expect:
+  columns: v STRING
+  undeclared: p1 INT64
+  ["one"]
+expect@spanner:
+  same
+
+case normal_typed_and_untyped
+query undeclared:
+  SELECT v FROM t WHERE id = $1 AND v = $2
+params:
+  @p1 INT64 = 1
+  @p2 ? = "one"
+expect:
+  columns: v STRING
+  undeclared: p1 INT64, p2 STRING
+  ["one"]
+expect@spanner:
+  same
+
+case normal_dml_untyped
+dml undeclared:
+  UPDATE t SET v = $1 WHERE id = $2
+params:
+  @p2 INT64 = 1
+  @p1 ? = "uno"
+expect:
+  count: 1
+  undeclared: p1 STRING, p2 INT64
+expect@spanner:
+  same

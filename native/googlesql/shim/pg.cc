@@ -28,6 +28,7 @@
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "googlesql/public/catalog.h"
+#include "absl/strings/ascii.h"
 #include "absl/strings/cord.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_join.h"
@@ -540,6 +541,48 @@ const googlesql::Type* ExtendedType(const std::string& name) {
   if (name == "ARRAY<PG.JSONB>") return dt::GetPgJsonbArrayType();
   if (name == "ARRAY<PG.OID>") return dt::GetPgOidArrayType();
   return nullptr;
+}
+
+namespace {
+
+// The emulator's function catalog as a GoogleSQL catalog: functions by the
+// names the emulator's backend catalog looks them up, `pg.*` and the GoogleSQL
+// functions with the extended types' signatures (`abs`, `$add`, ...), and the
+// extended types.
+class EmulatorFunctions : public googlesql::Catalog {
+ public:
+  EmulatorFunctions() : functions_(SharedTypes()) {}
+
+  std::string FullName() const override { return "pg_functions"; }
+
+  absl::Status FindFunction(const absl::Span<const std::string>& path,
+                            const googlesql::Function** function,
+                            const FindOptions& options) override {
+    functions_.GetFunction(absl::AsciiStrToLower(absl::StrJoin(path, ".")),
+                           function);
+    if (*function != nullptr) return absl::OkStatus();
+    return FunctionNotFoundError(path);
+  }
+
+  // The extended types by name (`PG.NUMERIC`), in casts and in the row type
+  // the expression is analysed over.
+  absl::Status FindType(const absl::Span<const std::string>& path,
+                        const googlesql::Type** type,
+                        const FindOptions& options) override {
+    *type = ExtendedType(absl::AsciiStrToUpper(absl::StrJoin(path, ".")));
+    if (*type != nullptr) return absl::OkStatus();
+    return TypeNotFoundError(path);
+  }
+
+ private:
+  FunctionCatalog functions_;
+};
+
+}  // namespace
+
+googlesql::Catalog* Functions() {
+  static EmulatorFunctions* functions = new EmulatorFunctions();
+  return functions;
 }
 
 namespace {

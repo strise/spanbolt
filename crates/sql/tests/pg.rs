@@ -38,7 +38,7 @@ fn database() -> Arc<Database> {
         ..Schema::default()
     };
     for ddl in DDL {
-        let st = spanbolt_sql::pg_ddl::statement(&schema, ddl).expect("ddl translates");
+        let st = spanbolt_sql::pg_ddl::statement(&schema, ddl, false).expect("ddl translates");
         schema.apply(&st).expect("ddl applies");
     }
     let db = Arc::new(Database::new(

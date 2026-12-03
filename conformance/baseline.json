@@ -91,10 +91,10 @@
     "ddl": {
       "error": 0,
       "fail": 8,
-      "pass": 605,
+      "pass": 697,
       "skipped": 10,
-      "total": 633,
-      "unimplemented": 10
+      "total": 727,
+      "unimplemented": 12
     },
     "diverges-from-emulator": {
       "error": 0,
@@ -219,9 +219,9 @@
     "json": {
       "error": 0,
       "fail": 0,
-      "pass": 223,
+      "pass": 276,
       "skipped": 0,
-      "total": 223,
+      "total": 276,
       "unimplemented": 0
     },
     "limits": {
@@ -235,9 +235,9 @@
     "mutations": {
       "error": 0,
       "fail": 0,
-      "pass": 157,
+      "pass": 182,
       "skipped": 0,
-      "total": 157,
+      "total": 182,
       "unimplemented": 0
     },
     "net": {
@@ -307,9 +307,9 @@
     "pg": {
       "error": 0,
       "fail": 0,
-      "pass": 0,
+      "pass": 64,
       "skipped": 0,
-      "total": 6,
+      "total": 70,
       "unimplemented": 6
     },
     "pipe": {
@@ -347,17 +347,17 @@
     "roles": {
       "error": 0,
       "fail": 0,
-      "pass": 11,
+      "pass": 13,
       "skipped": 0,
-      "total": 11,
+      "total": 13,
       "unimplemented": 0
     },
     "search": {
       "error": 0,
       "fail": 0,
-      "pass": 585,
+      "pass": 603,
       "skipped": 1,
-      "total": 586,
+      "total": 604,
       "unimplemented": 0
     },
     "select": {
@@ -371,9 +371,9 @@
     "sql": {
       "error": 0,
       "fail": 23,
-      "pass": 4246,
+      "pass": 4261,
       "skipped": 3,
-      "total": 4281,
+      "total": 4296,
       "unimplemented": 9
     },
     "string": {
@@ -419,9 +419,9 @@
     "values": {
       "error": 0,
       "fail": 0,
-      "pass": 127,
+      "pass": 180,
       "skipped": 3,
-      "total": 130,
+      "total": 183,
       "unimplemented": 0
     },
     "views": {
@@ -996,7 +996,7 @@
       ]
     },
     {
-      "detail": "line 72:\n  status: expected FAILED_PRECONDITION, got OK",
+      "detail": "line 76:\n  status: expected FAILED_PRECONDITION, got OK",
       "name": "ddl/database_options/default_time_zone_unknown",
       "status": "fail",
       "tags": [
@@ -1012,7 +1012,7 @@
       ]
     },
     {
-      "detail": "line 92:\n  status: expected INVALID_ARGUMENT, got OK",
+      "detail": "line 96:\n  status: expected INVALID_ARGUMENT, got OK",
       "name": "ddl/database_options/sequence_kind_unknown",
       "status": "fail",
       "tags": [
@@ -1028,7 +1028,7 @@
       ]
     },
     {
-      "detail": "line 106:\n  status: expected INVALID_ARGUMENT, got OK",
+      "detail": "line 115:\n  status: expected INVALID_ARGUMENT, got OK",
       "name": "ddl/database_options/sequence_unknown_option",
       "status": "fail",
       "tags": [
@@ -1695,6 +1695,30 @@
     },
     {
       "detail": null,
+      "name": "ddl/generated_not_null/generated_pk_multiple_non_key_cols",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/generated_not_null/generated_pk_non_key_default",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/generated_not_null/generated_pk_single_non_key_col",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
       "name": "ddl/generated_types/gen_int_to_string",
       "status": "pass",
       "tags": [
@@ -2260,6 +2284,166 @@
     {
       "detail": null,
       "name": "ddl/identity/identity_int64_ok",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/identity_sequence_kind/auto_increment_without_default_kind",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/identity_sequence_kind/identity_without_kind",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/identity_sequence_kind/identity_options_without_kind",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/identity_sequence_kind/identity_without_kind_add_column",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/identity_sequence_kind/auto_increment_without_default_kind_add_column",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/identity_sequence_kind/auto_increment_string_column",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/identity_sequence_kind/auto_increment_with_default_kind",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/identity_sequence_kind/auto_increment_same_batch_as_default_kind",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/identity_sequence_kind/auto_increment_lowercase",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/identity_sequence_kind/auto_increment_before_not_null",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/identity_sequence_kind/auto_increment_with_options",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/identity_sequence_kind/identity_with_default_kind",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/identity_sequence_kind/identity_options_with_default_kind",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/identity_sequence_kind/auto_increment_add_column_with_default_kind",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/identity_sequence_kind/auto_increment_information_schema",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/identity_sequence_kind/default_kind_cleared_after_identity",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/identity_sequence_kind/default_kind_cleared_without_identity",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/identity_sequence_kind/default_kind_cleared_never_set",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/identity_sequence_kind/auto_increment_and_identity_kind_in_one_table",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/identity_sequence_kind/identity_kind_information_schema",
       "status": "pass",
       "tags": [
         "ddl"
@@ -3851,6 +4035,24 @@
     },
     {
       "detail": null,
+      "name": "ddl/roles/schema_usage",
+      "status": "pass",
+      "tags": [
+        "ddl",
+        "roles"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/roles/schema_usage_edges",
+      "status": "pass",
+      "tags": [
+        "ddl",
+        "roles"
+      ]
+    },
+    {
+      "detail": null,
       "name": "ddl/schema/schema_print_canonical",
       "status": "pass",
       "tags": [
@@ -3982,6 +4184,49 @@
       "tags": [
         "ddl",
         "admin"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/search_index_columns/int64_column",
+      "status": "pass",
+      "tags": [
+        "ddl",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/search_index_columns/string_and_tokenlist_columns",
+      "status": "pass",
+      "tags": [
+        "ddl",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/search_index_columns/tokenlist_storing_control",
+      "status": "pass",
+      "tags": [
+        "ddl",
+        "search"
+      ]
+    },
+    {
+      "detail": "setup: CreateDatabase: UNIMPLEMENTED: GET_NEXT_SEQUENCE_VALUE is not supported by spanbolt yet.",
+      "name": "ddl/sequence_dependencies/drop_sequence_used_by_default",
+      "status": "unimplemented",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": "setup: CreateDatabase: UNIMPLEMENTED: GET_NEXT_SEQUENCE_VALUE is not supported by spanbolt yet.",
+      "name": "ddl/sequence_dependencies/drop_sequence_free_control",
+      "status": "unimplemented",
+      "tags": [
+        "ddl"
       ]
     },
     {
@@ -4945,7 +5190,7 @@
       ]
     },
     {
-      "detail": "line 488:\n  rows (ordered): expected 1, got 2\n      [\"1\",\"10\",\"1000\"]\n    + [\"2\",\"20\",\"2000\"]\nline 506:\n  rows (ordered): expected 2, got 3\n      [\"1\",\"10\",\"1000\"]\n    - [\"3\",\"30\",\"3000\"]\n    + [\"2\",\"20\",\"2000\"]\n    + [\"3\",\"30\",\"3000\"]",
+      "detail": "line 495:\n  rows (ordered): expected 1, got 2\n      [\"1\",\"10\",\"1000\"]\n    + [\"2\",\"20\",\"2000\"]\nline 513:\n  rows (ordered): expected 2, got 3\n      [\"1\",\"10\",\"1000\"]\n    - [\"3\",\"30\",\"3000\"]\n    + [\"2\",\"20\",\"2000\"]\n    + [\"3\",\"30\",\"3000\"]",
       "name": "ddl/validation/alter_index_drop_stored_filter_column_data",
       "status": "fail",
       "tags": [
@@ -5180,6 +5425,86 @@
         "ddl",
         "views",
         "oracle"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/view_dependencies/drop_view_used_by_view",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/view_dependencies/drop_view_leaf_control",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/view_dependencies/replace_view_drops_used_column",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/view_dependencies/replace_view_changes_used_column_type",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/view_dependencies/replace_view_adds_column_control",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/view_dependents/drop_view_two_dependents",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/view_dependents/replace_view_breaks_both_dependents",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/view_dependents/replace_view_breaks_view_through_view",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/view_dependents/replace_view_type_change_through_view",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/view_dependents/drop_table_used_by_view",
+      "status": "pass",
+      "tags": [
+        "ddl"
       ]
     },
     {
@@ -5534,87 +5859,207 @@
     },
     {
       "detail": null,
-      "name": "ddl/view_dependencies/drop_view_leaf_control",
+      "name": "mutations/cell_limits/string_max_3mib",
       "status": "pass",
       "tags": [
-        "ddl"
+        "mutations"
       ]
     },
     {
       "detail": null,
-      "name": "ddl/view_dependencies/drop_view_used_by_view",
+      "name": "mutations/cell_limits/string_max_at_10mib",
       "status": "pass",
       "tags": [
-        "ddl"
+        "mutations"
       ]
     },
     {
       "detail": null,
-      "name": "ddl/view_dependencies/replace_view_adds_column_control",
+      "name": "mutations/cell_limits/string_max_over_10mib",
       "status": "pass",
       "tags": [
-        "ddl"
+        "mutations"
       ]
     },
     {
       "detail": null,
-      "name": "ddl/view_dependencies/replace_view_changes_used_column_type",
+      "name": "mutations/cell_limits/bytes_max_at_10mib",
       "status": "pass",
       "tags": [
-        "ddl"
+        "mutations"
       ]
     },
     {
       "detail": null,
-      "name": "ddl/view_dependencies/replace_view_drops_used_column",
+      "name": "mutations/cell_limits/bytes_max_over_10mib",
       "status": "pass",
       "tags": [
-        "ddl"
+        "mutations"
       ]
     },
     {
       "detail": null,
-      "name": "ddl/view_dependents/drop_table_used_by_view",
+      "name": "mutations/cell_limits/json_over_10mib",
       "status": "pass",
       "tags": [
-        "ddl"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "ddl/view_dependents/drop_view_two_dependents",
-      "status": "pass",
-      "tags": [
-        "ddl"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "ddl/view_dependents/replace_view_breaks_both_dependents",
-      "status": "pass",
-      "tags": [
-        "ddl"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "ddl/view_dependents/replace_view_breaks_view_through_view",
-      "status": "pass",
-      "tags": [
-        "ddl"
-      ]
-    },
-    {
-      "detail": null,
-      "name": "ddl/view_dependents/replace_view_type_change_through_view",
-      "status": "pass",
-      "tags": [
-        "ddl"
+        "mutations"
       ]
     },
     {
       "detail": null,
       "name": "mutations/cell_limits/string_max_over_limit_by_update",
+      "status": "pass",
+      "tags": [
+        "mutations"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/cell_limits/string_array_over_10mib",
+      "status": "pass",
+      "tags": [
+        "mutations"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/cell_limits/string_array_element_too_long",
+      "status": "pass",
+      "tags": [
+        "mutations"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/cell_limits/string_array_element_too_long_dml",
+      "status": "pass",
+      "tags": [
+        "mutations"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/cell_limits/string_array_element_at_length_control",
+      "status": "pass",
+      "tags": [
+        "mutations"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/cell_limits/bytes_array_element_too_long",
+      "status": "pass",
+      "tags": [
+        "mutations"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/cell_limits/bytes_array_element_at_length_control",
+      "status": "pass",
+      "tags": [
+        "mutations"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/cell_sizes/string_max_at_char_limit",
+      "status": "pass",
+      "tags": [
+        "mutations"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/cell_sizes/string_max_over_char_limit",
+      "status": "pass",
+      "tags": [
+        "mutations"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/cell_sizes/string_max_two_byte_at_char_limit",
+      "status": "pass",
+      "tags": [
+        "mutations"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/cell_sizes/string_max_two_byte_over_char_limit",
+      "status": "pass",
+      "tags": [
+        "mutations"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/cell_sizes/string_max_four_byte_at_char_limit",
+      "status": "pass",
+      "tags": [
+        "mutations"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/cell_sizes/string_array_element_over_char_limit",
+      "status": "pass",
+      "tags": [
+        "mutations"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/cell_sizes/string_array_four_elements_at_char_limit",
+      "status": "pass",
+      "tags": [
+        "mutations"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/cell_sizes/string_array_two_byte_elements",
+      "status": "pass",
+      "tags": [
+        "mutations"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/cell_sizes/bytes_array_two_halves",
+      "status": "pass",
+      "tags": [
+        "mutations"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/cell_sizes/bytes_array_with_null",
+      "status": "pass",
+      "tags": [
+        "mutations"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/cell_sizes/bytes_max_10mib_less_100",
+      "status": "pass",
+      "tags": [
+        "mutations"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/cell_sizes/bytes_max_10mib_less_1kib",
+      "status": "pass",
+      "tags": [
+        "mutations"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "mutations/cell_sizes/bytes_max_9mib",
       "status": "pass",
       "tags": [
         "mutations"
@@ -6928,6 +7373,630 @@
       "tags": [
         "mutations",
         "constraints"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_alter/add_and_drop_columns",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_alter/alter_column",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_alter/constraints",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_alter/ttl",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_alter/interleave_on_delete",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_alter/rename_and_synonym",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_alter/drop_parent_with_child",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_alter/drop_key_column",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_alter/add_not_null_column_without_default",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_alter/alter_unknown_column",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_alter/alter_unknown_table",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_alter/check_on_unknown_column",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_alter/column_check_in_add_column",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_change_streams/create_for_tables_with_options",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_change_streams/alter_and_drop",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_change_streams/unknown_table",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_change_streams/bad_option",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_database/options",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_database/default_time_zone",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_database/unknown_option",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_database/reset_default_leader",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_database/create_role",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_database/create_function",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_database/analyze",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_indexes/plain_index",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_indexes/unique_include_where",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_indexes/orders",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_indexes/interleaved_index",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_indexes/alter_index_include",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_indexes/if_not_exists_and_drop",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_indexes/unknown_column",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_indexes/duplicate_index",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_indexes/drop_indexed_column",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_indexes/where_other_than_is_not_null",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_sequences/create_alter_drop",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_sequences/sequence_default",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_sequences/sequence_without_kind",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_sequences/duplicate_sequence",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_sequences/drop_unknown_sequence",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_tables/column_types",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_tables/defaults_generated_and_checks",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_tables/interleave_and_ttl",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_tables/key_order",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_tables/named_schema",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_tables/table_without_primary_key",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_tables/serial_and_commit_timestamp",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_tables/identity_column",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_tables/foreign_keys",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_tables/if_not_exists_and_drop",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_tables/duplicate_table",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_tables/unknown_column_in_default",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_tables/unknown_column_in_check",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_tables/generated_type_mismatch",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_tables/missing_primary_key_column",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_tables/interleave_in_unknown_parent",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_tables/unsupported_type",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_tables/googlesql_ddl_does_not_parse",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_views/create_and_replace",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_views/drop_view",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_views/unknown_column",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_views/unknown_table",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_views/without_security_invoker",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_views/duplicate_view",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_views/drop_unknown_view",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": "setup: CreateDatabase: UNIMPLEMENTED: The PostgreSQL numeric type is not supported by spanbolt yet.",
+      "name": "pg/dialect/select_with_param",
+      "status": "unimplemented",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": "setup: CreateDatabase: UNIMPLEMENTED: The PostgreSQL numeric type is not supported by spanbolt yet.",
+      "name": "pg/dialect/pg_types_in_results",
+      "status": "unimplemented",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": "setup: CreateDatabase: UNIMPLEMENTED: The PostgreSQL numeric type is not supported by spanbolt yet.",
+      "name": "pg/dialect/numeric_param",
+      "status": "unimplemented",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": "setup: CreateDatabase: UNIMPLEMENTED: The PostgreSQL numeric type is not supported by spanbolt yet.",
+      "name": "pg/dialect/dml_returning",
+      "status": "unimplemented",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": "setup: CreateDatabase: UNIMPLEMENTED: The PostgreSQL numeric type is not supported by spanbolt yet.",
+      "name": "pg/dialect/get_ddl_after_create_index",
+      "status": "unimplemented",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": "setup: CreateDatabase: UNIMPLEMENTED: The PostgreSQL numeric type is not supported by spanbolt yet.",
+      "name": "pg/dialect/unknown_table",
+      "status": "unimplemented",
+      "tags": [
+        "pg"
       ]
     },
     {
@@ -8358,7 +9427,7 @@
       ]
     },
     {
-      "detail": "line 259:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-12-01T09:11:52.756243Z\"]",
+      "detail": "line 259:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-12-03T17:52:42.840472Z\"]",
       "name": "sql/commit_timestamp_columns/add_column_on_update",
       "status": "fail",
       "tags": [
@@ -8568,7 +9637,7 @@
       ]
     },
     {
-      "detail": "line 558:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-12-01T09:11:52.776888Z\"]",
+      "detail": "line 558:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"2026-12-03T17:52:42.846109Z\"]",
       "name": "sql/commit_timestamp_columns/add_column_default_pending",
       "status": "fail",
       "tags": [
@@ -8588,7 +9657,7 @@
       ]
     },
     {
-      "detail": "line 12:\n  status: expected FAILED_PRECONDITION, got OK\nline 19:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-12-01T09:11:52.782444Z\"]",
+      "detail": "line 12:\n  status: expected FAILED_PRECONDITION, got OK\nline 19:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-12-03T17:52:42.847209Z\"]",
       "name": "sql/commit_timestamp_generated_key/mutation_insert",
       "status": "fail",
       "tags": [
@@ -8597,7 +9666,7 @@
       ]
     },
     {
-      "detail": "line 28:\n  status: expected FAILED_PRECONDITION, got OK\nline 35:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-12-01T09:11:52.782509Z\"]",
+      "detail": "line 28:\n  status: expected FAILED_PRECONDITION, got OK\nline 35:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"2026-12-03T17:52:42.84729Z\"]",
       "name": "sql/commit_timestamp_generated_key/mutation_insert_or_update",
       "status": "fail",
       "tags": [
@@ -39830,6 +40899,141 @@
     },
     {
       "detail": null,
+      "name": "sql/search_enhance_query/two_rows_one_term",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search_enhance_query/two_rows_enhanced_search",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search_enhance_query/enhance_query_false",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search_enhance_query/enhance_query_param",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search_enhance_query/upper_case_query",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search_enhance_query/each_word_alone",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search_enhance_query/term_frequency_and_length",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search_enhance_query/several_terms",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search_enhance_query/repeated_terms",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search_enhance_query/phrase",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search_enhance_query/or_terms",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search_enhance_query/term_no_row_contains",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search_enhance_query/stopword_in_query",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search_enhance_query/score_ngrams_enhance_query",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/search_enhance_query/made_up_term",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "search"
+      ]
+    },
+    {
+      "detail": null,
       "name": "sql/search_functions/and_operator",
       "status": "pass",
       "tags": [
@@ -48016,6 +49220,483 @@
     },
     {
       "detail": null,
+      "name": "values/json_numbers/literal_shortest_a",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/parse_json_shortest_a",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/literal_grisu_a",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/parse_json_grisu_a",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/literal_shortest_b",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/parse_json_shortest_b",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/literal_grisu_b",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/parse_json_grisu_b",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/literal_tenth",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/parse_json_tenth",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/literal_tenth_long",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/parse_json_tenth_long",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/literal_exponent",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/parse_json_exponent",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/literal_trailing_zero",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/parse_json_trailing_zero",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/literal_shortest_c",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/parse_json_shortest_c",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/literal_shortest_d",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/parse_json_shortest_d",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/literal_integer",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/parse_json_integer",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/literal_large",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/parse_json_large",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/literal_smallest_subnormal",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/parse_json_smallest_subnormal",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/literal_negative_zero",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/parse_json_negative_zero",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/literal_above_uint64",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/parse_json_above_uint64",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/literal_uint64_max",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/parse_json_uint64_max",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/mutation_shortest_a",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/mutation_grisu_a",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/mutation_shortest_b",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/mutation_grisu_b",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/mutation_tenth",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/mutation_tenth_long",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/mutation_exponent",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/mutation_trailing_zero",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/mutation_shortest_c",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/mutation_shortest_d",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/mutation_integer",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/mutation_large",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/mutation_smallest_subnormal",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/mutation_negative_zero",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/mutation_above_uint64",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/mutation_uint64_max",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/mutation_array_shortest_a",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/mutation_nested_shortest_a",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/mutation_string_number_kept",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/dml_param_shortest_a",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "values/json_numbers/query_param_shortest_a",
+      "status": "pass",
+      "tags": [
+        "values",
+        "json"
+      ]
+    },
+    {
+      "detail": null,
       "name": "values/numeric/zero",
       "status": "pass",
       "tags": [
@@ -48409,64 +50090,16 @@
         "values",
         "timestamp"
       ]
-    },
-    {
-      "detail": "setup: CreateDatabase: UNIMPLEMENTED: The PostgreSQL dialect is not supported by spanbolt yet.",
-      "name": "pg/dialect/select_with_param",
-      "status": "unimplemented",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": "setup: CreateDatabase: UNIMPLEMENTED: The PostgreSQL dialect is not supported by spanbolt yet.",
-      "name": "pg/dialect/pg_types_in_results",
-      "status": "unimplemented",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": "setup: CreateDatabase: UNIMPLEMENTED: The PostgreSQL dialect is not supported by spanbolt yet.",
-      "name": "pg/dialect/numeric_param",
-      "status": "unimplemented",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": "setup: CreateDatabase: UNIMPLEMENTED: The PostgreSQL dialect is not supported by spanbolt yet.",
-      "name": "pg/dialect/dml_returning",
-      "status": "unimplemented",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": "setup: CreateDatabase: UNIMPLEMENTED: The PostgreSQL dialect is not supported by spanbolt yet.",
-      "name": "pg/dialect/get_ddl_after_create_index",
-      "status": "unimplemented",
-      "tags": [
-        "pg"
-      ]
-    },
-    {
-      "detail": "setup: CreateDatabase: UNIMPLEMENTED: The PostgreSQL dialect is not supported by spanbolt yet.",
-      "name": "pg/dialect/unknown_table",
-      "status": "unimplemented",
-      "tags": [
-        "pg"
-      ]
     }
   ],
-  "target": "127.0.0.1:56056",
+  "target": "127.0.0.1:57390",
   "totals": {
     "error": 0,
     "fail": 30,
-    "pass": 5208,
+    "pass": 5393,
     "skipped": 21,
-    "total": 5284,
-    "unimplemented": 25
+    "total": 5471,
+    "unimplemented": 27
   },
   "unimplemented": "skip"
 }

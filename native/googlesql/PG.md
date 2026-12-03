@@ -57,6 +57,11 @@ evaluators included.
     emulator's engine catalog carries both. spanner_pg resolves only UDFs through it, but the
     functions it implements as a SQL rewrite (`&&`, `@>`, `<@`, array slices) are resolved over it
     with GoogleSQL's builtins.
+  - A catalog whose `extra_features` carry `SPANBOLT_POSTGRESQL` puts this function catalog (and
+    the types `PG.NUMERIC`, `PG.JSONB`, `PG.OID`) ahead of the builtins for `gsql_analyze`. A
+    PostgreSQL database's DEFAULT, CHECK and generated expressions are stored as their GoogleSQL
+    translation, which calls `pg.*` and GoogleSQL's functions over the extended types; the
+    emulator analyses and evaluates it over the same catalog.
   - The UDF group names.
   - An opaque `Schema`.
 

@@ -19,6 +19,12 @@ namespace spanbolt::pg {
 // spanner_pg's own type instances. nullptr for any other name.
 const googlesql::Type* ExtendedType(const std::string& name);
 
+// The emulator's functions (`pg.*`, and GoogleSQL's with the extended types'
+// signatures) and the extended types (`PG.NUMERIC`), for the GoogleSQL
+// analysis of a PostgreSQL database's schema expressions, as the emulator's
+// backend catalog provides them. Process-wide.
+googlesql::Catalog* Functions();
+
 // Translates one PostgreSQL query or DML statement over `tables` to a GoogleSQL
 // resolved AST, as the emulator's AnalyzePostgreSQL does
 // (backend/query/query_engine_util.cc), with its error mapping. `options`

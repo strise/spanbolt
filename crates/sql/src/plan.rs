@@ -110,6 +110,26 @@ impl Options {
             ]
         }
     }
+
+    /// [`Options::extra_features`] for a PostgreSQL database's schema expressions, spanner_pg's
+    /// GoogleSQL translation: `SPANBOLT_POSTGRESQL` resolves its functions over the emulator's
+    /// catalog (`pg.*`, `abs` over PG.NUMERIC, ...), as the emulator analyses them.
+    pub fn pg_expr_features(&self) -> &'static [&'static str] {
+        if self.emulator_compat {
+            &["FEATURE_INSERT_ON_CONFLICT_CLAUSE", "SPANBOLT_POSTGRESQL"]
+        } else {
+            &[
+                "FEATURE_INSERT_ON_CONFLICT_CLAUSE",
+                "FEATURE_ANALYTIC_FUNCTIONS",
+                "FEATURE_NULLS_FIRST_LAST_IN_ORDER_BY",
+                "FEATURE_PIPES",
+                "FEATURE_LEGACY_BINARY_CONCAT",
+                "FEATURE_SQL_GRAPH_EXPOSE_GRAPH_ELEMENT",
+                "SPANBOLT_PRODUCTION",
+                "SPANBOLT_POSTGRESQL",
+            ]
+        }
+    }
 }
 
 /// The arguments of a call, where the nested binary calls `a || b || c` resolves to in default

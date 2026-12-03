@@ -43,6 +43,7 @@ fn generated_as(stored: bool, ty: ColumnType) -> ExprKind {
         column: "G".into(),
         ty,
         stored,
+        parenthesized: true,
     }
 }
 

@@ -53,6 +53,8 @@ struct gsql_table {
 // Never freed: there are only a handful of feature sets.
 struct SharedBase {
   googlesql::SimpleCatalog builtins;
+  // The emulator's functions, ahead of `builtins`, for a PostgreSQL database.
+  googlesql::Catalog* pg_functions = nullptr;
   googlesql::AnalyzerOptions options;
   explicit SharedBase(googlesql::TypeFactory* types)
       : builtins("spanner_builtins", types) {}
@@ -223,6 +225,10 @@ absl::StatusOr<const googlesql::Type*> ParseType(
 // Not a language feature: in `extra_features` it picks Cloud Spanner's
 // function signatures where they differ from the emulator's.
 constexpr char kProductionMarker[] = "SPANBOLT_PRODUCTION";
+// Not a language feature either: a PostgreSQL database, whose schema
+// expressions (their GoogleSQL translation) resolve functions as the emulator
+// does.
+constexpr char kPostgreSqlMarker[] = "SPANBOLT_POSTGRESQL";
 
 // The shared base for a feature set (the catalog JSON's `extra_features`).
 absl::StatusOr<SharedBase*> BaseFor(const json& features) {
@@ -234,10 +240,15 @@ absl::StatusOr<SharedBase*> BaseFor(const json& features) {
 
   googlesql::LanguageOptions language = SpannerLanguageOptions();
   bool production = false;
+  bool postgresql = false;
   if (!features.is_null()) {
     for (const auto& f : features) {
       if (f == kProductionMarker) {
         production = true;
+        continue;
+      }
+      if (f == kPostgreSqlMarker) {
+        postgresql = true;
         continue;
       }
       googlesql::LanguageFeature feature;
@@ -274,6 +285,7 @@ absl::StatusOr<SharedBase*> BaseFor(const json& features) {
   if (!status.ok()) return status;
   if (production) spanbolt::UseSpannerFormatCheck(&base->builtins);
   spanbolt::AddSpannerFunctions(&base->builtins, GlobalTypes(), production);
+  if (postgresql) base->pg_functions = spanbolt::pg::Functions();
   SharedBase* out = base.release();
   bases->emplace(key, out);
   return out;
@@ -422,9 +434,14 @@ absl::StatusOr<std::unique_ptr<gsql_catalog>> AssembleCatalog(
       out->tables->AddType(name, type);
     }
   }
+  std::vector<googlesql::Catalog*> catalogs = {out->tables.get()};
+  if ((*base)->pg_functions != nullptr) {
+    catalogs.push_back((*base)->pg_functions);
+  }
+  catalogs.push_back(&(*base)->builtins);
   std::unique_ptr<googlesql::MultiCatalog> multi;
-  absl::Status status = googlesql::MultiCatalog::Create(
-      "spanner", {out->tables.get(), &(*base)->builtins}, &multi);
+  absl::Status status =
+      googlesql::MultiCatalog::Create("spanner", catalogs, &multi);
   if (!status.ok()) return status;
   out->catalog = std::move(multi);
   out->builtins = &(*base)->builtins;

@@ -1,0 +1,25 @@
+# A CHECK constraint's expression must be BOOL; the emulator analyses it before naming an unnamed one.
+tags: ddl
+
+case unnamed
+ddl:
+  CREATE TABLE T (K INT64, V INT64, CHECK (V + 1)) PRIMARY KEY (K)
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing expression 'V + 1' from check constraint '<unnamed>' in table 'T': Expected type BOOL; found INT64 [at 1:1]
+
+case named
+ddl:
+  CREATE TABLE T (K INT64, V INT64, CONSTRAINT C1 CHECK (V)) PRIMARY KEY (K)
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing expression 'V' from check constraint 'C1' in table 'T': Expected type BOOL; found INT64 [at 1:1]
+
+case add_check
+ddl:
+  CREATE TABLE T (K INT64, V STRING(MAX)) PRIMARY KEY (K)
+ddl:
+  ALTER TABLE T ADD CONSTRAINT C2 CHECK (CONCAT(V, 'x'))
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing expression 'CONCAT(V, 'x')' from check constraint 'C2' in table 'T': Expected type BOOL; found STRING [at 1:1]

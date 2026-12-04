@@ -44,8 +44,10 @@ clients ──gRPC──▶ spanbolt-server (tonic)
   state from the old one by structural sharing. MVCC = a short list of `(commit_ts, Arc<DbState>)`
   versions kept for stale/snapshot reads, pruned by a version-GC horizon.
 - `CloneDatabase` = copy the `Arc` of the latest state. O(1).
-- Snapshot file: serialize all databases (schema DDL + rows) with a compact binary format, zstd
-  compressed. Loading rebuilds maps; target < 1 s for our ~500-table schema with seed data. A
+- Snapshot file: serialize all databases (schema DDL + rows, and the change log within the change
+  streams' retention, so partition tokens stay valid across a restart) with a compact binary
+  format, zstd compressed. Loading rebuilds maps; target < 1 s for our ~500-table schema with seed
+  data. A
   PostgreSQL database's schema is stored as the emulator's DDL protos (`pg::PgDdl::encode`), since
   only the SQL engine can translate it.
 

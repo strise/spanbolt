@@ -3717,10 +3717,15 @@ impl Schema {
                 "Queue {name} Payload column must be NOT NULL."
             )));
         }
-        if !matches!(
-            payload.ty,
-            ColumnType::Bytes(_) | ColumnType::Proto(_) | ColumnType::String(_) | ColumnType::Json
-        ) {
+        // The emulator keeps a PostgreSQL jsonb column as PG.JSONB, which isn't JSON to its
+        // check; Cloud Spanner takes it.
+        let json = payload.ty == ColumnType::Json || !compat && payload.ty == ColumnType::PgJsonb;
+        if !json
+            && !matches!(
+                payload.ty,
+                ColumnType::Bytes(_) | ColumnType::Proto(_) | ColumnType::String(_)
+            )
+        {
             return Err(inv(format!(
                 "Queue {name} Payload column must be type BYTES, PROTO, STRING, or JSON."
             )));
@@ -3744,7 +3749,10 @@ impl Schema {
         if let Some(r) = &t.row_deletion_policy {
             rdp_check(&t, r, compat)?;
         }
-        t.columns.push(deliver_time_column(DELIVER_TIME_COLUMN));
+        t.columns.push(deliver_time_column(match self.dialect {
+            Dialect::PostgreSql => PG_DELIVER_TIME_COLUMN,
+            _ => DELIVER_TIME_COLUMN,
+        }));
         let k = key(name);
         self.tables.insert(k.clone(), t);
         self.push_order(ObjectKind::Table, k);

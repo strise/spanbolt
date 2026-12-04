@@ -276,7 +276,7 @@ fn table_sql_ordered(t: &Table, fks: &[&ForeignKey], production: bool, emulator:
 }
 
 /// The order production's GetDatabaseDdl lists a queue's options in.
-const QUEUE_OPTION_ORDER: &[&str] = &[
+pub const QUEUE_OPTION_ORDER: &[&str] = &[
     "disable_send",
     "disable_delivery",
     "receive_mode",

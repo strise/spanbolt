@@ -4,7 +4,7 @@
 // functions and TVFs, the time-zone dependent PostgreSQL functions, and Cloud Spanner's jsonb
 // path functions (production translations only). Signatures only: spanbolt evaluates the resolved
 // AST itself, so the emulator's evaluators (and the model, sequence and schema plumbing they need)
-// stay out. Not yet: ML.PREDICT TVFs, search functions.
+// stay out. Not yet: ML.PREDICT TVFs.
 #include "backend/query/function_catalog.h"
 
 #include <memory>
@@ -255,6 +255,176 @@ void AddPGJsonbPathFunctions(Functions& f, const std::string& c) {
                 production));
 }
 
+// The emulator's GetSearchFunctions (backend/query/search/search_function_catalog.cc) for a
+// PostgreSQL database: TOKENIZE_NUMBER without `precision`, SNIPPET returning jsonb, and
+// TOKENIZE_JSONB in place of TOKENIZE_JSON. This catalog only ever serves PostgreSQL databases,
+// so the dialect is fixed. Existing names are kept, as the emulator's `emplace` does.
+void AddSearchFunctions(Functions& f, googlesql::TypeFactory* types,
+                        const std::string& c) {
+  namespace t = googlesql::types;
+  using googlesql::FunctionArgumentTypeList;
+  auto arg = [](const char* name, googlesql::FunctionEnums::NamedArgumentKind kind,
+                bool required, bool constant) {
+    FunctionArgumentTypeOptions o;
+    o.set_argument_name(name, kind);
+    o.set_cardinality(required ? FunctionArgumentType::REQUIRED
+                               : FunctionArgumentType::OPTIONAL);
+    o.set_must_be_constant(constant);
+    return o;
+  };
+  auto pos = [&](const char* name) {
+    return arg(name, googlesql::kPositionalOnly, true, false);
+  };
+  auto req = [&](const char* name, bool constant = true) {
+    return arg(name, googlesql::kPositionalOrNamed, true, constant);
+  };
+  auto opt = [&](const char* name, bool constant = true) {
+    return arg(name, googlesql::kNamedOnly, false, constant);
+  };
+  auto with = [](FunctionArgumentTypeList head, const FunctionArgumentTypeList& tail) {
+    head.insert(head.end(), tail.begin(), tail.end());
+    return head;
+  };
+  auto add = [&](const char* name, std::vector<FunctionSignature> sigs,
+                 bool coercible) {
+    googlesql::FunctionOptions o;
+    o.set_arguments_are_coercible(coercible);
+    o.set_supports_safe_error_mode(false);
+    f.by_name.emplace(name, Scalar(name, c, std::move(sigs), o));
+  };
+  const googlesql::Type* str = t::StringType();
+  const googlesql::Type* bytes = t::BytesType();
+  const googlesql::Type* b = t::BoolType();
+  const googlesql::Type* i64 = t::Int64Type();
+  const googlesql::Type* f64 = t::DoubleType();
+  const googlesql::Type* js = t::JsonType();
+  const googlesql::Type* tok = types->get_tokenlist();
+  const googlesql::Type* jsonb =
+      postgres_translator::spangres::datatypes::GetPgJsonbType();
+  const googlesql::ArrayType* str_arr = nullptr;
+  const googlesql::ArrayType* bytes_arr = nullptr;
+  const googlesql::ArrayType* tok_arr = nullptr;
+  CHECK_OK(types->MakeArrayType(str, &str_arr));
+  CHECK_OK(types->MakeArrayType(bytes, &bytes_arr));
+  CHECK_OK(types->MakeArrayType(tok, &tok_arr));
+
+  std::vector<FunctionSignature> token;
+  for (const googlesql::Type* v :
+       {str, bytes, static_cast<const googlesql::Type*>(str_arr),
+        static_cast<const googlesql::Type*>(bytes_arr)}) {
+    token.emplace_back(tok, FunctionArgumentTypeList{{v, pos("value")}}, nullptr);
+  }
+  add("token", std::move(token), false);
+
+  std::vector<FunctionSignature> number;
+  for (const googlesql::Type* ty : {i64, t::Uint64Type(), f64}) {
+    FunctionArgumentTypeList opts = {
+        {str, opt("comparison_type")}, {str, opt("algorithm")},
+        {ty, opt("min")},              {ty, opt("max")},
+        {ty, opt("granularity")},      {i64, opt("tree_base")},
+        {i64, opt("ieee_precision")}};
+    number.emplace_back(tok, with({{ty, req("value", false)}}, opts), nullptr);
+    const googlesql::ArrayType* arr = nullptr;
+    if (types->MakeArrayType(ty, &arr).ok()) {
+      number.emplace_back(tok, with({{arr, req("value", false)}}, opts), nullptr);
+    }
+  }
+  add("tokenize_number", std::move(number), false);
+  add("tokenize_bool", {FunctionSignature(tok, {{b, req("value", false)}}, nullptr)},
+      true);
+
+  auto string_or_array = [&](const FunctionArgumentTypeList& opts) {
+    return std::vector<FunctionSignature>{
+        FunctionSignature(tok, with({{str, req("value", false)}}, opts), nullptr),
+        FunctionSignature(tok, with({{str_arr, req("value", false)}}, opts),
+                          nullptr)};
+  };
+  add("tokenize_fulltext",
+      string_or_array({{str, opt("language_tag", false)},
+                       {str, opt("content_type")},
+                       {str, opt("token_category")}}),
+      false);
+  add("tokenize_substring",
+      string_or_array({{i64, opt("ngram_size_max")},
+                       {i64, opt("ngram_size_min")},
+                       {b, opt("support_relative_search")},
+                       {str, opt("content_type")},
+                       {str_arr, opt("relative_search_types")},
+                       {b, opt("remove_diacritics")},
+                       {b, opt("short_tokens_only_for_anchors")},
+                       {str, opt("language_tag", false)}}),
+      false);
+  add("tokenlist_concat",
+      {FunctionSignature(tok, {{tok_arr, req("tokens", false)}}, nullptr)}, false);
+  add("search",
+      {FunctionSignature(b,
+                         {{tok, req("tokens", false)},
+                          {str, req("query")},
+                          {b, opt("enhance_query")},
+                          {str, opt("language_tag")},
+                          {str, opt("dialect")},
+                          {str, opt("dictionary")}},
+                         nullptr)},
+      false);
+  add("search_substring",
+      {FunctionSignature(b,
+                         {{tok, req("tokens", false)},
+                          {str, req("query")},
+                          {str, opt("relative_search_type")},
+                          {str, opt("language_tag")}},
+                         nullptr)},
+      false);
+  FunctionArgumentTypeList score_tail = {{b, opt("enhance_query")},
+                                         {str, opt("language_tag")},
+                                         {str, opt("dialect")},
+                                         {js, opt("options", false)},
+                                         {str, opt("dictionary")}};
+  add("score",
+      {FunctionSignature(f64, with({{tok, req("tokens", false)}, {str, req("query")}},
+                                   score_tail),
+                         nullptr),
+       FunctionSignature(f64, with({{tok, req("tokens", false)}, {bytes, req("query")}},
+                                   score_tail),
+                         nullptr)},
+      false);
+  add("snippet",
+      {FunctionSignature(jsonb,
+                         {{str, req("value", false)},
+                          {str, req("query")},
+                          {b, opt("enhance_query")},
+                          {str, opt("language_tag")},
+                          {i64, opt("max_snippet_width", false)},
+                          {i64, opt("max_snippets", false)},
+                          {str, opt("content_type")},
+                          {str, opt("dictionary")}},
+                         nullptr)},
+      false);
+  add("tokenize_ngrams",
+      string_or_array({{i64, opt("ngram_size_max")},
+                       {i64, opt("ngram_size_min")},
+                       {b, opt("remove_diacritics")}}),
+      false);
+  add("search_ngrams",
+      {FunctionSignature(b,
+                         {{tok, req("tokens", false)},
+                          {str, req("ngrams_query")},
+                          {i64, opt("min_ngrams")},
+                          {f64, opt("min_ngrams_percent")},
+                          {str, opt("language_tag")}},
+                         nullptr)},
+      true);
+  add("score_ngrams",
+      {FunctionSignature(f64,
+                         {{tok, req("tokens", false)},
+                          {str, req("ngrams_query")},
+                          {str, opt("algorithm")},
+                          {str, opt("language_tag")}},
+                         nullptr)},
+      true);
+  add("tokenize_jsonb",
+      {FunctionSignature(tok, {{jsonb, req("value", false)}}, nullptr)}, false);
+}
+
 Functions* Build(googlesql::TypeFactory* type_factory,
                  const std::string& catalog_name) {
   auto* f = new Functions();
@@ -317,6 +487,7 @@ Functions* Build(googlesql::TypeFactory* type_factory,
     std::string name = absl::AsciiStrToLower(tvf->FullName());
     f->tvfs[name] = std::move(tvf);
   }
+  AddSearchFunctions(*f, type_factory, catalog_name);
   return f;
 }
 

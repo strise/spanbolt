@@ -3088,6 +3088,10 @@ impl<'c> Planner<'c> {
                         && si.columns.iter().any(|c| c.eq_ignore_ascii_case(&column))
                 })
                 .collect();
+            // In a PostgreSQL database Cloud Spanner gives its general answer here too.
+            if indexes.is_empty() && schema.dialect == spanbolt_ddl::Dialect::PostgreSql {
+                return Err(not_supported_in_query(name));
+            }
             if indexes.is_empty() {
                 let col = cr
                     .column
@@ -3143,6 +3147,9 @@ impl<'c> Planner<'c> {
                 if let Some(scan) = scan
                     && self.search_rules.scans[scan].base_table_only
                 {
+                    if self.cat.schema.dialect == spanbolt_ddl::Dialect::PostgreSql {
+                        return Err(not_supported_in_query(name));
+                    }
                     let col = arg.and_then(column_name).unwrap_or_default();
                     return Err(Error::invalid_argument(format!(
                         "{} cannot be used because there is no search index indexing the column {col}, or the query is executed with base table only hint.",

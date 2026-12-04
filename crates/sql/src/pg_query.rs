@@ -39,9 +39,37 @@ fn prod_message(mut e: Error, emulator: bool) -> Error {
         return Error::invalid_argument(m);
     }
     if !emulator {
-        e.message = prod_multiline(&e.message);
+        e.message = prod_multiline(&prod_type_names(&e.message));
     }
     e
+}
+
+/// Production names the TOKENLIST type `spanner.tokenlist` in the argument list of a function
+/// that doesn't exist (`function spanner.search(spanner.tokenlist) does not exist`).
+fn prod_type_names(message: &str) -> String {
+    let Some(rest) = message.strip_prefix("[ERROR] function ") else {
+        return message.to_string();
+    };
+    let (Some(open), Some(close)) = (rest.find('('), rest.find(") does not exist")) else {
+        return message.to_string();
+    };
+    if close < open {
+        return message.to_string();
+    }
+    let args: Vec<String> = rest[open + 1..close]
+        .split(", ")
+        .map(|a| match a.rsplit_once(' ') {
+            Some((name, "tokenlist")) => format!("{name} spanner.tokenlist"),
+            None if a == "tokenlist" => "spanner.tokenlist".to_string(),
+            _ => a.to_string(),
+        })
+        .collect();
+    format!(
+        "[ERROR] function {}({}{}",
+        &rest[..open],
+        args.join(", "),
+        &rest[close..]
+    )
 }
 
 /// Production's form of a PostgreSQL error message: C-escaped when it spans lines.

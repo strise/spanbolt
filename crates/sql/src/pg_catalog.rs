@@ -50,7 +50,8 @@ fn split(name: &str) -> (&str, &str) {
     name.split_once('.').unwrap_or(("public", name))
 }
 
-/// The rows of `pg_catalog.<view>`, or `None` for the views without oids.
+/// The rows of `pg_catalog.<view>`, or `None` for the views without oids. Queues have none: both
+/// list only tables (a queue's backing table isn't one).
 pub(crate) fn rows(cat: &SqlCatalog, view: &str) -> Option<Vec<Named>> {
     let o = Oids {
         schema: &cat.schema,
@@ -257,7 +258,7 @@ fn attribute_row(relid: i64, name: &str, ty: Option<&ColumnType>, num: i64, f: F
 }
 
 fn attrdef(o: &Oids, out: &mut Vec<Named>) {
-    for t in o.schema.tables.values() {
+    for t in o.schema.tables.values().filter(|t| !t.is_queue()) {
         let Some(rel) = o.get(&oids::table_key(&t.name)) else {
             continue;
         };
@@ -306,7 +307,7 @@ fn view_columns(cat: &SqlCatalog) -> HashMap<String, Vec<(String, Option<ColumnT
 
 fn attribute(cat: &SqlCatalog, o: &Oids, out: &mut Vec<Named>) {
     let schema = o.schema;
-    for t in schema.tables.values() {
+    for t in schema.tables.values().filter(|t| !t.is_queue()) {
         let (Some(rel), Some(pk)) = (
             o.get(&oids::table_key(&t.name)),
             o.get(&oids::pk_index_key(&t.name)),
@@ -417,7 +418,7 @@ fn class_row(
 
 fn class(cat: &SqlCatalog, o: &Oids, out: &mut Vec<Named>) {
     let schema = o.schema;
-    for t in schema.tables.values() {
+    for t in schema.tables.values().filter(|t| !t.is_queue()) {
         let (Some(ns), Some(rel), Some(pk)) = (
             o.namespace_of(&t.name),
             o.get(&oids::table_key(&t.name)),
@@ -497,7 +498,7 @@ fn class(cat: &SqlCatalog, o: &Oids, out: &mut Vec<Named>) {
 
 fn constraint(o: &Oids, out: &mut Vec<Named>) {
     let schema = o.schema;
-    for t in schema.tables.values() {
+    for t in schema.tables.values().filter(|t| !t.is_queue()) {
         let (Some(ns), Some(rel)) = (o.namespace_of(&t.name), o.get(&oids::table_key(&t.name)))
         else {
             continue;
@@ -562,7 +563,7 @@ fn constraint(o: &Oids, out: &mut Vec<Named>) {
 
 fn index(o: &Oids, out: &mut Vec<Named>) {
     let schema = o.schema;
-    for t in schema.tables.values() {
+    for t in schema.tables.values().filter(|t| !t.is_queue()) {
         let Some(rel) = o.get(&oids::table_key(&t.name)) else {
             continue;
         };

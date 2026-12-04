@@ -163,12 +163,7 @@ fn prod_value_error(
             None => e,
         };
     }
-    let expected = match ty {
-        ColumnType::Bytes(_) => "Base64 encoded BYTES".to_string(),
-        ColumnType::Proto(_) => "Base64 encoded PROTO".to_string(),
-        ColumnType::Enum(_) => "ENUM".to_string(),
-        t => spanbolt_storage::value::type_name(t),
-    };
+    let expected = expected_type(ty);
     Error::failed_precondition(format!(
         "Invalid value for column {} in table {}: Expected {expected}.",
         cols.names.get(i).copied().unwrap_or_default(),
@@ -274,20 +269,148 @@ fn prod_decode_error(
         _ => {}
     }
     let expected = match elem {
-        ColumnType::Bytes(_) => "Base64 encoded BYTES".to_string(),
-        ColumnType::Proto(_) => "Base64 encoded PROTO".to_string(),
-        ColumnType::Enum(_) => "ENUM".to_string(),
         ColumnType::Bool
         | ColumnType::Int64
         | ColumnType::Float32
         | ColumnType::Float64
         | ColumnType::Date
-        | ColumnType::Timestamp => spanbolt_storage::value::type_name(elem),
+        | ColumnType::Timestamp
+        | ColumnType::Bytes(_)
+        | ColumnType::Proto(_)
+        | ColumnType::Enum(_) => expected_type(elem),
         _ => return None,
     };
     Some(Error::failed_precondition(format!(
         "Invalid value for column {column} in table {table}: Expected {expected}."
     )))
+}
+
+/// The type production Spanner says it expected for a value that doesn't decode as `ty`.
+fn expected_type(ty: &ColumnType) -> String {
+    match ty {
+        ColumnType::Bytes(_) => "Base64 encoded BYTES".to_string(),
+        ColumnType::Proto(_) => "Base64 encoded PROTO".to_string(),
+        ColumnType::Enum(_) => "ENUM".to_string(),
+        t => spanbolt_storage::value::type_name(t),
+    }
+}
+
+/// The key columns of the queue `tm` as Send and Ack errors name them: the queue in the
+/// emulator; Cloud Spanner names its backing table, `_Queue_Data_<queue>`.
+fn queue_key<'a>(
+    tm: &'a spanbolt_storage::TableMeta,
+    backing: &'a str,
+    prod: bool,
+) -> KeyColumns<'a> {
+    KeyColumns {
+        name: if prod { backing } else { &tm.name },
+        table: backing.to_string(),
+        names: tm.pk.iter().map(|&c| tm.columns[c].name.as_str()).collect(),
+        types: tm.key_types(),
+    }
+}
+
+/// Decodes a Send or Ack key: one part per key column of the queue.
+fn queue_point_key(
+    list: &prost_types::ListValue,
+    cols: &KeyColumns<'_>,
+    prod: bool,
+) -> spanbolt_storage::Result<Vec<spanbolt_storage::Value>> {
+    decode_point_key(list, &cols.types, cols.name, prod).map_err(|e| {
+        if prod && list.values.len() == cols.types.len() {
+            prod_value_error(list, cols, e)
+        } else {
+            e
+        }
+    })
+}
+
+/// A Send as an insert into its queue: the key, the payload and, when given, the deliver time
+/// (else the write's time, DeliverTime's default). Cloud Spanner (`prod`) replaces a deliver time
+/// in the past with the time of the write; the emulator keeps it. `prod` also words errors as
+/// Cloud Spanner does: payload errors name the request's struct field.
+pub fn send(
+    cat: &spanbolt_storage::Catalog,
+    s: &pb::mutation::Send,
+    prod: bool,
+) -> spanbolt_storage::Result<spanbolt_storage::Mutation> {
+    use prost_types::value::Kind;
+    use spanbolt_storage::{Error, Value};
+    let t = spanbolt_storage::lookup_queue(cat, &s.queue)?;
+    let tm = cat.table(t);
+    let payload_col = tm
+        .column("payload")
+        .ok_or_else(|| Error::internal(format!("Queue {} has no payload column", tm.name)))?;
+    let null = prost_types::Value {
+        kind: Some(Kind::NullValue(0)),
+    };
+    let payload = s.payload.as_ref().unwrap_or(&null);
+    let payload_ty = &tm.columns[payload_col].ty;
+    if prod {
+        let field = |what: &str| {
+            Error::invalid_argument(format!(
+                "Invalid value for struct field payload: Expected {what}."
+            ))
+        };
+        if matches!(payload.kind, None | Some(Kind::NullValue(_))) {
+            return Err(field("non-null value"));
+        }
+        if spanbolt_storage::wire::decode(payload, payload_ty).is_err() {
+            return Err(field(&expected_type(payload_ty)));
+        }
+    }
+    let backing = format!("_Queue_Data_{}", tm.name);
+    let cols = queue_key(tm, &backing, prod);
+    // A commit timestamp key part is filled in at commit, like a write's.
+    let mut list = s.key.clone().unwrap_or_default();
+    let mut commit_ts_cells = Vec::new();
+    for (i, &c) in tm.pk.iter().enumerate() {
+        let sentinel = matches!(
+            list.values.get(i).and_then(|v| v.kind.as_ref()),
+            Some(Kind::StringValue(v)) if v == spanbolt_storage::value::COMMIT_TIMESTAMP_SENTINEL
+        );
+        if sentinel && tm.columns[c].allow_commit_timestamp {
+            list.values[i] = null.clone();
+            commit_ts_cells.push((0, i));
+        }
+    }
+    let mut row = queue_point_key(&list, &cols, prod)?;
+    row.push(spanbolt_storage::wire::decode(payload, payload_ty)?);
+    let mut columns = tm.pk.clone();
+    columns.push(payload_col);
+    if let Some(dt) = &s.deliver_time {
+        let ts = Timestamp::from_proto(dt)
+            .ok_or_else(|| Error::invalid_argument("Invalid deliver_time."))?;
+        if !(prod && ts < Timestamp::system_now()) {
+            columns.push(tm.columns.len() - 1);
+            row.push(Value::Timestamp(ts));
+        }
+    }
+    Ok(spanbolt_storage::Mutation::Write {
+        kind: spanbolt_storage::WriteKind::Insert,
+        table: t,
+        columns,
+        rows: vec![row],
+        commit_ts_cells,
+    })
+}
+
+/// An Ack: deletes the message at its key, which must exist unless `ignore_not_found`.
+pub fn ack(
+    cat: &spanbolt_storage::Catalog,
+    a: &pb::mutation::Ack,
+    prod: bool,
+) -> spanbolt_storage::Result<spanbolt_storage::Mutation> {
+    let t = spanbolt_storage::lookup_queue(cat, &a.queue)?;
+    let tm = cat.table(t);
+    let backing = format!("_Queue_Data_{}", tm.name);
+    let list = a.key.clone().unwrap_or_default();
+    let key = queue_point_key(&list, &queue_key(tm, &backing, prod), prod)?;
+    Ok(spanbolt_storage::Mutation::Ack {
+        table: t,
+        key,
+        ignore_not_found: a.ignore_not_found,
+    })
 }
 
 /// Whether `v` has the wire kind of a PG.NUMERIC value: text, or for an array a list of text

@@ -81,6 +81,9 @@ pub struct TableMeta {
     /// In a PostgreSQL database: its schema expressions are spanner_pg's GoogleSQL translation,
     /// which calls `pg.*` functions.
     pub postgresql: bool,
+    /// A queue (`CREATE QUEUE`): its last column is DeliverTime. Mutations other than Send and
+    /// Ack don't see it, and DML refuses UPDATE and upserts on it.
+    pub queue: bool,
 }
 
 impl TableMeta {
@@ -400,6 +403,16 @@ impl Catalog {
                     .iter()
                     .any(|c| c.default.is_some() || c.expr.is_some() || c.identity);
             let (generated_order, inputs) = generated_order(&columns, &by_name);
+            // The Read API also finds a PostgreSQL queue's `deliver_time` as DeliverTime.
+            if t.deliver_time().is_some() {
+                let last = columns.len() - 1;
+                by_name
+                    .entry(spanbolt_ddl::DELIVER_TIME_COLUMN.to_string())
+                    .or_insert(last);
+                by_name
+                    .entry(spanbolt_ddl::DELIVER_TIME_COLUMN.to_ascii_lowercase())
+                    .or_insert(last);
+            }
             let id = cat.tables.len();
             cat.table_ids.insert(t.name.clone(), id);
             cat.table_ids.insert(t.name.to_ascii_lowercase(), id);
@@ -420,6 +433,7 @@ impl Catalog {
                 inputs,
                 proto_bundle: bundle.clone().filter(|_| computed),
                 postgresql: schema.dialect == spanbolt_ddl::Dialect::PostgreSql,
+                queue: t.is_queue(),
             });
         }
         for t in schema.tables.values() {

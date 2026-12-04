@@ -1031,8 +1031,9 @@ impl Schema {
     /// The name for an unnamed constraint: `FK_<table>_<referenced table>` (or `CK_<table>` for a
     /// check) with a fingerprint and the first sequence number whose name is free in the schema
     /// and in `taken` (names already given out by the same statement). The emulator's
-    /// (`compat`) puts a table's schema in front (`sch.FK_T_R`); Cloud Spanner's has none and keeps
-    /// the referenced table's schema in the base ([`names::spanner_base_name`]).
+    /// (`compat`) puts a table's schema in front (`sch.FK_T_R`); Cloud Spanner's has none, keeps
+    /// the referenced table's schema in the base ([`names::spanner_base_name`]) and fits a
+    /// PostgreSQL database's names in 63 bytes.
     fn generated_name(
         &self,
         table: &Table,
@@ -1042,6 +1043,11 @@ impl Schema {
     ) -> String {
         let free =
             |n: &str| !self.name_taken(n) && !taken.iter().any(|t| t.eq_ignore_ascii_case(n));
+        let max = if self.dialect == Dialect::PostgreSql {
+            names::MAX_PG_IDENTIFIER
+        } else {
+            names::MAX_IDENTIFIER
+        };
         match fk {
             Some(fk) => {
                 let referenced = if fk.ref_table.eq_ignore_ascii_case(&table.name) {
@@ -1054,15 +1060,15 @@ impl Schema {
                     names::foreign_key_name(&table.name, referenced, |n| !free(n))
                 } else {
                     let base = names::spanner_base_name("FK", &table.name, Some(referenced));
-                    names::sequenced_name(&base, |n| !free(n))
+                    names::sequenced_name_within(&base, max, |n| !free(n))
                 }
             }
             None if compat => names::check_name(&table.name, |n| !free(n)),
-            None => {
-                names::sequenced_name(&names::spanner_base_name("CK", &table.name, None), |n| {
-                    !free(n)
-                })
-            }
+            None => names::sequenced_name_within(
+                &names::spanner_base_name("CK", &table.name, None),
+                max,
+                |n| !free(n),
+            ),
         }
     }
 

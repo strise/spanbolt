@@ -116,3 +116,49 @@ expect:
 expect@spanner:
   error: OUT_OF_RANGE
   message: Check constraint `sch1.c`.`CK_c_47F9D91F8157161C_1` is violated for key (2)
+
+# A PostgreSQL identifier has at most 63 bytes: Cloud Spanner cuts generated names to fit them.
+case long_table_names
+ddl:
+  CREATE TABLE tttttttttttttttttttttttttttttttttttttttttttt (id bigint PRIMARY KEY, pid bigint REFERENCES p2 (id), CHECK (id > 0));
+  CREATE TABLE wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww (id bigint PRIMARY KEY, pid bigint REFERENCES p2 (id), CHECK (id > 0))
+query:
+  SELECT table_name, constraint_name, constraint_type FROM information_schema.table_constraints WHERE constraint_type IN ('FOREIGN KEY', 'CHECK') AND constraint_name NOT LIKE 'CK_IS_NOT_NULL_%' AND length(table_name) > 40 ORDER BY 1, 2
+expect:
+  columns: table_name STRING, constraint_name STRING, constraint_type STRING
+  ["tttttttttttttttttttttttttttttttttttttttttttt","CK_tttttttttttttttttttttttttttttttttttttttttttt_22210CE8EF48892B_1","CHECK"]
+  ["tttttttttttttttttttttttttttttttttttttttttttt","FK_tttttttttttttttttttttttttttttttttttttttttttt_p2_B64861DAA4EDF08C_1","FOREIGN KEY"]
+  ["wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww","CK_wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww_E4A8F93DFB0D714B_1","CHECK"]
+  ["wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww","FK_wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww_p2_0E04CD201C775E30_1","FOREIGN KEY"]
+expect@spanner:
+  columns: table_name STRING, constraint_name STRING, constraint_type STRING
+  ["tttttttttttttttttttttttttttttttttttttttttttt","CK_ttttttttttttttttttttttttttttttttttttttttt_53324C4A405C5014_1","CHECK"]
+  ["tttttttttttttttttttttttttttttttttttttttttttt","FK_ttttttttttttttttttttttttttttttttttttttttt_357D7C1E3274751B_1","FOREIGN KEY"]
+  ["wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww","CK_wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww_030342E6DAF270D3_1","CHECK"]
+  ["wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww","FK_wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww_CD95DCBFCC5CA2AF_1","FOREIGN KEY"]
+query:
+  SELECT table_name, index_name FROM information_schema.indexes WHERE spanner_is_managed = 'YES' AND length(table_name) > 40 ORDER BY 1, 2
+expect:
+  columns: table_name STRING, index_name STRING
+  ["tttttttttttttttttttttttttttttttttttttttttttt","IDX_tttttttttttttttttttttttttttttttttttttttttttt_pid_N_142FB3BEE0B8A59B"]
+  ["wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww","IDX_wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww_pid_N_1FF4CE5D53286C9F"]
+expect@spanner:
+  columns: table_name STRING, index_name STRING
+  ["tttttttttttttttttttttttttttttttttttttttttttt","IDX_tttttttttttttttttttttttttttttttttttttttttttt_pid_N_2A04CDD49FC27240"]
+  ["wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww","IDX_wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww_pid_N_CDD5E6F7934E9385"]
+insert wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww cols=id,pid:
+  [1, 5]
+expect:
+  error: FAILED_PRECONDITION
+  message: Foreign key `FK_wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww_p2_0E04CD201C775E30_1` constraint violation on table `wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww`. Cannot find referenced key `{Int64(5)}` in table `p2`.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Foreign key constraint `FK_wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww_CD95DCBFCC5CA2AF_1` is violated on table `wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww`. Cannot find referenced values in p2(id).
+insert wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww cols=id,pid:
+  [-1, null]
+expect:
+  error: OUT_OF_RANGE
+  message: Check constraint `wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww`.`CK_wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww_E4A8F93DFB0D714B_1` is violated for key {Int64(-1)}
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Check constraint `wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww`.`CK_wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww_030342E6DAF270D3_1` is violated for key (-1)

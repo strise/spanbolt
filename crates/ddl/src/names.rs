@@ -54,11 +54,16 @@ pub fn make_fingerprint(signature: &str) -> String {
 
 /// The emulator's `MakeName`: `base_suffix`, with `base` cut so the whole fits in 128 bytes.
 pub fn make_name(base: &str, suffix: &str) -> String {
+    make_name_within(base, suffix, MAX_IDENTIFIER)
+}
+
+/// [`make_name`] cut to fit `max` bytes.
+fn make_name_within(base: &str, suffix: &str, max: usize) -> String {
     let len = base.len() + 1 + suffix.len();
     let mut base = base;
-    if len > MAX_IDENTIFIER {
+    if len > max {
         base = base
-            .get(..base.len().saturating_sub(len - MAX_IDENTIFIER))
+            .get(..base.len().saturating_sub(len - max))
             .unwrap_or("");
         base = base.strip_suffix('_').unwrap_or(base);
     }
@@ -82,12 +87,21 @@ pub fn make_base_name(prefix: &str, names: &[&str]) -> String {
 /// The emulator's `GenerateSequencedName`: `base_<fingerprint>_<n>` for the first `n` from 1 whose
 /// name `taken` says is free.
 pub fn sequenced_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
+    sequenced_name_within(base, MAX_IDENTIFIER, taken)
+}
+
+/// [`sequenced_name`] cut to fit `max` bytes: Cloud Spanner cuts a PostgreSQL database's
+/// generated constraint names to PostgreSQL's 63-byte identifiers, fingerprinting the uncut base.
+pub fn sequenced_name_within(base: &str, max: usize, taken: impl Fn(&str) -> bool) -> String {
     let fp = make_fingerprint(base);
     (1u64..)
-        .map(|n| make_name(base, &format!("{fp}_{n}")))
+        .map(|n| make_name_within(base, &format!("{fp}_{n}"), max))
         .find(|name| !taken(name))
         .expect("an unused sequence number")
 }
+
+/// The longest PostgreSQL identifier, in bytes.
+pub const MAX_PG_IDENTIFIER: usize = 63;
 
 /// Name of an unnamed foreign key from `table` to `ref_table` (canonical table names).
 pub fn foreign_key_name(table: &str, ref_table: &str, taken: impl Fn(&str) -> bool) -> String {
@@ -350,6 +364,20 @@ mod tests {
         );
         assert_eq!(spanner_base_name("FK", "sch1.c2", Some("p2")), "FK_c2_p2");
         assert_eq!(spanner_base_name("CK", "sch1.c", None), "CK_c");
+    }
+
+    // conformance/cases/pg/generated_names_schemas.case, long_table_names: Cloud Spanner cuts the
+    // base from its end, the referenced table first.
+    #[test]
+    fn postgresql_names_fit_63_bytes() {
+        let t = "t".repeat(44);
+        let base = spanner_base_name("FK", &t, Some("p2"));
+        let name = sequenced_name_within(&base, MAX_PG_IDENTIFIER, |_| false);
+        assert_eq!(name.len(), MAX_PG_IDENTIFIER);
+        assert!(
+            name.starts_with(&format!("FK_{}_", "t".repeat(41))),
+            "{name}"
+        );
     }
 
     #[test]

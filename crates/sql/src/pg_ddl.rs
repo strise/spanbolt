@@ -1208,8 +1208,9 @@ fn starts_with_with(query: &str) -> bool {
 
 /// Translates the expressions `t` declares that have PostgreSQL text and no GoogleSQL yet, over
 /// a catalog holding `t` alone (as the emulator does). In `production` a CHECK that doesn't
-/// translate fails with Cloud Spanner's message.
-fn translate_table(t: &mut Table, production: bool) -> Result<()> {
+/// translate fails with Cloud Spanner's message. Timestamp literals fold in `time_zone`
+/// (America/Los_Angeles when None).
+fn translate_table(t: &mut Table, production: bool, time_zone: Option<&str>) -> Result<()> {
     let pending = t.columns.iter().any(|c| {
         c.origin.is_some() && column_expr(c).is_some_and(str::is_empty)
             || c.on_update.as_deref().is_some_and(pending_on_update)
@@ -1220,7 +1221,10 @@ fn translate_table(t: &mut Table, production: bool) -> Result<()> {
     if !pending {
         return Ok(());
     }
-    let cat = catalog(&[t])?;
+    let mut cat = catalog(&[t])?;
+    if let Some(tz) = time_zone {
+        cat.set_time_zone(tz).map_err(map_error)?;
+    }
     let name = t.name.clone();
     let translate = |text: &str| cat.pg_translate_expression(&name, text).map_err(map_error);
     for c in &mut t.columns {
@@ -1310,8 +1314,11 @@ fn column_expr(c: &Column) -> Option<&str> {
 }
 
 fn translate_expressions(schema: &Schema, stmt: &mut Statement, production: bool) -> Result<()> {
+    // The emulator folds timestamp literals in the database's time zone; Cloud Spanner in
+    // America/Los_Angeles (`pg/time_zone/database_time_zone_schema_literals`).
+    let tz = schema.default_time_zone().filter(|_| !production);
     match stmt {
-        Statement::CreateTable { table, .. } => translate_table(table, production),
+        Statement::CreateTable { table, .. } => translate_table(table, production, tz),
         Statement::AlterTable {
             table: name,
             action,
@@ -1329,7 +1336,7 @@ fn translate_expressions(schema: &Schema, stmt: &mut Statement, production: bool
                     t.columns.retain(|c| c.name != column.name);
                     t.columns.push(column.clone());
                     t.checks.clear();
-                    translate_table(&mut t, production)?;
+                    translate_table(&mut t, production, tz)?;
                     if let Some(c) = t.columns.pop() {
                         *column = c;
                     }
@@ -1346,7 +1353,7 @@ fn translate_expressions(schema: &Schema, stmt: &mut Statement, production: bool
                         return Ok(());
                     };
                     t.columns[i] = column.clone();
-                    translate_table(&mut t, production)?;
+                    translate_table(&mut t, production, tz)?;
                     *column = t.columns.swap_remove(i);
                 }
                 AlterTable::SetColumnOnUpdate {
@@ -1362,7 +1369,7 @@ fn translate_expressions(schema: &Schema, stmt: &mut Statement, production: bool
                         c.origin = None;
                     }
                     t.checks = vec![check.clone()];
-                    translate_table(&mut t, production)?;
+                    translate_table(&mut t, production, tz)?;
                     if let Some(c) = t.checks.pop() {
                         *check = c;
                     }

@@ -1,0 +1,8 @@
+{"name":"pg/ddl_float32_keys/alter_column_type_to_real_in_key","status":"pass"}
+{"name":"pg/ddl_float32_keys/index_include","status":"pass"}
+{"name":"pg/ddl_float32_keys/index_key","status":"pass"}
+{"name":"pg/ddl_float32_keys/index_key_second","status":"pass"}
+{"name":"pg/ddl_float32_keys/primary_key","status":"pass"}
+{"name":"pg/ddl_float32_keys/primary_key_float8_ok","status":"pass"}
+{"name":"pg/ddl_float32_keys/primary_key_table_constraint","status":"pass"}
+{"name":"pg/ddl_float32_keys/unique_index_key","status":"pass"}

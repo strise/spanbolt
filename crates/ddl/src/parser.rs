@@ -1289,9 +1289,10 @@ impl<'a> Parser<'a> {
     fn check_change_stream_options(&self, options: &[(String, String)]) -> R<()> {
         for (k, v) in options {
             let supported = match k.as_str() {
-                "retention_period" | "value_capture_type" => (v == "NULL" || v.starts_with('\''))
-                    .then_some(())
-                    .ok_or("strings and NULL"),
+                "retention_period" | "value_capture_type" | "partition_mode" => (v == "NULL"
+                    || v.starts_with('\''))
+                .then_some(())
+                .ok_or("strings and NULL"),
                 "exclude_ttl_deletes"
                 | "exclude_insert"
                 | "exclude_update"
@@ -1458,7 +1459,11 @@ impl<'a> Parser<'a> {
             let name = self.locality_group_name()?;
             self.expect_kw("SET")?;
             let options = self.locality_group_options()?;
-            return Ok(Statement::AlterLocalityGroup { name, options });
+            return Ok(Statement::AlterLocalityGroup {
+                name,
+                options,
+                if_exists: false,
+            });
         }
         if self.eat_kw("SEQUENCE") {
             // The emulator accepts IF EXISTS here; Cloud Spanner's GoogleSQL parser doesn't.
@@ -1848,7 +1853,7 @@ impl ChangeStream {
     /// As production's GetDatabaseDdl prints it: `FOR` on its own line, and one option per line
     /// in production's order.
     pub(crate) fn to_ddl_production(&self) -> String {
-        const ORDER: [&str; 7] = [
+        const ORDER: [&str; 8] = [
             "value_capture_type",
             "retention_period",
             "exclude_insert",
@@ -1856,6 +1861,7 @@ impl ChangeStream {
             "exclude_delete",
             "allow_txn_exclusion",
             "exclude_ttl_deletes",
+            "partition_mode",
         ];
         let mut s = format!("CREATE CHANGE STREAM {}", quote_path(&self.name));
         if let Some(target) = self.target_sql() {

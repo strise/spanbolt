@@ -729,6 +729,10 @@ impl Schema {
                 v
             }
             Statement::CreateIndex { index, .. } => index.locality_group.iter().cloned().collect(),
+            Statement::AlterIndex {
+                action: AlterIndex::SetLocalityGroup(Some(g)),
+                ..
+            } => vec![g.clone()],
             Statement::AlterTable { action, .. } => match action {
                 AlterTable::AddColumn { column, .. } | AlterTable::AlterColumn { column } => {
                     cols(std::slice::from_ref(column))
@@ -767,7 +771,9 @@ impl Schema {
                 .find(|(n, v)| n.eq_ignore_ascii_case(k) && v != "NULL")
                 .map(|(_, v)| v.as_str())
         };
-        if opt("storage") == Some("'hdd'") && opt("ssd_to_hdd_spill_timespan").is_some() {
+        // Storage defaults to HDD.
+        if opt("storage").is_none_or(|s| s == "'hdd'") && opt("ssd_to_hdd_spill_timespan").is_some()
+        {
             return Err(pre(format!(
                 "Locality Group {} has invalid storage option: hdd. If the ssd_to_hdd_spill_timespan is set, then the storage option is required to be \"ssd\".",
                 g.name
@@ -791,7 +797,12 @@ impl Schema {
         compat: bool,
     ) -> R<()> {
         let name = &group.name;
-        if self.locality_group(name).is_some() {
+        // `default` always exists, created or not.
+        if name.eq_ignore_ascii_case(DEFAULT_LOCALITY_GROUP) && compat {
+            return Err(pre("Default locality group cannot be created.".into()));
+        }
+        if self.locality_group(name).is_some() || name.eq_ignore_ascii_case(DEFAULT_LOCALITY_GROUP)
+        {
             // Production refuses even with IF NOT EXISTS.
             return match (compat, if_not_exists) {
                 (true, true) => Ok(()),
@@ -847,6 +858,15 @@ impl Schema {
     }
 
     fn drop_locality_group(&mut self, name: &str, if_exists: bool, compat: bool) -> R<()> {
+        if name.eq_ignore_ascii_case(DEFAULT_LOCALITY_GROUP) {
+            return Err(if compat {
+                pre("Default locality group cannot be dropped.".into())
+            } else {
+                inv(format!(
+                    "Cannot drop locality group {name} - it is still referenced."
+                ))
+            });
+        }
         let Some(i) = self.locality_group(name) else {
             // Production refuses even with IF EXISTS.
             return match (compat, if_exists) {
@@ -1119,7 +1139,7 @@ impl Schema {
                         k.column
                     )));
                 }
-                Some(c) if not_keyable(&c.ty) => {
+                Some(c) if not_keyable(&c.ty) || c.ty == ColumnType::Float32 => {
                     return Err(inv(format!(
                         "Column {}.{} has type {}, but is part of the primary key.",
                         t.name,
@@ -1617,6 +1637,18 @@ impl Schema {
                         .is_some_and(|r| r.column.eq_ignore_ascii_case(&column.name))
                 {
                     return Err(rdp_break(&old.name, &tname));
+                }
+                // Production checks the key's type before the type change.
+                if !compat
+                    && column.ty == ColumnType::Float32
+                    && t.primary_key
+                        .iter()
+                        .any(|p| p.column.eq_ignore_ascii_case(&column.name))
+                {
+                    return Err(inv(format!(
+                        "Column {}.{} has type FLOAT32, but is part of the primary key.",
+                        t.name, old.name
+                    )));
                 }
                 if !type_change_ok(&old.ty, &column.ty) {
                     let is_proto = |t: &ColumnType| {
@@ -2198,13 +2230,18 @@ impl Schema {
                     c.name
                 )));
             }
-            if !compat && matches!(c.ty, ColumnType::PgNumeric | ColumnType::PgJsonb) {
+            if !compat
+                && matches!(
+                    c.ty,
+                    ColumnType::PgNumeric | ColumnType::PgJsonb | ColumnType::Float32
+                )
+            {
                 return Err(pre(format!(
                     "Index {n} is defined on a column of unsupported type {}.",
                     base_type(&c.ty)
                 )));
             }
-            if not_keyable(&c.ty) {
+            if not_keyable(&c.ty) || c.ty == ColumnType::Float32 {
                 let msg = format!(
                     "Cannot reference {} {} in the creation of index {n}.",
                     base_type(&c.ty),
@@ -2442,17 +2479,28 @@ impl Schema {
                         o.column
                     )));
                 }
+                // Production checks the type before NOT NULL.
+                Some(c) if !compat && c.ty != ColumnType::Int64 => {
+                    return Err(pre(format!(
+                        "Column {} in search index {n} has invalid column type. Only integer type is supported in ORDER BY clause.",
+                        c.name
+                    )));
+                }
+                // The emulator calls FLOAT32 FLOAT here.
+                Some(c) if c.ty != ColumnType::Int64 => {
+                    let ty = match c.ty {
+                        ColumnType::Float32 => "FLOAT".to_string(),
+                        _ => base_type(&c.ty).to_string(),
+                    };
+                    return Err(inv(format!(
+                        "Search index {n} ordered by column {} with invalid type {ty}",
+                        c.name
+                    )));
+                }
                 Some(c) if !c.not_null => {
                     return Err(inv(format!(
                         "Column {} in search index {n} must be NOT NULL.",
                         c.name
-                    )));
-                }
-                Some(c) if c.ty != ColumnType::Int64 => {
-                    return Err(inv(format!(
-                        "Search index {n} ordered by column {} with invalid type {}",
-                        c.name,
-                        base_type(&c.ty)
                     )));
                 }
                 _ => {}
@@ -2541,6 +2589,11 @@ impl Schema {
             .resolve_table(&idx.table)
             .ok_or_else(|| table_not_found(&idx.table))?;
         match action {
+            AlterIndex::SetLocalityGroup(g) => {
+                if let Some(i) = self.indexes.get_mut(&k) {
+                    i.locality_group = g.clone();
+                }
+            }
             AlterIndex::AddStoredColumn(c) => {
                 let Some(col) = t.column_exact(c) else {
                     // Production looks the column up by its exact spelling; the emulator finds
@@ -2651,8 +2704,18 @@ impl Schema {
                 }
                 self.check_new_name(name, compat)?;
                 check_name(Obj::ChangeStream, name, compat)?;
-                let cs = ChangeStream::parse(&ddl)?;
+                let mut cs = ChangeStream::parse(&ddl)?;
                 self.validate_change_stream(&cs, compat)?;
+                // The emulator leaves `partition_mode = NULL` out of the stream it creates.
+                let null_mode = |(k, v): &(String, String)| {
+                    k.eq_ignore_ascii_case("partition_mode") && v.eq_ignore_ascii_case("NULL")
+                };
+                let ddl = if compat && cs.options.iter().any(null_mode) {
+                    cs.options.retain(|o| !null_mode(o));
+                    cs.to_ddl()
+                } else {
+                    ddl
+                };
                 self.opaque.push(OpaqueObject {
                     kind: kind.to_string(),
                     name: name.to_string(),
@@ -2667,8 +2730,12 @@ impl Schema {
                     )));
                 };
                 let mut cs = ChangeStream::parse(&self.opaque[i].ddl)?;
+                let before = partition_mode(&cs);
                 let written = cs.alter(&object.ddl, compat)?;
                 self.validate_change_stream(&cs, compat)?;
+                if let Some(w) = &written {
+                    check_partition_mode_change(&cs.name, before.as_deref(), w, compat)?;
+                }
                 let o = &mut self.opaque[i];
                 // The emulator prints the option list last written; its effective options merge.
                 let printed_options = match (written, &o.printed) {
@@ -3012,6 +3079,9 @@ impl Schema {
 
     fn apply_inner(&mut self, stmt: &Statement, compat: bool) -> R<()> {
         self.check_locality_refs(stmt, compat)?;
+        if compat {
+            emulator_unset_locality_group(stmt)?;
+        }
         let resolved = self.resolve_proto_columns(stmt, compat)?;
         let stmt = resolved.as_ref().unwrap_or(stmt);
         match stmt {
@@ -3324,8 +3394,17 @@ impl Schema {
                 group,
                 if_not_exists,
             } => self.create_locality_group(group, *if_not_exists, compat)?,
-            Statement::AlterLocalityGroup { name, options } => {
-                self.alter_locality_group(name, options, compat)?
+            Statement::AlterLocalityGroup {
+                name,
+                options,
+                if_exists,
+            } => {
+                // The emulator skips a missing group under IF EXISTS; production refuses.
+                let missing = self.locality_group(name).is_none()
+                    && !name.eq_ignore_ascii_case(DEFAULT_LOCALITY_GROUP);
+                if !(compat && *if_exists && missing) {
+                    self.alter_locality_group(name, options, compat)?
+                }
             }
             Statement::DropLocalityGroup { name, if_exists } => {
                 self.drop_locality_group(name, *if_exists, compat)?
@@ -3348,6 +3427,8 @@ impl Schema {
     pub fn apply_emulator_compat(&mut self, stmt: &Statement) -> Result<(), DdlError> {
         match stmt {
             Statement::AlterIndex { name, action } => {
+                self.check_locality_refs(stmt, true)?;
+                emulator_unset_locality_group(stmt)?;
                 self.alter_index(name, action, true)?;
                 self.version += 1;
                 Ok(())
@@ -3497,6 +3578,32 @@ fn sequences_read(expr: &str) -> Vec<String> {
 }
 
 /// A sequence's skip range must not be reversed.
+/// Setting a table's, column's or index's `locality_group` to NULL: production moves it back to
+/// the default group; the emulator fails a check on the option's value.
+fn emulator_unset_locality_group(stmt: &Statement) -> R<()> {
+    let unset = matches!(
+        stmt,
+        Statement::AlterTable {
+            action: AlterTable::SetOptions {
+                locality_group: None
+            } | AlterTable::SetColumnOptions {
+                locality_group: Some(None),
+                ..
+            },
+            ..
+        } | Statement::AlterIndex {
+            action: AlterIndex::SetLocalityGroup(None),
+            ..
+        }
+    );
+    if unset {
+        return Err(DdlError::Internal(
+            "GOOGLESQL_RET_CHECK failure (backend/schema/updater/schema_updater.cc:1349) false Option locality_group can only take string_value.".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn check_skip_range(seq: &Sequence, compat: bool) -> R<()> {
     let get = |k: &str| {
         seq.options
@@ -3632,6 +3739,43 @@ fn duration_secs(v: &str) -> Option<u64> {
     n.parse::<u64>().ok()?.checked_mul(unit)
 }
 
+/// A change stream's `partition_mode` values; the first is the default.
+const PARTITION_MODES: [&str; 2] = ["IMMUTABLE_KEY_RANGE", "MUTABLE_KEY_RANGE"];
+
+/// The `partition_mode` a change stream was created (or last set) with, if any.
+fn partition_mode(cs: &ChangeStream) -> Option<String> {
+    cs.options
+        .iter()
+        .find(|(k, _)| k == "partition_mode")
+        .and_then(|(_, v)| unquote(v))
+}
+
+/// `ALTER CHANGE STREAM ... SET OPTIONS` can't change `partition_mode` (NULL is the default,
+/// `IMMUTABLE_KEY_RANGE`), except that the emulator takes NULL as it is.
+fn check_partition_mode_change(
+    name: &str,
+    before: Option<&str>,
+    written: &[(String, String)],
+    compat: bool,
+) -> R<()> {
+    let Some((_, v)) = written.iter().find(|(k, _)| k == "partition_mode") else {
+        return Ok(());
+    };
+    let new = unquote(v);
+    if compat && new.is_none() {
+        return Ok(());
+    }
+    let old = before.unwrap_or(PARTITION_MODES[0]);
+    let new = new.as_deref().unwrap_or(PARTITION_MODES[0]);
+    if new == old {
+        return Ok(());
+    }
+    let msg = format!(
+        "Cannot alter partition_mode to a different value. A Change Stream of IMMUTABLE_KEY_RANGE (by default or created with partition_mode='IMMUTABLE_KEY_RANGE') cannot be altered with partition_mode='MUTABLE_KEY_RANGE' or vice versa. Change Stream {name} was created with partition_mode {old}."
+    );
+    Err(if compat { pre(msg) } else { inv(msg) })
+}
+
 /// `retention_period` and `value_capture_type` values. The emulator allows up to 7 days of
 /// retention, production 30.
 fn check_change_stream_options(cs: &ChangeStream, compat: bool) -> R<()> {
@@ -3679,11 +3823,28 @@ fn check_change_stream_options(cs: &ChangeStream, compat: bool) -> R<()> {
                 )
             }
         });
+    let partition = opt("partition_mode")
+        .filter(|v| !PARTITION_MODES.contains(&v.as_str()))
+        .map(|v| {
+            if compat {
+                format!(
+                    "Invalid partition_mode: {v}. Change Streams only support partition modes in IMMUTABLE_KEY_RANGE and MUTABLE_KEY_RANGE."
+                )
+            } else {
+                format!(
+                    "ChangeStream {name} has invalid partition_mode option: {v}. Invalid change stream partition_mode"
+                )
+            }
+        });
     // The emulator stops at the first bad option; Spanner lists them all, value_capture_type first.
     let errors: Vec<String> = if compat {
-        retention.or(capture).into_iter().collect()
+        retention.or(capture).or(partition).into_iter().collect()
     } else {
-        capture.into_iter().chain(retention).collect()
+        capture
+            .into_iter()
+            .chain(retention)
+            .chain(partition)
+            .collect()
     };
     if errors.is_empty() {
         Ok(())

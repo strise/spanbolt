@@ -446,6 +446,8 @@ pub enum Statement {
     AlterLocalityGroup {
         name: String,
         options: Vec<(String, String)>,
+        /// PostgreSQL's `ALTER LOCALITY GROUP IF EXISTS`, which only the emulator honours.
+        if_exists: bool,
     },
     DropLocalityGroup {
         name: String,
@@ -527,6 +529,8 @@ pub enum AlterSearchIndex {
 pub enum AlterIndex {
     AddStoredColumn(String),
     DropStoredColumn(String),
+    /// `SET OPTIONS (locality_group = ...)` (PostgreSQL `SET LOCALITY GROUP`); `None` for NULL.
+    SetLocalityGroup(Option<String>),
 }
 
 /// The schema of one database. Names are case-insensitive in Spanner; maps are keyed by lowercase

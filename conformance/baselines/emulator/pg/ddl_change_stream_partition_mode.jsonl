@@ -1,0 +1,13 @@
+{"name":"pg/ddl_change_stream_partition_mode/alter_add_to_stream_without","status":"pass"}
+{"name":"pg/ddl_change_stream_partition_mode/alter_different_value","status":"pass"}
+{"name":"pg/ddl_change_stream_partition_mode/alter_mutable_on_stream_without","status":"pass"}
+{"name":"pg/ddl_change_stream_partition_mode/alter_other_option_keeps_partition_mode","status":"pass"}
+{"name":"pg/ddl_change_stream_partition_mode/alter_reset","status":"pass"}
+{"name":"pg/ddl_change_stream_partition_mode/alter_same_value","status":"pass"}
+{"name":"pg/ddl_change_stream_partition_mode/create_bad_value","status":"pass"}
+{"name":"pg/ddl_change_stream_partition_mode/create_bool_value","status":"pass"}
+{"name":"pg/ddl_change_stream_partition_mode/create_immutable","status":"pass"}
+{"name":"pg/ddl_change_stream_partition_mode/create_lowercase_value","status":"pass"}
+{"name":"pg/ddl_change_stream_partition_mode/create_mutable","status":"pass"}
+{"name":"pg/ddl_change_stream_partition_mode/create_null_value","status":"pass"}
+{"name":"pg/ddl_change_stream_partition_mode/create_with_other_options","status":"pass"}

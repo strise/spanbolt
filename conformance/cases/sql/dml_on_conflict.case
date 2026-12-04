@@ -1,5 +1,5 @@
-# INSERT ... ON CONFLICT DO NOTHING and DO UPDATE. Inserts where two rows share a unique index key
-# are UNIMPLEMENTED with DO NOTHING: which one Cloud Spanner keeps follows no rule we found.
+# INSERT ... ON CONFLICT DO NOTHING and DO UPDATE. Which row DO NOTHING keeps when rows of one
+# statement share a unique index key: dml_on_conflict_duplicates.case.
 # Neither Spanner nor the emulator takes a null-filtered unique index as the conflict target (N).
 tags: sql dml
 schema:

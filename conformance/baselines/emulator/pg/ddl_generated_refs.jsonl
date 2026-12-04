@@ -1,0 +1,12 @@
+{"name":"pg/ddl_generated_refs/add_generated_referencing_generated","status":"pass"}
+{"name":"pg/ddl_generated_refs/add_virtual_referencing_virtual","status":"pass"}
+{"name":"pg/ddl_generated_refs/generated_references_generated","status":"pass"}
+{"name":"pg/ddl_generated_refs/generated_references_identity","status":"pass"}
+{"name":"pg/ddl_generated_refs/generated_references_later_generated","status":"pass"}
+{"name":"pg/ddl_generated_refs/stored_references_virtual","status":"pass"}
+{"name":"pg/ddl_generated_refs/virtual_generated","status":"pass"}
+{"name":"pg/ddl_generated_refs/virtual_generated_add_column","status":"pass"}
+{"name":"pg/ddl_generated_refs/virtual_information_schema","status":"pass"}
+{"name":"pg/ddl_generated_refs/virtual_references_stored","status":"pass"}
+{"name":"pg/ddl_generated_refs/virtual_references_virtual","status":"pass"}
+{"name":"pg/ddl_generated_refs/virtual_references_virtual_values","status":"pass"}

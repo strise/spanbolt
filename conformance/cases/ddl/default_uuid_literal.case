@@ -1,0 +1,44 @@
+# A STRING literal DEFAULT on a UUID column coerces to UUID, as for DATE and TIMESTAMP
+# (`default_coercion.case`); the PostgreSQL dialect's `uuid DEFAULT '...'` relies on it (#281).
+tags: ddl
+schema:
+  CREATE TABLE T (
+    K INT64 NOT NULL,
+  ) PRIMARY KEY (K)
+insert T cols=K:
+  [1]
+
+case uuid_string_literal
+ddl:
+  ALTER TABLE T ADD COLUMN U UUID DEFAULT ('00000000-0000-0000-0000-000000000001')
+expect:
+  ok
+expect@spanner:
+  same
+query:
+  SELECT CAST(U AS STRING) AS U FROM T
+expect:
+  columns: U STRING
+  ["00000000-0000-0000-0000-000000000001"]
+expect@spanner:
+  same
+
+case uuid_bad_string_literal
+ddl:
+  ALTER TABLE T ADD COLUMN U UUID DEFAULT ('nope')
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the default value of column `T`.`U`: Could not cast literal "nope" to type UUID [at 1:1]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error parsing default value expression \'\'nope\'\' from column \'U\' in table \'T\': Could not cast literal \"nope\" to type UUID [at 1:1]
+
+case uuid_string_expression
+ddl:
+  ALTER TABLE T ADD COLUMN U UUID DEFAULT (CONCAT('00000000-0000-0000-0000-', '000000000001'))
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the default value of column `T`.`U`: Expected type UUID; found STRING [at 1:1]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error parsing default value expression \'CONCAT(\'00000000-0000-0000-0000-\', \'000000000001\')\' from column \'U\' in table \'T\': Expected type UUID; found STRING [at 1:1]

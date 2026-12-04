@@ -1,0 +1,8 @@
+{"name":"pg/ddl_dump_options/alter_type_bigint_to_commit_timestamp","status":"pass"}
+{"name":"pg/ddl_dump_options/alter_type_commit_timestamp_with_default","status":"pass"}
+{"name":"pg/ddl_dump_options/alter_type_from_commit_timestamp","status":"pass"}
+{"name":"pg/ddl_dump_options/alter_type_to_commit_timestamp","status":"pass"}
+{"name":"pg/ddl_dump_options/default_sequence_kind","status":"pass"}
+{"name":"pg/ddl_dump_options/default_sequence_kind_after_create","status":"pass"}
+{"name":"pg/ddl_dump_options/default_sequence_kind_serial","status":"pass"}
+{"name":"pg/ddl_dump_options/default_sequence_kind_with_options","status":"pass"}

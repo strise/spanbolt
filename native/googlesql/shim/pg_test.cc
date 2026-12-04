@@ -234,6 +234,40 @@ TEST(PgAnalyze, LateralTableFunctionOnlyInProduction) {
   }
 }
 
+// Cloud Spanner declares spanner.token(text[]) and
+// spanner.tokenize_number(double precision, ...) but maps neither; the
+// emulator has neither proc (SpanboltCloudSpannerOnlyProc in the patch).
+TEST(PgAnalyze, UnmappedSearchProcsOnlyInProduction) {
+  const std::vector<std::pair<std::string, std::string>> statements = {
+      {"SELECT spanner.token(ARRAY['a']::text[]) IS NULL",
+       "Postgres function token(text[]) is not supported"},
+      {"SELECT spanner.tokenize_number(score, min=>0.0::float8) IS NULL "
+       "FROM users",
+       "Postgres function tokenize_number(double precision, text, text, "
+       "double precision, double precision, double precision, bigint, "
+       "bigint) is not supported"},
+  };
+  for (bool production : {true, false}) {
+    nlohmann::json doc = nlohmann::json::parse(kCatalog);
+    if (production) doc["extra_features"] = {"SPANBOLT_PRODUCTION"};
+    std::string json = doc.dump();
+    gsql_buf error{nullptr, 0};
+    gsql_catalog* catalog = gsql_catalog_new(json.data(), json.size(), &error);
+    ASSERT_NE(catalog, nullptr);
+    for (const auto& [sql, message] : statements) {
+      Result r = PgAnalyze(catalog, sql);
+      EXPECT_NE(r.code, 0) << sql;
+      if (production) {
+        EXPECT_EQ(r.error, message) << sql;
+      } else {
+        EXPECT_NE(r.error.find("does not exist"), std::string::npos)
+            << sql << ": " << r.error;
+      }
+    }
+    gsql_catalog_free(catalog);
+  }
+}
+
 // Cloud Spanner's #> / #>> (jsonb_extract_path[_text]) and WITH ORDINALITY on
 // a function in FROM; the emulator refuses both.
 TEST(PgAnalyze, JsonbPathAndOrdinalityOnlyInProduction) {

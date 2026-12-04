@@ -1,0 +1,812 @@
+# PostgreSQL-dialect INSERT ... ON CONFLICT (#286): DO UPDATE with SET, WHERE and RETURNING, the
+# conflict targets (primary key, unique index, ON CONSTRAINT, a null-filtered index) and DO NOTHING.
+# A unique index on a nullable column (u_by_s) is null-filtered in PostgreSQL, and so is t_by_s
+# (WHERE s IS NOT NULL): neither can be a conflict target. v_by_s is on a NOT NULL column.
+dialect: postgresql
+schema:
+  CREATE TABLE t (
+    id bigint NOT NULL,
+    a bigint,
+    s character varying,
+    PRIMARY KEY (id)
+  );
+  CREATE UNIQUE INDEX t_by_s ON t (s) WHERE s IS NOT NULL;
+  CREATE TABLE u (
+    id bigint NOT NULL,
+    a bigint,
+    s character varying,
+    PRIMARY KEY (id)
+  );
+  CREATE UNIQUE INDEX u_by_s ON u (s);
+  CREATE TABLE v (
+    id bigint NOT NULL,
+    a bigint,
+    s character varying NOT NULL,
+    PRIMARY KEY (id)
+  );
+  CREATE UNIQUE INDEX v_by_s ON v (s);
+  CREATE TABLE c (
+    k1 character varying NOT NULL,
+    k2 bigint NOT NULL,
+    v character varying,
+    PRIMARY KEY (k1, k2)
+  );
+  CREATE TABLE ts (
+    id bigint NOT NULL,
+    a bigint,
+    at spanner.commit_timestamp,
+    PRIMARY KEY (id)
+  )
+insert t cols=id,a,s:
+  [1, 10, "x"]
+  [2, 20, "y"]
+insert u cols=id,a,s:
+  [1, 10, "p"]
+  [2, 20, "q"]
+insert v cols=id,a,s:
+  [1, 10, "p"]
+  [2, 20, "q"]
+insert c cols=k1,k2,v:
+  ["a", 1, "a1"]
+insert ts cols=id,a:
+  [1, 10]
+
+case do_update_existing
+dml:
+  INSERT INTO t (id, a) VALUES (1, 99) ON CONFLICT (id) DO UPDATE SET a = excluded.a
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT id, a, s FROM t ORDER BY id
+expect:
+  columns: id INT64, a INT64, s STRING
+  ["1","99","x"]
+  ["2","20","y"]
+expect@spanner:
+  same
+
+case do_update_new_and_existing
+dml:
+  INSERT INTO t (id, a) VALUES (1, 99), (3, 30) ON CONFLICT (id) DO UPDATE SET a = excluded.a
+expect:
+  count: 2
+expect@spanner:
+  same
+query:
+  SELECT id, a, s FROM t ORDER BY id
+expect:
+  columns: id INT64, a INT64, s STRING
+  ["1","99","x"]
+  ["2","20","y"]
+  ["3","30",null]
+expect@spanner:
+  same
+
+case do_update_returning
+dml:
+  INSERT INTO t (id, a) VALUES (1, 99), (3, 30) ON CONFLICT (id) DO UPDATE SET a = excluded.a RETURNING id, a, s
+expect:
+  count: 2
+  columns: id INT64, a INT64, s STRING
+  ["3","30",null]
+  ["1","99","x"]
+expect@spanner:
+  same
+
+case do_update_returning_star
+dml:
+  INSERT INTO t (id, a) VALUES (2, 77) ON CONFLICT (id) DO UPDATE SET a = excluded.a RETURNING *
+expect:
+  count: 1
+  columns: id INT64, a INT64, s STRING
+  ["2","77","y"]
+expect@spanner:
+  same
+
+case do_update_where_false
+dml:
+  INSERT INTO t (id, a) VALUES (1, 99) ON CONFLICT (id) DO UPDATE SET a = excluded.a WHERE t.a < 0
+expect:
+  count: 0
+expect@spanner:
+  same
+query:
+  SELECT id, a FROM t ORDER BY id
+expect:
+  columns: id INT64, a INT64
+  ["1","10"]
+  ["2","20"]
+expect@spanner:
+  same
+
+case do_update_where_false_returning
+dml:
+  INSERT INTO t (id, a) VALUES (1, 99), (3, 30) ON CONFLICT (id) DO UPDATE SET a = excluded.a WHERE t.a < 0 RETURNING id, a
+expect:
+  count: 1
+  columns: id INT64, a INT64
+  ["3","30"]
+expect@spanner:
+  same
+
+case do_update_where_true
+dml:
+  INSERT INTO t (id, a) VALUES (1, 99), (2, 88) ON CONFLICT (id) DO UPDATE SET a = excluded.a WHERE t.a > 15
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT id, a FROM t ORDER BY id
+expect:
+  columns: id INT64, a INT64
+  ["1","10"]
+  ["2","88"]
+expect@spanner:
+  same
+
+case do_update_where_excluded
+dml:
+  INSERT INTO t (id, a) VALUES (1, 5), (2, 50) ON CONFLICT (id) DO UPDATE SET a = excluded.a WHERE excluded.a > t.a
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT id, a FROM t ORDER BY id
+expect:
+  columns: id INT64, a INT64
+  ["1","10"]
+  ["2","50"]
+expect@spanner:
+  same
+
+case do_update_expression
+dml:
+  INSERT INTO t (id, a) VALUES (1, 5) ON CONFLICT (id) DO UPDATE SET a = t.a + excluded.a * 2, s = t.s || '!' RETURNING id, a, s
+expect:
+  count: 1
+  columns: id INT64, a INT64, s STRING
+  ["1","20","x!"]
+expect@spanner:
+  same
+
+case do_update_constant
+dml:
+  INSERT INTO t (id, a) VALUES (1, 5) ON CONFLICT (id) DO UPDATE SET a = 1000 RETURNING a
+expect:
+  count: 1
+  columns: a INT64
+  ["1000"]
+expect@spanner:
+  same
+
+case do_update_all_insert_columns
+dml:
+  INSERT INTO t (id, a) VALUES (1, 99), (3, 30) ON CONFLICT (id) DO UPDATE SET id = excluded.id, a = excluded.a RETURNING id, a, s
+expect:
+  count: 2
+  columns: id INT64, a INT64, s STRING
+  ["1","99","x"]
+  ["3","30",null]
+expect@spanner:
+  same
+query:
+  SELECT id, a, s FROM t ORDER BY id
+expect:
+  columns: id INT64, a INT64, s STRING
+  ["1","99","x"]
+  ["2","20","y"]
+  ["3","30",null]
+expect@spanner:
+  same
+
+case do_update_subset_of_insert_columns
+dml:
+  INSERT INTO t (id, a, s) VALUES (1, 99, 'new') ON CONFLICT (id) DO UPDATE SET a = excluded.a
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT id, a, s FROM t ORDER BY id
+expect:
+  columns: id INT64, a INT64, s STRING
+  ["1","99","x"]
+  ["2","20","y"]
+expect@spanner:
+  same
+
+case do_update_column_not_inserted
+dml:
+  INSERT INTO t (id, a) VALUES (1, 99) ON CONFLICT (id) DO UPDATE SET s = excluded.s RETURNING id, a, s
+expect:
+  count: 1
+  columns: id INT64, a INT64, s STRING
+  ["1","10",null]
+expect@spanner:
+  same
+
+case do_update_set_key
+dml:
+  INSERT INTO t (id, a) VALUES (1, 99) ON CONFLICT (id) DO UPDATE SET id = excluded.id + 10
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot modify a primary key column with UPDATE
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Key column id cannot be updated.
+
+case do_update_set_key_same
+dml:
+  INSERT INTO t (id, a) VALUES (1, 99) ON CONFLICT (id) DO UPDATE SET id = excluded.id, a = 5 RETURNING id, a
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot modify a primary key column with UPDATE
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Key column id cannot be updated.
+
+case do_update_duplicate_rows
+dml:
+  INSERT INTO t (id, a) VALUES (1, 5), (1, 6) ON CONFLICT (id) DO UPDATE SET a = excluded.a
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot affect a row second time for key: {Int64(1)}
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Cannot affect a row second time for key (1)
+
+case do_update_duplicate_new_rows
+dml:
+  INSERT INTO t (id, a) VALUES (7, 5), (7, 6) ON CONFLICT (id) DO UPDATE SET a = excluded.a
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot affect a row second time for key: {Int64(7)}
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Cannot affect a row second time for key (7)
+
+case do_update_params
+dml:
+  INSERT INTO t (id, a) VALUES ($1, $2) ON CONFLICT (id) DO UPDATE SET a = excluded.a + $3 RETURNING a
+params:
+  @p1 INT64 = 2
+  @p2 INT64 = 3
+  @p3 INT64 = 100
+expect:
+  count: 1
+  columns: a INT64
+  ["103"]
+expect@spanner:
+  same
+
+case do_update_select
+dml:
+  INSERT INTO t (id, a) SELECT id, a + 1 FROM u ON CONFLICT (id) DO UPDATE SET a = excluded.a
+expect:
+  count: 2
+expect@spanner:
+  same
+query:
+  SELECT id, a, s FROM t ORDER BY id
+expect:
+  columns: id INT64, a INT64, s STRING
+  ["1","11","x"]
+  ["2","21","y"]
+expect@spanner:
+  same
+
+case do_update_unique_target
+dml:
+  INSERT INTO u (id, a, s) VALUES (5, 99, 'p'), (6, 60, 'r') ON CONFLICT (s) DO UPDATE SET a = excluded.a RETURNING id, a, s
+expect:
+  error: UNIMPLEMENTED
+  message: Null filtered index as conflict target is not supported: u_by_s
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: ON CONFLICT clause with null filtering index as conflict target is not supported. Index: u_by_s
+query:
+  SELECT id, a, s FROM u ORDER BY id
+expect:
+  columns: id INT64, a INT64, s STRING
+  ["1","10","p"]
+  ["2","20","q"]
+expect@spanner:
+  same
+
+case do_update_unique_constraint
+dml:
+  INSERT INTO u (id, a, s) VALUES (5, 99, 'p') ON CONFLICT ON CONSTRAINT u_by_s DO UPDATE SET a = excluded.a
+expect:
+  error: UNIMPLEMENTED
+  message: [ERROR] ON CONFLICT DO UPDATE with constraint name is not supported Hint: Use inference specification instead of constraint name.
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: [ERROR] ON CONFLICT DO UPDATE with constraint name is not supported\nHint: Use inference specification instead of constraint name.
+query:
+  SELECT id, a, s FROM u ORDER BY id
+expect:
+  columns: id INT64, a INT64, s STRING
+  ["1","10","p"]
+  ["2","20","q"]
+expect@spanner:
+  same
+
+case do_update_unique_target_null_key
+dml:
+  INSERT INTO u (id, a) VALUES (5, 99) ON CONFLICT (s) DO UPDATE SET a = excluded.a
+expect:
+  error: UNIMPLEMENTED
+  message: Null filtered index as conflict target is not supported: u_by_s
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: ON CONFLICT clause with null filtering index as conflict target is not supported. Index: u_by_s
+query:
+  SELECT id, a, s FROM u ORDER BY id
+expect:
+  columns: id INT64, a INT64, s STRING
+  ["1","10","p"]
+  ["2","20","q"]
+expect@spanner:
+  same
+
+case do_update_unique_violation
+dml:
+  INSERT INTO u (id, a, s) VALUES (1, 99, 'q') ON CONFLICT (id) DO UPDATE SET s = excluded.s
+expect:
+  error: ALREADY_EXISTS
+  message: UNIQUE violation on index u_by_s, duplicate key: {String("q")} in this transaction.
+expect@spanner:
+  error: ALREADY_EXISTS
+  message: Unique index violation on index u_by_s at index key [q,2]. It conflicts with row [2] in table u.
+
+case do_update_key_target_unique_violation_on_insert
+dml:
+  INSERT INTO u (id, a, s) VALUES (9, 99, 'q') ON CONFLICT (id) DO UPDATE SET a = excluded.a
+expect:
+  error: ALREADY_EXISTS
+  message: UNIQUE violation on index u_by_s, duplicate key: {String("q")} in this transaction.
+expect@spanner:
+  error: ALREADY_EXISTS
+  message: Unique index violation on index u_by_s at index key [q,2]. It conflicts with row [2] in table u.
+
+case do_update_no_target
+dml:
+  INSERT INTO t (id, a) VALUES (1, 99) ON CONFLICT DO UPDATE SET a = excluded.a
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] ON CONFLICT DO UPDATE requires inference specification or constraint name Hint: For example, ON CONFLICT (column_name).
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: [ERROR] ON CONFLICT DO UPDATE requires inference specification or constraint name\nHint: For example, ON CONFLICT (column_name).
+
+case do_update_non_unique_target
+dml:
+  INSERT INTO t (id, a) VALUES (1, 99) ON CONFLICT (a) DO UPDATE SET a = excluded.a
+expect:
+  error: FAILED_PRECONDITION
+  message: There is no unique constraint matching the ON CONFLICT specification
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: There is no unique constraint matching the ON CONFLICT specification
+
+case do_update_composite_key
+dml:
+  INSERT INTO c (k1, k2, v) VALUES ('a', 1, 'new'), ('b', 2, 'b2') ON CONFLICT (k2, k1) DO UPDATE SET v = excluded.v
+expect:
+  count: 2
+expect@spanner:
+  same
+query:
+  SELECT k1, k2, v FROM c ORDER BY k1
+expect:
+  columns: k1 STRING, k2 INT64, v STRING
+  ["a","1","new"]
+  ["b","2","b2"]
+expect@spanner:
+  same
+
+case do_update_in_transaction
+begin txn=w
+dml txn=w:
+  INSERT INTO t (id, a) VALUES (5, 50)
+expect:
+  count: 1
+expect@spanner:
+  same
+dml txn=w:
+  INSERT INTO t (id, a) VALUES (5, 51) ON CONFLICT (id) DO UPDATE SET a = t.a + excluded.a RETURNING id, a
+expect:
+  count: 1
+  columns: id INT64, a INT64
+  ["5","101"]
+expect@spanner:
+  same
+commit txn=w
+query:
+  SELECT id, a FROM t WHERE id = 5
+expect:
+  columns: id INT64, a INT64
+  ["5","101"]
+expect@spanner:
+  same
+
+case do_update_batch
+batch:
+  INSERT INTO t (id, a) VALUES (1, 99) ON CONFLICT (id) DO UPDATE SET a = excluded.a;
+  INSERT INTO t (id, a) VALUES (1, 98), (4, 40) ON CONFLICT (id) DO UPDATE SET a = t.a + excluded.a
+expect:
+  counts: [1,2]
+expect@spanner:
+  same
+query:
+  SELECT id, a FROM t ORDER BY id
+expect:
+  columns: id INT64, a INT64
+  ["1","197"]
+  ["2","20"]
+  ["4","40"]
+expect@spanner:
+  same
+
+case do_update_null_filtered_target
+dml:
+  INSERT INTO t (id, a, s) VALUES (5, 99, 'x') ON CONFLICT (s) DO UPDATE SET a = excluded.a
+expect:
+  error: UNIMPLEMENTED
+  message: Null filtered index as conflict target is not supported: t_by_s
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: ON CONFLICT clause with null filtering index as conflict target is not supported. Index: t_by_s
+
+case do_nothing_null_filtered_target
+dml:
+  INSERT INTO t (id, a, s) VALUES (5, 99, 'x') ON CONFLICT (s) DO NOTHING
+expect:
+  error: UNIMPLEMENTED
+  message: Null filtered index as conflict target is not supported: t_by_s
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: ON CONFLICT clause with null filtering index as conflict target is not supported. Index: t_by_s
+
+case do_nothing_null_filtered_constraint
+dml:
+  INSERT INTO t (id, a, s) VALUES (5, 99, 'x') ON CONFLICT ON CONSTRAINT t_by_s DO NOTHING
+expect:
+  error: UNIMPLEMENTED
+  message: [ERROR] ON CONFLICT DO UPDATE with constraint name is not supported Hint: Use inference specification instead of constraint name.
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: [ERROR] ON CONFLICT DO UPDATE with constraint name is not supported\nHint: Use inference specification instead of constraint name.
+
+case do_nothing_key_target
+dml:
+  INSERT INTO t (id, a) VALUES (1, 99), (3, 30) ON CONFLICT (id) DO NOTHING RETURNING id, a
+expect:
+  count: 1
+  columns: id INT64, a INT64
+  ["3","30"]
+expect@spanner:
+  same
+query:
+  SELECT id, a FROM t ORDER BY id
+expect:
+  columns: id INT64, a INT64
+  ["1","10"]
+  ["2","20"]
+  ["3","30"]
+expect@spanner:
+  same
+
+case do_nothing_no_target
+dml:
+  INSERT INTO t (id, a) VALUES (1, 99), (3, 30) ON CONFLICT DO NOTHING
+expect:
+  error: UNIMPLEMENTED
+  message: ON CONFLICT clause with empty conflict target in INSERT statement is not supported in Emulator
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: ON CONFLICT clause with null filtering index as conflict target is not supported. Index: t_by_s
+query:
+  SELECT id, a FROM t ORDER BY id
+expect:
+  columns: id INT64, a INT64
+  ["1","10"]
+  ["2","20"]
+expect@spanner:
+  same
+
+case do_nothing_unique_target
+dml:
+  INSERT INTO u (id, a, s) VALUES (5, 99, 'p'), (6, 60, 'r') ON CONFLICT (s) DO NOTHING
+expect:
+  error: UNIMPLEMENTED
+  message: Null filtered index as conflict target is not supported: u_by_s
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: ON CONFLICT clause with null filtering index as conflict target is not supported. Index: u_by_s
+query:
+  SELECT id, a, s FROM u ORDER BY id
+expect:
+  columns: id INT64, a INT64, s STRING
+  ["1","10","p"]
+  ["2","20","q"]
+expect@spanner:
+  same
+
+case do_update_commit_timestamp
+dml:
+  INSERT INTO ts (id, a, at) VALUES (1, 99, spanner.pending_commit_timestamp()), (2, 20, spanner.pending_commit_timestamp()) ON CONFLICT (id) DO UPDATE SET a = excluded.a, at = excluded.at
+expect:
+  count: 2
+expect@spanner:
+  same
+query:
+  SELECT id, a, at IS NOT NULL FROM ts ORDER BY id
+expect:
+  columns: id INT64, a INT64, ?column? BOOL
+  ["1","99",true]
+  ["2","20",true]
+expect@spanner:
+  same
+
+case do_update_commit_timestamp_in_expression
+dml:
+  INSERT INTO ts (id, a, at) VALUES (1, 99, spanner.pending_commit_timestamp()) ON CONFLICT (id) DO UPDATE SET a = excluded.a WHERE excluded.at IS NOT NULL
+expect:
+  error: INVALID_ARGUMENT
+  message: The PENDING_COMMIT_TIMESTAMP() function may only be used as a value for INSERT or UPDATE of an appropriately typed column. It cannot be used in SELECT, or as the input to any other scalar expression.
+expect@spanner:
+  same
+
+case do_update_set_pending_commit_timestamp
+dml:
+  INSERT INTO ts (id, a) VALUES (1, 99) ON CONFLICT (id) DO UPDATE SET at = spanner.pending_commit_timestamp()
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT id, a, at IS NOT NULL FROM ts ORDER BY id
+expect:
+  columns: id INT64, a INT64, ?column? BOOL
+  ["1","10",true]
+expect@spanner:
+  same
+
+case returning_pending_commit_timestamp_update_no_rows
+dml:
+  UPDATE ts SET a = 1 WHERE id = 99 RETURNING spanner.pending_commit_timestamp()
+expect:
+  count: 0
+  columns: pending_commit_timestamp TIMESTAMP
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The PENDING_COMMIT_TIMESTAMP() function may only be used as a value for INSERT or UPDATE of an appropriately typed column. It cannot be used in SELECT, or as the input to any other scalar expression.
+
+case returning_pending_commit_timestamp_update
+dml:
+  UPDATE ts SET a = 1 WHERE id = 1 RETURNING spanner.pending_commit_timestamp()
+expect:
+  count: 1
+  columns: pending_commit_timestamp TIMESTAMP
+  ["0001-01-01T00:00:00Z"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The PENDING_COMMIT_TIMESTAMP() function may only be used as a value for INSERT or UPDATE of an appropriately typed column. It cannot be used in SELECT, or as the input to any other scalar expression.
+
+case returning_pending_commit_timestamp_insert
+dml:
+  INSERT INTO ts (id, a) VALUES (5, 1) RETURNING spanner.pending_commit_timestamp()
+expect:
+  count: 1
+  columns: pending_commit_timestamp TIMESTAMP
+  ["0001-01-01T00:00:00Z"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The PENDING_COMMIT_TIMESTAMP() function may only be used as a value for INSERT or UPDATE of an appropriately typed column. It cannot be used in SELECT, or as the input to any other scalar expression.
+
+case returning_pending_commit_timestamp_column
+dml:
+  UPDATE ts SET at = spanner.pending_commit_timestamp() WHERE id = 1 RETURNING id, at
+expect:
+  error: INVALID_ARGUMENT
+  message: The PENDING_COMMIT_TIMESTAMP() function may only be used as a value for INSERT or UPDATE of an appropriately typed column. It cannot be used in SELECT, or as the input to any other scalar expression.
+expect@spanner:
+  same
+
+case do_update_unique_not_null_target
+dml:
+  INSERT INTO v (id, a, s) VALUES (5, 99, 'p'), (6, 60, 'r') ON CONFLICT (s) DO UPDATE SET a = excluded.a RETURNING id, a, s
+expect:
+  error: UNIMPLEMENTED
+  message: Null filtered index as conflict target is not supported: v_by_s
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: ON CONFLICT clause with null filtering index as conflict target is not supported. Index: v_by_s
+query:
+  SELECT id, a, s FROM v ORDER BY id
+expect:
+  columns: id INT64, a INT64, s STRING
+  ["1","10","p"]
+  ["2","20","q"]
+expect@spanner:
+  same
+
+case do_update_unique_not_null_target_where
+dml:
+  INSERT INTO v (id, a, s) VALUES (5, 99, 'p'), (6, 60, 'q') ON CONFLICT (s) DO UPDATE SET a = excluded.a + excluded.id WHERE v.id = 2
+expect:
+  error: UNIMPLEMENTED
+  message: Null filtered index as conflict target is not supported: v_by_s
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: ON CONFLICT clause with null filtering index as conflict target is not supported. Index: v_by_s
+query:
+  SELECT id, a, s FROM v ORDER BY id
+expect:
+  columns: id INT64, a INT64, s STRING
+  ["1","10","p"]
+  ["2","20","q"]
+expect@spanner:
+  same
+
+case do_update_unique_not_null_duplicate_rows
+dml:
+  INSERT INTO v (id, a, s) VALUES (5, 1, 'p'), (6, 2, 'p') ON CONFLICT (s) DO UPDATE SET a = excluded.a
+expect:
+  error: UNIMPLEMENTED
+  message: Null filtered index as conflict target is not supported: v_by_s
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: ON CONFLICT clause with null filtering index as conflict target is not supported. Index: v_by_s
+
+case do_update_unique_not_null_key_clash
+dml:
+  INSERT INTO v (id, a, s) VALUES (1, 99, 'r') ON CONFLICT (s) DO UPDATE SET a = excluded.a
+expect:
+  error: UNIMPLEMENTED
+  message: Null filtered index as conflict target is not supported: v_by_s
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: ON CONFLICT clause with null filtering index as conflict target is not supported. Index: v_by_s
+
+case do_update_unique_not_null_set_indexed
+dml:
+  INSERT INTO v (id, a, s) VALUES (5, 99, 'p') ON CONFLICT (s) DO UPDATE SET s = 'z' RETURNING id, a, s
+expect:
+  error: UNIMPLEMENTED
+  message: Null filtered index as conflict target is not supported: v_by_s
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: ON CONFLICT clause with null filtering index as conflict target is not supported. Index: v_by_s
+
+case do_nothing_unique_not_null_target
+dml:
+  INSERT INTO v (id, a, s) VALUES (5, 99, 'p'), (6, 60, 'r') ON CONFLICT (s) DO NOTHING RETURNING id, s
+expect:
+  error: UNIMPLEMENTED
+  message: Null filtered index as conflict target is not supported: v_by_s
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: ON CONFLICT clause with null filtering index as conflict target is not supported. Index: v_by_s
+query:
+  SELECT id, a, s FROM v ORDER BY id
+expect:
+  columns: id INT64, a INT64, s STRING
+  ["1","10","p"]
+  ["2","20","q"]
+expect@spanner:
+  same
+
+case do_update_unique_not_null_violation
+dml:
+  INSERT INTO v (id, a, s) VALUES (1, 99, 'q') ON CONFLICT (id) DO UPDATE SET s = excluded.s
+expect:
+  error: ALREADY_EXISTS
+  message: UNIQUE violation on index v_by_s, duplicate key: {String("q")} in this transaction.
+expect@spanner:
+  error: ALREADY_EXISTS
+  message: Unique index violation on index v_by_s at index key [q,2]. It conflicts with row [2] in table v.
+
+case do_update_where_null
+dml:
+  INSERT INTO t (id, a) VALUES (1, 99) ON CONFLICT (id) DO UPDATE SET a = excluded.a WHERE t.s IS NULL RETURNING id, a
+expect:
+  count: 0
+expect@spanner:
+  count: 0
+  columns: id INT64, a INT64
+
+case do_update_excluded_unlisted_column
+dml:
+  INSERT INTO t (id) VALUES (1) ON CONFLICT (id) DO UPDATE SET a = excluded.a RETURNING id, a
+expect:
+  count: 1
+  columns: id INT64, a INT64
+  ["1",null]
+expect@spanner:
+  same
+
+case do_update_returning_expression
+dml:
+  INSERT INTO t (id, a) VALUES (1, 99) ON CONFLICT (id) DO UPDATE SET a = excluded.a RETURNING id * 10 AS x, a + 1 AS y
+expect:
+  count: 1
+  columns: x INT64, y INT64
+  ["10","100"]
+expect@spanner:
+  same
+
+case do_update_returning_excluded
+dml:
+  INSERT INTO t (id, a) VALUES (1, 99) ON CONFLICT (id) DO UPDATE SET a = excluded.a RETURNING excluded.a
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid reference to FROM-clause entry for table "excluded" Detail: There is an entry for table "excluded", but it cannot be referenced from this part of the query.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid reference to FROM-clause entry for table \"excluded\"\nDetail: There is an entry for table \"excluded\", but it cannot be referenced from this part of the query.
+
+case do_update_duplicate_composite_key
+dml:
+  INSERT INTO c (k1, k2, v) VALUES ('it''s', 1, 'x'), ('it''s', 1, 'y') ON CONFLICT (k1, k2) DO UPDATE SET v = excluded.v
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot affect a row second time for key: {String("it's"), Int64(1)}
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Cannot affect a row second time for key (it's, 1)
+
+case do_update_all_insert_columns_duplicate_rows
+dml:
+  INSERT INTO t (id, a) VALUES (1, 5), (1, 6) ON CONFLICT (id) DO UPDATE SET id = excluded.id, a = excluded.a
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot affect a row second time for key: {Int64(1)}
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Cannot affect a row second time for key (1)
+
+case do_update_all_insert_columns_where
+dml:
+  INSERT INTO t (id, a) VALUES (1, 5) ON CONFLICT (id) DO UPDATE SET id = excluded.id, a = excluded.a WHERE t.a > 0
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot modify a primary key column with UPDATE
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Key column id cannot be updated.
+
+case do_update_all_insert_columns_returning_none
+dml:
+  INSERT INTO t (id, a) VALUES (1, 5) ON CONFLICT (id) DO UPDATE SET a = excluded.a, id = excluded.id RETURNING id, a
+expect:
+  count: 1
+  columns: id INT64, a INT64
+  ["1","5"]
+expect@spanner:
+  same
+
+case do_nothing_key_target_returning_none
+dml:
+  INSERT INTO t (id, a) VALUES (1, 99) ON CONFLICT (id) DO NOTHING RETURNING id, a
+expect:
+  count: 0
+expect@spanner:
+  count: 0
+  columns: id INT64, a INT64
+
+case returning_pending_commit_timestamp_delete
+dml:
+  DELETE FROM ts WHERE id = 1 RETURNING id, spanner.pending_commit_timestamp() AS p
+expect:
+  count: 1
+  columns: id INT64, p TIMESTAMP
+  ["1","0001-01-01T00:00:00Z"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The PENDING_COMMIT_TIMESTAMP() function may only be used as a value for INSERT or UPDATE of an appropriately typed column. It cannot be used in SELECT, or as the input to any other scalar expression.

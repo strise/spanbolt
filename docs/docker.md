@@ -152,6 +152,26 @@ for which `Compiling spanbolt-*` lines appear.
 - **Not supported.** The emulator's own flags (`--override_max_databases_per_instance` and
   friends).
 
+## PostgreSQL and PGAdapter
+
+A database created with `database_dialect = POSTGRESQL` takes PostgreSQL DDL and SQL, as on the
+emulator (what is supported: "Status" in the README). PostgreSQL clients reach it through
+[PGAdapter](https://github.com/GoogleCloudPlatform/pgadapter) in emulator mode, pointed at
+spanbolt's gRPC port:
+
+```sh
+docker network create spanner
+docker run -d --name spanbolt --network spanner gcr.io/cloud-spanner-emulator/emulator:spanbolt
+docker run -d --name pgadapter --network spanner -p 5432:5432 \
+  gcr.io/cloud-spanner-pg-adapter/pgadapter:v0.57.0 \
+  -p test-project -i test-instance -r autoConfigEmulator=true -x -e spanbolt:9010
+psql -h localhost -p 5432 -d mydb
+```
+
+With `autoConfigEmulator=true` PGAdapter creates the instance and the database (PostgreSQL
+dialect) on first connect. `psql`'s `\d`, prepared statements (`\bind`, JDBC, pgx) and transactions
+work; the smoke test below runs them.
+
 ## Java test suites through Testcontainers
 
 Test suites that start the emulator themselves usually take the image name from a system property
@@ -190,14 +210,15 @@ in [#213](https://github.com/strise/spanbolt/issues/213)):
 | [wrench](https://github.com/cloudspannerecosystem/wrench) | 20/20 | 20/20 |
 | [spanner-mycli](https://github.com/apstndb/spanner-mycli) (through spanemuboost, `SPANEMUBOOST_EMULATOR_URI`) | 1583/1583 | 1583/1583 |
 | [yo](https://github.com/cloudspannerecosystem/yo) v1 / v2 | 8/9, 10/12 | 9/9, 12/12 |
-| [go-sql-spanner](https://github.com/googleapis/go-sql-spanner) (`go test .`, as its emulator workflow runs it; includes its mock-server tests) | 533/536 | 536/536 |
+| [go-sql-spanner](https://github.com/googleapis/go-sql-spanner) (`go test -race .`, as its emulator workflow runs it; includes its mock-server tests; 2026-12-03 at `c58702a`) | 538/538 | 536/536 (`TestAutoConfigEmulator*` not run) |
 
 - yo: `FindWithNull` reads two rows through an index without `ORDER BY` and expects the
   emulator's order; spanbolt returns key order (see "Row order" in the README). yo's code
   generator gives the same output on both.
-- go-sql-spanner: `AUTO_INCREMENT` columns ([#214](https://github.com/strise/spanbolt/issues/214)) and PostgreSQL-dialect databases ([#215](https://github.com/strise/spanbolt/issues/215)).
-  `TestAutoConfigEmulator*` dial `localhost:9010` whatever `SPANNER_EMULATOR_HOST` says, so they
-  are not counted.
+- go-sql-spanner: CI runs it on every pull request (`scripts/go-sql-spanner.sh`, pinned commit),
+  PostgreSQL tests included. `TestAutoConfigEmulator*` dial `localhost:9010` whatever
+  `SPANNER_EMULATOR_HOST` says, and `localhost` may resolve to `::1`, so the script serves on
+  `[::]:9010`.
 
 ## Pre-seeded images
 
@@ -325,8 +346,19 @@ then runs:
   and by index, `Single().Query` with a parameter of every type (NUMERIC, JSON, PROTO, ENUM,
   arrays, structs), stale reads, partitioned DML, `BatchWrite`, multiplexed sessions and the retry
   of an aborted transaction. Needs `go` on `PATH`; `SMOKE_GO=0` skips it
+- PGAdapter (`gcr.io/cloud-spanner-pg-adapter/pgadapter`, `PGADAPTER_IMAGE` to override) in
+  emulator mode with `psql`: PostgreSQL DDL, inserts, a prepared insert and select (`\bind`),
+  commit and rollback, `RETURNING`, an aggregate over `numeric`, `information_schema` column types,
+  `\d` and `SHOW DATABASE DDL`. Then `scripts/pgadapter-psql.sh` in both server modes, against the
+  image and against a second container started with `--emulator-compat`: connect, `\dt`, `\d`,
+  `\di`/`\d`/`\dn`, insert and query, describe after DDL, and drop. The modes differ only in `\dt`
+  and `\dn`, which list Cloud Spanner's system views, schema owners and `effective_timestamp` in
+  production mode and the emulator's in compat mode. Needs `psql` on `PATH`; `SMOKE_PGADAPTER=0`
+  skips it
 - `spanbolt-conformance check --tag select`
 
-`SMOKE_GRPC=host:port SMOKE_REST=host:port` points it at a running server instead of Docker. The
-script also passes against `gcr.io/cloud-spanner-emulator/emulator:1.5.59`. The Go module runs on
+`SMOKE_GRPC=host:port SMOKE_REST=host:port` points it at a running server instead of Docker
+(`SMOKE_GRPC_COMPAT=host:port` adds one with `--emulator-compat` for the psql scenarios). The
+script also passes against `gcr.io/cloud-spanner-emulator/emulator:1.5.59`, with
+`SMOKE_GRPC_MODE=compat`. The Go module runs on
 its own too: `cd scripts/go-smoke && SPANNER_EMULATOR_HOST=localhost:9010 go run .`.

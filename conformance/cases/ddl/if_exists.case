@@ -1,0 +1,48 @@
+# IF EXISTS on ALTER SEQUENCE and DROP SCHEMA: a missing object is not an error.
+tags: ddl
+
+case alter_sequence_if_exists_missing
+ddl:
+  ALTER SEQUENCE IF EXISTS nosuch SET OPTIONS (start_with_counter = 5)
+expect:
+  ok
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: ALTER SEQUENCE IF EXISTS nosuch SET OPTIONS (start_with_counter = 5) : IF EXISTS is not supported in ALTER SEQUENCE
+get_ddl
+expect:
+  statements:
+expect@spanner:
+  same
+
+case alter_sequence_if_exists_present
+ddl:
+  CREATE SEQUENCE s OPTIONS (sequence_kind = 'bit_reversed_positive');
+  ALTER SEQUENCE IF EXISTS s SET OPTIONS (start_with_counter = 5)
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: ALTER SEQUENCE IF EXISTS s SET OPTIONS (start_with_counter = 5) : IF EXISTS is not supported in ALTER SEQUENCE
+get_ddl
+expect:
+  statements:
+  "CREATE SEQUENCE s OPTIONS (\n  sequence_kind = 'bit_reversed_positive',\n  start_with_counter = 5)"
+expect@spanner:
+  statements:
+
+case drop_schema_if_exists_missing
+ddl:
+  DROP SCHEMA IF EXISTS nosuch
+expect:
+  ok
+expect@spanner:
+  same
+
+case drop_schema_if_exists_present
+ddl:
+  CREATE SCHEMA sch;
+  DROP SCHEMA IF EXISTS sch
+get_ddl
+expect:
+  statements:
+expect@spanner:
+  same

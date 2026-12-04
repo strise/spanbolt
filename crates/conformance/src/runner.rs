@@ -681,6 +681,21 @@ fn parse_duration(s: &str) -> Result<prost_types::Duration, String> {
     })
 }
 
+/// [`obs_of`] for a `query` or `dml` step: a `plan` or `undeclared` step also reports the
+/// undeclared parameters.
+fn sql_obs_of(rs: &pb::ResultSet, is_query: bool, step: &Step) -> Observation {
+    let mut obs = obs_of(rs, is_query);
+    if step.has_flag("plan") || step.has_flag("undeclared") {
+        obs.undeclared = rs
+            .metadata
+            .as_ref()
+            .and_then(|m| m.undeclared_parameters.as_ref())
+            .filter(|u| !u.fields.is_empty())
+            .map(value::fields_text);
+    }
+    obs
+}
+
 fn obs_of(rs: &pb::ResultSet, is_query: bool) -> Observation {
     let mut obs = Observation::default();
     let fields = rs
@@ -802,6 +817,10 @@ impl<'a> Ctx<'a> {
         let mut fields = std::collections::BTreeMap::new();
         let mut types = HashMap::new();
         for p in &step.params {
+            if p.type_text == "?" {
+                fields.insert(p.name.clone(), value::json_untyped(&p.value));
+                continue;
+            }
             let t = value::parse_type(&p.type_text)?;
             fields.insert(p.name.clone(), value::json_to_typed(&p.value, &t)?);
             types.insert(p.name.clone(), t);
@@ -817,7 +836,12 @@ impl<'a> Ctx<'a> {
         seqno: i64,
     ) -> Result<pb::ExecuteSqlRequest, String> {
         let (params, param_types) = Self::params(step)?;
+        let query_mode = match step.has_flag("plan") {
+            true => pb::execute_sql_request::QueryMode::Plan,
+            false => pb::execute_sql_request::QueryMode::Normal,
+        };
         Ok(pb::ExecuteSqlRequest {
+            query_mode: query_mode as i32,
             session,
             transaction: Some(pb::TransactionSelector {
                 selector: Some(selector),
@@ -942,7 +966,7 @@ impl<'a> Ctx<'a> {
                 Ok(crate::deep::execute_sql(self.t.chan(), req).await.map(|r| {
                     let rs = r.into_inner();
                     self.save_read_ts(step, &rs);
-                    obs_of(&rs, true)
+                    sql_obs_of(&rs, true, step)
                 }))
             }
             Verb::Dml => self.dml(step).await,
@@ -1507,7 +1531,7 @@ impl<'a> Ctx<'a> {
             let req = self.sql_request(step, session, Selector::Id(id), seqno)?;
             return Ok(crate::deep::execute_sql(self.t.chan(), req)
                 .await
-                .map(|r| obs_of(&r.into_inner(), false)));
+                .map(|r| sql_obs_of(&r.into_inner(), false, step)));
         }
         let session = self.session.clone();
         let id = match self.begin(&session, rw_options()).await {
@@ -1516,7 +1540,7 @@ impl<'a> Ctx<'a> {
         };
         let req = self.sql_request(step, session.clone(), Selector::Id(id.clone()), 1)?;
         let obs = match crate::deep::execute_sql(self.t.chan(), req).await {
-            Ok(r) => obs_of(&r.into_inner(), false),
+            Ok(r) => sql_obs_of(&r.into_inner(), false, step),
             Err(s) => {
                 self.rollback_id(&session, id).await;
                 return Ok(Err(s));

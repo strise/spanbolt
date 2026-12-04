@@ -59,6 +59,22 @@ fn drain(rs: pb::ResultSet, sink: &mut dyn RowSink) -> Result<Option<pb::ResultS
     Ok(rs.stats)
 }
 
+/// Adds `undeclared_parameters` to the metadata a statement hands its sink.
+struct WithUndeclared<'a> {
+    sink: &'a mut dyn RowSink,
+    params: Option<pb::StructType>,
+}
+
+impl RowSink for WithUndeclared<'_> {
+    fn metadata(&mut self, mut m: pb::ResultSetMetadata) -> Result<()> {
+        m.undeclared_parameters = self.params.take();
+        self.sink.metadata(m)
+    }
+    fn row(&mut self, values: Vec<prost_types::Value>) -> Result<()> {
+        self.sink.row(values)
+    }
+}
+
 #[derive(Default)]
 pub struct Engine {
     cache: CatalogCache,
@@ -72,6 +88,9 @@ pub struct Stmt<'a> {
     pub param_types: &'a HashMap<String, pb::Type>,
     /// The request names an optimizer version (`QueryOptions.optimizer_version`).
     pub optimizer_version: bool,
+    /// QueryMode PLAN: parameters the request leaves out are undeclared, and the analyser
+    /// infers their types instead of failing.
+    pub plan: bool,
 }
 
 impl Engine {
@@ -609,6 +628,11 @@ impl Engine {
                 serde_json::Value::String(types::gsql_name(&types::from_spanner(t)?)),
             );
         }
+        if st.plan && !pg {
+            // An untyped entry lets the GoogleSQL analyser infer every undeclared parameter;
+            // no parameter has an empty name. (The PostgreSQL translator always infers them.)
+            decl.insert(String::new(), serde_json::Value::Null);
+        }
         let params_json = serde_json::to_string(&decl).unwrap_or_else(|_| "{}".into());
         let p = self.prepare_sql(cat, st.sql, params_json, true)?;
         if let Some(e) = &p.needs_optimizer_version
@@ -793,6 +817,12 @@ impl Engine {
 
     /// Decodes the request's parameter values for the prepared statement's parameters.
     pub fn bind(&self, p: &Prepared, st: &Stmt) -> Result<Vec<Value>> {
+        self.bind_values(p, st, false)
+    }
+
+    /// [`Engine::bind`]; with `plan` (QueryMode PLAN) a parameter the request leaves out is
+    /// NULL instead of an error, because a plan never evaluates it.
+    fn bind_values(&self, p: &Prepared, st: &Stmt, plan: bool) -> Result<Vec<Value>> {
         let mut out = Vec::with_capacity(p.params.len());
         for param in &p.params {
             let digits = p.pg && self.opts.emulator_compat;
@@ -803,6 +833,10 @@ impl Engine {
                     .or_else(|| s.fields.iter().find(|(k, _)| named(k)).map(|(_, v)| v))
             });
             let Some(v) = v else {
+                if plan {
+                    out.push(Value::Null);
+                    continue;
+                }
                 // The PostgreSQL translator types a parameter the request leaves out; the
                 // emulator's evaluator then reports it missing. Production words it as GoogleSQL.
                 let what = if p.pg && self.opts.emulator_compat {
@@ -845,6 +879,31 @@ impl Engine {
         Ok(out)
     }
 
+    /// `ResultSetMetadata.undeclared_parameters`, with the types the analyser inferred, by name:
+    /// the parameters the request gives no type for. A PostgreSQL database lists every parameter,
+    /// typed or not, in every query mode, and so does the emulator for GoogleSQL.
+    fn undeclared(&self, p: &Prepared, st: &Stmt) -> Option<pb::StructType> {
+        let digits = p.pg && self.opts.emulator_compat;
+        let mut fields: Vec<pb::struct_type::Field> = p
+            .params
+            .iter()
+            .filter(|param| {
+                p.pg || self.opts.emulator_compat
+                    || !st
+                        .param_types
+                        .iter()
+                        .any(|(k, _)| param_name(k, digits).eq_ignore_ascii_case(&param.name))
+            })
+            .map(|param| pb::struct_type::Field {
+                name: param.name.clone(),
+                r#type: Some(types::spanner_type(&param.ty)),
+            })
+            .collect();
+        fields.sort_by(|a, b| a.name.cmp(&b.name));
+        fields.dedup_by(|a, b| a.name == b.name);
+        (!fields.is_empty()).then_some(pb::StructType { fields })
+    }
+
     pub fn execute_sql(
         &self,
         db: &Arc<Database>,
@@ -870,6 +929,9 @@ impl Engine {
         req: &pb::ExecuteSqlRequest,
         sink: &mut dyn RowSink,
     ) -> Result<Option<pb::ResultSetStats>> {
+        let mode = pb::execute_sql_request::QueryMode::try_from(req.query_mode)
+            .unwrap_or(pb::execute_sql_request::QueryMode::Normal);
+        let plan = mode == pb::execute_sql_request::QueryMode::Plan;
         let st = Stmt {
             sql: &req.sql,
             params: req.params.as_ref(),
@@ -878,9 +940,8 @@ impl Engine {
                 .query_options
                 .as_ref()
                 .is_some_and(|o| !o.optimizer_version.is_empty()),
+            plan,
         };
-        let mode = pb::execute_sql_request::QueryMode::try_from(req.query_mode)
-            .unwrap_or(pb::execute_sql_request::QueryMode::Normal);
         match txn {
             Txn::ReadOnly(t) => {
                 let state = t.version.state.clone();
@@ -902,7 +963,11 @@ impl Engine {
                 }
                 p.check_read_only(self.opts.emulator_compat)?;
                 t.check_expired()?;
-                let params = self.bind(&p, &st)?;
+                let params = self.bind_values(&p, &st, plan)?;
+                let sink = &mut WithUndeclared {
+                    params: self.undeclared(&p, &st),
+                    sink,
+                };
                 self.run_query(
                     db,
                     &cat,
@@ -925,8 +990,19 @@ impl Engine {
                 }
                 p.check_read_write(self.opts.emulator_compat)?;
                 p.check_pending_reads(rw, &state.catalog, self.opts.emulator_compat)?;
-                let params = self.bind(&p, &st)?;
+                let params = self.bind_values(&p, &st, plan)?;
+                let sink = &mut WithUndeclared {
+                    params: self.undeclared(&p, &st),
+                    sink,
+                };
                 match &p.body {
+                    // A plan of a DML statement changes nothing and counts no rows.
+                    Body::Dml(_) if plan => {
+                        sink.metadata(metadata(&p.fields))?;
+                        Ok(Some(stats(Some(
+                            pb::result_set_stats::RowCount::RowCountExact(0),
+                        ))))
+                    }
                     Body::Query { .. } => self.run_query(
                         db,
                         &cat,
@@ -968,7 +1044,17 @@ impl Engine {
                         ));
                     };
                     crate::dml::check_partitioned(d, self.opts.emulator_compat)?;
-                    let params = self.bind(&p, &st)?;
+                    let params = self.bind_values(&p, &st, plan)?;
+                    let sink = &mut WithUndeclared {
+                        params: self.undeclared(&p, &st),
+                        sink: &mut *sink,
+                    };
+                    if plan {
+                        sink.metadata(metadata(&p.fields))?;
+                        return Ok(Some(stats(Some(
+                            pb::result_set_stats::RowCount::RowCountLowerBound(0),
+                        ))));
+                    }
                     let rs = crate::dml::execute(
                         &cat,
                         d,
@@ -1062,6 +1148,7 @@ impl Engine {
                 param_types: &s.param_types,
                 // ExecuteBatchDmlRequest carries no QueryOptions.
                 optimizer_version: false,
+                plan: false,
             };
             let run = || -> Result<pb::ResultSet> {
                 if !looks_like_dml(&s.sql) {
@@ -1128,6 +1215,7 @@ impl Engine {
                 .query_options
                 .as_ref()
                 .is_some_and(|o| !o.optimizer_version.is_empty()),
+            plan: false,
         };
         let p = self.prepare(&cat, &st)?;
         match &p.body {
@@ -1150,6 +1238,7 @@ impl Engine {
             param_types: &req.param_types,
             // PartitionQueryRequest carries no QueryOptions.
             optimizer_version: false,
+            plan: false,
         };
         let p = self.prepare(&cat, &st)?;
         if let Body::Dml(_) = p.body {

@@ -1,0 +1,640 @@
+# Error paths of the jsonb functions and operators (#266, follow-up to #230): each error spanbolt
+# can return, hit with a literal and, where the translator lets it through to evaluation, with
+# values read from a table. Production words several of them differently from the emulator.
+dialect: postgresql
+schema:
+  CREATE TABLE je_docs (
+    id bigint NOT NULL,
+    doc jsonb,
+    kname character varying,
+    path character varying[],
+    PRIMARY KEY (id)
+  )
+insert je_docs cols=id,doc,kname,path:
+  [1, "{\"a\": 1, \"b\": [1, 2, 3], \"c\": {\"d\": \"x\"}}", "a", ["b", "x"]]
+  [2, "[10, 20, 30]", null, ["x"]]
+  [3, "\"str\"", "s", [null]]
+  [4, "7", "n", ["0"]]
+  [5, "null", "z", ["a", "b"]]
+  [6, null, null, null]
+
+# jsonb_build_object
+
+case build_object_null_key
+query:
+  SELECT jsonb_build_object(NULL::text, 1)
+expect:
+  error: INVALID_ARGUMENT
+  message: JSONB key must not be null
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: JSON key must not be null
+
+case build_object_null_key_column
+query:
+  SELECT jsonb_build_object(kname, 1) FROM je_docs WHERE id = 2
+expect:
+  error: INVALID_ARGUMENT
+  message: JSONB key must not be null
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: JSON key must not be null
+
+case build_object_odd_arguments
+query:
+  SELECT jsonb_build_object('a', 1, 'b')
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function jsonb_build_object(text, bigint, text) is not supported
+expect@spanner:
+  same
+
+case build_object_array_key
+query:
+  SELECT jsonb_build_object(ARRAY[1, 2], 1)
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function jsonb_build_object(bigint[], bigint) is not supported
+expect@spanner:
+  same
+
+case build_object_jsonb_key
+query:
+  SELECT jsonb_build_object(doc, 1) FROM je_docs WHERE id = 1
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function jsonb_build_object(jsonb, bigint) is not supported
+expect@spanner:
+  same
+
+case build_object_float_infinity
+query:
+  SELECT jsonb_build_object('a', 'Infinity'::float8)
+expect:
+  columns: jsonb_build_object PG_JSONB
+  ["{\"a\": \"Infinity\"}"]
+expect@spanner:
+  same
+
+case build_object_numeric_nan
+query:
+  SELECT jsonb_build_object('a', 'NaN'::numeric)
+expect:
+  columns: jsonb_build_object PG_JSONB
+  ["{\"a\": \"NaN\"}"]
+expect@spanner:
+  same
+
+# jsonb_build_array and to_jsonb
+
+case build_array_float_nan
+query:
+  SELECT jsonb_build_array('NaN'::float8)
+expect:
+  columns: jsonb_build_array PG_JSONB
+  ["[\"NaN\"]"]
+expect@spanner:
+  same
+
+case build_array_numeric_nan
+query:
+  SELECT jsonb_build_array('NaN'::numeric)
+expect:
+  columns: jsonb_build_array PG_JSONB
+  ["[\"NaN\"]"]
+expect@spanner:
+  same
+
+case to_jsonb_float_infinity
+query:
+  SELECT to_jsonb('-Infinity'::float8)
+expect:
+  columns: to_jsonb PG_JSONB
+  ["\"-Infinity\""]
+expect@spanner:
+  same
+
+case to_jsonb_numeric_nan
+query:
+  SELECT to_jsonb('NaN'::numeric)
+expect:
+  columns: to_jsonb PG_JSONB
+  ["\"NaN\""]
+expect@spanner:
+  same
+
+# jsonb_object_keys
+
+case object_keys_array_from
+query:
+  SELECT d.id, k FROM je_docs d, jsonb_object_keys(d.doc) AS k WHERE d.id = 2
+expect:
+  error: INVALID_ARGUMENT
+  message: cannot call jsonb_object_keys on an array
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: cannot call jsonb_object_keys on an array
+
+case object_keys_scalar_from
+query:
+  SELECT d.id, k FROM je_docs d, jsonb_object_keys(d.doc) AS k WHERE d.id = 4
+expect:
+  error: INVALID_ARGUMENT
+  message: cannot call jsonb_object_keys on a scalar
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: cannot call jsonb_object_keys on a scalar
+
+case object_keys_null_from
+query:
+  SELECT d.id, k FROM je_docs d, jsonb_object_keys(d.doc) AS k WHERE d.id IN (5, 6)
+expect:
+  error: INVALID_ARGUMENT
+  message: cannot call jsonb_object_keys on a scalar
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: cannot call jsonb_object_keys on a scalar
+
+case object_keys_array_literal
+query:
+  SELECT k FROM jsonb_object_keys('[1, 2]'::jsonb) AS k
+expect:
+  error: INVALID_ARGUMENT
+  message: cannot call jsonb_object_keys on an array
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: cannot call jsonb_object_keys on an array
+
+case object_keys_string_literal
+query:
+  SELECT k FROM jsonb_object_keys('"x"'::jsonb) AS k
+expect:
+  error: INVALID_ARGUMENT
+  message: cannot call jsonb_object_keys on a scalar
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: cannot call jsonb_object_keys on a scalar
+
+case object_keys_array_select_list
+query:
+  SELECT jsonb_object_keys(doc) FROM je_docs WHERE id = 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Set-returning functions are not allowed in SELECT
+expect@spanner:
+  same
+
+case object_keys_path_array
+query:
+  SELECT k FROM je_docs d, jsonb_object_keys(d.doc -> 'b') AS k WHERE d.id = 1
+expect:
+  error: INVALID_ARGUMENT
+  message: cannot call jsonb_object_keys on an array
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: cannot call jsonb_object_keys on an array
+
+# jsonb_array_elements(_text)
+
+case array_elements_object_column
+query:
+  SELECT e FROM je_docs d, jsonb_array_elements(d.doc) e WHERE d.id = 1
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot extract elements from an object.
+
+case array_elements_string_column
+query:
+  SELECT e FROM je_docs d, jsonb_array_elements(d.doc) e WHERE d.id = 3
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot extract elements from a scalar.
+
+case array_elements_jsonb_null
+query:
+  SELECT e FROM je_docs d, jsonb_array_elements(d.doc) e WHERE d.id = 5
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot extract elements from a scalar.
+
+case array_elements_select_list
+query:
+  SELECT jsonb_array_elements(doc) FROM je_docs WHERE id = 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Set-returning functions are not allowed in SELECT
+expect@spanner:
+  same
+
+case array_elements_text_object
+query:
+  SELECT e FROM jsonb_array_elements_text('{"a": 1}'::jsonb) e
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function jsonb_array_elements_text(jsonb) is not supported
+expect@spanner:
+  same
+
+case array_elements_text_column
+query:
+  SELECT e FROM je_docs d, jsonb_array_elements_text(d.doc) e WHERE d.id = 2
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function jsonb_array_elements_text(jsonb) is not supported
+expect@spanner:
+  same
+
+# jsonb_array_length
+
+case array_length_object
+query:
+  SELECT jsonb_array_length('{"a": 1}'::jsonb)
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function jsonb_array_length(jsonb) is not supported
+expect@spanner:
+  same
+
+case array_length_scalar
+query:
+  SELECT jsonb_array_length('3'::jsonb)
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function jsonb_array_length(jsonb) is not supported
+expect@spanner:
+  same
+
+case array_length_object_column
+query:
+  SELECT jsonb_array_length(doc) FROM je_docs WHERE id = 1
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function jsonb_array_length(jsonb) is not supported
+expect@spanner:
+  same
+
+case array_length_scalar_column
+query:
+  SELECT jsonb_array_length(doc) FROM je_docs WHERE id = 3
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function jsonb_array_length(jsonb) is not supported
+expect@spanner:
+  same
+
+case array_length_jsonb_null_column
+query:
+  SELECT jsonb_array_length(doc) FROM je_docs WHERE id = 5
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function jsonb_array_length(jsonb) is not supported
+expect@spanner:
+  same
+
+# jsonb_typeof
+
+case typeof_column
+query:
+  SELECT id, jsonb_typeof(doc) FROM je_docs ORDER BY id
+expect:
+  columns: id INT64, jsonb_typeof STRING
+  ["1","object"]
+  ["2","array"]
+  ["3","string"]
+  ["4","number"]
+  ["5","null"]
+  ["6",null]
+expect@spanner:
+  same
+
+# -> ->> #> #>> and subscripts
+
+case arrow_index_overflow
+query:
+  SELECT doc -> 3000000000 FROM je_docs WHERE id = 2
+expect:
+  error: INVALID_ARGUMENT
+  message: element overflow, it must be within -2147483648 and 2147483647
+expect@spanner:
+  columns: ?column? PG_JSONB
+  [null]
+
+case arrow_text_index_overflow
+query:
+  SELECT doc ->> 3000000000 FROM je_docs WHERE id = 2
+expect:
+  columns: ?column? STRING
+  [null]
+expect@spanner:
+  same
+
+case arrow_negative_index
+query:
+  SELECT doc -> -1, doc ->> -4 FROM je_docs WHERE id = 2
+expect:
+  columns: ?column? PG_JSONB, ?column? STRING
+  ["30",null]
+expect@spanner:
+  same
+
+case arrow_null_key
+query:
+  SELECT doc -> kname, doc ->> kname FROM je_docs WHERE id = 2
+expect:
+  columns: ?column? PG_JSONB, ?column? STRING
+  [null,null]
+expect@spanner:
+  same
+
+case path_operator
+query:
+  SELECT doc #> '{b,1}', doc #>> '{c,d}' FROM je_docs WHERE id = 1
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function jsonb_extract_path(jsonb, text[]) is not supported
+expect@spanner:
+  columns: ?column? PG_JSONB, ?column? STRING
+  ["2","x"]
+
+case path_operator_bad_index
+query:
+  SELECT doc #> '{x}' FROM je_docs WHERE id = 2
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function jsonb_extract_path(jsonb, text[]) is not supported
+expect@spanner:
+  columns: ?column? PG_JSONB
+  [null]
+
+case subscript_object
+query:
+  SELECT doc['a'], doc['b'][1] FROM je_docs WHERE id = 1
+expect:
+  columns: doc PG_JSONB, doc PG_JSONB
+  ["1","2"]
+expect@spanner:
+  same
+
+case subscript_null
+query:
+  SELECT doc[NULL::text] FROM je_docs WHERE id = 1
+expect:
+  columns: doc PG_JSONB
+  [null]
+expect@spanner:
+  same
+
+case subscript_numeric
+query:
+  SELECT doc[1.5] FROM je_docs WHERE id = 2
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] subscript type numeric is not supported Hint: jsonb subscript must be coercible to either integer or text.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: [ERROR] subscript type numeric is not supported\nHint: jsonb subscript must be coercible to either integer or text.
+
+# ||
+
+case concat_scalars
+query:
+  SELECT a.doc || b.doc FROM je_docs a, je_docs b WHERE a.id = 3 AND b.id = 4
+expect:
+  columns: ?column? PG_JSONB
+  ["[\"str\", 7]"]
+expect@spanner:
+  same
+
+case concat_text
+query:
+  SELECT doc || 'x' FROM je_docs WHERE id = 2
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid input syntax for type json Detail: Token "x" is invalid. Context Message: JSON data, line 1: x
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid input syntax for type json\nDetail: Token \"x\" is invalid.\nContext Message: JSON data, line 1: x
+
+# jsonb_set, jsonb_set_lax, jsonb_insert
+
+case set_scalar
+query:
+  SELECT jsonb_set('5'::jsonb, '{a}', '1'::jsonb)
+expect:
+  error: INVALID_ARGUMENT
+  message: cannot set path in scalar
+expect@spanner:
+  same
+
+case set_scalar_column
+query:
+  SELECT jsonb_set(doc, '{a}', '1'::jsonb) FROM je_docs WHERE id = 3
+expect:
+  error: INVALID_ARGUMENT
+  message: cannot set path in scalar
+expect@spanner:
+  same
+
+case set_array_not_integer
+query:
+  SELECT jsonb_set(doc, '{x}', '1'::jsonb) FROM je_docs WHERE id = 2
+expect:
+  error: INVALID_ARGUMENT
+  message: path element at position 1 is not an integer: "x"
+expect@spanner:
+  same
+
+case set_null_path_element
+query:
+  SELECT jsonb_set(doc, path, '1'::jsonb) FROM je_docs WHERE id = 3
+expect:
+  error: INVALID_ARGUMENT
+  message: cannot set path in scalar
+expect@spanner:
+  same
+
+case set_null_value
+query:
+  SELECT jsonb_set(doc, '{a}', NULL) FROM je_docs WHERE id = 1
+expect:
+  columns: jsonb_set PG_JSONB
+  [null]
+expect@spanner:
+  same
+
+case set_path_through_scalar
+query:
+  SELECT jsonb_set(doc, '{a,b}', '1'::jsonb) FROM je_docs WHERE id = 1
+expect:
+  columns: jsonb_set PG_JSONB
+  ["{\"a\": 1, \"b\": [1, 2, 3], \"c\": {\"d\": \"x\"}}"]
+expect@spanner:
+  same
+
+case set_lax_raise
+query:
+  SELECT jsonb_set_lax(doc, '{a}', NULL, true, 'raise_exception') FROM je_docs WHERE id = 1
+expect:
+  error: INVALID_ARGUMENT
+  message: JSON value must not be null
+expect@spanner:
+  same
+
+case set_lax_bad_treatment
+query:
+  SELECT jsonb_set_lax(doc, '{a}', NULL, true, 'bogus') FROM je_docs WHERE id = 1
+expect:
+  error: INVALID_ARGUMENT
+  message: null_value_treatment must be "delete_key", "return_target", "use_json_null", or "raise_exception"
+expect@spanner:
+  same
+
+case set_lax_null_treatment
+query:
+  SELECT jsonb_set_lax(doc, '{a}', NULL, true, NULL) FROM je_docs WHERE id = 1
+expect:
+  error: INVALID_ARGUMENT
+  message: null_value_treatment must be "delete_key", "return_target", "use_json_null", or "raise_exception"
+expect@spanner:
+  same
+
+case insert_existing_key
+query:
+  SELECT jsonb_insert(doc, '{a}', '2'::jsonb) FROM je_docs WHERE id = 1
+expect:
+  error: INVALID_ARGUMENT
+  message: cannot replace existing key
+expect@spanner:
+  same
+
+case insert_scalar
+query:
+  SELECT jsonb_insert(doc, '{0}', '2'::jsonb) FROM je_docs WHERE id = 4
+expect:
+  error: INVALID_ARGUMENT
+  message: cannot set path in scalar
+expect@spanner:
+  same
+
+case insert_array_not_integer
+query:
+  SELECT jsonb_insert(doc, '{x}', '2'::jsonb) FROM je_docs WHERE id = 2
+expect:
+  error: INVALID_ARGUMENT
+  message: path element at position 1 is not an integer: "x"
+expect@spanner:
+  same
+
+# - and #-
+
+case delete_key_scalar
+query:
+  SELECT doc - 'a' FROM je_docs WHERE id = 4
+expect:
+  error: INVALID_ARGUMENT
+  message: cannot delete from scalar
+expect@spanner:
+  same
+
+case delete_index_object
+query:
+  SELECT doc - 0 FROM je_docs WHERE id = 1
+expect:
+  error: INVALID_ARGUMENT
+  message: cannot delete from object using integer index
+expect@spanner:
+  same
+
+case delete_index_scalar
+query:
+  SELECT doc - 0 FROM je_docs WHERE id = 3
+expect:
+  error: INVALID_ARGUMENT
+  message: cannot delete from scalar
+expect@spanner:
+  same
+
+case delete_keys_scalar
+query:
+  SELECT doc - ARRAY['a', 'b'] FROM je_docs WHERE id = 4
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function jsonb_delete(jsonb, text[]) is not supported
+expect@spanner:
+  same
+
+case delete_path_scalar
+query:
+  SELECT doc #- '{a}' FROM je_docs WHERE id = 4
+expect:
+  error: INVALID_ARGUMENT
+  message: cannot delete path in scalar
+expect@spanner:
+  same
+
+case delete_path_not_integer
+query:
+  SELECT doc #- '{x}' FROM je_docs WHERE id = 2
+expect:
+  error: INVALID_ARGUMENT
+  message: path element at position 1 is not an integer: "x"
+expect@spanner:
+  same
+
+case delete_path_null_element
+query:
+  SELECT doc #- path FROM je_docs WHERE id = 3
+expect:
+  error: INVALID_ARGUMENT
+  message: cannot delete path in scalar
+expect@spanner:
+  same
+
+# ? ?| ?& @> <@ jsonb_strip_nulls
+
+case exists_null_key
+query:
+  SELECT doc ? kname, doc ?| ARRAY[kname], doc ?& ARRAY[kname] FROM je_docs WHERE id = 1 OR id = 2 ORDER BY id
+expect:
+  columns: ?column? BOOL, ?column? BOOL, ?column? BOOL
+  [true,true,true]
+  [null,false,true]
+expect@spanner:
+  same
+
+case exists_array_with_null
+query:
+  SELECT doc ?| ARRAY['a', NULL], doc ?& ARRAY['a', NULL] FROM je_docs WHERE id = 1
+expect:
+  columns: ?column? BOOL, ?column? BOOL
+  [true,true]
+expect@spanner:
+  same
+
+case contains_scalar
+query:
+  SELECT a.doc @> b.doc, a.doc <@ b.doc FROM je_docs a, je_docs b WHERE a.id = 4 AND b.id = 2
+expect:
+  columns: ?column? BOOL, ?column? BOOL
+  [false,false]
+expect@spanner:
+  same
+
+case strip_nulls_scalar
+query:
+  SELECT jsonb_strip_nulls(doc) FROM je_docs WHERE id IN (3, 5) ORDER BY id
+expect:
+  columns: jsonb_strip_nulls PG_JSONB
+  ["\"str\""]
+  ["null"]
+expect@spanner:
+  same

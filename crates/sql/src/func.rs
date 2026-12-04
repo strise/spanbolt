@@ -363,6 +363,12 @@ fn core(sig: &Sig) -> Option<ScalarFn> {
                 _ => Value::Null,
             })
         }),
+        // The emulator analyses IN over jsonb, then its evaluator refuses to compare.
+        "$in" if sig.emulator_compat && sig.args.first() == Some(&Type::PgJsonb) => f(|_, _| {
+            Err(out_of_range(
+                "Inputs to Equal must support equality comparison: PG.JSONB",
+            ))
+        }),
         "$in" => f(|_, a| Ok(in_list(&a[0], &a[1..]))),
         "$in_array" => f(|_, a| match &a[1] {
             Value::Array(items) => Ok(in_list(&a[0], items)),

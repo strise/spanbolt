@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
 # Smoke test for the spanbolt image: start it, wait for the Testcontainers ready line, run the REST
 # calls a typical e2e setup script makes (create instance and databases, update and get DDL, sessions, SQL), the Python
-# and Go clients, and the conformance `select` cases against it.
+# and Go clients, psql through PGAdapter on a PostgreSQL-dialect database (in both server modes), and the conformance
+# `select` cases against it.
 #
 #   scripts/docker-smoke.sh                     # image spanbolt:latest
 #   IMAGE=spanbolt:arm64 scripts/docker-smoke.sh
 #   SMOKE_GRPC=127.0.0.1:9010 SMOKE_REST=127.0.0.1:9020 scripts/docker-smoke.sh   # no Docker
 #   SMOKE_GO=0 scripts/docker-smoke.sh          # skip the Go client (needs `go` on PATH otherwise)
+#   SMOKE_PGADAPTER=0 scripts/docker-smoke.sh   # skip PGAdapter (needs Docker and `psql` on PATH otherwise)
+#
+# psql's scenarios (scripts/pgadapter-psql.sh) run against the image and against a second container
+# of it with --emulator-compat; with SMOKE_GRPC, set SMOKE_GRPC_COMPAT to such a server (or the
+# emulator), or the compat run is skipped, and SMOKE_GRPC_MODE=compat when SMOKE_GRPC is one too.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -16,12 +22,30 @@ INSTANCE="test-instance"
 CONTAINER="spanbolt-smoke-$$"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 step() { printf '\n== %s\n' "$*"; }
+# Containers and networks this run started, removed on exit.
+CONTAINERS=()
+NETWORKS=()
+cleanup() {
+  if [ ${#CONTAINERS[@]} -gt 0 ]; then docker rm -f "${CONTAINERS[@]}" >/dev/null 2>&1 || true; fi
+  if [ ${#NETWORKS[@]} -gt 0 ]; then docker network rm "${NETWORKS[@]}" >/dev/null 2>&1 || true; fi
+}
+trap cleanup EXIT
+# Waits for a container's log line: <container> <regex> <what>.
+wait_log() {
+  for _ in $(seq 1 300); do
+    if docker logs "$1" 2>&1 | grep -Eq "$2"; then return; fi
+    sleep 0.1
+  done
+  docker logs "$1"
+  fail "$3"
+}
 
 if [ -z "${SMOKE_GRPC:-}" ]; then
   step "start $IMAGE"
-  trap 'docker rm -f "$CONTAINER" >/dev/null 2>&1 || true' EXIT
+  CONTAINERS+=("$CONTAINER")
   t0=$(python3 -c 'import time; print(time.time())')
   docker run -d --name "$CONTAINER" -p 127.0.0.1::9010 -p 127.0.0.1::9020 "$IMAGE" >/dev/null
+  CONTAINER_STARTED=1
   # The same wait Testcontainers' SpannerEmulatorContainer uses.
   for _ in $(seq 1 300); do
     if docker logs "$CONTAINER" 2>&1 | grep -Eq 'Cloud Spanner emulator running\.'; then break; fi
@@ -149,6 +173,106 @@ EOF
 if [ "${SMOKE_GO:-1}" != 0 ]; then
   step "Go client (cloud.google.com/go/spanner, scripts/go-smoke)"
   (cd scripts/go-smoke && SPANNER_EMULATOR_HOST="$SMOKE_GRPC" go run . -project "$PROJECT" -instance "$INSTANCE")
+fi
+
+if [ "${SMOKE_PGADAPTER:-1}" != 0 ]; then
+  step "PGAdapter and psql (PostgreSQL-dialect database)"
+  PGADAPTER_IMAGE="${PGADAPTER_IMAGE:-gcr.io/cloud-spanner-pg-adapter/pgadapter:v0.57.0}"
+  PGA="pgadapter-smoke-$$"
+  NET="spanbolt-smoke-$$"
+  # autoConfigEmulator: plain text, no credentials, and the instance and the PostgreSQL database
+  # are created on first connect.
+  pga_args=(-p "$PROJECT" -i pg-smoke -r autoConfigEmulator=true -x)
+  if [ -n "${CONTAINER_STARTED:-}" ]; then
+    # PGAdapter reaches the spanbolt container over a network of their own.
+    docker network create "$NET" >/dev/null
+    docker network connect "$NET" "$CONTAINER"
+    NETWORKS+=("$NET")
+    CONTAINERS=("$PGA" "${CONTAINERS[@]}")
+    docker run -d --name "$PGA" --network "$NET" -p 127.0.0.1::5432 "$PGADAPTER_IMAGE" \
+      "${pga_args[@]}" -e "$CONTAINER:9010" >/dev/null
+  else
+    # A server on this host: it must listen where Docker's host gateway reaches it.
+    CONTAINERS+=("$PGA")
+    docker run -d --name "$PGA" --add-host=host.docker.internal:host-gateway -p 127.0.0.1::5432 \
+      "$PGADAPTER_IMAGE" "${pga_args[@]}" -e "host.docker.internal:${SMOKE_GRPC##*:}" >/dev/null
+  fi
+  for _ in $(seq 1 300); do
+    if docker logs "$PGA" 2>&1 | grep -q 'Server started on port'; then break; fi
+    sleep 0.1
+  done
+  docker logs "$PGA" 2>&1 | grep -q 'Server started on port' || { docker logs "$PGA"; fail "PGAdapter did not start"; }
+  PGPORT=$(docker port "$PGA" 5432/tcp | head -1 | cut -d: -f2)
+  pg() { PGPASSWORD=smoke psql -X -q -v ON_ERROR_STOP=1 -At -h 127.0.0.1 -p "$PGPORT" -U smoke -d pgsmoke "$@"; }
+  expect() { # <expected output> <what>; stdin: the psql output
+    local got; got=$(cat)
+    [ "$got" = "$1" ] || fail "$2: expected [$1], got [$got]"
+    echo "$2: ok"
+  }
+  pg -c "CREATE TABLE singers (id bigint PRIMARY KEY, name varchar(100), score numeric, info jsonb, born date, tags text[])" \
+     -c "CREATE INDEX singers_by_name ON singers (name)"
+  # Simple query protocol, then extended (psql's \bind: PGAdapter describes the statement in
+  # QueryMode PLAN before it binds $1).
+  pg <<'EOF'
+INSERT INTO singers VALUES (1, 'Ann', 1.5, '{"b": 2, "a": 1}', '1990-01-02', ARRAY['x', 'y']), (2, 'Bob', NULL, NULL, NULL, NULL);
+INSERT INTO singers (id, name, score) VALUES ($1, $2, $3) \bind 3 'Cy' 2.25 \g
+BEGIN;
+UPDATE singers SET name = upper(name) WHERE id = 1;
+COMMIT;
+BEGIN;
+DELETE FROM singers;
+ROLLBACK;
+EOF
+  pg -c "SELECT id, name, score, info, born, tags FROM singers ORDER BY id" | expect \
+'1|ANN|1.5|{"a": 1, "b": 2}|1990-01-02|{"x","y"}
+2|Bob||||
+3|Cy|2.25|||' "rows"
+  printf '%s\n' 'SELECT name FROM singers WHERE id = $1 \bind 3 \g' | pg | expect "Cy" "parameter"
+  pg -c "UPDATE singers SET score = score * 2 WHERE id = 1 RETURNING id, score" | expect "1|3.0" "returning"
+  pg -c "SELECT count(*), sum(score) FROM singers" | expect "3|5.25" "aggregate"
+  pg -c "SELECT column_name, spanner_type FROM information_schema.columns WHERE table_name = 'singers' ORDER BY ordinal_position" | expect \
+'id|bigint
+name|character varying(100)
+score|numeric
+info|jsonb
+born|date
+tags|character varying[]' "information_schema"
+  pg -c '\d singers' | grep -q '^score|numeric|' || fail "psql \\d singers: $(pg -c '\d singers')"
+  echo "psql \\d: ok"
+  pg -c "SHOW DATABASE DDL" | grep -q 'CREATE INDEX singers_by_name ON singers' || fail "SHOW DATABASE DDL"
+  echo "SHOW DATABASE DDL: ok"
+
+  # The seven psql scenarios of #231 (scripts/pgadapter-psql.sh), in both server modes: the image
+  # as it runs by default, then a second container with --emulator-compat. Each gets a PGAdapter of
+  # its own on instance test-instance, so the scenarios' database starts out missing.
+  psql_scenarios() { # <production|compat> <spanbolt HOST:PORT as PGAdapter reaches it> <docker run args>
+    local mode=$1 target=$2 pga="$PGA-$1"
+    shift 2
+    CONTAINERS=("$pga" "${CONTAINERS[@]}")
+    docker run -d --name "$pga" "$@" -p "127.0.0.1::5432" "$PGADAPTER_IMAGE" \
+      -p "$PROJECT" -i test-instance -r autoConfigEmulator=true -x -e "$target" >/dev/null
+    wait_log "$pga" 'Server started on port' "PGAdapter ($mode) did not start"
+    scripts/pgadapter-psql.sh "127.0.0.1:$(docker port "$pga" 5432/tcp | head -1 | cut -d: -f2)" "$mode"
+  }
+  if [ -n "${CONTAINER_STARTED:-}" ]; then
+    step "psql scenarios through PGAdapter (production mode)"
+    psql_scenarios production "$CONTAINER:9010" --network "$NET"
+  else
+    step "psql scenarios through PGAdapter (SMOKE_GRPC, ${SMOKE_GRPC_MODE:-production} mode)"
+    psql_scenarios "${SMOKE_GRPC_MODE:-production}" "host.docker.internal:${SMOKE_GRPC##*:}" --add-host=host.docker.internal:host-gateway
+  fi
+  step "psql scenarios through PGAdapter (--emulator-compat)"
+  if [ -n "${CONTAINER_STARTED:-}" ]; then
+    COMPAT="$CONTAINER-compat"
+    CONTAINERS=("$COMPAT" "${CONTAINERS[@]}")
+    docker run -d --name "$COMPAT" --network "$NET" "$IMAGE" --host-port 0.0.0.0:9010 --emulator-compat >/dev/null
+    wait_log "$COMPAT" 'Cloud Spanner emulator running\.' "no ready line with --emulator-compat"
+    psql_scenarios compat "$COMPAT:9010" --network "$NET"
+  elif [ -n "${SMOKE_GRPC_COMPAT:-}" ]; then
+    psql_scenarios compat "host.docker.internal:${SMOKE_GRPC_COMPAT##*:}" --add-host=host.docker.internal:host-gateway
+  else
+    echo "skipped: set SMOKE_GRPC_COMPAT to a server with --emulator-compat (or the emulator)"
+  fi
 fi
 
 step "conformance: --tag select (default mode, so Cloud Spanner expectations)"

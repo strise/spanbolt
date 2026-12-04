@@ -323,6 +323,7 @@ pub enum Statement {
     },
     DropSchema {
         name: String,
+        if_exists: bool,
     },
     CreateTable {
         table: Table,
@@ -385,6 +386,8 @@ pub enum Statement {
     AlterSequence {
         name: String,
         options: Vec<(String, String)>,
+        /// `IF EXISTS`: the emulator's GoogleSQL and PostgreSQL DDL; Cloud Spanner's PostgreSQL DDL.
+        if_exists: bool,
     },
     /// `RENAME TABLE a TO b, c TO d` (a single pair is `AlterTable` with `Rename`).
     RenameTables {

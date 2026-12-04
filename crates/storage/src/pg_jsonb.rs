@@ -5,8 +5,10 @@
 //! before the point; `", "` and `": "` separators; strings with only `"`, `\` and control
 //! characters escaped. `\u0000` is refused, as PostgreSQL's text can't hold it.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::hash::{Hash, Hasher};
 
 use crate::pg_numeric::PgNumeric;
 
@@ -21,12 +23,24 @@ pub enum ParseError {
     Syntax,
     /// `\u0000` in a string or key.
     NulCharacter,
-    /// A number with more than [`MAX_WHOLE_DIGITS`] digits before the point.
-    NumberTooLarge,
+    /// A number beyond `long double`, which nlohmann parses numbers into: its text.
+    NumberOverflow(String),
+    /// A number with more than [`MAX_WHOLE_DIGITS`] digits before the point: its text.
+    NumberTooLarge(String),
 }
+
+/// The leading digits of `LDBL_MAX` (x86's 80-bit `long double`, 4933 whole digits).
+const LDBL_MAX_DIGITS: &str = "118973149535723176502";
 
 /// The normalised text of a jsonb document.
 pub fn normalize(s: &str) -> Result<String, ParseError> {
+    let v = parse(s)?;
+    let mut out = String::with_capacity(s.len());
+    v.print(&mut out);
+    Ok(out)
+}
+
+fn parse(s: &str) -> Result<Node, ParseError> {
     let mut p = Parser {
         b: s.as_bytes(),
         i: 0,
@@ -37,9 +51,82 @@ pub fn normalize(s: &str) -> Result<String, ParseError> {
     if p.i != p.b.len() {
         return Err(ParseError::Syntax);
     }
-    let mut out = String::with_capacity(s.len());
-    v.print(&mut out);
-    Ok(out)
+    Ok(v)
+}
+
+/// What a jsonb that `jsonb_array_elements` can't unpack holds instead of an array.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotAnArray {
+    Object,
+    Scalar,
+    /// Not jsonb text at all.
+    Invalid,
+}
+
+/// The elements of a jsonb array, each as normalised text.
+pub fn array_elements(s: &str) -> Result<Vec<String>, NotAnArray> {
+    match parse(s) {
+        Ok(Node::Array(items)) => Ok(items.iter().map(Node::text).collect()),
+        Ok(Node::Object(_)) => Err(NotAnArray::Object),
+        Ok(_) => Err(NotAnArray::Scalar),
+        Err(_) => Err(NotAnArray::Invalid),
+    }
+}
+
+/// PostgreSQL's `jsonb || jsonb`: two objects merge, the right one's value winning a shared key;
+/// anything else is the elements of both, left first, an object or a scalar counting as a
+/// one-element array.
+pub fn concat(left: &str, right: &str) -> Result<String, ParseError> {
+    let node = match (parse(left)?, parse(right)?) {
+        (Node::Object(mut l), Node::Object(r)) => {
+            l.extend(r);
+            Node::Object(l)
+        }
+        (l, r) => {
+            let mut items = l.into_items();
+            items.extend(r.into_items());
+            Node::Array(items)
+        }
+    };
+    Ok(node.text())
+}
+
+/// PostgreSQL's `jsonb_cmp` (`compareJsonbContainers`, `utils/adt/jsonb_util.c`) over two
+/// normalised documents, the order Cloud Spanner sorts and compares jsonb by. Kinds order
+/// null < string < number < boolean < array < object; arrays then compare by length and objects
+/// by number of pairs, then element by element (objects key, value, key, ... in storage order:
+/// shorter keys first). Strings compare bytewise, numbers by value (`1.0` equals `1`). A
+/// top-level scalar is a one-element "raw scalar" array to PostgreSQL: it sorts below any
+/// non-empty array but above an empty one, so `[]` sorts before `null`.
+pub fn cmp(a: &str, b: &str) -> Ordering {
+    if a == b {
+        return Ordering::Equal;
+    }
+    match (parse(a).ok(), parse(b).ok()) {
+        (Some(x), Some(y)) => cmp_top(&x, &y),
+        _ => a.cmp(b),
+    }
+}
+
+/// Hashes a normalised document consistently with [`cmp`]: documents that compare equal hash
+/// alike (`1.0` and `1`).
+pub fn hash_value<H: Hasher>(s: &str, h: &mut H) {
+    match parse(s).ok() {
+        Some(n) => n.hash_value(h),
+        None => s.hash(h),
+    }
+}
+
+fn cmp_top(a: &Node, b: &Node) -> Ordering {
+    match (a.is_scalar(), b.is_scalar()) {
+        // A raw scalar has one element: above `[]`, below other arrays (and objects).
+        (true, false) => match b {
+            Node::Array(items) if items.is_empty() => Ordering::Greater,
+            _ => Ordering::Less,
+        },
+        (false, true) => cmp_top(b, a).reverse(),
+        _ => a.cmp_node(b),
+    }
 }
 
 enum Node {
@@ -72,6 +159,87 @@ impl PartialOrd for Key {
 }
 
 impl Node {
+    fn is_scalar(&self) -> bool {
+        !matches!(self, Node::Array(_) | Node::Object(_))
+    }
+
+    /// PostgreSQL's `JsonbValue` type order: jbvNull, jbvString, jbvNumeric, jbvBool, then
+    /// jbvArray and jbvObject.
+    fn rank(&self) -> u8 {
+        match self {
+            Node::Null => 0,
+            Node::String(_) => 1,
+            Node::Number(_) => 2,
+            Node::Bool(_) => 3,
+            Node::Array(_) => 4,
+            Node::Object(_) => 5,
+        }
+    }
+
+    fn cmp_node(&self, other: &Node) -> Ordering {
+        match (self, other) {
+            (Node::Null, Node::Null) => Ordering::Equal,
+            (Node::String(x), Node::String(y)) => x.as_bytes().cmp(y.as_bytes()),
+            (Node::Number(x), Node::Number(y)) => number(x).cmp_value(&number(y)),
+            (Node::Bool(x), Node::Bool(y)) => x.cmp(y),
+            (Node::Array(x), Node::Array(y)) => x.len().cmp(&y.len()).then_with(|| {
+                x.iter()
+                    .zip(y)
+                    .map(|(p, q)| p.cmp_node(q))
+                    .find(|o| o.is_ne())
+                    .unwrap_or(Ordering::Equal)
+            }),
+            (Node::Object(x), Node::Object(y)) => x.len().cmp(&y.len()).then_with(|| {
+                x.iter()
+                    .zip(y)
+                    .map(|((ka, va), (kb, vb))| {
+                        ka.0.as_bytes()
+                            .cmp(kb.0.as_bytes())
+                            .then_with(|| va.cmp_node(vb))
+                    })
+                    .find(|o| o.is_ne())
+                    .unwrap_or(Ordering::Equal)
+            }),
+            _ => self.rank().cmp(&other.rank()),
+        }
+    }
+
+    fn hash_value<H: Hasher>(&self, h: &mut H) {
+        self.rank().hash(h);
+        match self {
+            Node::Null => {}
+            Node::Bool(b) => b.hash(h),
+            Node::Number(n) => number(n).hash_value(h),
+            Node::String(s) => s.hash(h),
+            Node::Array(items) => {
+                items.len().hash(h);
+                for v in items {
+                    v.hash_value(h);
+                }
+            }
+            Node::Object(members) => {
+                members.len().hash(h);
+                for (k, v) in members {
+                    k.0.hash(h);
+                    v.hash_value(h);
+                }
+            }
+        }
+    }
+
+    fn text(&self) -> String {
+        let mut out = String::new();
+        self.print(&mut out);
+        out
+    }
+
+    fn into_items(self) -> Vec<Node> {
+        match self {
+            Node::Array(items) => items,
+            other => vec![other],
+        }
+    }
+
     fn print(&self, out: &mut String) {
         match self {
             Node::Null => out.push_str("null"),
@@ -102,6 +270,10 @@ impl Node {
             }
         }
     }
+}
+
+fn number(text: &str) -> PgNumeric {
+    PgNumeric::from_normalized(text.into())
 }
 
 /// nlohmann's `dump` without `ensure_ascii`.
@@ -270,11 +442,19 @@ impl Parser<'_> {
                 return Ok(Node::Number(v.to_string()));
             }
         }
-        let n = PgNumeric::parse(text).map_err(|_| ParseError::NumberTooLarge)?;
+        let n = PgNumeric::parse(text).map_err(|_| ParseError::NumberOverflow(text.to_string()))?;
         let s = n.as_str();
         let whole = s.trim_start_matches('-').split('.').next().unwrap_or("");
+        let past_ldbl = |w: &str| {
+            w.len() > MAX_WHOLE_DIGITS + 1
+                || (w.len() == MAX_WHOLE_DIGITS + 1
+                    && w[..LDBL_MAX_DIGITS.len()] > *LDBL_MAX_DIGITS)
+        };
+        if past_ldbl(whole) {
+            return Err(ParseError::NumberOverflow(text.to_string()));
+        }
         if whole.len() > MAX_WHOLE_DIGITS {
-            return Err(ParseError::NumberTooLarge);
+            return Err(ParseError::NumberTooLarge(text.to_string()));
         }
         Ok(Node::Number(s.to_string()))
     }
@@ -355,6 +535,45 @@ impl Parser<'_> {
 mod tests {
     use super::*;
 
+    /// Recorded from production (`conformance/cases/pg/function_fidelity.case`).
+    #[test]
+    fn concatenates_left_operand_first() {
+        for (l, r, want) in [
+            ("[5, 6]", "7", "[5, 6, 7]"),
+            (r#"{"q": 1}"#, "[2]", r#"[{"q": 1}, 2]"#),
+            (r#""t""#, "8", r#"["t", 8]"#),
+            ("[1]", r#"{"w": 0}"#, r#"[1, {"w": 0}]"#),
+            ("3", "[4]", "[3, 4]"),
+            ("0", r#"[7, "eight"]"#, r#"[0, 7, "eight"]"#),
+            (
+                r#"{"a": 1, "b": 2}"#,
+                r#"{"b": 3, "c": 4}"#,
+                r#"{"a": 1, "b": 3, "c": 4}"#,
+            ),
+            ("{}", "{}", "{}"),
+            ("[]", "[]", "[]"),
+        ] {
+            assert_eq!(concat(l, r).as_deref(), Ok(want), "{l} || {r}");
+        }
+    }
+
+    #[test]
+    fn unpacks_arrays_only() {
+        assert_eq!(
+            array_elements(r#"[1, "two", null, {"n": [1]}]"#),
+            Ok(vec![
+                "1".into(),
+                r#""two""#.into(),
+                "null".into(),
+                r#"{"n": [1]}"#.into()
+            ])
+        );
+        assert_eq!(array_elements("[]"), Ok(vec![]));
+        assert_eq!(array_elements(r#"{"a": 1}"#), Err(NotAnArray::Object));
+        assert_eq!(array_elements("5"), Err(NotAnArray::Scalar));
+        assert_eq!(array_elements("null"), Err(NotAnArray::Scalar));
+    }
+
     #[test]
     fn normalizes_like_the_emulator() {
         for (input, want) in [
@@ -405,8 +624,82 @@ mod tests {
         assert_eq!(normalize(r#""a\u0000""#), Err(ParseError::NulCharacter));
         assert_eq!(
             normalize(&format!("1{}.5", "0".repeat(MAX_WHOLE_DIGITS))),
-            Err(ParseError::NumberTooLarge)
+            Err(ParseError::NumberTooLarge(format!(
+                "1{}.5",
+                "0".repeat(MAX_WHOLE_DIGITS)
+            )))
+        );
+        assert_eq!(
+            normalize("2e4932"),
+            Err(ParseError::NumberOverflow("2e4932".into()))
+        );
+        assert_eq!(
+            normalize("1.1e4932"),
+            Err(ParseError::NumberTooLarge("1.1e4932".into()))
         );
         assert!(normalize(&format!("1{}.5", "0".repeat(MAX_WHOLE_DIGITS - 1))).is_ok());
+    }
+
+    /// Production's order (`conformance/cases/pg/jsonb_compare.case`, `order_by`).
+    #[test]
+    fn orders_like_jsonb_cmp() {
+        let sorted = [
+            "[]",
+            "null",
+            r#""""#,
+            r#""A""#,
+            r#""B""#,
+            r#""a""#,
+            r#""ab""#,
+            "\"\u{e9}\"",
+            "-1",
+            "1",
+            "2",
+            "100",
+            "false",
+            "true",
+            "[null]",
+            r#"["a"]"#,
+            "[1]",
+            "[2]",
+            "[[]]",
+            "[1, 2]",
+            "{}",
+            r#"{"a": 1}"#,
+            r#"{"a": 2}"#,
+            r#"{"a": [1]}"#,
+            r#"{"a": {}}"#,
+            r#"{"aa": 1}"#,
+            r#"{"b": 1}"#,
+            r#"{"a": 1, "b": 2}"#,
+            r#"{"b": 1, "ab": 1}"#,
+            r#"{"c": 1, "aa": 1}"#,
+        ];
+        for (i, a) in sorted.iter().enumerate() {
+            for (j, b) in sorted.iter().enumerate() {
+                assert_eq!(cmp(a, b), i.cmp(&j), "{a} vs {b}");
+            }
+        }
+    }
+
+    #[test]
+    fn equal_by_value_hashes_alike() {
+        use std::collections::hash_map::DefaultHasher;
+        let hash = |s: &str| {
+            let mut h = DefaultHasher::new();
+            hash_value(s, &mut h);
+            h.finish()
+        };
+        for (a, b) in [
+            ("1", "1.0"),
+            ("[1, 2.50]", "[1.00, 2.5]"),
+            (r#"{"a": 0.10}"#, r#"{"a": 0.1}"#),
+            ("100", "100.000"),
+        ] {
+            assert_eq!(cmp(a, b), Ordering::Equal, "{a} = {b}");
+            assert_eq!(hash(a), hash(b), "{a} hashes as {b}");
+        }
+        assert_ne!(cmp("1", "[1]"), Ordering::Equal);
+        assert_ne!(cmp("\"1\"", "1"), Ordering::Equal);
     }
 }

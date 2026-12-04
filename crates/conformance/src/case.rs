@@ -81,7 +81,7 @@ pub enum SpannerExpect {
     /// `same`: Spanner matched the emulator expectation (or, without one, succeeded silently).
     Same,
     /// Spanner returned something else.
-    Differs(Observation),
+    Differs(Box<Observation>),
 }
 
 /// The SQL dialect of a case's database (`dialect:`). GoogleSQL unless a case says otherwise.
@@ -117,7 +117,7 @@ impl Step {
     /// The expectation for `oracle`.
     pub fn expectation(&self, oracle: Oracle) -> Option<&Observation> {
         match (oracle, &self.expect_spanner) {
-            (Oracle::Spanner, Some(SpannerExpect::Differs(o))) => Some(o),
+            (Oracle::Spanner, Some(SpannerExpect::Differs(o))) => Some(o.as_ref()),
             _ => self.expect.as_ref(),
         }
     }
@@ -482,7 +482,7 @@ pub fn parse(text: &str, rel: &str, file: usize) -> Result<Vec<Case>, String> {
             step.expect_spanner = Some(if body == ["same"] {
                 SpannerExpect::Same
             } else {
-                SpannerExpect::Differs(parse_expect(&b.body).map_err(at)?)
+                SpannerExpect::Differs(Box::new(parse_expect(&b.body).map_err(at)?))
             });
             step.expect_spanner_span = Some((b.line, b.end));
             continue;
@@ -649,7 +649,10 @@ fn parse_param(line: &str) -> Result<Param, String> {
         .trim()
         .split_once(char::is_whitespace)
         .ok_or_else(|| format!("param needs a type: `{line}`"))?;
-    crate::value::parse_type(type_text.trim())?;
+    // `?`: an untyped parameter, sent without a `param_types` entry.
+    if type_text.trim() != "?" {
+        crate::value::parse_type(type_text.trim())?;
+    }
     let value = deep_json(value.trim()).map_err(|e| format!("param value `{value}`: {e}"))?;
     Ok(Param {
         name: name.to_string(),
@@ -704,6 +707,8 @@ fn parse_expect(body: &[String]) -> Result<Observation, String> {
             });
         } else if let Some(v) = line.strip_prefix("columns:") {
             obs.columns = Some(v.trim().to_string());
+        } else if let Some(v) = line.strip_prefix("undeclared:") {
+            obs.undeclared = Some(v.trim().to_string());
         } else if let Some(v) = line.strip_prefix("counts:") {
             let c: Vec<i64> = serde_json::from_str(v.trim()).map_err(|e| format!("counts: {e}"))?;
             obs.counts = Some(c);

@@ -108,6 +108,239 @@ diff -ruN -x _ a/third_party/spanner_pg/catalog/BUILD b/third_party/spanner_pg/c
          "@com_google_absl//absl/container:flat_hash_set",
          "@com_google_absl//absl/status",
          "@com_google_absl//absl/strings",
+diff -ruN -x _ a/third_party/spanner_pg/catalog/engine_system_catalog.cc b/third_party/spanner_pg/catalog/engine_system_catalog.cc
+--- a/third_party/spanner_pg/catalog/engine_system_catalog.cc
++++ b/third_party/spanner_pg/catalog/engine_system_catalog.cc
+@@ -341,6 +341,22 @@
+           // mapped builtin signature matches the input argument types.
+           if (SignatureMatches(input_argument_types, mapped_signature,
+                               &result_signature, language_options)) {
++            // SPANBOLT: a comparison over an extended type that doesn't
++            // support it in these language options (PG.JSONB in the
++            // emulator) is unsupported, as if it had no mapping.
++            bool extended = false;
++            for (const googlesql::InputArgumentType& arg :
++                 input_argument_types) {
++              extended |= arg.type() != nullptr && arg.type()->IsExtendedType();
++            }
++            if (extended &&
++                !signature->mapped_function()
++                     ->CheckPostResolutionArgumentConstraints(
++                         *result_signature, input_argument_types,
++                         language_options)
++                     .ok()) {
++              continue;
++            }
+             // We return the result signature instead of the mapped signature
+             // because the Function Signature Matcher fills in the actual types
+             // if the original signature had ARG_KIND_EXPR_ANY_1 input or output
+diff -ruN -x _ a/third_party/spanner_pg/codegen/emulator_postgresql_catalog.textproto b/third_party/spanner_pg/codegen/emulator_postgresql_catalog.textproto
+--- a/third_party/spanner_pg/codegen/emulator_postgresql_catalog.textproto
++++ b/third_party/spanner_pg/codegen/emulator_postgresql_catalog.textproto
+@@ -696,6 +696,33 @@
+     }
+     deprecated: false
+   }
++  signatures {
++    return_type {
++      oid: 16
++      name: "bool"
++    }
++    arguments {
++      type {
++        oid: 3802
++        name: "jsonb"
++      }
++      cardinality: REQUIRED
++      named_argument_kind: POSITIONAL_ONLY
++    }
++    arguments {
++      type {
++        oid: 3802
++        name: "jsonb"
++      }
++      cardinality: REQUIRED
++      named_argument_kind: POSITIONAL_ONLY
++    }
++    postgresql_name_paths {
++      name_path: "pg"
++      name_path: "jsonb_eq"
++    }
++    deprecated: false
++  }
+   mode: SCALAR
+ }
+ functions {
+@@ -1026,6 +1053,33 @@
+     }
+     deprecated: false
+   }
++  signatures {
++    return_type {
++      oid: 16
++      name: "bool"
++    }
++    arguments {
++      type {
++        oid: 3802
++        name: "jsonb"
++      }
++      cardinality: REQUIRED
++      named_argument_kind: POSITIONAL_ONLY
++    }
++    arguments {
++      type {
++        oid: 3802
++        name: "jsonb"
++      }
++      cardinality: REQUIRED
++      named_argument_kind: POSITIONAL_ONLY
++    }
++    postgresql_name_paths {
++      name_path: "pg"
++      name_path: "jsonb_gt"
++    }
++    deprecated: false
++  }
+   mode: SCALAR
+ }
+ functions {
+@@ -1356,6 +1410,33 @@
+     }
+     deprecated: false
+   }
++  signatures {
++    return_type {
++      oid: 16
++      name: "bool"
++    }
++    arguments {
++      type {
++        oid: 3802
++        name: "jsonb"
++      }
++      cardinality: REQUIRED
++      named_argument_kind: POSITIONAL_ONLY
++    }
++    arguments {
++      type {
++        oid: 3802
++        name: "jsonb"
++      }
++      cardinality: REQUIRED
++      named_argument_kind: POSITIONAL_ONLY
++    }
++    postgresql_name_paths {
++      name_path: "pg"
++      name_path: "jsonb_ge"
++    }
++    deprecated: false
++  }
+   mode: SCALAR
+ }
+ functions {
+@@ -1686,6 +1767,33 @@
+     }
+     deprecated: false
+   }
++  signatures {
++    return_type {
++      oid: 16
++      name: "bool"
++    }
++    arguments {
++      type {
++        oid: 3802
++        name: "jsonb"
++      }
++      cardinality: REQUIRED
++      named_argument_kind: POSITIONAL_ONLY
++    }
++    arguments {
++      type {
++        oid: 3802
++        name: "jsonb"
++      }
++      cardinality: REQUIRED
++      named_argument_kind: POSITIONAL_ONLY
++    }
++    postgresql_name_paths {
++      name_path: "pg"
++      name_path: "jsonb_lt"
++    }
++    deprecated: false
++  }
+   mode: SCALAR
+ }
+ functions {
+@@ -2016,6 +2124,33 @@
+     }
+     deprecated: false
+   }
++  signatures {
++    return_type {
++      oid: 16
++      name: "bool"
++    }
++    arguments {
++      type {
++        oid: 3802
++        name: "jsonb"
++      }
++      cardinality: REQUIRED
++      named_argument_kind: POSITIONAL_ONLY
++    }
++    arguments {
++      type {
++        oid: 3802
++        name: "jsonb"
++      }
++      cardinality: REQUIRED
++      named_argument_kind: POSITIONAL_ONLY
++    }
++    postgresql_name_paths {
++      name_path: "pg"
++      name_path: "jsonb_le"
++    }
++    deprecated: false
++  }
+   mode: SCALAR
+ }
+ functions {
+@@ -2498,6 +2633,33 @@
+     postgresql_name_paths {
+       name_path: "pg"
+       name_path: "uuid_ne"
++    }
++    deprecated: false
++  }
++  signatures {
++    return_type {
++      oid: 16
++      name: "bool"
++    }
++    arguments {
++      type {
++        oid: 3802
++        name: "jsonb"
++      }
++      cardinality: REQUIRED
++      named_argument_kind: POSITIONAL_ONLY
++    }
++    arguments {
++      type {
++        oid: 3802
++        name: "jsonb"
++      }
++      cardinality: REQUIRED
++      named_argument_kind: POSITIONAL_ONLY
++    }
++    postgresql_name_paths {
++      name_path: "pg"
++      name_path: "jsonb_ne"
+     }
+     deprecated: false
+   }
 diff -ruN -x _ a/third_party/spanner_pg/codegen/gen_default_values_embed.py b/third_party/spanner_pg/codegen/gen_default_values_embed.py
 --- a/third_party/spanner_pg/codegen/gen_default_values_embed.py
 +++ b/third_party/spanner_pg/codegen/gen_default_values_embed.py
@@ -147,7 +380,60 @@ diff -ruN -x _ a/third_party/spanner_pg/codegen/gen_pg_proc.py b/third_party/spa
 diff -ruN -x _ a/third_party/spanner_pg/datatypes/extended/pg_jsonb_type.cc b/third_party/spanner_pg/datatypes/extended/pg_jsonb_type.cc
 --- a/third_party/spanner_pg/datatypes/extended/pg_jsonb_type.cc
 +++ b/third_party/spanner_pg/datatypes/extended/pg_jsonb_type.cc
-@@ -225,11 +225,13 @@
+@@ -103,19 +103,31 @@
+   const absl::Cord normalized_;
+ };
+ 
++// SPANBOLT: Cloud Spanner orders, compares and groups jsonb (PostgreSQL's
++// jsonb_cmp); the emulator does none of it. spanbolt marks a translation that
++// follows Cloud Spanner with this generic entity type in its language options,
++// which are per catalog (generic entity types only matter to googlesql's DDL
++// parser, which never sees them).
++static bool SpanboltProduction(const LanguageOptions& language_options) {
++  return language_options.GenericEntityTypeSupported("SPANBOLT_PRODUCTION");
++}
++
+ class PgJsonbType : public SpannerExtendedType {
+  public:
+   PgJsonbType() : SpannerExtendedType(TypeAnnotationCode::PG_JSONB) {}
+ 
+-  bool SupportsOrdering(const LanguageOptions& unused,
++  bool SupportsOrdering(const LanguageOptions& language_options,
+                         std::string* unused_type_description) const override {
+-    return false;
++    return SpanboltProduction(language_options);
+   }
+ 
+-  bool SupportsEquality() const override { return false; }
++  // The language-free form only backs googlesql's RET_CHECKs (the resolved
++  // AST validator on IN subqueries); every check that rejects a query asks
++  // the overload below, which gates on the language options.
++  bool SupportsEquality() const override { return true; }
+ 
+-  bool SupportsEquality(const LanguageOptions& unused) const override {
+-    return SupportsEquality();
++  bool SupportsEquality(const LanguageOptions& language_options) const override {
++    return SpanboltProduction(language_options);
+   }
+ 
+   std::string ShortTypeName(ProductMode unused) const override {
+@@ -157,6 +169,15 @@
+   }
+ 
+  private:
++  bool SupportsGroupingImpl(const LanguageOptions& language_options,
++                            const Type** no_grouping_type) const override {
++    const bool grouping = SpanboltProduction(language_options);
++    if (no_grouping_type != nullptr) {
++      *no_grouping_type = grouping ? nullptr : this;
++    }
++    return grouping;
++  }
++
+   bool SupportsPartitioningImpl(
+       const LanguageOptions& language_options,
+       const Type** no_partitioning_type) const override {
+@@ -225,11 +246,13 @@
      return normalized_jsonb;
    }
  
@@ -362,3 +648,137 @@ diff -ruN -x _ a/third_party/spanner_pg/src/port/strlcpy.c b/third_party/spanner
  }
 +
 +#endif /* HAVE_STRLCPY */
+diff -ruN -x _ a/third_party/spanner_pg/transformer/BUILD b/third_party/spanner_pg/transformer/BUILD
+--- a/third_party/spanner_pg/transformer/BUILD
++++ b/third_party/spanner_pg/transformer/BUILD
+@@ -156,6 +156,7 @@
+         "@com_google_googlesql//googlesql/public:type",
+         "@com_google_googlesql//googlesql/public:value",
+         "@com_google_googlesql//googlesql/resolved_ast",
++        "@com_google_googlesql//googlesql/resolved_ast:rewrite_utils",  # SPANBOLT
+         "@com_google_googlesql//googlesql/resolved_ast:resolved_ast_enums_cc_proto",
+         "@com_google_googlesql//googlesql/resolved_ast:resolved_ast_rewrite_visitor",
+         "@com_google_googlesql//googlesql/resolved_ast:resolved_node_kind_cc_proto",
+diff -ruN -x _ a/third_party/spanner_pg/transformer/forward_expr.cc b/third_party/spanner_pg/transformer/forward_expr.cc
+--- a/third_party/spanner_pg/transformer/forward_expr.cc
++++ b/third_party/spanner_pg/transformer/forward_expr.cc
+@@ -829,7 +829,8 @@
+     if (resolved_in_expr->type()->IsArray()) {
+       return absl::UnimplementedError(
+           "IN subquery with array type is not supported.");
+-    } else if (!resolved_in_expr->type()->SupportsEquality()) {
++    } else if (!resolved_in_expr->type()->SupportsEquality(
++                   catalog_adapter_->analyzer_options().language())) {
+       return absl::InvalidArgumentError(
+           absl::StrCat("IN subquery with non-equality type ",
+                        resolved_in_expr->type()->DebugString(),
+diff -ruN -x _ a/third_party/spanner_pg/transformer/forward_query.cc b/third_party/spanner_pg/transformer/forward_query.cc
+--- a/third_party/spanner_pg/transformer/forward_query.cc
++++ b/third_party/spanner_pg/transformer/forward_query.cc
+@@ -55,6 +55,7 @@
+ #include "googlesql/resolved_ast/resolved_ast.h"
+ #include "googlesql/resolved_ast/resolved_ast_enums.pb.h"
+ #include "googlesql/resolved_ast/resolved_column.h"
++#include "googlesql/resolved_ast/rewrite_utils.h"  // SPANBOLT
+ #include "absl/cleanup/cleanup.h"
+ #include "absl/container/flat_hash_map.h"
+ #include "absl/flags/flag.h"
+@@ -169,6 +170,48 @@
+ 
+   return false;
+ }
++
++// SPANBOLT BEGIN
++// Cloud Spanner lets a table-valued function in FROM read the columns of the
++// FROM items before it, as PostgreSQL's implicit LATERAL does and as UNNEST
++// already can here: `FROM t, jsonb_array_elements(t.doc)`. The emulator
++// rejects it. spanbolt marks a translation that follows Cloud Spanner with
++// this generic entity type in its language options (pg_jsonb_type.cc).
++bool SpanboltProduction(const googlesql::LanguageOptions& language_options) {
++  return language_options.GenericEntityTypeSupported("SPANBOLT_PRODUCTION");
++}
++
++// Makes `join` LATERAL when its right side is a table-valued function whose
++// arguments read columns of its left side: those references become
++// correlated and the join lists them as its parameters, the shape googlesql's
++// resolver gives a LATERAL join.
++absl::Status SpanboltLateralFunctionJoin(googlesql::ResolvedJoinScan* join) {
++  if (!join->right_scan()->Is<googlesql::ResolvedTVFScan>()) {
++    return absl::OkStatus();
++  }
++  const auto* tvf = join->right_scan()->GetAs<googlesql::ResolvedTVFScan>();
++  std::vector<std::unique_ptr<const googlesql::ResolvedColumnRef>> refs;
++  GOOGLESQL_RETURN_IF_ERROR(googlesql::CollectSortUniqueColumnRefs(*tvf, refs));
++  const std::vector<googlesql::ResolvedColumn>& left =
++      join->left_scan()->column_list();
++  bool lateral = false;
++  for (const auto& ref : refs) {
++    lateral |= !ref->is_correlated() &&
++               std::find(left.begin(), left.end(), ref->column()) != left.end();
++  }
++  if (!lateral) return absl::OkStatus();
++  for (const auto& arg : tvf->argument_list()) {
++    if (arg->expr() == nullptr) continue;
++    GOOGLESQL_ASSIGN_OR_RETURN(std::unique_ptr<googlesql::ResolvedExpr> expr,
++                     googlesql::CorrelateColumnRefs(*arg->expr()));
++    const_cast<googlesql::ResolvedFunctionArgument*>(arg.get())
++        ->set_expr(std::move(expr));
++  }
++  join->set_is_lateral(true);
++  join->set_parameter_list(std::move(refs));
++  return absl::OkStatus();
++}
++// SPANBOLT END
+ }  // namespace
+ 
+ absl::StatusOr<googlesql::ResolvedColumn> ForwardTransformer::GetResolvedColumn(
+@@ -1161,8 +1204,13 @@
+     if (gsql_join_type != googlesql::ResolvedJoinScan::INNER) {
+       GOOGLESQL_RET_CHECK(gsql_join_expr != nullptr);
+     }
+-    result = MakeResolvedJoinScan(columns, gsql_join_type, std::move(left_scan),
++    std::unique_ptr<googlesql::ResolvedJoinScan> join_scan =  // SPANBOLT
++        MakeResolvedJoinScan(columns, gsql_join_type, std::move(left_scan),
+                              std::move(right_scan), std::move(gsql_join_expr));
++    if (SpanboltProduction(catalog_adapter().analyzer_options().language())) {
++      GOOGLESQL_RETURN_IF_ERROR(SpanboltLateralFunctionJoin(join_scan.get()));
++    }
++    result = std::move(join_scan);
+   }
+ 
+   if (join_expr.joinHints != nullptr) {
+@@ -1299,8 +1347,14 @@
+         // Call the helper function, but don't add the resulted JoinScan to
+         // var_index_to_resolved_column_maps_, since it represents a comma
+         // join, which is never referred to by any TargetEntry object.
+-        current_scan = BuildGsqlCommaJoinResolvedJoinScan(
+-            std::move(current_tree), std::move(current_scan));
++        std::unique_ptr<googlesql::ResolvedJoinScan> join_scan =  // SPANBOLT
++            BuildGsqlCommaJoinResolvedJoinScan(std::move(current_tree),
++                                               std::move(current_scan));
++        if (SpanboltProduction(
++                catalog_adapter().analyzer_options().language())) {
++          GOOGLESQL_RETURN_IF_ERROR(SpanboltLateralFunctionJoin(join_scan.get()));
++        }
++        current_scan = std::move(join_scan);
+       }
+     }
+     current_tree = std::move(current_scan);
+@@ -1809,9 +1863,15 @@
+   std::vector<std::unique_ptr<const googlesql::ResolvedFunctionArgument>>
+       resolved_tvf_args;
+   std::vector<googlesql::TVFInputArgumentType> tvf_input_arguments;
++  // SPANBOLT: the arguments see the FROM items before the function, as
++  // UNNEST's do (BuildGsqlResolvedArrayScan), in Cloud Spanner's translation.
++  VarIndexScope lateral_scope(external_scope, *output_scope);
+   GOOGLESQL_RETURN_IF_ERROR(PrepareTVFInputArguments(
+-      *func_expr, tvf_catalog_entry, external_scope, &result_signature,
+-      &resolved_tvf_args, &tvf_input_arguments));
++      *func_expr, tvf_catalog_entry,
++      SpanboltProduction(catalog_adapter().analyzer_options().language())
++          ? &lateral_scope
++          : external_scope,
++      &result_signature, &resolved_tvf_args, &tvf_input_arguments));
+ 
+   std::shared_ptr<googlesql::TVFSignature> tvf_signature;
+   // Note for non-Spanner engines: Spanner makes *very* limited use of TVF

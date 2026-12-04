@@ -38,6 +38,25 @@ evaluators included.
   - `PG.NUMERIC` and `PG.JSONB` serialize a value as its normalized text in `string_value`, so a
     resolved AST holding a literal of either type (`1.5` is NUMERIC in PostgreSQL) serializes. The
     emulator never serializes one. Deserializing stays unsupported.
+  - `PG.JSONB` orders, compares and groups (Cloud Spanner's `jsonb_cmp`) when the language
+    options carry the generic entity type `SPANBOLT_PRODUCTION`, which the shim sets on a
+    production catalog (`BaseFor` in `shim/googlesql_shim.cc`); otherwise it refuses all three, as
+    the emulator does. The marker rides in the per-catalog language options, never in the
+    process-wide function catalog. The language-free `SupportsEquality()` is true: only
+    googlesql's RET_CHECKs ask it, and the IN-subquery check in `forward_expr.cc` asks the
+    language-aware overload instead.
+  - The emulator's function catalog maps `=`, `<>`, `<`, `<=`, `>`, `>=` over `(jsonb, jsonb)` to
+    `pg.jsonb_eq` and friends. `GetFunctionAndSignature` skips a mapped signature over an
+    extended type whose post-resolution constraints fail (equality or ordering in emulator mode),
+    so the emulator keeps its "Postgres function ... is not supported" answer.
+  - A table function in FROM may read columns of earlier FROM items (PostgreSQL's implicit
+    LATERAL: `FROM t, jsonb_array_elements(t.doc -> 'a')`, `CROSS JOIN LATERAL`, `LEFT JOIN
+    LATERAL ... ON true`), under the same `SPANBOLT_PRODUCTION` marker. `forward_query.cc`
+    resolves the function's arguments in a scope that sees the earlier items, then
+    `SpanboltLateralFunctionJoin` makes the join lateral: the TVF scan's references to the left
+    side become its `parameter_list` and are correlated inside the arguments. Without the marker
+    the arguments see only the outer query, and the emulator's "Column reference is unsupported
+    in this context" stands.
 - `patches/googlesql_pg.patch`:
   - Opens googlesql's `googlesql_implementation` package group, which spanner_pg's internal
     dependencies need.
@@ -87,6 +106,12 @@ evaluators included.
   with `ORDER BY` on the grouping column the emulator merged `1.5` with `1.50` but not `0` with
   `0.0` in one probe, which no rule explains. Production refuses `count` over a numeric
   (`Postgres function count(numeric) is not supported`), and so does the default mode.
+- jsonb follows the same split. Cloud Spanner orders and compares it by value with PostgreSQL's
+  `jsonb_cmp` (`pg_jsonb::cmp` in `crates/storage/src/pg_jsonb.rs`: kind, then length, then
+  elements; `1` = `1.0`) and refuses `count(jsonb)`. The emulator refuses ORDER BY, comparisons,
+  GROUP BY and DISTINCT, groups `count(DISTINCT j)` by text, fails IN lists with OUT_OF_RANGE and
+  UNION DISTINCT with an INTERNAL RET_CHECK; `--emulator-compat` returns the same
+  (`pg/jsonb_compare`).
 - Every translation calls `SetLatestSchema` on spanner_pg's process-wide system catalog, with the
   schema its function catalog carries. Ours carries none (`nullptr`), so concurrent translations
   against different databases don't interfere. If database state is ever needed (default time

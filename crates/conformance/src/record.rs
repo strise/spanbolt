@@ -147,7 +147,7 @@ fn spanner_updates(case: &Case, run: &CaseRun, now: i64) -> Option<(Updates, Vec
             continue;
         }
         let previous = match &step.expect_spanner {
-            Some(SpannerExpect::Differs(o)) => Some(o),
+            Some(SpannerExpect::Differs(o)) => Some(o.as_ref()),
             _ => step.expect.as_ref(),
         };
         let lines = obs

@@ -2860,9 +2860,12 @@ impl Schema {
                 self.schemas.insert(k.clone(), name.clone());
                 self.push_order(ObjectKind::Schema, k);
             }
-            Statement::DropSchema { name } => {
+            Statement::DropSchema { name, if_exists } => {
                 let k = key(name);
                 if !self.schemas.contains_key(&k) {
+                    if *if_exists {
+                        return Ok(());
+                    }
                     return Err(DdlError::NotFound(format!("Schema not found: {name}")));
                 }
                 let prefix = format!("{k}.");
@@ -3010,9 +3013,21 @@ impl Schema {
                 self.sequences.insert(k.clone(), sequence.clone());
                 self.push_order(ObjectKind::Sequence, k);
             }
-            Statement::AlterSequence { name, options } => {
+            Statement::AlterSequence {
+                name,
+                options,
+                if_exists,
+            } => {
                 let Some(seq) = self.sequences.get_mut(&key(name)) else {
-                    return Err(DdlError::NotFound(format!("Sequence not found: {name}")));
+                    // The emulator skips a missing sequence under IF EXISTS; Cloud Spanner (where
+                    // only PostgreSQL DDL gets here with it) names the sequence alone.
+                    return match (*if_exists, compat) {
+                        (true, true) => Ok(()),
+                        (true, false) => Err(DdlError::NotFound(name.clone())),
+                        (false, _) => {
+                            Err(DdlError::NotFound(format!("Sequence not found: {name}")))
+                        }
+                    };
                 };
                 let mut altered = seq.clone();
                 merge_options(&mut altered.options, options);

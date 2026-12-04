@@ -1,0 +1,168 @@
+# PostgreSQL generated columns that reference other generated columns, and VIRTUAL generated
+# columns (#282).
+dialect: postgresql
+tags: ddl
+
+case generated_references_generated
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, a bigint, b bigint GENERATED ALWAYS AS (a * 2) STORED, c bigint GENERATED ALWAYS AS (b + 1) STORED)
+expect:
+  error: INVALID_ARGUMENT
+  message: A generated column "c" cannot reference another generated column "b".
+expect@spanner:
+  same
+
+case add_generated_referencing_generated
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, a bigint, b bigint GENERATED ALWAYS AS (a * 2) STORED)
+ddl:
+  ALTER TABLE t ADD COLUMN c bigint GENERATED ALWAYS AS (b + 1) STORED
+expect:
+  error: INVALID_ARGUMENT
+  message: A generated column "c" cannot reference another generated column "b".
+expect@spanner:
+  same
+
+case generated_references_later_generated
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, a bigint, c bigint GENERATED ALWAYS AS (b + 1) STORED, b bigint GENERATED ALWAYS AS (a * 2) STORED)
+expect:
+  error: INVALID_ARGUMENT
+  message: A generated column "c" cannot reference another generated column "b".
+expect@spanner:
+  same
+
+case virtual_generated
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, a bigint, v bigint GENERATED ALWAYS AS (a + 1) VIRTUAL)
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a bigint,\n  v bigint GENERATED ALWAYS AS ((a + '1'::bigint)) STORED,\n  PRIMARY KEY(id)\n)"
+expect@spanner:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a bigint,\n  v bigint GENERATED ALWAYS AS ((a + '1'::bigint)) VIRTUAL,\n  PRIMARY KEY(id)\n)"
+dml:
+  INSERT INTO t (id, a) VALUES (1, 5)
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT id, a, v FROM t
+expect:
+  columns: id INT64, a INT64, v INT64
+  ["1","5","6"]
+expect@spanner:
+  same
+
+case virtual_generated_add_column
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, a bigint)
+ddl:
+  ALTER TABLE t ADD COLUMN v bigint GENERATED ALWAYS AS (a + 1) VIRTUAL
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a bigint,\n  v bigint GENERATED ALWAYS AS ((a + '1'::bigint)) STORED,\n  PRIMARY KEY(id)\n)"
+expect@spanner:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a bigint,\n  v bigint GENERATED ALWAYS AS ((a + '1'::bigint)) VIRTUAL,\n  PRIMARY KEY(id)\n)"
+
+case virtual_references_virtual
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, a bigint, b bigint GENERATED ALWAYS AS (a * 2) VIRTUAL, c bigint GENERATED ALWAYS AS (b + 1) VIRTUAL)
+expect:
+  error: INVALID_ARGUMENT
+  message: A generated column "c" cannot reference another generated column "b".
+expect@spanner:
+  ok
+
+case virtual_information_schema
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, a bigint, v bigint GENERATED ALWAYS AS (a + 1) VIRTUAL, s bigint GENERATED ALWAYS AS (a + 2) STORED)
+query:
+  SELECT column_name, is_generated, generation_expression, spanner_state FROM information_schema.columns WHERE table_name = 't' ORDER BY column_name
+expect:
+  columns: column_name STRING, is_generated STRING, generation_expression STRING, spanner_state STRING
+  ["a","NEVER",null,"COMMITTED"]
+  ["id","NEVER",null,"COMMITTED"]
+  ["s","ALWAYS","(a + '2'::bigint)","COMMITTED"]
+  ["v","ALWAYS","(a + '1'::bigint)","COMMITTED"]
+expect@spanner:
+  same
+
+case virtual_references_virtual_values
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, a bigint, b bigint GENERATED ALWAYS AS (a * 2) VIRTUAL, c bigint GENERATED ALWAYS AS (b + 1) VIRTUAL)
+expect:
+  error: INVALID_ARGUMENT
+  message: A generated column "c" cannot reference another generated column "b".
+expect@spanner:
+  ok
+get_ddl
+expect:
+  statements:
+expect@spanner:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a bigint,\n  b bigint GENERATED ALWAYS AS ((a * '2'::bigint)) VIRTUAL,\n  c bigint GENERATED ALWAYS AS ((b + '1'::bigint)) VIRTUAL,\n  PRIMARY KEY(id)\n)"
+dml:
+  INSERT INTO t (id, a) VALUES (1, 5)
+expect:
+  error: INVALID_ARGUMENT
+  message: relation "t" does not exist
+expect@spanner:
+  count: 1
+query:
+  SELECT id, a, b, c FROM t
+expect:
+  error: INVALID_ARGUMENT
+  message: relation "t" does not exist
+expect@spanner:
+  columns: id INT64, a INT64, b INT64, c INT64
+  ["1","5","10","11"]
+
+case stored_references_virtual
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, a bigint, b bigint GENERATED ALWAYS AS (a * 2) VIRTUAL, c bigint GENERATED ALWAYS AS (b + 1) STORED)
+expect:
+  error: INVALID_ARGUMENT
+  message: A generated column "c" cannot reference another generated column "b".
+expect@spanner:
+  same
+
+case virtual_references_stored
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, a bigint, b bigint GENERATED ALWAYS AS (a * 2) STORED, c bigint GENERATED ALWAYS AS (b + 1) VIRTUAL)
+expect:
+  error: INVALID_ARGUMENT
+  message: A generated column "c" cannot reference another generated column "b".
+expect@spanner:
+  ok
+
+case add_virtual_referencing_virtual
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, a bigint, b bigint GENERATED ALWAYS AS (a * 2) VIRTUAL)
+ddl:
+  ALTER TABLE t ADD COLUMN c bigint GENERATED ALWAYS AS (b + 1) VIRTUAL
+expect:
+  error: INVALID_ARGUMENT
+  message: A generated column "c" cannot reference another generated column "b".
+expect@spanner:
+  ok
+
+case generated_references_identity
+ddl:
+  CREATE TABLE t (id bigint GENERATED BY DEFAULT AS IDENTITY (BIT_REVERSED_POSITIVE) PRIMARY KEY, c bigint GENERATED ALWAYS AS (id + 1) STORED)
+expect:
+  ok
+expect@spanner:
+  same

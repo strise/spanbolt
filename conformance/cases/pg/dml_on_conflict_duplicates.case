@@ -1,0 +1,156 @@
+# PostgreSQL-dialect INSERT ... ON CONFLICT DO NOTHING where rows of one statement share a key in a
+# unique index (#309). Every PostgreSQL unique index is null-filtered, so none can be the conflict
+# target: these run without one, or with the primary key as the target.
+dialect: postgresql
+schema:
+  CREATE TABLE u (
+    id bigint NOT NULL,
+    s character varying NOT NULL,
+    PRIMARY KEY (id)
+  );
+  CREATE UNIQUE INDEX u_by_s ON u (s);
+  CREATE TABLE n (
+    id bigint NOT NULL,
+    s character varying,
+    PRIMARY KEY (id)
+  );
+  CREATE UNIQUE INDEX n_by_s ON n (s)
+insert u cols=id,s:
+  [1, "u1"]
+  [2, "u2"]
+insert n cols=id,s:
+  [1, "u1"]
+
+case no_target_first_in_key_order
+dml:
+  INSERT INTO u (id, s) VALUES (5, 'x'), (6, 'x') ON CONFLICT DO NOTHING
+expect:
+  error: UNIMPLEMENTED
+  message: ON CONFLICT clause with empty conflict target in INSERT statement is not supported in Emulator
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: ON CONFLICT clause with null filtering index as conflict target is not supported. Index: u_by_s
+query:
+  SELECT id, s FROM u ORDER BY id
+expect:
+  columns: id INT64, s STRING
+  ["1","u1"]
+  ["2","u2"]
+expect@spanner:
+  same
+
+case no_target_last_in_key_order
+dml:
+  INSERT INTO u (id, s) VALUES (6, 'x'), (5, 'x') ON CONFLICT DO NOTHING
+expect:
+  error: UNIMPLEMENTED
+  message: ON CONFLICT clause with empty conflict target in INSERT statement is not supported in Emulator
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: ON CONFLICT clause with null filtering index as conflict target is not supported. Index: u_by_s
+query:
+  SELECT id, s FROM u ORDER BY id
+expect:
+  columns: id INT64, s STRING
+  ["1","u1"]
+  ["2","u2"]
+expect@spanner:
+  same
+
+case no_target_returning
+dml:
+  INSERT INTO u (id, s) VALUES (6, 'x'), (5, 'x') ON CONFLICT DO NOTHING RETURNING id, s
+expect:
+  error: UNIMPLEMENTED
+  message: ON CONFLICT clause with empty conflict target in INSERT statement is not supported in Emulator
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: ON CONFLICT clause with null filtering index as conflict target is not supported. Index: u_by_s
+
+case no_target_skipped_row_first
+dml:
+  INSERT INTO u (id, s) VALUES (1, 'x'), (3, 'x') ON CONFLICT DO NOTHING
+expect:
+  error: UNIMPLEMENTED
+  message: ON CONFLICT clause with empty conflict target in INSERT statement is not supported in Emulator
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: ON CONFLICT clause with null filtering index as conflict target is not supported. Index: u_by_s
+query:
+  SELECT id, s FROM u ORDER BY id
+expect:
+  columns: id INT64, s STRING
+  ["1","u1"]
+  ["2","u2"]
+expect@spanner:
+  same
+
+case no_target_skipped_row_last
+dml:
+  INSERT INTO u (id, s) VALUES (3, 'x'), (1, 'x') ON CONFLICT DO NOTHING
+expect:
+  error: UNIMPLEMENTED
+  message: ON CONFLICT clause with empty conflict target in INSERT statement is not supported in Emulator
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: ON CONFLICT clause with null filtering index as conflict target is not supported. Index: u_by_s
+query:
+  SELECT id, s FROM u ORDER BY id
+expect:
+  columns: id INT64, s STRING
+  ["1","u1"]
+  ["2","u2"]
+expect@spanner:
+  same
+
+case key_target_shared_unique_key
+dml:
+  INSERT INTO u (id, s) VALUES (6, 'x'), (5, 'x') ON CONFLICT (id) DO NOTHING
+expect:
+  error: ALREADY_EXISTS
+  message: UNIQUE violation on index u_by_s, duplicate key: {String("x")} in this transaction.
+expect@spanner:
+  error: ALREADY_EXISTS
+  message: UNIQUE violation on index u_by_s. Row [6] in table u duplicates key [x] created in this transaction.
+query:
+  SELECT id, s FROM u ORDER BY id
+expect:
+  columns: id INT64, s STRING
+  ["1","u1"]
+  ["2","u2"]
+expect@spanner:
+  same
+
+case no_target_null_keys
+dml:
+  INSERT INTO n (id, s) VALUES (6, NULL), (5, NULL) ON CONFLICT DO NOTHING
+expect:
+  error: UNIMPLEMENTED
+  message: ON CONFLICT clause with empty conflict target in INSERT statement is not supported in Emulator
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: ON CONFLICT clause with null filtering index as conflict target is not supported. Index: n_by_s
+query:
+  SELECT id, s FROM n ORDER BY id
+expect:
+  columns: id INT64, s STRING
+  ["1","u1"]
+expect@spanner:
+  same
+
+case no_target_nullable_shared_key
+dml:
+  INSERT INTO n (id, s) VALUES (6, 'x'), (5, 'x') ON CONFLICT DO NOTHING
+expect:
+  error: UNIMPLEMENTED
+  message: ON CONFLICT clause with empty conflict target in INSERT statement is not supported in Emulator
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: ON CONFLICT clause with null filtering index as conflict target is not supported. Index: n_by_s
+query:
+  SELECT id, s FROM n ORDER BY id
+expect:
+  columns: id INT64, s STRING
+  ["1","u1"]
+expect@spanner:
+  same

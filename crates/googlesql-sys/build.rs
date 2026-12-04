@@ -768,9 +768,28 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// SHA-256 over `sha256sum`-style lines (`<hex>  <path>\n`) of every regular file in
-/// `SHIM_SOURCES`, sorted by path: `scripts/package-shim.sh --source-hash` computes the same.
+/// SHA-256 over `sha256sum`-style lines (`<hex>  <path>\n`) of the files in `SHIM_SOURCES`
+/// (`source_files`), sorted by path: `scripts/package-shim.sh --source-hash` computes the same.
 fn source_hash(native: &Path) -> Result<String, String> {
+    let mut files = source_files(native)?;
+    files.sort();
+    let mut h = Sha256::new();
+    for rel in &files {
+        let path = native.join(rel);
+        println!("cargo:rerun-if-changed={}", path.display());
+        h.update(format!("{}  {rel}\n", sha256_file(&path)?));
+    }
+    Ok(hex(&h.finalize()))
+}
+
+/// The regular files in `SHIM_SOURCES`, relative to `native`. In spanbolt's git checkout only the
+/// ones git tracks, so an untracked leftover (`__pycache__`, an editor swap file) doesn't make the
+/// tree look changed; elsewhere (no git, or a tree inside another repository) every file. Same as
+/// `source_files` in scripts/package-shim.sh.
+fn source_files(native: &Path) -> Result<Vec<String>, String> {
+    if let Some(files) = git_tracked(native) {
+        return Ok(files);
+    }
     fn walk(root: &Path, rel: &str, files: &mut Vec<String>) -> Result<(), String> {
         let path = root.join(rel);
         let meta = fs::symlink_metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -788,12 +807,38 @@ fn source_hash(native: &Path) -> Result<String, String> {
     for top in SHIM_SOURCES {
         walk(native, top, &mut files)?;
     }
-    files.sort();
-    let mut h = Sha256::new();
-    for rel in &files {
-        let path = native.join(rel);
-        println!("cargo:rerun-if-changed={}", path.display());
-        h.update(format!("{}  {rel}\n", sha256_file(&path)?));
+    Ok(files)
+}
+
+/// `git ls-files` of `SHIM_SOURCES` (regular files that exist), when `native` is in spanbolt's own
+/// git checkout and git runs; `None` otherwise.
+fn git_tracked(native: &Path) -> Option<Vec<String>> {
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(native)
+            .args(args)
+            // What a git hook exports would point git at another index or repository.
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .output()
+            .ok()?;
+        out.status.success().then_some(out.stdout)
+    };
+    let top = String::from_utf8(git(&["rev-parse", "--show-toplevel"])?).ok()?;
+    let checkout = fs::canonicalize(native.join("../..")).ok()?;
+    if fs::canonicalize(top.trim_end_matches(['\n', '\r'])).ok()? != checkout {
+        return None;
     }
-    Ok(hex(&h.finalize()))
+    let mut args = vec!["ls-files", "-z", "--"];
+    args.extend(SHIM_SOURCES);
+    let listed = git(&args)?;
+    let files = listed
+        .split(|&b| b == 0)
+        .filter(|p| !p.is_empty())
+        .map(|p| String::from_utf8_lossy(p).into_owned())
+        .filter(|rel| fs::symlink_metadata(native.join(rel)).is_ok_and(|m| m.is_file()))
+        .collect();
+    Some(files)
 }

@@ -1,0 +1,88 @@
+# GoogleSQL views over a table synonym: the GoogleSQL side of #279's PostgreSQL cases
+# (pg/ddl_view_dependencies.case).
+tags: ddl
+schema:
+  CREATE TABLE T (Id INT64 NOT NULL, V INT64) PRIMARY KEY (Id);
+  ALTER TABLE T ADD SYNONYM TS
+insert T cols=Id,V:
+  [1, 10]
+  [2, 20]
+
+case view_over_synonym
+ddl:
+  CREATE VIEW SV SQL SECURITY INVOKER AS SELECT TS.Id FROM TS WHERE TS.V > 10
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error analyzing the definition of view `SV`: Table not found: TS [at 1:58]
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE T (\n  Id INT64 NOT NULL,\n  V INT64,\n  SYNONYM(TS),\n) PRIMARY KEY(Id)"
+  "CREATE VIEW SV SQL SECURITY INVOKER AS SELECT TS.Id FROM TS WHERE TS.V > 10"
+expect@spanner:
+  statements:
+  "CREATE TABLE T (\n  Id INT64 NOT NULL,\n  V INT64,\n  SYNONYM(TS),\n) PRIMARY KEY(Id)"
+query:
+  SELECT Id FROM SV
+expect:
+  columns: Id INT64
+  ["2"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Table not found: SV [at 1:16]
+
+case view_over_synonym_in_join
+ddl:
+  CREATE VIEW SV SQL SECURITY INVOKER AS SELECT a.Id, b.V FROM T AS a JOIN TS AS b ON a.Id = b.Id
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error analyzing the definition of view `SV`: Table not found: TS [at 1:74]
+
+case replace_view_with_synonym
+ddl:
+  CREATE VIEW SV SQL SECURITY INVOKER AS SELECT T.Id FROM T
+ddl:
+  CREATE OR REPLACE VIEW SV SQL SECURITY INVOKER AS SELECT TS.Id FROM TS
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot replace VIEW `SV` because new definition is invalid with the following diagnostic message:\n\nError analyzing the definition of view `SV`: Table not found: TS [at 1:58]
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE T (\n  Id INT64 NOT NULL,\n  V INT64,\n  SYNONYM(TS),\n) PRIMARY KEY(Id)"
+  "CREATE VIEW SV SQL SECURITY INVOKER AS SELECT TS.Id FROM TS"
+expect@spanner:
+  statements:
+  "CREATE TABLE T (\n  Id INT64 NOT NULL,\n  V INT64,\n  SYNONYM(TS),\n) PRIMARY KEY(Id)"
+  "CREATE VIEW SV SQL SECURITY INVOKER AS SELECT T.Id FROM T"
+
+case drop_synonym_under_view
+ddl:
+  CREATE VIEW SV SQL SECURITY INVOKER AS SELECT TS.Id FROM TS
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error analyzing the definition of view `SV`: Table not found: TS [at 1:58]
+ddl:
+  ALTER TABLE T DROP SYNONYM TS
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot alter TABLE `T`. The new definition causes the definition of VIEW `SV` to become invalid with the following diagnostic message: Table not found: TS [at 1:60]
+expect@spanner:
+  ok
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE T (\n  Id INT64 NOT NULL,\n  V INT64,\n  SYNONYM(TS),\n) PRIMARY KEY(Id)"
+  "CREATE VIEW SV SQL SECURITY INVOKER AS SELECT TS.Id FROM TS"
+expect@spanner:
+  statements:
+  "CREATE TABLE T (\n  Id INT64 NOT NULL,\n  V INT64,\n) PRIMARY KEY(Id)"
+
+case query_synonym_directly
+query:
+  SELECT TS.Id FROM TS WHERE TS.V > 10
+expect:
+  columns: Id INT64
+  ["2"]
+expect@spanner:
+  same

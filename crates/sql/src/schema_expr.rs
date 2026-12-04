@@ -155,7 +155,7 @@ fn assignable(found: &ColumnType, col: &ColumnType) -> bool {
         )
 }
 
-/// GoogleSQL's literal coercions beyond `assignable`: a STRING literal to DATE, TIMESTAMP or an ENUM, and a
+/// GoogleSQL's literal coercions beyond `assignable`: a STRING literal to DATE, TIMESTAMP, UUID or an ENUM, and a
 /// FLOAT64 literal to NUMERIC. Only a literal coerces (`CONCAT('1970-01-01', '')` doesn't),
 /// parentheses around it are fine.
 fn literal_coerces(expr: &str, found: &ColumnType, col: &ColumnType) -> bool {
@@ -164,9 +164,10 @@ fn literal_coerces(expr: &str, found: &ColumnType, col: &ColumnType) -> bool {
         e = inner.trim();
     }
     match (found, col) {
-        (ColumnType::String(_), ColumnType::Date | ColumnType::Timestamp | ColumnType::Enum(_)) => {
-            is_string_literal(e)
-        }
+        (
+            ColumnType::String(_),
+            ColumnType::Date | ColumnType::Timestamp | ColumnType::Uuid | ColumnType::Enum(_),
+        ) => is_string_literal(e),
         (ColumnType::Float64, ColumnType::Numeric) => {
             !e.is_empty()
                 && e.chars()
@@ -374,6 +375,15 @@ impl ExprEvaluator for SchemaExprs {
         self.engine.validate_view(schema, name, replaced)
     }
 
+    fn check_replaced_view(
+        &self,
+        before: &Arc<spanbolt_ddl::Schema>,
+        after: &Arc<spanbolt_ddl::Schema>,
+        name: &str,
+    ) -> Result<()> {
+        self.engine.check_dependent_views(before, after, name)
+    }
+
     fn validate_property_graph(
         &self,
         schema: &Arc<spanbolt_ddl::Schema>,
@@ -402,6 +412,67 @@ impl ExprEvaluator for SchemaExprs {
         change: &SchemaChange,
     ) -> Result<()> {
         self.engine.check_view_dependents(before, after, change)
+    }
+
+    fn expression_index_type(
+        &self,
+        expr: &str,
+        table: &TableMeta,
+        index: &str,
+        written: &str,
+        schema: &spanbolt_ddl::Schema,
+    ) -> Result<ColumnType> {
+        const PREFIX: &str = "SELECT ";
+        let sql = format!("{PREFIX}{expr} FROM UNNEST(@__row)");
+        let compat = self.engine.opts.emulator_compat;
+        let wrap = |msg: &str| {
+            let msg = relocate(msg, PREFIX.len());
+            Error::invalid_argument(if compat || table.postgresql {
+                msg
+            } else {
+                format!(
+                    "Error parsing the definition of expression index column on table `{}`: {msg}",
+                    table.name
+                )
+            })
+        };
+        let cat = self.catalog(table)?;
+        let stmt = match crate::analyze::statement(&cat, &sql, &row_param(table), Some(schema)) {
+            Ok(s) => s,
+            Err(e) if e.code == spanbolt_storage::Code::Unimplemented => return Err(e),
+            Err(e) => return Err(wrap(&e.message)),
+        };
+        let uses = Uses::of_row_query(&stmt);
+        if let Some(f) = uses.non_deterministic() {
+            return Err(if compat {
+                Error::failed_precondition(format!(
+                    "Expression is non-deterministic due to the use of non-deterministic function `{}`. Expression of expression index columns must yield the same value for the same dependent column values. Non-deterministic functions inside the expressions are not allowed.",
+                    f.to_ascii_uppercase()
+                ))
+            } else {
+                Error::invalid_argument(format!(
+                    "Index `{index}` has a non-deterministic expression `{written}`. Expression indexes must have expressions that yield the same value when data is written or when data is read. So having non-deterministic functions such as COMMIT_TIMESTAMP(), CURRENT_DATE() or CURRENT_TIMESTAMP() inside expressions are not allowed."
+                ))
+            });
+        }
+        let kind = ExprKind::Generated {
+            column: String::new(),
+            ty: ColumnType::Bool,
+            stored: false,
+            parenthesized: false,
+        };
+        self.check_uses(table, &kind, &uses, &|m| wrap(m))?;
+        use googlesql_sys::proto::any_resolved_statement_proto::Node as StmtNode;
+        let ty = match &stmt.node {
+            Some(StmtNode::ResolvedQueryStmtNode(q)) => q
+                .output_column_list
+                .first()
+                .and_then(|o| o.column.as_ref())
+                .and_then(|c| c.r#type.as_ref()),
+            _ => None,
+        };
+        let ty = ty.ok_or_else(|| Error::internal("an expression index key without a type"))?;
+        types::from_proto(ty)
     }
 
     fn validate(
@@ -465,6 +536,25 @@ impl ExprEvaluator for SchemaExprs {
             Err(e) => return Err(wrap(&e.message)),
         };
         let uses = Uses::of_row_query(&stmt);
+        // PostgreSQL: a stored generated column reads no generated column. The emulator stores
+        // every generated column; Cloud Spanner lets a VIRTUAL one read any.
+        if table.postgresql
+            && let ExprKind::Generated {
+                column,
+                stored: true,
+                ..
+            } = kind
+            && let Some(dep) = uses
+                .columns
+                .iter()
+                .filter_map(|&i| table.columns.get(i))
+                .find(|c| c.expr.is_some())
+        {
+            return Err(Error::invalid_argument(format!(
+                "A generated column \"{column}\" cannot reference another generated column \"{}\".",
+                dep.name
+            )));
+        }
         self.check_uses(table, kind, &uses, &|m| {
             Error::invalid_argument(prefixed(m))
         })?;

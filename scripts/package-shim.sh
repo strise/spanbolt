@@ -39,8 +39,23 @@ sources=(.bazelrc .bazelversion BUILD.bazel MODULE.bazel patches pg shim tools)
 
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 pin() { sed -n "s/^$1=//p" "$pins" | tail -1; }
+# The regular files under $sources, relative to $native. In spanbolt's git checkout only the ones git
+# tracks: an untracked leftover (__pycache__, an editor swap file) must not change the hash, or the
+# local hash and the release's disagree. Elsewhere (no git, or a tree inside another repository)
+# every file find sees. Keep in sync with source_files in crates/googlesql-sys/build.rs.
+source_files() {
+  # Unset what a git hook exports, so git finds this checkout and its index.
+  local git=(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git -C "$native")
+  if [ "$("${git[@]}" rev-parse --show-toplevel 2>/dev/null)" = "$(cd "$root" && pwd -P)" ]; then
+    "${git[@]}" ls-files -z -- "${sources[@]}" | while IFS= read -r -d '' f; do
+      if [ -f "$f" ] && [ ! -L "$f" ]; then printf '%s\n' "$f"; fi
+    done
+  else
+    find "${sources[@]}" -type f
+  fi
+}
 source_hash() {
-  (cd "$native" && find "${sources[@]}" -type f | LC_ALL=C sort | while read -r f; do sha256 "$f"; done) \
+  (cd "$native" && source_files | LC_ALL=C sort | while read -r f; do sha256 "$f"; done) \
     | sha256 | cut -d' ' -f1
 }
 set_pin() { # <key> <value>
@@ -153,7 +168,8 @@ archive="$outdir/$stem.tar.gz"
 # Sorted entries, fixed owner and mtime, no macOS metadata: repackaging the same files gives the
 # same archive.
 find "$stage" -exec touch -t 202001010000 {} +
-if tar --version 2>/dev/null | grep -q bsdtar; then owner=(--uid 0 --gid 0); else owner=(--owner 0 --group 0 --numeric-owner); fi
+# Not grep -q: it exits at the match, tar dies of SIGPIPE and pipefail sends bsdtar down the GNU branch.
+if tar --version 2>/dev/null | grep bsdtar >/dev/null; then owner=(--uid 0 --gid 0); else owner=(--owner 0 --group 0 --numeric-owner); fi
 (cd "$stage" && find . -type f | LC_ALL=C sort | sed 's|^\./||' > ../list \
   && COPYFILE_DISABLE=1 tar -cf - "${owner[@]}" -T ../list) | gzip -9n > "$archive"
 sum=$(sha256 "$archive" | cut -d' ' -f1)

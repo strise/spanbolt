@@ -266,6 +266,40 @@ fn validate_exprs(
     Ok(())
 }
 
+/// Works out the types of a `CREATE INDEX`'s expression keys, which the statement needs to apply
+/// (without the SQL engine they stay unknown, and applying it is UNIMPLEMENTED).
+fn type_index_expressions(schema: &Schema, stmt: &mut Statement) -> Result<(), Status> {
+    let Statement::CreateIndex {
+        index,
+        if_not_exists,
+        expressions,
+    } = stmt
+    else {
+        return Ok(());
+    };
+    if expressions.is_empty() || *if_not_exists && schema.index(&index.name).is_some() {
+        return Ok(());
+    }
+    let Some(ev) = expr_evaluator() else {
+        return Ok(());
+    };
+    let Some(t) = schema.table(&index.table) else {
+        return Ok(());
+    };
+    let catalog = spanbolt_storage::Catalog::build(schema).map_err(to_status)?;
+    let Some(tm) = catalog.table_id(&t.name).map(|id| catalog.table(id)) else {
+        return Ok(());
+    };
+    for e in expressions.iter_mut() {
+        let written = e.origin.clone().unwrap_or_else(|| e.expr.clone());
+        let ty = ev
+            .expression_index_type(&e.expr, tm, &index.name, &written, schema)
+            .map_err(to_status)?;
+        e.ty = Some(ty);
+    }
+    Ok(())
+}
+
 /// Rejects an index that keys or stores a generated column that is not deterministic, which only
 /// a virtual column can be.
 fn check_index_determinism(schema: &Schema, stmt: &Statement) -> Result<(), Status> {
@@ -343,6 +377,7 @@ fn apply_schema(
     {
         *d = Some(descriptors.clone());
     }
+    type_index_expressions(schema, &mut stmt)?;
     let checks = schema.data_checks(&stmt);
     reject_not_null_without_default(&stmt, &checks)?;
     // `CREATE OR REPLACE VIEW` of an existing view words a bad query differently, and must
@@ -358,8 +393,11 @@ fn apply_schema(
     };
     let graph_change = expr_evaluator()
         .and_then(|ev| Some((ev, graph_change(schema, &stmt)?, Arc::new(schema.clone()))));
+    let mut view_changes: Vec<SchemaChange> = view_change(schema, &stmt).into_iter().collect();
+    view_changes.extend(table_name_changes(schema, &stmt));
     let view_change = expr_evaluator()
-        .and_then(|ev| Some((ev, view_change(schema, &stmt)?, Arc::new(schema.clone()))));
+        .filter(|_| !view_changes.is_empty())
+        .map(|ev| (ev, Arc::new(schema.clone())));
     if emulator_compat {
         schema.apply_emulator_compat(&stmt).map_err(ddl)?;
     } else {
@@ -377,9 +415,12 @@ fn apply_schema(
         ev.check_graph_dependents(&before, &Arc::new(schema.clone()), &change)
             .map_err(to_status)?;
     }
-    if let Some((ev, change, before)) = view_change {
-        ev.check_view_dependents(&before, &Arc::new(schema.clone()), &change)
-            .map_err(to_status)?;
+    if let Some((ev, before)) = view_change {
+        let after = Arc::new(schema.clone());
+        for change in &view_changes {
+            ev.check_view_dependents(&before, &after, change)
+                .map_err(to_status)?;
+        }
     }
     Ok(checks)
 }
@@ -413,11 +454,20 @@ fn apply_pg_schema(
 ) -> Result<Vec<DataCheck>, Status> {
     let ddl = |e: spanbolt_ddl::DdlError| to_status(e.into());
     let pg = spanbolt_storage::pg::pg_ddl().map_err(to_status)?;
-    let stmt = pg
+    let mut stmt = pg
         .statement(schema, sql, emulator_compat)
         .map_err(|e| to_status(prod_pg_type_error(e, emulator_compat)))?;
+    type_index_expressions(schema, &mut stmt)?;
     let checks = schema.data_checks(&stmt);
     reject_not_null_without_default(&stmt, &checks)?;
+    // A replaced view must keep the views that read it valid, and a table a view reads by a name
+    // it loses must keep them valid too (the emulator; Cloud Spanner refuses the rename).
+    let replaced = matches!(&stmt, Statement::CreateView { view, or_replace: true }
+        if schema.views.contains_key(&view.name.to_ascii_lowercase()));
+    let name_changes = table_name_changes(schema, &stmt);
+    let before = expr_evaluator()
+        .filter(|_| replaced || !name_changes.is_empty())
+        .map(|ev| (ev, Arc::new(schema.clone())));
     if emulator_compat {
         schema.apply_emulator_compat(&stmt).map_err(ddl)?;
     } else {
@@ -427,6 +477,19 @@ fn apply_pg_schema(
             .map_err(|e| production_pg_error(&stmt, ddl(e)))?;
     }
     validate_exprs(schema, &stmt, emulator_compat)?;
+    if let Some((ev, before)) = before {
+        let after = Arc::new(schema.clone());
+        if let Statement::CreateView { view, .. } = &stmt
+            && replaced
+        {
+            ev.check_replaced_view(&before, &after, &view.name)
+                .map_err(to_status)?;
+        }
+        for change in &name_changes {
+            ev.check_view_dependents(&before, &after, change)
+                .map_err(to_status)?;
+        }
+    }
     pg.after_apply(schema, &stmt);
     check_index_determinism(schema, &stmt)?;
     Ok(checks)
@@ -536,17 +599,62 @@ fn view_change(schema: &Schema, stmt: &Statement) -> Option<SchemaChange> {
     let t = schema.table(t)?;
     let column = t.column(name)?.name.clone();
     let table = t.name.clone();
-    if !schema
-        .views
-        .values()
-        .any(|v| spanbolt_storage::expr::mentions(&v.sql, &table))
-    {
+    if !view_reads(schema, &table) {
         return None;
     }
     Some(match action {
         AlterTable::DropColumn { .. } => SchemaChange::DropColumn { table, column },
         _ => SchemaChange::AlterColumn { table, column },
     })
+}
+
+/// Whether a view of `schema` names `name`.
+fn view_reads(schema: &Schema, name: &str) -> bool {
+    schema
+        .views
+        .values()
+        .any(|v| spanbolt_storage::expr::mentions(&v.sql, name))
+}
+
+/// The names a table loses through `stmt` (a rename, a dropped synonym) that a view of `schema`
+/// reads by. Cloud Spanner refuses to rename such a table; the emulator renames it and checks the
+/// views again.
+fn table_name_changes(schema: &Schema, stmt: &Statement) -> Vec<SchemaChange> {
+    let gone = |table: &str, name: &str| {
+        let name = schema.table(name).map_or(name, |t| t.name.as_str());
+        view_reads(schema, name).then(|| SchemaChange::TableNameGone {
+            table: table.to_string(),
+            name: name.to_string(),
+        })
+    };
+    match stmt {
+        Statement::AlterTable { table, action, .. } => match action {
+            AlterTable::Rename { to } => gone(to, table).into_iter().collect(),
+            AlterTable::RenameWithSynonym { to, synonym }
+                if !synonym.eq_ignore_ascii_case(table) =>
+            {
+                gone(to, table).into_iter().collect()
+            }
+            AlterTable::DropSynonym(s) => {
+                let Some(t) = schema.table(table) else {
+                    return Vec::new();
+                };
+                view_reads(schema, s)
+                    .then(|| SchemaChange::TableNameGone {
+                        table: t.name.clone(),
+                        name: s.clone(),
+                    })
+                    .into_iter()
+                    .collect()
+            }
+            _ => Vec::new(),
+        },
+        Statement::RenameTables { renames } => renames
+            .iter()
+            .filter_map(|(from, to)| gone(to, from))
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// What `stmt` drops or changes that a property graph of `schema` may use: only when a graph's
@@ -598,7 +706,9 @@ fn graph_change(schema: &Schema, stmt: &Statement) -> Option<SchemaChange> {
     };
     let object = match &change {
         SchemaChange::DropTable(n) | SchemaChange::DropView(n) | SchemaChange::ReplaceView(n) => n,
-        SchemaChange::DropColumn { table, .. } | SchemaChange::AlterColumn { table, .. } => table,
+        SchemaChange::DropColumn { table, .. }
+        | SchemaChange::AlterColumn { table, .. }
+        | SchemaChange::TableNameGone { table, .. } => table,
     };
     graphs
         .iter()

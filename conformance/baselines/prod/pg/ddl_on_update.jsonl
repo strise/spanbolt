@@ -1,0 +1,14 @@
+{"name":"pg/ddl_on_update/add_column","status":"pass"}
+{"name":"pg/ddl_on_update/create_table","status":"pass"}
+{"name":"pg/ddl_on_update/drop_default_with_on_update","status":"pass"}
+{"name":"pg/ddl_on_update/drop_on_update","status":"pass"}
+{"name":"pg/ddl_on_update/information_schema","status":"pass"}
+{"name":"pg/ddl_on_update/on_update_before_default","status":"pass"}
+{"name":"pg/ddl_on_update/on_update_key_column","status":"pass"}
+{"name":"pg/ddl_on_update/on_update_moves_timestamp","status":"pass"}
+{"name":"pg/ddl_on_update/on_update_mutation","status":"pass"}
+{"name":"pg/ddl_on_update/on_update_other_expression","status":"pass"}
+{"name":"pg/ddl_on_update/on_update_plain_timestamptz","status":"pass"}
+{"name":"pg/ddl_on_update/on_update_without_default","status":"pass"}
+{"name":"pg/ddl_on_update/set_on_update","status":"pass"}
+{"name":"pg/ddl_on_update/set_on_update_without_default","status":"pass"}

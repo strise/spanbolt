@@ -3,3 +3,5 @@ target/
 *.snap
 dist/
 _site/
+__pycache__/
+*.pyc

@@ -643,6 +643,27 @@ fn prod_messages_follow_production_spanner() {
         err.message,
         "UNIQUE violation on index SingersByEmail. Row [9] in table Singers duplicates key [q@x] created in this transaction."
     );
+    // The duplicate is the second row in key order, whatever order they were written in.
+    let err = apply(
+        &st,
+        &[write(
+            &st,
+            WriteKind::Insert,
+            "Singers",
+            &["SingerId", "Email"],
+            vec![
+                row(vec![s("9"), s("q@x")]),
+                row(vec![s("7"), s("q@x")]),
+                row(vec![s("8"), s("q@x")]),
+            ],
+        )],
+    )
+    .err()
+    .unwrap_or_else(|| panic!("expected violation"));
+    assert_eq!(
+        err.message,
+        "UNIQUE violation on index SingersByEmail. Row [8] in table Singers duplicates key [q@x] created in this transaction."
+    );
     // A clash with a committed row names that row.
     let err = apply(
         &st,

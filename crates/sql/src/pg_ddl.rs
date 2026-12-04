@@ -1400,7 +1400,7 @@ fn translate_expressions(schema: &Schema, stmt: &mut Statement, production: bool
                 };
                 let cat = match &mut cat {
                     Some(c) => c,
-                    None => cat.insert(catalog(&[t])?),
+                    None => cat.insert(catalog(&[t], production)?),
                 };
                 let tr = cat
                     .pg_translate_expression(&t.name, &text)

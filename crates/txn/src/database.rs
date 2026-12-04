@@ -248,8 +248,9 @@ impl Database {
     /// A database whose only version is `version` (snapshot load), created empty just before it.
     pub fn at_version(clock: Arc<Clock>, version: Arc<Version>) -> Database {
         let created = empty_at(&version, version.ts);
-        // The change log isn't saved: it starts now.
-        let loaded = clock.now().max(version.ts);
+        // The change log isn't saved: it starts now, on the commit clock, so every later commit
+        // is after it (#330).
+        let loaded = clock.read_ts().max(version.ts);
         Database::with_created(clock, version, created, loaded)
     }
 
@@ -327,7 +328,8 @@ impl Database {
     pub fn clone_database(&self) -> Database {
         let latest = self.latest();
         let created = empty_at(&latest, self.clock.now().max(latest.ts));
-        let since = created.ts;
+        // The clone's change log starts on the commit clock: its later commits are after it (#330).
+        let since = self.clock.read_ts().max(created.ts);
         Database::with_created(self.clock.clone(), latest, created, since)
             .with_sequences(self.sequences.copy())
             .with_change_log_budget(self.changes.read().budget())

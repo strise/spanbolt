@@ -1,0 +1,209 @@
+# CREATE/ALTER/DROP PLACEMENT in a PostgreSQL database (#285). Cloud Spanner checks
+# instance_partition against the instance's partitions; the recording instance has only
+# `default`, as spanbolt does.
+dialect: postgresql
+tags: ddl
+schema:
+  CREATE TABLE a (k bigint PRIMARY KEY, v text)
+
+case create
+ddl:
+  CREATE SCHEMA s;
+  CREATE SEQUENCE seq BIT_REVERSED_POSITIVE;
+  CREATE PLACEMENT pz WITH (instance_partition = 'default');
+  CREATE PLACEMENT pa WITH (instance_partition = 'default')
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE SCHEMA s"
+  "CREATE SEQUENCE seq BIT_REVERSED_POSITIVE START COUNTER WITH 1"
+  "CREATE TABLE a (\n  k bigint NOT NULL,\n  v character varying,\n  PRIMARY KEY(k)\n)"
+expect@spanner:
+  statements:
+  "CREATE PLACEMENT pa\nWITH (instance_partition = 'default')"
+  "CREATE PLACEMENT pz\nWITH (instance_partition = 'default')"
+  "CREATE SCHEMA s"
+  "CREATE SEQUENCE seq BIT_REVERSED_POSITIVE START COUNTER WITH 1"
+  "CREATE TABLE a (\n  k bigint NOT NULL,\n  v character varying,\n  PRIMARY KEY(k)\n)"
+query:
+  SELECT * FROM information_schema.placements ORDER BY 1
+expect:
+  columns: placement_name STRING, is_default STRING
+  ["default","YES"]
+  ["pa","NO"]
+  ["pz","NO"]
+expect@spanner:
+  same
+query:
+  SELECT * FROM information_schema.placement_options ORDER BY 1, 2
+expect:
+  columns: placement_name STRING, option_name STRING, option_type STRING, option_value STRING
+  ["default","instance_partition","character varying","default"]
+  ["pa","instance_partition","character varying","default"]
+  ["pz","instance_partition","character varying","default"]
+expect@spanner:
+  same
+ddl:
+  CREATE PLACEMENT pa WITH (instance_partition = 'default')
+expect:
+  error: FAILED_PRECONDITION
+  message: Duplicate name in schema: pa.
+expect@spanner:
+  same
+ddl:
+  CREATE PLACEMENT IF NOT EXISTS pa WITH (instance_partition = 'default')
+expect:
+  error: FAILED_PRECONDITION
+  message: Duplicate name in schema: pa.
+expect@spanner:
+  same
+ddl:
+  CREATE PLACEMENT a WITH (instance_partition = 'default')
+expect:
+  ok
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Duplicate name in schema: a.
+
+case instance_partition
+ddl:
+  CREATE PLACEMENT p WITH (instance_partition = 'p1')
+expect:
+  ok
+expect@spanner:
+  error: NOT_FOUND
+  message: Instance partition not found: projects/strise-stage/instances/spanbolt-oracle-285/instancePartitions/p1
+query:
+  SELECT * FROM information_schema.placements ORDER BY 1
+expect:
+  columns: placement_name STRING, is_default STRING
+  ["default","YES"]
+  ["p","NO"]
+expect@spanner:
+  columns: placement_name STRING, is_default STRING
+  ["default","YES"]
+
+case option_errors
+ddl:
+  CREATE PLACEMENT p
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] syntax error at end of input; failed to parse the DDL statements.
+expect@spanner:
+  same
+ddl:
+  CREATE PLACEMENT p WITH (foo = 'x')
+expect:
+  error: INVALID_ARGUMENT
+  message: Invalid placement parameter 'foo' in <CREATE PLACEMENT> statement.
+expect@spanner:
+  same
+ddl:
+  CREATE PLACEMENT p WITH (instance_partition = 'default', foo = 'x')
+expect:
+  error: INVALID_ARGUMENT
+  message: Invalid placement parameter 'foo' in <CREATE PLACEMENT> statement.
+expect@spanner:
+  same
+ddl:
+  CREATE PLACEMENT p WITH (instance_partition = '')
+expect:
+  error: INVALID_ARGUMENT
+  message: Empty string is an invalid value for instance_partition. If you'd like to clear a previously set value, use NULL.
+expect@spanner:
+  same
+ddl:
+  CREATE PLACEMENT p WITH (instance_partition = NULL)
+expect:
+  error: INVALID_ARGUMENT
+  message: Placements must have a non-NULL instance_partition.
+expect@spanner:
+  same
+ddl:
+  CREATE PLACEMENT p WITH (default_leader = 'europe-west1')
+expect:
+  error: INVALID_ARGUMENT
+  message: <CREATE PLACEMENT> statements require option `instance_partition` to be set.
+expect@spanner:
+  same
+ddl:
+  CREATE PLACEMENT "default" WITH (instance_partition = 'default')
+expect:
+  ok
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: 'default' is reserved and cannot be used as a placement name.
+
+case alter_and_drop
+ddl:
+  CREATE PLACEMENT p WITH (instance_partition = 'default')
+ddl:
+  ALTER PLACEMENT p SET (instance_partition = 'default')
+expect:
+  ok
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: The ALTER PLACEMENT statement is currently not supported.
+ddl:
+  ALTER PLACEMENT nope SET (instance_partition = 'default')
+expect:
+  error: NOT_FOUND
+  message: Placement not found: nope
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: The ALTER PLACEMENT statement is currently not supported.
+ddl:
+  DROP PLACEMENT nope
+expect:
+  error: NOT_FOUND
+  message: Placement not found: nope
+expect@spanner:
+  error: NOT_FOUND
+  message: Placement 'nope' not found.
+ddl:
+  DROP PLACEMENT IF EXISTS nope
+expect:
+  error: NOT_FOUND
+  message: Placement not found: nope
+expect@spanner:
+  error: NOT_FOUND
+  message: Placement 'nope' not found.
+ddl:
+  DROP PLACEMENT "default"
+expect:
+  error: NOT_FOUND
+  message: Placement not found: default
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: The DROP PLACEMENT statement is not supported for the "default" placement.
+
+case emulator_drop_and_leader
+skip@spanner: Cloud Spanner's DROP PLACEMENT doesn't finish, and the recording instance's regional configuration refuses default_leader.
+ddl:
+  CREATE PLACEMENT p WITH (instance_partition = 'p1', default_leader = 'europe-west4')
+expect:
+  ok
+query:
+  SELECT * FROM information_schema.placement_options ORDER BY 1, 2
+expect:
+  columns: placement_name STRING, option_name STRING, option_type STRING, option_value STRING
+  ["default","instance_partition","character varying","default"]
+  ["p","default_leader","character varying","europe-west4"]
+  ["p","instance_partition","character varying","p1"]
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE a (\n  k bigint NOT NULL,\n  v character varying,\n  PRIMARY KEY(k)\n)"
+ddl:
+  DROP PLACEMENT p
+expect:
+  ok
+query:
+  SELECT * FROM information_schema.placements ORDER BY 1
+expect:
+  columns: placement_name STRING, is_default STRING
+  ["default","YES"]

@@ -1755,7 +1755,9 @@ fn mutations(step: &Step) -> Result<Vec<pb::Mutation>, String> {
                     let j: serde_json::Value =
                         serde_json::from_str(line).map_err(|e| format!("message `{line}`: {e}"))?;
                     let (key, payload) = match j.as_array().map(Vec::as_slice) {
-                        Some([key, payload]) => (value::json_row(key)?, value::json_to_proto(payload)),
+                        Some([key, payload]) => {
+                            (value::json_row(key)?, value::json_to_proto(payload))
+                        }
                         _ => return Err(format!("message `{line}`: expected [[key...], payload]")),
                     };
                     Ok(one(Op::Send(pb::mutation::Send {
@@ -1784,8 +1786,7 @@ fn mutations(step: &Step) -> Result<Vec<pb::Mutation>, String> {
 
 /// `2026-01-01T00:00:00Z` (whole seconds).
 fn parse_rfc3339(s: &str) -> Result<prost_types::Timestamp, String> {
-    let seconds =
-        value::parse_timestamp_secs(s).ok_or_else(|| format!("bad timestamp `{s}`"))?;
+    let seconds = value::parse_timestamp_secs(s).ok_or_else(|| format!("bad timestamp `{s}`"))?;
     Ok(prost_types::Timestamp { seconds, nanos: 0 })
 }
 

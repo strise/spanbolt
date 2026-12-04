@@ -1,0 +1,933 @@
+# CREATE/ALTER/DROP QUEUE (#285): validation, GetDatabaseDdl, INFORMATION_SCHEMA, DML, mutations.
+# Production limits the queues per instance, so each case keeps to a few.
+schema:
+  CREATE TABLE A (K INT64 NOT NULL, V STRING(MAX)) PRIMARY KEY (K);
+  CREATE QUEUE Q (Id INT64, Payload BYTES(MAX) NOT NULL) PRIMARY KEY (Id)
+
+case query_and_read
+query:
+  SELECT * FROM Q
+expect:
+  columns: Id INT64, Payload BYTES, DeliverTime TIMESTAMP
+expect@spanner:
+  same
+read Q cols=Id,Payload,DeliverTime:
+  all
+expect:
+  columns: Id INT64, Payload BYTES, DeliverTime TIMESTAMP
+expect@spanner:
+  same
+
+case if_not_exists_and_drop
+ddl:
+  CREATE QUEUE IF NOT EXISTS Q (Id INT64, Payload STRING(MAX) NOT NULL) PRIMARY KEY (Id)
+expect:
+  ok
+expect@spanner:
+  same
+ddl:
+  CREATE QUEUE Q (Id INT64, Payload BYTES(MAX) NOT NULL) PRIMARY KEY (Id)
+expect:
+  error: FAILED_PRECONDITION
+  message: Duplicate name in schema: Q.
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE A (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+expect@spanner:
+  same
+ddl:
+  DROP QUEUE Q
+expect:
+  ok
+expect@spanner:
+  same
+ddl:
+  DROP QUEUE Q
+expect:
+  error: NOT_FOUND
+  message: Queue not found: Q
+expect@spanner:
+  same
+ddl:
+  DROP QUEUE IF EXISTS Q
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE A (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+expect@spanner:
+  same
+
+case payload_errors
+ddl:
+  CREATE QUEUE Q2 (Id INT64, P BYTES(MAX) NOT NULL) PRIMARY KEY (Id)
+expect:
+  error: INVALID_ARGUMENT
+  message: Queue Q2 must have a Payload column.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Queue Q2 must have a "Payload" or "payload" column.
+ddl:
+  CREATE QUEUE Q2 (Id INT64, Payload BYTES(MAX)) PRIMARY KEY (Id)
+expect:
+  error: INVALID_ARGUMENT
+  message: Queue Q2 Payload column must be NOT NULL.
+expect@spanner:
+  same
+ddl:
+  CREATE QUEUE Q2 (Id INT64, Payload INT64 NOT NULL) PRIMARY KEY (Id)
+expect:
+  error: INVALID_ARGUMENT
+  message: Queue Q2 Payload column must be type BYTES, PROTO, STRING, or JSON.
+expect@spanner:
+  same
+ddl:
+  CREATE QUEUE Q2 (Id INT64, Payload BYTES(MAX) NOT NULL, Extra INT64) PRIMARY KEY (Id)
+expect:
+  error: INVALID_ARGUMENT
+  message: Queue Q2 must have no additional columns other than its Primary Key and Payload.
+expect@spanner:
+  same
+ddl:
+  CREATE QUEUE Q2 (Id INT64 NOT NULL, Payload BYTES(MAX) NOT NULL, DeliverTime TIMESTAMP) PRIMARY KEY (Id)
+expect:
+  error: INVALID_ARGUMENT
+  message: Queue Q2 must have no additional columns other than its Primary Key and Payload.
+expect@spanner:
+  same
+ddl:
+  CREATE QUEUE Q2 (Id INT64, Payload BYTES(MAX) NOT NULL) PRIMARY KEY ()
+expect:
+  error: INVALID_ARGUMENT
+  message: Queue Q2 must have Primary Key with at least one key part.
+expect@spanner:
+  same
+ddl:
+  CREATE QUEUE Q2 (Id INT64 DEFAULT (1), Payload BYTES(MAX) NOT NULL) PRIMARY KEY (Id)
+expect:
+  error: INVALID_ARGUMENT
+  message: Queue columns do not support DEFAULT, IDENTITY, or GENERATED attributes.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Column default values cannot be defined for queue.
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE A (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+expect@spanner:
+  same
+
+case payload_types
+ddl:
+  CREATE QUEUE Q1 (Id STRING(10) NOT NULL, Payload JSON NOT NULL) PRIMARY KEY (Id DESC);
+  CREATE QUEUE Q2 (Id INT64, payload STRING(100) NOT NULL HIDDEN) PRIMARY KEY (Id)
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE A (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE QUEUE Q1 (\n  Id STRING(10) NOT NULL,\n  Payload JSON NOT NULL,\n) PRIMARY KEY(Id DESC)"
+  "CREATE QUEUE Q2 (\n  Id INT64,\n  payload STRING(100) NOT NULL,\n) PRIMARY KEY(Id)"
+expect@spanner:
+  statements:
+  "CREATE TABLE A (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE QUEUE Q1 (\n  Id STRING(10) NOT NULL,\n  Payload JSON NOT NULL,\n) PRIMARY KEY(Id DESC)"
+  "CREATE QUEUE Q2 (\n  Id INT64,\n  payload STRING(100) NOT NULL HIDDEN,\n) PRIMARY KEY(Id)"
+
+case commit_timestamp_key
+ddl:
+  CREATE QUEUE Q2 (Id TIMESTAMP OPTIONS (allow_commit_timestamp = true), Payload BYTES(MAX) NOT NULL) PRIMARY KEY (Id)
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE A (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE QUEUE Q2 (\n  Id TIMESTAMP OPTIONS (\n    allow_commit_timestamp = true\n  ),\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+expect@spanner:
+  same
+
+case batch_failure
+ddl:
+  CREATE QUEUE Q1 (Id INT64, Payload STRING(100) NOT NULL) PRIMARY KEY (Id);
+  CREATE QUEUE Q2 (Id INT64, Payload JSON NOT NULL, Extra INT64) PRIMARY KEY (Id)
+expect:
+  error: INVALID_ARGUMENT
+  message: Queue Q2 must have no additional columns other than its Primary Key and Payload.
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE A (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+expect@spanner:
+  statements:
+  "CREATE TABLE A (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE QUEUE Q1 (\n  Id INT64,\n  Payload STRING(100) NOT NULL,\n) PRIMARY KEY(Id)"
+
+case name_clashes
+ddl:
+  CREATE QUEUE A (Id INT64, Payload BYTES(MAX) NOT NULL) PRIMARY KEY (Id)
+expect:
+  error: FAILED_PRECONDITION
+  message: Duplicate name in schema: A.
+expect@spanner:
+  same
+ddl:
+  CREATE TABLE Q (K INT64) PRIMARY KEY (K)
+expect:
+  error: FAILED_PRECONDITION
+  message: Duplicate name in schema: Q.
+expect@spanner:
+  same
+ddl:
+  CREATE INDEX Q ON A (V)
+expect:
+  error: FAILED_PRECONDITION
+  message: Duplicate name in schema: Q.
+expect@spanner:
+  same
+ddl:
+  CREATE QUEUE s.Q2 (Id INT64, Payload BYTES(MAX) NOT NULL) PRIMARY KEY (Id)
+expect:
+  error: UNIMPLEMENTED
+  message: Queue not yet supported in named schema: s.Q2.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: queue name not valid: s.Q2.
+ddl:
+  CREATE SCHEMA s
+ddl:
+  CREATE QUEUE s.Q2 (Id INT64, Payload BYTES(MAX) NOT NULL) PRIMARY KEY (Id)
+expect:
+  error: UNIMPLEMENTED
+  message: Queue not yet supported in named schema: s.Q2.
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: queue not yet supported in named schema: s.Q2.
+
+case not_a_table
+ddl:
+  ALTER TABLE Q ADD COLUMN X INT64
+expect:
+  error: NOT_FOUND
+  message: Table not found: Q
+expect@spanner:
+  same
+ddl:
+  DROP TABLE Q
+expect:
+  error: NOT_FOUND
+  message: Table not found: Q
+expect@spanner:
+  same
+ddl:
+  CREATE INDEX QI ON Q (Payload)
+expect:
+  error: NOT_FOUND
+  message: Table not found: Q
+expect@spanner:
+  same
+ddl:
+  ALTER TABLE A ADD CONSTRAINT FK FOREIGN KEY (K) REFERENCES Q (Id)
+expect:
+  error: NOT_FOUND
+  message: Table not found: Q
+expect@spanner:
+  same
+ddl:
+  CREATE TABLE C (Id INT64 NOT NULL) PRIMARY KEY (Id), INTERLEAVE IN PARENT Q
+expect:
+  error: NOT_FOUND
+  message: Table not found: Q
+expect@spanner:
+  same
+ddl:
+  DROP QUEUE A
+expect:
+  error: NOT_FOUND
+  message: Queue not found: A
+expect@spanner:
+  same
+ddl:
+  ALTER QUEUE A SET OPTIONS (disable_send = true)
+expect:
+  error: NOT_FOUND
+  message: Queue not found: A
+expect@spanner:
+  same
+ddl:
+  CREATE VIEW Vq SQL SECURITY INVOKER AS SELECT Q.Id FROM Q
+expect:
+  ok
+expect@spanner:
+  same
+query:
+  SELECT Id FROM Vq
+expect:
+  columns: Id INT64
+expect@spanner:
+  same
+
+case syntax
+ddl:
+  CREATE QUEUE Q2 (Id INT64, Payload BYTES(MAX) NOT NULL) PRIMARY KEY (Id) OPTIONS (receive_mode = 'PULL')
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: CREATE QUEUE Q2 (Id INT64, Payload BYTES(MAX) NOT NULL) PRIMARY KEY (Id) OPTIONS (receive_mode = 'PULL') : Syntax error on line 1, column 74: Expecting 'EOF' but found 'OPTIONS'
+expect@spanner:
+  same
+ddl:
+  ALTER QUEUE Q SET OPTIONS (foo = 1)
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: ALTER QUEUE Q SET OPTIONS (foo = 1) : Option: foo is unknown in Queue Options.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: ALTER QUEUE Q SET OPTIONS (foo = 1) : Option: foo is unknown.
+ddl:
+  ALTER QUEUE Q SET OPTIONS (disable_send = 'yes')
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: ALTER QUEUE Q SET OPTIONS (disable_send = 'yes') : Unexpected value for option: disable_send. Supported option values are booleans and NULL.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: ALTER QUEUE Q SET OPTIONS (disable_send = 'yes') : Unexpected value for option: disable_send. Supported option values are true, false, and null.
+ddl:
+  ALTER QUEUE Nope SET OPTIONS (disable_send = true)
+expect:
+  error: NOT_FOUND
+  message: Queue not found: Nope
+expect@spanner:
+  same
+
+case options
+ddl:
+  CREATE QUEUE Q2 (Id INT64, Payload BYTES(MAX) NOT NULL) PRIMARY KEY (Id), OPTIONS (receive_mode = 'PULL', disable_send = false, disable_delivery = true)
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE A (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE QUEUE Q2 (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id), OPTIONS ( receive_mode = 'PULL', disable_send = false, disable_delivery = true )"
+expect@spanner:
+  statements:
+  "CREATE TABLE A (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE QUEUE Q2 (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id), OPTIONS (\n  disable_send = false,\n  disable_delivery = true,\n  receive_mode = 'PULL'\n)"
+ddl:
+  ALTER QUEUE Q2 SET OPTIONS (disable_send = true, disable_delivery = NULL)
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE A (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE QUEUE Q2 (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id), OPTIONS ( receive_mode = 'PULL', disable_send = true )"
+expect@spanner:
+  statements:
+  "CREATE TABLE A (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE QUEUE Q2 (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id), OPTIONS (\n  disable_send = true,\n  receive_mode = 'PULL'\n)"
+ddl:
+  ALTER QUEUE Q SET OPTIONS (receive_mode = 'PUSH')
+expect:
+  error: INVALID_ARGUMENT
+  message: Queue Q has invalid receive_mode option: PUSH. Must be one of [PULL].
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Queue Q has invalid receive_mode option: PUSH. Must be one of [PULL].
+ddl:
+  ALTER QUEUE Q SET OPTIONS (receive_mode = 'PULL')
+expect:
+  ok
+expect@spanner:
+  same
+ddl:
+  ALTER QUEUE Q SET OPTIONS (per_placement_tvf = true)
+expect:
+  ok
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Queue Q has invalid per_placement_tvf option. per_placement_tvf is not supported yet.
+
+case ttl
+ddl:
+  CREATE QUEUE Q2 (Ts TIMESTAMP NOT NULL, Payload BYTES(MAX) NOT NULL) PRIMARY KEY (Ts), ROW DELETION POLICY (OLDER_THAN(Ts, INTERVAL 3 DAY))
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE A (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE QUEUE Q2 (\n  Ts TIMESTAMP NOT NULL,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Ts), ROW DELETION POLICY (OLDER_THAN(Ts, INTERVAL 3 DAY))"
+expect@spanner:
+  same
+ddl:
+  ALTER QUEUE Q2 REPLACE ROW DELETION POLICY (OLDER_THAN(Ts, INTERVAL 5 DAY))
+expect:
+  ok
+expect@spanner:
+  same
+ddl:
+  ALTER QUEUE Q2 ADD ROW DELETION POLICY (OLDER_THAN(Ts, INTERVAL 5 DAY))
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot create ROW DELETION POLICY because there is already one on column named Ts in table Q2.
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE A (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE QUEUE Q2 (\n  Ts TIMESTAMP NOT NULL,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Ts), ROW DELETION POLICY (OLDER_THAN(Ts, INTERVAL 5 DAY))"
+expect@spanner:
+  same
+ddl:
+  ALTER QUEUE Q2 DROP ROW DELETION POLICY
+expect:
+  ok
+expect@spanner:
+  same
+ddl:
+  ALTER QUEUE Q2 DROP ROW DELETION POLICY
+expect:
+  error: INVALID_ARGUMENT
+  message: ROW DELETION POLICY does not exist on table Q2.
+expect@spanner:
+  same
+ddl:
+  ALTER QUEUE Q ADD ROW DELETION POLICY (OLDER_THAN(DeliverTime, INTERVAL 1 DAY))
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot create ROW DELETION POLICY because there is no column named DeliverTime in table Q.
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE A (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE QUEUE Q2 (\n  Ts TIMESTAMP NOT NULL,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Ts)"
+expect@spanner:
+  same
+
+case interleave
+ddl:
+  CREATE QUEUE Q2 (K INT64 NOT NULL, Id INT64, Payload BYTES(MAX) NOT NULL) PRIMARY KEY (K, Id), INTERLEAVE IN PARENT A
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE A (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE QUEUE Q2 (\n  K INT64 NOT NULL,\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(K, Id),\n  INTERLEAVE IN PARENT A ON DELETE NO ACTION"
+expect@spanner:
+  statements:
+  "CREATE TABLE A (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q2 (\n  K INT64 NOT NULL,\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(K, Id),\n  INTERLEAVE IN PARENT A ON DELETE NO ACTION"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+ddl:
+  ALTER QUEUE Q2 SET ON DELETE CASCADE
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE A (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE QUEUE Q2 (\n  K INT64 NOT NULL,\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(K, Id),\n  INTERLEAVE IN PARENT A ON DELETE CASCADE"
+expect@spanner:
+  statements:
+  "CREATE TABLE A (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q2 (\n  K INT64 NOT NULL,\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(K, Id),\n  INTERLEAVE IN PARENT A ON DELETE CASCADE"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+ddl:
+  ALTER QUEUE Q SET ON DELETE CASCADE
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot SET ON DELETE on table Q that does not have an INTERLEAVE clause.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot SET ON DELETE on queue Q that does not have an INTERLEAVE clause.
+ddl:
+  ALTER QUEUE Q2 SET INTERLEAVE IN PARENT A ON DELETE NO ACTION
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE A (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE QUEUE Q2 (\n  K INT64 NOT NULL,\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(K, Id),\n  INTERLEAVE IN PARENT A ON DELETE NO ACTION"
+expect@spanner:
+  statements:
+  "CREATE TABLE A (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q2 (\n  K INT64 NOT NULL,\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(K, Id),\n  INTERLEAVE IN PARENT A ON DELETE NO ACTION"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+ddl:
+  DROP TABLE A
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot drop table A with interleaved queues: Q2.
+expect@spanner:
+  same
+ddl:
+  CREATE QUEUE Q3 (Id INT64, Payload BYTES(MAX) NOT NULL) PRIMARY KEY (Id), INTERLEAVE IN PARENT A
+expect:
+  error: FAILED_PRECONDITION
+  message: Queue Q3 does not reference parent key column K.
+expect@spanner:
+  same
+ddl:
+  CREATE QUEUE Q3 (K INT64 NOT NULL, Payload BYTES(MAX) NOT NULL) PRIMARY KEY (K), INTERLEAVE IN PARENT Nope
+expect:
+  error: NOT_FOUND
+  message: Table not found: Nope
+expect@spanner:
+  same
+
+case interleave_data
+ddl:
+  CREATE QUEUE Q2 (K INT64 NOT NULL, Id INT64, Payload BYTES(MAX) NOT NULL) PRIMARY KEY (K, Id), INTERLEAVE IN PARENT A ON DELETE CASCADE
+insert A cols=K:
+  [1]
+send Q2:
+  [[1, 1], "YQ=="]
+expect:
+  ok
+expect@spanner:
+  same
+send Q2:
+  [[2, 1], "YQ=="]
+expect:
+  error: NOT_FOUND
+  message: Insert failed because key was not found in parent table: Parent Table: A Child Table: Q2 Key: {Int64(2)}
+expect@spanner:
+  error: NOT_FOUND
+  message: Parent row for row [2,1] in table Q2 is missing. Row cannot be written.
+delete A:
+  [1]
+expect:
+  ok
+expect@spanner:
+  same
+query:
+  SELECT COUNT(*) FROM Q2
+expect:
+  columns: INT64
+  ["0"]
+expect@spanner:
+  same
+
+case order
+ddl:
+  CREATE QUEUE AQ (Id INT64, Payload BYTES(MAX) NOT NULL) PRIMARY KEY (Id);
+  CREATE TABLE B (K INT64) PRIMARY KEY (K);
+  CREATE QUEUE Z (K INT64 NOT NULL, Payload BYTES(MAX) NOT NULL) PRIMARY KEY (K), INTERLEAVE IN PARENT A;
+  CREATE CHANGE STREAM CS FOR ALL;
+  CREATE VIEW Vw SQL SECURITY INVOKER AS SELECT A.K FROM A
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE A (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE TABLE B (\n  K INT64,\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE QUEUE AQ (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE QUEUE Z (\n  K INT64 NOT NULL,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(K),\n  INTERLEAVE IN PARENT A ON DELETE NO ACTION"
+  "CREATE CHANGE STREAM CS FOR ALL"
+  "CREATE VIEW Vw SQL SECURITY INVOKER AS SELECT A.K FROM A"
+expect@spanner:
+  statements:
+  "CREATE TABLE A (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Z (\n  K INT64 NOT NULL,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(K),\n  INTERLEAVE IN PARENT A ON DELETE NO ACTION"
+  "CREATE TABLE B (\n  K INT64,\n) PRIMARY KEY(K)"
+  "CREATE QUEUE AQ (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE CHANGE STREAM CS\n  FOR ALL"
+  "CREATE VIEW Vw SQL SECURITY INVOKER AS SELECT A.K FROM A"
+
+case information_schema
+query:
+  SELECT TABLE_NAME, PARENT_TABLE_NAME, ON_DELETE_ACTION, SPANNER_STATE, INTERLEAVE_TYPE, ROW_DELETION_POLICY_EXPRESSION FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = '' ORDER BY 1
+expect:
+  columns: TABLE_NAME STRING, PARENT_TABLE_NAME STRING, ON_DELETE_ACTION STRING, SPANNER_STATE STRING, INTERLEAVE_TYPE STRING, ROW_DELETION_POLICY_EXPRESSION STRING
+  ["A",null,null,"COMMITTED",null,null]
+  ["Q",null,null,null,null,null]
+expect@spanner:
+  same
+query:
+  SELECT TABLE_NAME, TABLE_TYPE FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = '' ORDER BY 1
+expect:
+  columns: TABLE_NAME STRING, TABLE_TYPE STRING
+  ["A","BASE TABLE"]
+  ["Q","QUEUE"]
+expect@spanner:
+  same
+query:
+  SELECT TABLE_NAME, COLUMN_NAME, ORDINAL_POSITION, COLUMN_DEFAULT, IS_NULLABLE, SPANNER_TYPE, IS_GENERATED, SPANNER_STATE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Q' ORDER BY 3
+expect:
+  columns: TABLE_NAME STRING, COLUMN_NAME STRING, ORDINAL_POSITION INT64, COLUMN_DEFAULT STRING, IS_NULLABLE STRING, SPANNER_TYPE STRING, IS_GENERATED STRING, SPANNER_STATE STRING
+  ["Q","Id","1",null,"YES","INT64","NEVER","COMMITTED"]
+  ["Q","Payload","2",null,"NO","BYTES(MAX)","NEVER","COMMITTED"]
+  ["Q","DeliverTime","3",null,"NO","TIMESTAMP","NEVER","COMMITTED"]
+expect@spanner:
+  same
+query:
+  SELECT TABLE_NAME, INDEX_NAME, INDEX_TYPE, PARENT_TABLE_NAME, IS_UNIQUE, IS_NULL_FILTERED, INDEX_STATE FROM INFORMATION_SCHEMA.INDEXES WHERE TABLE_SCHEMA = '' ORDER BY 1, 2
+expect:
+  columns: TABLE_NAME STRING, INDEX_NAME STRING, INDEX_TYPE STRING, PARENT_TABLE_NAME STRING, IS_UNIQUE BOOL, IS_NULL_FILTERED BOOL, INDEX_STATE STRING
+  ["A","PRIMARY_KEY","PRIMARY_KEY","",true,false,null]
+  ["Q","PRIMARY_KEY","PRIMARY_KEY","",true,false,null]
+expect@spanner:
+  same
+query:
+  SELECT TABLE_NAME, INDEX_NAME, COLUMN_NAME, ORDINAL_POSITION, COLUMN_ORDERING FROM INFORMATION_SCHEMA.INDEX_COLUMNS WHERE TABLE_NAME = 'Q' ORDER BY 2, 3
+expect:
+  columns: TABLE_NAME STRING, INDEX_NAME STRING, COLUMN_NAME STRING, ORDINAL_POSITION INT64, COLUMN_ORDERING STRING
+  ["Q","PRIMARY_KEY","Id","1","ASC"]
+expect@spanner:
+  same
+query:
+  SELECT TABLE_NAME, CONSTRAINT_NAME, CONSTRAINT_TYPE FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = '' ORDER BY 1, 2
+expect:
+  columns: TABLE_NAME STRING, CONSTRAINT_NAME STRING, CONSTRAINT_TYPE STRING
+  ["A","CK_IS_NOT_NULL_A_K","CHECK"]
+  ["A","PK_A","PRIMARY KEY"]
+expect@spanner:
+  same
+
+case dml
+dml:
+  INSERT INTO Q (Id, Payload) VALUES (1, b'a'), (2, b'b')
+expect:
+  count: 2
+expect@spanner:
+  same
+dml:
+  INSERT INTO Q (Id, Payload) VALUES (3, b'c') THEN RETURN Id, Payload
+expect:
+  count: 1
+  columns: Id INT64, Payload BYTES
+  ["3","Yw=="]
+expect@spanner:
+  same
+dml:
+  DELETE FROM Q WHERE Id = 1
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT Id, Payload FROM Q ORDER BY Id
+expect:
+  columns: Id INT64, Payload BYTES
+  ["2","Yg=="]
+  ["3","Yw=="]
+expect@spanner:
+  same
+dml:
+  UPDATE Q SET Payload = b'x' WHERE true
+expect:
+  error: INVALID_ARGUMENT
+  message: UPDATE is not supported on Queue Q
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: DML not supported for queues.
+dml:
+  INSERT OR UPDATE INTO Q (Id, Payload) VALUES (2, b'x')
+expect:
+  error: INVALID_ARGUMENT
+  message: Insert mode OR UPDATE is not supported on queues.
+expect@spanner:
+  same
+dml:
+  INSERT OR IGNORE INTO Q (Id, Payload) VALUES (2, b'x')
+expect:
+  count: 0
+expect@spanner:
+  same
+dml:
+  INSERT INTO Q (Id, Payload) VALUES (2, b'x')
+expect:
+  error: ALREADY_EXISTS
+  message: Failed to insert row with primary key ({pk#Id:2}) due to previously existing row
+expect@spanner:
+  error: ALREADY_EXISTS
+  message: Row [2] in table Q already exists
+
+case dml_deliver_time
+dml:
+  INSERT INTO Q (Id, Payload, DeliverTime) VALUES (1, b'a', TIMESTAMP '2030-01-01T00:00:00Z')
+expect:
+  count: 1
+expect@spanner:
+  same
+dml:
+  INSERT INTO Q (Id, Payload) VALUES (2, b'a')
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT Id, DeliverTime FROM Q ORDER BY Id
+expect:
+  columns: Id INT64, DeliverTime TIMESTAMP
+  ["1","2030-01-01T00:00:00Z"]
+  ["2","<now>"]
+expect@spanner:
+  same
+dml:
+  INSERT INTO Q (Id, Payload, DeliverTime) VALUES (3, b'a', NULL)
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot specify a null value for column: Q.DeliverTime in table: Q
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Request contains an invalid argument.
+
+case mutations
+insert Q cols=Id,Payload:
+  [1, "YQ=="]
+expect:
+  error: NOT_FOUND
+  message: Table not found: Q
+expect@spanner:
+  same
+update Q cols=Id,Payload:
+  [1, "YQ=="]
+expect:
+  error: NOT_FOUND
+  message: Table not found: Q
+expect@spanner:
+  same
+insert_or_update Q cols=Id,Payload:
+  [1, "YQ=="]
+expect:
+  error: NOT_FOUND
+  message: Table not found: Q
+expect@spanner:
+  same
+replace Q cols=Id,Payload:
+  [1, "YQ=="]
+expect:
+  error: NOT_FOUND
+  message: Table not found: Q
+expect@spanner:
+  same
+delete Q:
+  [1]
+expect:
+  error: NOT_FOUND
+  message: Table not found: Q
+expect@spanner:
+  same
+
+case send_ack
+send Q:
+  [[1], "YQ=="]
+  [[2], "Yg=="]
+expect:
+  ok
+expect@spanner:
+  same
+query:
+  SELECT Id, Payload, DeliverTime FROM Q ORDER BY Id
+expect:
+  columns: Id INT64, Payload BYTES, DeliverTime TIMESTAMP
+  ["1","YQ==","<now>"]
+  ["2","Yg==","<now>"]
+expect@spanner:
+  same
+read Q cols=Id,Payload,DeliverTime:
+  all
+expect:
+  columns: Id INT64, Payload BYTES, DeliverTime TIMESTAMP
+  ["1","YQ==","<now>"]
+  ["2","Yg==","<now>"]
+expect@spanner:
+  same
+ack Q:
+  [1]
+expect:
+  ok
+expect@spanner:
+  same
+query:
+  SELECT Id FROM Q
+expect:
+  columns: Id INT64
+  ["2"]
+expect@spanner:
+  same
+ack Q:
+  [1]
+expect:
+  error: NOT_FOUND
+  message: Message not found: Q{Int64(1)}
+expect@spanner:
+  error: NOT_FOUND
+  message: Message not found: Q(1)
+ack Q ignore_not_found:
+  [1]
+expect:
+  ok
+expect@spanner:
+  same
+
+case send_deliver_time
+send Q deliver_time=2030-01-01T00:00:00Z:
+  [[1], "YQ=="]
+expect:
+  ok
+expect@spanner:
+  same
+query:
+  SELECT Id, DeliverTime FROM Q
+expect:
+  columns: Id INT64, DeliverTime TIMESTAMP
+  ["1","2030-01-01T00:00:00Z"]
+expect@spanner:
+  same
+send Q deliver_time=2020-01-01T00:00:00Z:
+  [[2], "YQ=="]
+expect:
+  ok
+expect@spanner:
+  same
+query:
+  SELECT Id, DeliverTime > TIMESTAMP '2025-01-01T00:00:00Z' FROM Q WHERE Id = 2
+expect:
+  columns: Id INT64, BOOL
+  ["2",false]
+expect@spanner:
+  columns: Id INT64, BOOL
+  ["2",true]
+
+case send_errors
+send Q:
+  [[1], "YQ=="]
+send Q:
+  [[1], "YQ=="]
+expect:
+  error: ALREADY_EXISTS
+  message: Table Q: Row {Int64(1)} already exists.
+expect@spanner:
+  error: ALREADY_EXISTS
+  message: Row [1] in table Q already exists
+send Nope:
+  [[1], "YQ=="]
+expect:
+  error: NOT_FOUND
+  message: Queue not found: Nope
+expect@spanner:
+  same
+send A:
+  [[1], "YQ=="]
+expect:
+  error: NOT_FOUND
+  message: Queue not found: A
+expect@spanner:
+  same
+send Q:
+  [[2], 5]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse 5 as BYTES. Byte strings must be base64-encoded. For more details, see https://cloud.google.com/spanner/docs/reference/rpc/google.spanner.v1#typecode
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid value for struct field payload: Expected Base64 encoded BYTES.
+send Q:
+  [["x"], "YQ=="]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse x as an integer
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Invalid value for column Id in table _Queue_Data_Q: Expected INT64.
+send Q:
+  [[3, 4], "YQ=="]
+expect:
+  error: FAILED_PRECONDITION
+  message: Wrong number of key parts for Q. Expected 1 key parts, found 2 key parts. Supplied key: values { string_value: "3" } values { string_value: "4" }
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Wrong number of key parts for _Queue_Data_Q. Expected: 1. Got: ["3","4"]
+send Q:
+  [[4], null]
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot specify a null value for column: Q.Payload in table: Q
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid value for struct field payload: Expected non-null value.
+ack Nope:
+  [1]
+expect:
+  error: NOT_FOUND
+  message: Queue not found: Nope
+expect@spanner:
+  same
+ack A:
+  [1]
+expect:
+  error: NOT_FOUND
+  message: Queue not found: A
+expect@spanner:
+  same
+
+case receive
+send Q:
+  [[1], "YQ=="]
+query:
+  SELECT Id, Payload FROM RECEIVE_Q()
+expect:
+  columns: Id INT64, Payload BYTES
+  ["1","YQ=="]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Queue receive queries must be executed via ExecuteStreamingSql.
+query:
+  SELECT * FROM Q WHERE Id IN (SELECT Id FROM RECEIVE_Q())
+expect:
+  error: INVALID_ARGUMENT
+  message: Queue TVF must not be combined with any other SQL statements. Queue records should be read using `SELECT ... FROM RECEIVE_Q(<args>)`.
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: Queue TVF must not be combined with any other SQL statements. Queue records should be read using `SELECT ... FROM RECEIVE_Q(<args>)`.

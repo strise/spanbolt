@@ -1,0 +1,342 @@
+# WITH ORDINALITY on a function in FROM (#294). Cloud Spanner numbers the rows a table function
+# returns from 1; the emulator's translator maps no ordinality column for a table function, so
+# reading it fails with "Column reference is unsupported in this context".
+dialect: postgresql
+schema:
+  CREATE TABLE wo_docs (
+    id bigint NOT NULL,
+    doc jsonb,
+    arr bigint[],
+    PRIMARY KEY (id)
+  )
+insert wo_docs cols=id,doc,arr:
+  [1, "[10, \"x\", null, [1, 2]]", [7, 8]]
+  [2, "[]", []]
+  [3, null, null]
+  [4, "[{\"k\": [5, 6]}, {\"k\": []}]", [9]]
+  [5, "{\"a\": 1, \"b\": 2}", [1]]
+
+case literal
+query:
+  SELECT * FROM jsonb_array_elements('[10, 20, 30]') WITH ORDINALITY
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  columns: jsonb_array_elements PG_JSONB, ordinality INT64
+  ["10","1"]
+  ["20","2"]
+  ["30","3"]
+
+case literal_aliased
+query:
+  SELECT e, n FROM jsonb_array_elements('[10, 20, 30]') WITH ORDINALITY AS x(e, n) ORDER BY n DESC
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  columns: e PG_JSONB, n INT64
+  ["30","3"]
+  ["20","2"]
+  ["10","1"]
+
+case table_alias_only
+query:
+  SELECT x.* FROM jsonb_array_elements('["a", "b"]') WITH ORDINALITY AS x
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  columns: x PG_JSONB, ordinality INT64
+  ["\"a\"","1"]
+  ["\"b\"","2"]
+
+case default_column_names
+query:
+  SELECT jsonb_array_elements, ordinality FROM jsonb_array_elements('[true]') WITH ORDINALITY
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  columns: jsonb_array_elements PG_JSONB, ordinality INT64
+  ["true","1"]
+
+case element_only
+query:
+  SELECT e FROM jsonb_array_elements('[10, 20]') WITH ORDINALITY AS x(e, n)
+expect:
+  columns: e PG_JSONB
+  ["20"]
+  ["10"]
+expect@spanner:
+  same
+
+case ordinality_only
+query:
+  SELECT n FROM jsonb_array_elements('[10, 20, 30]') WITH ORDINALITY AS x(e, n)
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  columns: n INT64
+  ["1"]
+  ["2"]
+  ["3"]
+
+case count_star
+query:
+  SELECT count(*) FROM jsonb_array_elements('[10, 20, 30]') WITH ORDINALITY AS x(e, n)
+expect:
+  error: INTERNAL
+  message: GOOGLESQL_RET_CHECK failure (third_party/spanner_pg/catalog/jsonb_array_elements_table_valued_function.cc:123) output_columns.size() == 1 (0 vs. 1)
+expect@spanner:
+  columns: count INT64
+  ["3"]
+
+case lateral_comma
+query:
+  SELECT d.id, x.e, x.n FROM wo_docs d, jsonb_array_elements(d.doc) WITH ORDINALITY AS x(e, n) WHERE d.id <> 5 ORDER BY d.id, x.n
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  columns: id INT64, e PG_JSONB, n INT64
+  ["1","10","1"]
+  ["1","\"x\"","2"]
+  ["1","null","3"]
+  ["1","[1, 2]","4"]
+  ["4","{\"k\": [5, 6]}","1"]
+  ["4","{\"k\": []}","2"]
+
+case lateral_ordinality_only
+query:
+  SELECT d.id, max(x.n) FROM wo_docs d, jsonb_array_elements(d.doc) WITH ORDINALITY AS x(e, n) WHERE d.id <> 5 GROUP BY d.id ORDER BY d.id
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  columns: id INT64, max INT64
+  ["1","4"]
+  ["4","2"]
+
+case cross_join_lateral
+query:
+  SELECT d.id, x.n FROM wo_docs d CROSS JOIN LATERAL jsonb_array_elements(d.doc) WITH ORDINALITY AS x(e, n) WHERE d.id = 4 ORDER BY x.n
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  columns: id INT64, n INT64
+  ["4","1"]
+  ["4","2"]
+
+case left_join_lateral
+query:
+  SELECT d.id, x.e, x.n FROM wo_docs d LEFT JOIN LATERAL jsonb_array_elements(d.doc) WITH ORDINALITY AS x(e, n) ON true WHERE d.id <> 5 ORDER BY d.id, x.n
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  columns: id INT64, e PG_JSONB, n INT64
+  ["1","10","1"]
+  ["1","\"x\"","2"]
+  ["1","null","3"]
+  ["1","[1, 2]","4"]
+  ["2",null,null]
+  ["3",null,null]
+  ["4","{\"k\": [5, 6]}","1"]
+  ["4","{\"k\": []}","2"]
+
+case join_condition_on_ordinality
+query:
+  SELECT d.id, x.e, x.n FROM wo_docs d JOIN LATERAL jsonb_array_elements(d.doc) WITH ORDINALITY AS x(e, n) ON x.n > 2 WHERE d.id <> 5 ORDER BY d.id, x.n
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  columns: id INT64, e PG_JSONB, n INT64
+  ["1","null","3"]
+  ["1","[1, 2]","4"]
+
+case left_join_condition_on_ordinality
+query:
+  SELECT d.id, x.n FROM wo_docs d LEFT JOIN LATERAL jsonb_array_elements(d.doc) WITH ORDINALITY AS x(e, n) ON x.n = 2 WHERE d.id <> 5 ORDER BY d.id
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  columns: id INT64, n INT64
+  ["1","2"]
+  ["2",null]
+  ["3",null]
+  ["4","2"]
+
+case filter_on_ordinality
+query:
+  SELECT d.id, x.e FROM wo_docs d, jsonb_array_elements(d.doc) WITH ORDINALITY AS x(e, n) WHERE x.n = 2 ORDER BY d.id
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot extract elements from an object.
+
+case nested
+query:
+  SELECT d.id, x.n, y.v, y.m FROM wo_docs d, jsonb_array_elements(d.doc) WITH ORDINALITY AS x(e, n), jsonb_array_elements(x.e -> 'k') WITH ORDINALITY AS y(v, m) WHERE d.id = 4 ORDER BY x.n, y.m
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  columns: id INT64, n INT64, v PG_JSONB, m INT64
+  ["4","1","5","1"]
+  ["4","1","6","2"]
+
+case ordinality_type
+query:
+  SELECT n + 1, n * 2.5, n::text FROM jsonb_array_elements('[0]') WITH ORDINALITY AS x(e, n)
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  columns: ?column? INT64, ?column? PG_NUMERIC, n STRING
+  ["2","2.5","1"]
+
+case object_input
+query:
+  SELECT d.id, x.n FROM wo_docs d, jsonb_array_elements(d.doc) WITH ORDINALITY AS x(e, n) WHERE d.id = 5
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot extract elements from an object.
+
+case in_subquery
+query:
+  SELECT id FROM wo_docs WHERE id IN (SELECT d.id FROM wo_docs d, jsonb_array_elements(d.doc) WITH ORDINALITY AS x(e, n) WHERE x.n = 4) ORDER BY id
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot extract elements from an object.
+
+case cte
+query:
+  WITH els AS (SELECT d.id, x.e, x.n FROM wo_docs d, jsonb_array_elements(d.doc) WITH ORDINALITY AS x(e, n) WHERE d.id = 1) SELECT n, e FROM els WHERE n <= 2 ORDER BY n
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  columns: n INT64, e PG_JSONB
+  ["1","10"]
+  ["2","\"x\""]
+
+case unnest_lateral
+query:
+  SELECT d.id, u.v, u.n FROM wo_docs d, unnest(d.arr) WITH ORDINALITY AS u(v, n) ORDER BY d.id, u.n
+expect:
+  columns: id INT64, v INT64, n INT64
+  ["1","7","1"]
+  ["1","8","2"]
+  ["4","9","1"]
+  ["5","1","1"]
+expect@spanner:
+  same
+
+case array_elements_text
+query:
+  SELECT e, n FROM jsonb_array_elements_text('["a", 1, null]') WITH ORDINALITY AS x(e, n) ORDER BY n
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function jsonb_array_elements_text(jsonb) is not supported
+expect@spanner:
+  same
+
+case object_keys
+query:
+  SELECT k, n FROM jsonb_object_keys('{"b": 1, "a": 2}') WITH ORDINALITY AS x(k, n) ORDER BY n
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  columns: k STRING, n INT64
+  ["a","1"]
+  ["b","2"]
+
+case object_keys_lateral
+query:
+  SELECT d.id, x.k, x.n FROM wo_docs d, jsonb_object_keys(d.doc) WITH ORDINALITY AS x(k, n) WHERE d.id = 5 ORDER BY x.n
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  columns: id INT64, k STRING, n INT64
+  ["5","a","1"]
+  ["5","b","2"]
+
+case too_many_aliases
+query:
+  SELECT * FROM jsonb_array_elements('[1]') WITH ORDINALITY AS x(a, b, c)
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] table "x" has 2 columns available but 3 columns specified
+expect@spanner:
+  same
+
+case dml_delete
+dml:
+  DELETE FROM wo_docs WHERE id IN (SELECT d.id FROM wo_docs d, jsonb_array_elements(d.doc) WITH ORDINALITY AS x(e, n) WHERE x.n = 2 AND x.e = '{"k": []}'::jsonb)
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot extract elements from an object.
+query:
+  SELECT id FROM wo_docs ORDER BY id
+expect:
+  columns: id INT64
+  ["1"]
+  ["2"]
+  ["3"]
+  ["4"]
+  ["5"]
+expect@spanner:
+  same
+
+case filter_on_ordinality_arrays
+query:
+  SELECT d.id, x.e FROM wo_docs d, jsonb_array_elements(d.doc) WITH ORDINALITY AS x(e, n) WHERE x.n = 2 AND d.id <> 5 ORDER BY d.id
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  columns: id INT64, e PG_JSONB
+  ["1","\"x\""]
+  ["4","{\"k\": []}"]
+
+case dml_delete_arrays
+dml:
+  DELETE FROM wo_docs WHERE id IN (SELECT d.id FROM wo_docs d, jsonb_array_elements(d.doc) WITH ORDINALITY AS x(e, n) WHERE d.id <> 5 AND x.n = 2 AND x.e = '{"k": []}'::jsonb)
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  count: 1
+query:
+  SELECT id FROM wo_docs ORDER BY id
+expect:
+  columns: id INT64
+  ["1"]
+  ["2"]
+  ["3"]
+  ["4"]
+  ["5"]
+expect@spanner:
+  columns: id INT64
+  ["1"]
+  ["2"]
+  ["3"]
+  ["5"]

@@ -1,0 +1,10 @@
+{"name":"sql/trig_digits/acos_asin_tan","status":"pass"}
+{"name":"sql/trig_digits/acos_values","status":"pass"}
+{"name":"sql/trig_digits/asin_values","status":"pass"}
+{"name":"sql/trig_digits/rounding_asin_acos","status":"pass"}
+{"name":"sql/trig_digits/rounding_atan","status":"pass"}
+{"name":"sql/trig_digits/rounding_cos","status":"pass"}
+{"name":"sql/trig_digits/rounding_sin","status":"pass"}
+{"name":"sql/trig_digits/rounding_tan","status":"pass"}
+{"name":"sql/trig_digits/sin_cos_atan_values","status":"pass"}
+{"name":"sql/trig_digits/tan_values","status":"pass"}

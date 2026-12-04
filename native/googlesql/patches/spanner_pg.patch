@@ -7,7 +7,7 @@ diff -ruN -x _ a/third_party/spanner_pg/BUILD b/third_party/spanner_pg/BUILD
  default_visibility = [
      "//:__subpackages__",
  ]
-@@ -9,3 +11,46 @@
+@@ -9,3 +11,47 @@
  licenses(["notice"])
  
  exports_files(["LICENSE"])
@@ -36,6 +36,7 @@ diff -ruN -x _ a/third_party/spanner_pg/BUILD b/third_party/spanner_pg/BUILD
 +    deps = [
 +        ":spanbolt_backend_deps",
 +        "//backend/schema/ddl:operations_cc_proto",
++        "//third_party/spanner_pg/datatypes/extended:conversion_finder",
 +        "//third_party/spanner_pg/ddl:ddl_translator",
 +        "//third_party/spanner_pg/ddl:pg_to_spanner_ddl_translator",
 +        "//third_party/spanner_pg/ddl:spangres_direct_schema_printer_impl",
@@ -813,7 +814,27 @@ diff -ruN -x _ a/third_party/spanner_pg/transformer/forward_query.cc b/third_par
  }  // namespace
  
  absl::StatusOr<googlesql::ResolvedColumn> ForwardTransformer::GetResolvedColumn(
-@@ -1161,8 +1204,13 @@
+@@ -666,8 +709,17 @@
+   // system catalog.
+   // https://www.postgresql.org/docs/current/xfunc-sql.html#XFUNC-SQL-FUNCTIONS-RETURNING-SET
+   if (IsSetReturningFunction(&func_expr->xpr)) {
+-    return BuildGsqlResolvedArrayScanForSetReturningFunction(
+-        *rte, func_expr, rtindex, external_scope, output_scope);
++    // SPANBOLT: WITH ORDINALITY numbers the rows from 1, as UNNEST's above, in
++    // Cloud Spanner's translation; the emulator maps no ordinality column.
++    absl::StatusOr<std::unique_ptr<googlesql::ResolvedArrayScan>> array_scan =
++        BuildGsqlResolvedArrayScanForSetReturningFunction(
++            *rte, func_expr, rtindex, external_scope, output_scope);
++    if (array_scan.ok() &&
++        array_scan.value()->array_offset_column() != nullptr) {
++      return ConvertZeroBasedOffsetToOneBasedOrdinal(
++          std::move(array_scan.value()), rtindex, output_scope);
++    }
++    return array_scan;
+   }
+   return absl::InvalidArgumentError("Unsupported function call in FROM clause");
+ }
+@@ -1161,8 +1213,13 @@
      if (gsql_join_type != googlesql::ResolvedJoinScan::INNER) {
        GOOGLESQL_RET_CHECK(gsql_join_expr != nullptr);
      }
@@ -828,7 +849,7 @@ diff -ruN -x _ a/third_party/spanner_pg/transformer/forward_query.cc b/third_par
    }
  
    if (join_expr.joinHints != nullptr) {
-@@ -1299,8 +1347,14 @@
+@@ -1299,8 +1356,14 @@
          // Call the helper function, but don't add the resulted JoinScan to
          // var_index_to_resolved_column_maps_, since it represents a comma
          // join, which is never referred to by any TargetEntry object.
@@ -845,7 +866,46 @@ diff -ruN -x _ a/third_party/spanner_pg/transformer/forward_query.cc b/third_par
        }
      }
      current_tree = std::move(current_scan);
-@@ -1809,9 +1863,15 @@
+@@ -1766,6 +1829,28 @@
+ 
+   googlesql::ResolvedColumnList output_column_list;
+   output_column_list.emplace_back(array_element_column);
++  // SPANBOLT: WITH ORDINALITY as GoogleSQL's WITH OFFSET, which the caller
++  // turns into a 1-based ordinal (Cloud Spanner's translation only).
++  std::unique_ptr<googlesql::ResolvedColumnHolder> array_offset_column;
++  if (rte.funcordinality &&
++      SpanboltProduction(catalog_adapter().analyzer_options().language())) {
++    GOOGLESQL_RET_CHECK_GE(list_length(rte.eref->colnames), 2);
++    Node* ordinality_column_name =
++        internal::PostgresCastToNode(list_nth(rte.eref->colnames, 1));
++    GOOGLESQL_RET_CHECK(IsA(ordinality_column_name, String));
++    GOOGLESQL_ASSIGN_OR_RETURN(
++        const googlesql::ResolvedColumn ordinality_column,
++        BuildNewGsqlResolvedColumn(rte.eref->aliasname,
++                                   strVal(ordinality_column_name),
++                                   googlesql::types::Int64Type(),
++                                   /*annotation_map=*/nullptr));
++    output_scope->MapVarIndexToColumn({.varno = rtindex, .varattno = 2},
++                                      ordinality_column,
++                                      /*allow_override=*/true);
++    output_column_list.emplace_back(ordinality_column);
++    array_offset_column =
++        googlesql::MakeResolvedColumnHolder(ordinality_column);
++  }
+   std::vector<std::unique_ptr<const googlesql::ResolvedExpr>> srf_expr_list;
+   srf_expr_list.push_back(std::move(function_call));
+   std::vector<googlesql::ResolvedColumn> element_column_list;
+@@ -1778,7 +1863,8 @@
+   // explicit joins are handled elsewhere.
+   return MakeResolvedArrayScan(
+       output_column_list, /*input_scan=*/nullptr, std::move(srf_expr_list),
+-      std::move(element_column_list), /*array_offset_column=*/nullptr,
++      std::move(element_column_list),
++      std::move(array_offset_column),  // SPANBOLT
+       /*join_expr=*/nullptr, is_outer_scan,
+       /*array_zip_mode=*/nullptr);
+ }
+@@ -1809,9 +1895,15 @@
    std::vector<std::unique_ptr<const googlesql::ResolvedFunctionArgument>>
        resolved_tvf_args;
    std::vector<googlesql::TVFInputArgumentType> tvf_input_arguments;
@@ -863,3 +923,36 @@ diff -ruN -x _ a/third_party/spanner_pg/transformer/forward_query.cc b/third_par
  
    std::shared_ptr<googlesql::TVFSignature> tvf_signature;
    // Note for non-Spanner engines: Spanner makes *very* limited use of TVF
+@@ -1845,6 +1937,32 @@
+         {.varno = rtindex, .varattno = i + 1}, resolved_column));
+ 
+     resolved_column_list.push_back(std::move(resolved_column));
++  }
++
++  // SPANBOLT: WITH ORDINALITY numbers the rows from 1 in Cloud Spanner's
++  // translation; the emulator maps no ordinality column. The ordinality is one
++  // more column of the TVF's result schema, after its own, so the scan stays a
++  // valid TVFScan; spanbolt's planner fills it in.
++  if (rte.funcordinality &&
++      SpanboltProduction(catalog_adapter().analyzer_options().language())) {
++    const int n = tvf_signature->result_schema().num_columns();
++    GOOGLESQL_RET_CHECK_GE(list_length(rte.eref->colnames), n + 1);
++    Node* name = internal::PostgresCastToNode(list_nth(rte.eref->colnames, n));
++    GOOGLESQL_RET_CHECK(IsA(name, String));
++    std::vector<googlesql::TVFRelation::Column> columns =
++        tvf_signature->result_schema().columns();
++    columns.emplace_back(strVal(name), googlesql::types::Int64Type());
++    tvf_signature = std::make_shared<googlesql::TVFSignature>(
++        tvf_signature->input_arguments(), googlesql::TVFRelation(columns),
++        tvf_signature->options());
++    GOOGLESQL_ASSIGN_OR_RETURN(
++        googlesql::ResolvedColumn ordinality,
++        BuildNewGsqlResolvedColumn(tvf_catalog_entry->FullName(), strVal(name),
++                                   googlesql::types::Int64Type(),
++                                   /*annotation_map=*/nullptr));
++    GOOGLESQL_RET_CHECK(output_scope->MapVarIndexToColumn(
++        {.varno = rtindex, .varattno = n + 1}, ordinality));
++    resolved_column_list.push_back(std::move(ordinality));
+   }
+ 
+   std::vector<int> column_index_list(

@@ -6,6 +6,7 @@
 #include <cstring>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "absl/strings/str_cat.h"
@@ -231,6 +232,56 @@ TEST(PgAnalyze, LateralTableFunctionOnlyInProduction) {
     }
     gsql_catalog_free(catalog);
   }
+}
+
+// Cloud Spanner's #> / #>> (jsonb_extract_path[_text]) and WITH ORDINALITY on
+// a function in FROM; the emulator refuses both.
+TEST(PgAnalyze, JsonbPathAndOrdinalityOnlyInProduction) {
+  const std::vector<std::pair<std::string, std::string>> statements = {
+      {"SELECT doc #> '{a,b}', doc #>> '{a}' FROM prices",
+       "Postgres function jsonb_extract_path(jsonb, text[]) is not supported"},
+      {"SELECT e, n FROM jsonb_array_elements('[1, 2]') WITH ORDINALITY "
+       "AS x(e, n)",
+       "Column reference is unsupported in this context"},
+      {"SELECT p.id, n FROM prices p, jsonb_array_elements(p.doc) "
+       "WITH ORDINALITY AS x(e, n)",
+       "Column reference is unsupported in this context"},
+      {"SELECT k, n FROM jsonb_object_keys('{\"a\": 1}') WITH ORDINALITY "
+       "AS x(k, n)",
+       "Column reference is unsupported in this context"},
+  };
+  for (bool production : {true, false}) {
+    nlohmann::json doc = nlohmann::json::parse(kCatalog);
+    if (production) doc["extra_features"] = {"SPANBOLT_PRODUCTION"};
+    std::string json = doc.dump();
+    gsql_buf error{nullptr, 0};
+    gsql_catalog* catalog = gsql_catalog_new(json.data(), json.size(), &error);
+    ASSERT_NE(catalog, nullptr);
+    for (const auto& [sql, emulator_error] : statements) {
+      Result r = PgAnalyze(catalog, sql);
+      if (production) {
+        EXPECT_EQ(r.code, 0) << sql << ": " << r.error;
+      } else {
+        EXPECT_EQ(r.error, emulator_error) << sql;
+      }
+    }
+    gsql_catalog_free(catalog);
+  }
+}
+
+// Casts to the extended types in GoogleSQL analysis (a DEFAULT of
+// '{"a":1}'::jsonb), found in the PostgreSQL function catalog through the
+// catalog's MultiCatalog.
+TEST(PgAnalyze, CastsToExtendedTypesInGoogleSqlAnalysis) {
+  const std::string sql =
+      "SELECT CAST('{\"a\": 1}' AS PG.JSONB), CAST('1.5' AS PG.NUMERIC)";
+  std::string json = R"({"extra_features":["SPANBOLT_POSTGRESQL"]})";
+  gsql_buf error{nullptr, 0};
+  gsql_catalog* catalog = gsql_catalog_new(json.data(), json.size(), &error);
+  ASSERT_NE(catalog, nullptr);
+  Result r = Take(gsql_analyze(catalog, sql.data(), sql.size(), "{}", 2));
+  EXPECT_EQ(r.code, 0) << r.error;
+  gsql_catalog_free(catalog);
 }
 
 // A PostgreSQL database's schema expression is the GoogleSQL translation,

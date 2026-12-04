@@ -837,6 +837,8 @@ query:
 expect:
   columns: FLOAT64
   [1.5574077246549023]
+expect@spanner:
+  same
 
 case math_120
 # diverges-from-emulator: the result differs by one ULP with the macOS system maths library.
@@ -846,6 +848,8 @@ query:
 expect:
   columns: FLOAT64
   [1.0471975511965979]
+expect@spanner:
+  same
 
 case math_121
 query:

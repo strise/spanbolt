@@ -295,6 +295,11 @@ fn rejects_like_the_emulator() {
             "Cannot add a synonym to table G because the table already has a synonym GS.",
         ),
         (
+            "ALTER TABLE G RENAME TO G2, ADD SYNONYM G",
+            Pre,
+            "Cannot add a synonym G2 for G. A synonym already exists for this table.",
+        ),
+        (
             "ALTER TABLE G DROP SYNONYM nope",
             Inv,
             "SYNONYM nope does not exist on table G.",
@@ -453,6 +458,32 @@ fn rename_with_synonym_updates_references() {
     s.apply(&parse_statement("ALTER TABLE P2 DROP SYNONYM P").unwrap())
         .unwrap();
     assert!(s.resolve_table("P").is_none());
+}
+
+#[test]
+fn production_refuses_renaming_a_table_a_view_reads() {
+    let mut s = base();
+    s.apply(&parse_statement("CREATE VIEW PV SQL SECURITY INVOKER AS SELECT P.id FROM P").unwrap())
+        .unwrap();
+    for stmt in [
+        "ALTER TABLE P RENAME TO P2",
+        "ALTER TABLE P RENAME TO P2, ADD SYNONYM P",
+        "RENAME TABLE P TO P2",
+    ] {
+        let e = s
+            .clone()
+            .apply(&parse_statement(stmt).unwrap())
+            .unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            "Cannot rename P. Tables with dependent functions/views cannot be renamed.",
+            "{stmt}"
+        );
+        // The emulator renames it; the server then checks the view again.
+        s.clone()
+            .apply_emulator_compat(&parse_statement(stmt).unwrap())
+            .unwrap_or_else(|e| panic!("{stmt}: {e}"));
+    }
 }
 
 #[test]

@@ -1,0 +1,6 @@
+{"name":"ddl/rename_table_dependents/rename_other_table_with_view","status":"pass"}
+{"name":"ddl/rename_table_dependents/rename_table_under_view","status":"pass"}
+{"name":"ddl/rename_table_dependents/rename_table_under_view_on_synonym","status":"pass"}
+{"name":"ddl/rename_table_dependents/rename_table_under_view_with_synonym","status":"pass"}
+{"name":"ddl/rename_table_dependents/rename_tables_under_view","status":"pass"}
+{"name":"ddl/rename_table_dependents/rename_with_synonym_existing_synonym","status":"pass"}

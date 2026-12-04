@@ -472,7 +472,10 @@ enum Part {
 /// - Unicode spaces, format characters and punctuation split tokens (`unicode_break`), a soft
 ///   hyphen is dropped, symbols such as `€`, `→` and emoji are tokens (`symbol_token`).
 ///
-/// Not followed: CJK word segmentation (`日本語` is `日本, 語` in prod).
+/// Not followed: CJK word segmentation (`日本語` is `日本, 語` in prod, here one token). Cloud
+/// Spanner segments with Google's own models; ICU, Sudachi, jieba and TinySegmenter each matched
+/// at most two thirds of the words recorded in `search_tokenizer_cjk.case`, so a run of CJK
+/// characters stays one token (decided in #360).
 pub fn fulltext_tokens(s: &str) -> Vec<(String, bool)> {
     fulltext_tokens_of(s, true)
 }
@@ -552,28 +555,34 @@ fn fulltext_tokens_of(s: &str, join: bool) -> Vec<(String, bool)> {
 fn chunk_tokens(mut parts: Vec<Part>, out: &mut Vec<(String, bool)>) {
     use Part::{Sym, Word};
     let digits = |w: &str| !w.is_empty() && w.bytes().all(|b| b.is_ascii_digit());
-    // `3.14`, `1,000`, then a lone `&` joining the words around it.
+    // The leading digits of `w`.
+    let lead = |w: &str| w.bytes().take_while(u8::is_ascii_digit).count();
+    // `3.14`, `1,000`, then a lone `&` joining the words around it. The number ends with its
+    // digits: `0.5x` is `0.5, x` and `1,000km` is `1000, km` (a plain `5x` stays whole).
     let mut i = 0;
     while i + 2 < parts.len() {
         let joined = match (&parts[i], &parts[i + 1], &parts[i + 2]) {
-            (Word(a, _, ra), Sym(s), Word(b, _, rb))
-                if digits(a) && digits(b) && (s == "." || (s == "," && b.len() == 3)) =>
+            (Word(a, _, None), Sym(s), Word(b, _, None))
+                if digits(a) && lead(b) > 0 && (s == "." || (s == "," && lead(b) == 3)) =>
             {
                 let sep = if s == "." { "." } else { "" };
-                Some((a, sep, b, ra, rb))
+                let (num, unit) = b.split_at(lead(b));
+                let unit = (!unit.is_empty()).then(|| Word(unit.to_string(), None, None));
+                Some((format!("{a}{sep}{num}"), None, unit))
             }
-            (Word(a, _, ra), Sym(s), Word(b, _, rb)) if s == "&" => Some((a, "&", b, ra, rb)),
+            (Word(a, _, ra), Sym(s), Word(b, _, rb)) if s == "&" => {
+                let raw = (ra.is_some() || rb.is_some()).then(|| {
+                    let (ra, rb) = (ra.as_deref().unwrap_or(a), rb.as_deref().unwrap_or(b));
+                    format!("{ra}&{rb}")
+                });
+                Some((format!("{a}&{b}"), raw, None))
+            }
             _ => None,
         };
-        let joined = joined.map(|(a, sep, b, ra, rb)| {
-            let raw = (ra.is_some() || rb.is_some()).then(|| {
-                let (ra, rb) = (ra.as_deref().unwrap_or(a), rb.as_deref().unwrap_or(b));
-                format!("{ra}{sep}{rb}")
-            });
-            (format!("{a}{sep}{b}"), raw)
-        });
         match joined {
-            Some((w, r)) => drop(parts.splice(i..i + 3, [Word(w, None, r)])),
+            Some((w, r, unit)) => {
+                drop(parts.splice(i..i + 3, [Word(w, None, r)].into_iter().chain(unit)))
+            }
             None => i += 1,
         }
     }
@@ -1336,6 +1345,98 @@ mod tests {
             ("xy+! xy+)", "xy +! xy +)"),
         ] {
             assert_eq!(prod_tokens(text).join(" "), want, "{text:?}");
+        }
+    }
+
+    /// DEBUG_TOKENLIST recordings from `search_tokenizer_units.case`: a decimal or a thousands
+    /// group ends with its digits. DEBUG_TOKENLIST sorts the tokens at one position, so they are
+    /// compared sorted.
+    #[test]
+    fn splits_numbers_from_units_like_prod() {
+        let sorted = |t: &str| {
+            let mut v: Vec<&str> = t.trim_matches(['[', ']']).split(", ").collect();
+            v.sort_unstable();
+            v.join(", ")
+        };
+        for (text, want) in [
+            (".5x", "5x"),
+            ("0.5", "0.5"),
+            ("0.5%", "0.5"),
+            ("0.5-x", "0.5, x"),
+            ("0.5.x", "0.5, x"),
+            ("0.5X", "0.5, x"),
+            ("0.5_x", "0.5, [_x, x]"),
+            ("0.5x", "0.5, x"),
+            ("0.5x.", "0.5, x"),
+            ("0.5x2", "0.5, x2"),
+            ("0.5xy", "0.5, xy"),
+            ("0.5é", "0.5, é"),
+            ("0.x", "0, x"),
+            ("1.2.3x", "1.2, 3x"),
+            ("1.25€", "1.25, €"),
+            ("1.5.x", "1.5, x"),
+            ("1.5GB", "1.5, gb"),
+            ("1.5e10", "1.5, e10"),
+            ("1.5gb", "1.5, gb"),
+            ("1.5k+", "1.5, k+"),
+            ("10km", "10km"),
+            ("12.50usd", "12.50, usd"),
+            ("1e5", "1e5"),
+            ("2.0beta", "2.0, beta"),
+            ("2x2", "2x2"),
+            ("3.14abc", "3.14, abc"),
+            ("5.x", "5, x"),
+            ("5x", "5x"),
+            ("a0.5", "a0, 5"),
+            ("ab.5", "ab, 5"),
+            ("v1.2b", "v1, 2b"),
+            ("x.5", "x, 5"),
+            ("x0.5y", "x0, 5y"),
+            ("x5", "x5"),
+            ("#0.5x", "[#0.5, 0.5], x"),
+            ("$0.5x", "[$0.5, 0.5], x"),
+            ("0.5 x", "0.5, x"),
+            ("0.5c#", "0.5, c#"),
+            ("0.5x 1.5y", "0.5, x, 1.5, y"),
+            ("0.5x&y", "0.5, x&y"),
+            ("0.5x's", "0.5, [x, x's]"),
+            ("0.5x+", "0.5, x+"),
+            ("0.5x@y.z", "[0.5, 0.5x@y.z], x, yz"),
+            ("1,000.5x", "1000.5, x"),
+            ("1,000x", "1000, x"),
+            ("1,500x", "1500, x"),
+            ("1,5x", "1, 5x"),
+            ("1.5x2.5", "1.5, x2, 5"),
+            ("10,000km", "10000, km"),
+            ("1080p", "1080p"),
+            ("1st", "1st"),
+            ("3rd", "3rd"),
+            ("4k", "4k"),
+            ("64bit", "64bit"),
+            ("foo 0.5x bar", "foo, 0.5, x, bar"),
+            ("h264", "h264"),
+            ("ipv4", "ipv4"),
+            ("mp3", "mp3"),
+            ("x86", "x86"),
+            ("x86_64", "x86_64"),
+        ] {
+            let got: Vec<String> = prod_tokens(text).iter().map(|t| sorted(t)).collect();
+            let want: Vec<String> = want
+                .split(", ")
+                .fold(Vec::<String>::new(), |mut acc, t| {
+                    match acc.last_mut() {
+                        Some(last) if last.starts_with('[') && !last.ends_with(']') => {
+                            last.push_str(", ");
+                            last.push_str(t);
+                        }
+                        _ => acc.push(t.to_string()),
+                    }
+                    acc
+                })
+                .iter()
+                .map(|t| sorted(t))
+                .collect();
+            assert_eq!(got, want, "{text}");
         }
     }
 

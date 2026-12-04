@@ -373,6 +373,8 @@ fn timestamp_literals_fold_in_the_catalog_time_zone() {
     assert_eq!(literal(&cat), r#"TIMESTAMP "2024-03-10 09:02:03+00""#);
     cat.set_time_zone("Asia/Tokyo").expect("zone");
     assert_eq!(literal(&cat), r#"TIMESTAMP "2024-03-09 16:02:03+00""#);
-    let err = cat.set_time_zone("Nowhere/Nothing").expect_err("unknown zone");
+    let err = cat
+        .set_time_zone("Nowhere/Nothing")
+        .expect_err("unknown zone");
     assert!(err.message.contains("Nowhere/Nothing"), "{err:?}");
 }

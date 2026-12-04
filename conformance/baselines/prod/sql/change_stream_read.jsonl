@@ -1,0 +1,29 @@
+{"name":"sql/change_stream_read/bad_token","status":"unimplemented","detail":"line 457: UNIMPLEMENTED: Reading a change stream is not supported by spanbolt yet."}
+{"name":"sql/change_stream_read/combined_with_other_sql","status":"fail","detail":"line 469:\n  message:\n    - Change stream TVF must not be combined with any other SQL statements. Change stream records should be read using `SELECT ChangeRecord FROM READ_cs(<args>)`.\n    + Reading a change stream is not supported by spanbolt yet."}
+{"name":"sql/change_stream_read/dml","status":"unimplemented","detail":"line 171: UNIMPLEMENTED: Reading a change stream is not supported by spanbolt yet."}
+{"name":"sql/change_stream_read/end_before_start","status":"unimplemented","detail":"line 399: UNIMPLEMENTED: Reading a change stream is not supported by spanbolt yet."}
+{"name":"sql/change_stream_read/execute_sql","status":"unimplemented","detail":"line 331: UNIMPLEMENTED: Reading a change stream is not supported by spanbolt yet."}
+{"name":"sql/change_stream_read/execute_sql_current_timestamp","status":"unimplemented","detail":"line 343: UNIMPLEMENTED: Reading a change stream is not supported by spanbolt yet."}
+{"name":"sql/change_stream_read/heartbeat_null","status":"unimplemented","detail":"line 353: UNIMPLEMENTED: Reading a change stream is not supported by spanbolt yet."}
+{"name":"sql/change_stream_read/heartbeat_omitted","status":"unimplemented","detail":"line 364: UNIMPLEMENTED: Reading a change stream is not supported by spanbolt yet."}
+{"name":"sql/change_stream_read/heartbeat_too_large","status":"unimplemented","detail":"line 387: UNIMPLEMENTED: Reading a change stream is not supported by spanbolt yet."}
+{"name":"sql/change_stream_read/heartbeat_too_small","status":"unimplemented","detail":"line 375: UNIMPLEMENTED: Reading a change stream is not supported by spanbolt yet."}
+{"name":"sql/change_stream_read/multi_table_transaction","status":"unimplemented","detail":"line 97: UNIMPLEMENTED: Reading a change stream is not supported by spanbolt yet."}
+{"name":"sql/change_stream_read/mutations","status":"unimplemented","detail":"line 26: UNIMPLEMENTED: Reading a change stream is not supported by spanbolt yet."}
+{"name":"sql/change_stream_read/net_effect_in_one_transaction","status":"unimplemented","detail":"line 249: UNIMPLEMENTED: Reading a change stream is not supported by spanbolt yet."}
+{"name":"sql/change_stream_read/nothing_in_range","status":"unimplemented","detail":"line 316: UNIMPLEMENTED: Reading a change stream is not supported by spanbolt yet."}
+{"name":"sql/change_stream_read/old_values_after_a_concurrent_commit","status":"unimplemented","detail":"line 128: UNIMPLEMENTED: Reading a change stream is not supported by spanbolt yet."}
+{"name":"sql/change_stream_read/other_column_list","status":"unimplemented","detail":"line 480: UNIMPLEMENTED: Reading a change stream is not supported by spanbolt yet."}
+{"name":"sql/change_stream_read/positional_arguments","status":"unimplemented","detail":"line 49: UNIMPLEMENTED: Reading a change stream is not supported by spanbolt yet."}
+{"name":"sql/change_stream_read/range_bounds","status":"unimplemented","detail":"line 297: UNIMPLEMENTED: Reading a change stream is not supported by spanbolt yet."}
+{"name":"sql/change_stream_read/read_options","status":"unimplemented","detail":"line 529: UNIMPLEMENTED: Reading a change stream is not supported by spanbolt yet."}
+{"name":"sql/change_stream_read/read_write_transaction","status":"unimplemented","detail":"line 505: UNIMPLEMENTED: Reading a change stream is not supported by spanbolt yet."}
+{"name":"sql/change_stream_read/replace_and_insert_or_update","status":"unimplemented","detail":"line 206: UNIMPLEMENTED: Reading a change stream is not supported by spanbolt yet."}
+{"name":"sql/change_stream_read/stale_read","status":"unimplemented","detail":"line 517: UNIMPLEMENTED: Reading a change stream is not supported by spanbolt yet."}
+{"name":"sql/change_stream_read/star","status":"unimplemented","detail":"line 68: UNIMPLEMENTED: Reading a change stream is not supported by spanbolt yet."}
+{"name":"sql/change_stream_read/start_before_database","status":"unimplemented","detail":"line 424: UNIMPLEMENTED: Reading a change stream is not supported by spanbolt yet."}
+{"name":"sql/change_stream_read/start_null","status":"unimplemented","detail":"line 448: UNIMPLEMENTED: Reading a change stream is not supported by spanbolt yet."}
+{"name":"sql/change_stream_read/start_too_far_ahead","status":"unimplemented","detail":"line 437: UNIMPLEMENTED: Reading a change stream is not supported by spanbolt yet."}
+{"name":"sql/change_stream_read/start_too_old","status":"unimplemented","detail":"line 411: UNIMPLEMENTED: Reading a change stream is not supported by spanbolt yet."}
+{"name":"sql/change_stream_read/unknown_stream","status":"pass"}
+{"name":"sql/change_stream_read/update_to_same_value","status":"unimplemented","detail":"line 274: UNIMPLEMENTED: Reading a change stream is not supported by spanbolt yet."}

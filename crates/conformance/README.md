@@ -166,6 +166,7 @@ Steps take `key=value` options in the header. `txn=NAME` runs the step in a tran
 |---|---|---|
 | `query [ordered\|unordered] [plan\|undeclared] [stream] [txn=] [bound=] [session=S]:` | SQL | Rows compared in order only if the SQL has a top-level `ORDER BY` (override with `ordered`/`unordered`). `stream` sends `ExecuteStreamingSql` instead of `ExecuteSql`. `session=S` runs it in a session saved by `create_session`. `plan` sends `QueryMode.PLAN`; `plan` and `undeclared` record the result's `undeclared_parameters` as `undeclared:`. |
 | `dml [plan\|undeclared] [txn=]:` | SQL | Expects `count:` and, with `THEN RETURN`, rows. `plan`/`undeclared` as for `query`. |
+| `query`/`dml` with `explain` or `profile` | SQL | `explain` sends `QueryMode.PLAN`, `profile` `QueryMode.PROFILE`. Both record `plan:`, a summary of the query plan, and `profile` also `stats:`, a summary of the query stats (below). |
 | `pdml:` | SQL | Partitioned DML; expects `count:` (lower bound). |
 | `batch [txn=]:` | statements, `;` at line end | `ExecuteBatchDml`; expects `counts:` and optionally `error:`. |
 | `insert\|update\|insert_or_update\|replace TABLE cols=A,B [txn=] [save=TS]:` | one JSON array per row | Mutations. |
@@ -235,6 +236,8 @@ expect:
   count: 3                            # DML row count (PDML: lower bound)
   counts: [1, 1]                      # batch DML per-statement counts
   undeclared: p1 INT64, p2 STRING     # `plan`/`undeclared` steps: ResultSetMetadata.undeclared_parameters
+  plan: relational; scans: T TableScan; root rows: 2   # `explain`/`profile` steps: the plan's summary
+  stats: cpu_time=msecs ... rows_returned=2           # `profile` steps: the query stats' summary
   statements:                         # get_ddl; one JSON string per following line
   "CREATE TABLE ..."
 ```
@@ -255,6 +258,16 @@ Comparison rules:
   (`projects/p/instances/i`) matches any other, since a recording names the oracle's instance. A step can set
   `message: ignore`, or `message~: <regex>` for messages that carry volatile values.
 - A step without `expect:` must succeed (setup).
+- Plans aren't compared node for node: Cloud Spanner's optimiser distributes work and picks
+  indexes by cost, the emulator returns one `No query plan` node, and spanbolt describes its own
+  operators. `plan:` holds what a faithful plan shares (`src/plan.rs`). That is whether the tree is
+  well formed (`malformed: ...` otherwise) and the root: its kind, the emulator's node name, or
+  `Apply Mutations <operation> <table>` for DML. It also lists the scanned tables and indexes with
+  their scan type, and the root's row count when execution stats are present. `(none)` means no plan.
+  `stats:` lists the query stats keys with the class of each value (`msecs`, `duration`, `int`,
+  `bool`, `ratio`, `decimal`, `empty`, `sql` for the statement's text, `text`) and
+  `rows_returned` exactly; keys Spanner reports only for some statements (`auto_parameters`,
+  `data_bytes_read`, `time_to_first_row`) are left out.
 
 ## Corpus
 

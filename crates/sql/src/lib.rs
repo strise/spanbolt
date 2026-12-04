@@ -39,6 +39,7 @@ mod pg_query;
 pub mod plan;
 mod prepared;
 pub mod protos;
+mod query_plan;
 mod schema_expr;
 mod search;
 mod seq_calls;

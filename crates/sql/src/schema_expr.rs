@@ -400,6 +400,67 @@ impl ExprEvaluator for SchemaExprs {
         self.engine.check_view_dependents(before, after, change)
     }
 
+    fn expression_index_type(
+        &self,
+        expr: &str,
+        table: &TableMeta,
+        index: &str,
+        written: &str,
+        schema: &spanbolt_ddl::Schema,
+    ) -> Result<ColumnType> {
+        const PREFIX: &str = "SELECT ";
+        let sql = format!("{PREFIX}{expr} FROM UNNEST(@__row)");
+        let compat = self.engine.opts.emulator_compat;
+        let wrap = |msg: &str| {
+            let msg = relocate(msg, PREFIX.len());
+            Error::invalid_argument(if compat || table.postgresql {
+                msg
+            } else {
+                format!(
+                    "Error parsing the definition of expression index column on table `{}`: {msg}",
+                    table.name
+                )
+            })
+        };
+        let cat = self.catalog(table)?;
+        let stmt = match crate::analyze::statement(&cat, &sql, &row_param(table), Some(schema)) {
+            Ok(s) => s,
+            Err(e) if e.code == spanbolt_storage::Code::Unimplemented => return Err(e),
+            Err(e) => return Err(wrap(&e.message)),
+        };
+        let uses = Uses::of_row_query(&stmt);
+        if let Some(f) = uses.non_deterministic() {
+            return Err(if compat {
+                Error::failed_precondition(format!(
+                    "Expression is non-deterministic due to the use of non-deterministic function `{}`. Expression of expression index columns must yield the same value for the same dependent column values. Non-deterministic functions inside the expressions are not allowed.",
+                    f.to_ascii_uppercase()
+                ))
+            } else {
+                Error::invalid_argument(format!(
+                    "Index `{index}` has a non-deterministic expression `{written}`. Expression indexes must have expressions that yield the same value when data is written or when data is read. So having non-deterministic functions such as COMMIT_TIMESTAMP(), CURRENT_DATE() or CURRENT_TIMESTAMP() inside expressions are not allowed."
+                ))
+            });
+        }
+        let kind = ExprKind::Generated {
+            column: String::new(),
+            ty: ColumnType::Bool,
+            stored: false,
+            parenthesized: false,
+        };
+        self.check_uses(table, &kind, &uses, &|m| wrap(m))?;
+        use googlesql_sys::proto::any_resolved_statement_proto::Node as StmtNode;
+        let ty = match &stmt.node {
+            Some(StmtNode::ResolvedQueryStmtNode(q)) => q
+                .output_column_list
+                .first()
+                .and_then(|o| o.column.as_ref())
+                .and_then(|c| c.r#type.as_ref()),
+            _ => None,
+        };
+        let ty = ty.ok_or_else(|| Error::internal("an expression index key without a type"))?;
+        types::from_proto(ty)
+    }
+
     fn validate(
         &self,
         expr: &str,

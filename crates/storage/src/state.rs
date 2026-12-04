@@ -295,6 +295,41 @@ impl DbState {
                 }
                 Ok(())
             }
+            DataCheck::ParentRows { table } => {
+                let Some((t, m)) = rows(table) else {
+                    return Ok(());
+                };
+                let tm = self.catalog.table(t);
+                let Some(parent) = tm.parent else {
+                    return Ok(());
+                };
+                let pm = self.catalog.table(parent);
+                let n = pm.pk.len();
+                let mut buf = Vec::with_capacity(32);
+                for r in m.values() {
+                    buf.clear();
+                    for (&c, &order) in tm.pk[..n].iter().zip(&tm.pk_order[..n]) {
+                        encode_part(&mut buf, &r[c], order)?;
+                    }
+                    if self.tables[parent].get(&buf[..]).is_some() {
+                        continue;
+                    }
+                    let key = if self.prod_messages {
+                        prod_check_key(&pk_values(tm, r), ",")
+                    } else {
+                        // The emulator prints the missing parent key.
+                        let vals: Vec<Value> = tm.pk[..n].iter().map(|&c| r[c].clone()).collect();
+                        let types: Vec<&ColumnType> =
+                            tm.pk[..n].iter().map(|&c| &tm.columns[c].ty).collect();
+                        key_debug(&vals, &types)
+                    };
+                    return Err(Error::failed_precondition(format!(
+                        "Parent-child row existence constraint validation failed for table {} at row key: {key}. To migrate this table from INTERLEAVE IN to INTERLEAVE IN PARENT, all its rows must have existing parent rows in the {} table.",
+                        tm.name, pm.name
+                    )));
+                }
+                Ok(())
+            }
         }
     }
 
@@ -447,8 +482,18 @@ impl DbState {
                 continue;
             };
             let old = self.catalog.table(old_id);
-            let mapping: Vec<Option<usize>> =
-                tm.columns.iter().map(|c| old.column(&c.name)).collect();
+            // A generated column whose expression changed (an expression index dropped and
+            // created again under its name in one batch) is computed afresh, like a new column.
+            let mapping: Vec<Option<usize>> = tm
+                .columns
+                .iter()
+                .enumerate()
+                .map(|(i, c)| {
+                    old.column(&c.name).filter(|&o| {
+                        tm.pk.contains(&i) || c.expr.is_none() || old.columns[o].expr == c.expr
+                    })
+                })
+                .collect();
             let same_layout = mapping.len() == old.columns.len()
                 && mapping.iter().enumerate().all(|(i, m)| *m == Some(i));
             // Columns whose values change representation: STRING <-> BYTES (or arrays of them).
@@ -993,6 +1038,22 @@ enum Deferred {
     FkParent { fk: FkId, old: Row },
 }
 
+/// What a transaction did to one row of a table a change stream tracks, beyond its values before
+/// and after (see [`Writer::with_change_notes`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RowNote {
+    /// The columns updates wrote, in table order. An insert writes every column.
+    pub columns: Vec<usize>,
+    /// The row was deleted (by a REPLACE or a delete) and then written again.
+    pub replaced: bool,
+    /// Last written by DML.
+    pub dml: bool,
+    deleted: bool,
+}
+
+/// [`RowNote`]s by table and key.
+pub type RowNotes = std::collections::HashMap<(TableId, Key), RowNote>;
+
 /// Applies mutations to a private copy of a state, enforcing Spanner's constraints and keeping
 /// indexes in sync. Records every key it writes.
 pub struct Writer {
@@ -1015,6 +1076,10 @@ pub struct Writer {
     missing: Option<(TableId, Vec<Value>, bool)>,
     /// Where DEFAULTs and identity columns draw sequence values from.
     draws: Option<crate::sequence::Draws>,
+    /// Notes on the rows of tables change streams track, when capturing changes.
+    notes: Option<RowNotes>,
+    /// Whether the writes being applied come from DML, for `notes`.
+    notes_dml: bool,
 }
 
 impl Writer {
@@ -1032,6 +1097,56 @@ impl Writer {
             pending: Vec::new(),
             missing: None,
             draws: None,
+            notes: None,
+            notes_dml: false,
+        }
+    }
+
+    /// Keeps [`RowNote`]s on the rows written to tables a change stream tracks, if the schema
+    /// has change streams.
+    pub fn with_change_notes(mut self) -> Writer {
+        if self.state.catalog.change_tracking.is_some() {
+            self.notes = Some(RowNotes::new());
+        }
+        self
+    }
+
+    /// Whether the next writes come from DML, as [`RowNote::dml`] tells.
+    pub fn set_notes_dml(&mut self, dml: bool) {
+        self.notes_dml = dml;
+    }
+
+    /// The notes kept since [`Writer::with_change_notes`].
+    pub fn take_change_notes(&mut self) -> Option<RowNotes> {
+        self.notes.take()
+    }
+
+    /// The note on row `key` of `t`, if notes are kept and a change stream tracks `t`.
+    fn note(&mut self, t: TableId, key: &Key) -> Option<&mut RowNote> {
+        let notes = self.notes.as_mut()?;
+        let tracking = self.state.catalog.change_tracking.as_ref()?;
+        if !tracking.tracks(t) {
+            return None;
+        }
+        Some(notes.entry((t, key.clone())).or_default())
+    }
+
+    /// Notes a write of `columns` (an update) or of a whole row (`columns` `None`) to `key`.
+    fn note_write(&mut self, t: TableId, key: &Key, columns: Option<&[usize]>) {
+        let dml = self.notes_dml;
+        let Some(n) = self.note(t, key) else {
+            return;
+        };
+        if std::mem::take(&mut n.deleted) {
+            n.replaced = true;
+        }
+        n.dml = dml;
+        if let Some(cols) = columns {
+            for &c in cols {
+                if let Err(at) = n.columns.binary_search(&c) {
+                    n.columns.insert(at, c);
+                }
+            }
         }
     }
 
@@ -1465,6 +1580,7 @@ impl Writer {
                         check_key_debug(prod, tm, &new_row)
                     })?;
                 }
+                self.note_write(t, &key, Some(columns));
                 self.put_row(t, key, Some(old), Arc::from(new_row))
             }
             WriteKind::Insert | WriteKind::Replace => {
@@ -1545,6 +1661,7 @@ impl Writer {
                     })?;
                 }
                 self.check_parent(tm, &new_row)?;
+                self.note_write(t, &key, None);
                 self.put_row(t, key, None, Arc::from(new_row))
             }
             WriteKind::InsertOrUpdate => Err(Error::internal("unresolved insert_or_update")),
@@ -1838,6 +1955,9 @@ impl Writer {
             return Ok(());
         };
         self.written.push((Target::Table(t), key.clone()));
+        if let Some(n) = self.note(t, key) {
+            n.deleted = true;
+        }
         let catalog = self.state.catalog.clone();
         let tm = catalog.table(t);
         for &ix in &tm.indexes {
@@ -1866,6 +1986,18 @@ impl Writer {
             }
             if child.on_delete == OnDelete::NoAction {
                 let ct = catalog.table(child.table);
+                if self.state.prod_messages
+                    && let Some(row) = self.state.tables[child.table].get(&*keys[0])
+                {
+                    return Err(Error::constraint(
+                        Code::FailedPrecondition,
+                        format!(
+                            "Integrity constraint violation during DELETE/REPLACE. Found child row {} in table {}.",
+                            prod_key(&pk_values(ct, row)),
+                            ct.name
+                        ),
+                    ));
+                }
                 let vals: Vec<Value> = tm.pk.iter().map(|&c| old[c].clone()).collect();
                 let types: Vec<&ColumnType> = tm.pk.iter().map(|&c| &tm.columns[c].ty).collect();
                 return Err(Error::constraint(

@@ -131,6 +131,10 @@ impl<'a> Parser<'a> {
         matches!(self.tok(), Tok::Sym(x) if *x == s)
     }
 
+    fn is_sym_at(&self, n: usize, s: &str) -> bool {
+        matches!(self.tok_at(n), Tok::Sym(x) if *x == s)
+    }
+
     fn eat_sym(&mut self, s: &str) -> bool {
         if self.is_sym(s) {
             self.bump();
@@ -304,7 +308,9 @@ impl<'a> Parser<'a> {
             if self.eat_sym(")") {
                 return Ok(out);
             }
-            self.expect_sym(",")?;
+            if !self.eat_sym(",") {
+                return Err(self.expecting(")"));
+            }
         }
     }
 
@@ -332,6 +338,79 @@ impl<'a> Parser<'a> {
             SortOrder::Asc
         };
         Ok(KeyPart { column, order })
+    }
+
+    /// `CREATE INDEX`'s key: columns with an optional order, and expressions, `func(args)` or
+    /// `(expr)`, which take no order.
+    fn index_key_parts(&mut self) -> R<(Vec<KeyPart>, Vec<IndexExpression>)> {
+        self.expect_sym("(")?;
+        let mut key = Vec::new();
+        let mut expressions = Vec::new();
+        if self.eat_sym(")") {
+            return Ok((key, expressions));
+        }
+        loop {
+            match self.index_key_expression()? {
+                Some(text) => {
+                    expressions.push(IndexExpression {
+                        position: key.len(),
+                        expr: text.clone(),
+                        origin: None,
+                        ty: None,
+                    });
+                    key.push(KeyPart {
+                        column: text,
+                        order: SortOrder::Asc,
+                    });
+                }
+                None => key.push(self.key_part()?),
+            }
+            if self.eat_sym(")") {
+                return Ok((key, expressions));
+            }
+            if !self.eat_sym(",") {
+                return Err(self.expecting(")"));
+            }
+        }
+    }
+
+    /// An expression key as Spanner spells it: `(expr)` with the text inside the parentheses
+    /// trimmed, or `name(args)` with the arguments trimmed. `None` (nothing consumed) for a column.
+    fn index_key_expression(&mut self) -> R<Option<String>> {
+        if self.is_sym("(") {
+            if self.is_sym_at(1, ")") {
+                self.bump();
+                return Err(self.encountered("expression"));
+            }
+            let inner = self.paren_text()?;
+            return Ok(Some(format!("({inner})")));
+        }
+        // A qualified function name, then `(` and at least one token.
+        let mut n = 0;
+        loop {
+            let name = match self.tok_at(n) {
+                Tok::Ident(w) => !is_reserved(w),
+                Tok::QuotedIdent(_) => true,
+                _ => false,
+            };
+            if !name {
+                return Ok(None);
+            }
+            n += 1;
+            match self.tok_at(n) {
+                Tok::Sym(".") => n += 1,
+                Tok::Sym("(") if !self.is_sym_at(n + 1, ")") => break,
+                _ => return Ok(None),
+            }
+        }
+        let start = self.toks[self.pos].start;
+        let end = self.toks[self.pos + n - 1].end;
+        let name = self.src[start..end].to_string();
+        for _ in 0..n {
+            self.bump();
+        }
+        let args = self.paren_text()?;
+        Ok(Some(format!("{name}({args})")))
     }
 
     fn uint(&mut self) -> R<u64> {
@@ -1090,24 +1169,7 @@ impl<'a> Parser<'a> {
         let name = self.path()?;
         self.expect_kw("ON")?;
         let table = self.path()?;
-        // An expression key, `ON T((expr), ...)`: Spanner indexes it through a hidden generated
-        // column, which spanbolt doesn't model.
-        let mut depth = 0usize;
-        for i in 0.. {
-            match self.tok_at(i) {
-                Tok::Sym("(")
-                    if depth == 1 && matches!(self.tok_at(i - 1), Tok::Sym("(" | ",")) =>
-                {
-                    return Err(self.unimplemented("An index key expression"));
-                }
-                Tok::Sym("(") => depth += 1,
-                Tok::Sym(")") if depth <= 1 => break,
-                Tok::Sym(")") => depth -= 1,
-                Tok::Eof => break,
-                _ => {}
-            }
-        }
-        let key = self.key_parts()?;
+        let (key, expressions) = self.index_key_parts()?;
         let mut index = Index {
             name,
             table,
@@ -1139,6 +1201,7 @@ impl<'a> Parser<'a> {
         Ok(Statement::CreateIndex {
             index,
             if_not_exists,
+            expressions,
         })
     }
 
@@ -1566,6 +1629,18 @@ impl<'a> Parser<'a> {
                 let locality_group = self.locality_options(" in Table Options")?.flatten();
                 return Ok(AlterTable::SetOptions { locality_group });
             }
+            if self.eat_kw("INTERLEAVE") {
+                self.expect_kw("IN")?;
+                let in_parent = self.eat_kw("PARENT");
+                let parent = self.path()?;
+                let on_delete = self.on_delete()?;
+                return Ok(AlterTable::SetInterleave(Interleave {
+                    parent,
+                    on_delete_explicit: on_delete.is_some(),
+                    on_delete: on_delete.unwrap_or(OnDelete::NoAction),
+                    in_parent,
+                }));
+            }
             self.expect_kw("ON")?;
             self.expect_kw("DELETE")?;
             if self.eat_kw("CASCADE") {
@@ -1751,6 +1826,36 @@ impl ChangeStream {
             target: CsTarget::None,
             options: Vec::new(),
         }
+    }
+
+    /// What the stream tracks of `table`: `None` if nothing, `Some(None)` every column,
+    /// `Some(Some(cols))` its key and `cols`.
+    pub fn tracked_columns(&self, table: &str) -> Option<Option<&[String]>> {
+        match &self.target {
+            CsTarget::None => None,
+            CsTarget::All => Some(None),
+            CsTarget::Tables(ts) => ts
+                .iter()
+                .find(|(t, _)| t.eq_ignore_ascii_case(table))
+                .map(|(_, cols)| cols.as_deref()),
+        }
+    }
+
+    /// The value of option `key`, unquoted, if set to a string.
+    pub fn option(&self, key: &str) -> Option<String> {
+        self.options
+            .iter()
+            .find(|(k, _)| k == key)
+            .and_then(|(_, v)| crate::apply::unquote(v))
+    }
+
+    /// How long its records stay readable: `retention_period`, else Spanner's default of a day.
+    pub fn retention(&self) -> std::time::Duration {
+        let secs = self
+            .option("retention_period")
+            .and_then(|v| crate::apply::duration_secs(&v))
+            .unwrap_or(86_400);
+        std::time::Duration::from_secs(secs)
     }
 
     /// The target after `FOR`, as written; `None` without one.

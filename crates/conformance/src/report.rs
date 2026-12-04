@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use serde_json::json;
 
 use crate::case::{Case, Oracle, Verb};
+use crate::change_stream;
 use crate::observe::{self, Observation};
 use crate::runner::CaseRun;
 
@@ -38,7 +39,7 @@ impl Status {
 }
 
 pub fn ordered(step: &crate::case::Step) -> bool {
-    if step.has_flag("ordered") || step.verb == Verb::Read {
+    if step.has_flag("ordered") || matches!(step.verb, Verb::Read | Verb::ChangeStream) {
         return true;
     }
     if step.has_flag("unordered") {
@@ -82,6 +83,17 @@ pub fn judge(case: &Case, run: &CaseRun, oracle: Oracle) -> Status {
             None => {
                 if actual.error.is_some() {
                     diffs.push(format!("{at}: expected success, got {}", describe(actual)));
+                }
+            }
+            Some(exp)
+                if oracle == Oracle::Emulator && step.has_flag(change_stream::ANY_RECORD_ORDER) =>
+            {
+                let (exp, actual) = (
+                    change_stream::without_record_order(exp),
+                    change_stream::without_record_order(actual),
+                );
+                if let Err(d) = observe::compare(&exp, &actual, ordered(step)) {
+                    diffs.push(format!("{at}:\n{}", indent(&d)));
                 }
             }
             Some(exp) => {

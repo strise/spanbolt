@@ -1,0 +1,548 @@
+# PostgreSQL DDL (#275): expression index keys, `CREATE INDEX i ON p (lower(b))` and
+# `(v, (v + 1))`. Cloud Spanner keeps each expression in a hidden generated column
+# `_ExpressionIndex_<index>_<n>`; the emulator adds the same column but leaves the expression out
+# of the index key.
+dialect: postgresql
+tags: ddl
+schema:
+  CREATE TABLE p (a bigint PRIMARY KEY, b varchar, v bigint)
+insert p cols=a,b,v:
+  [1, "Abc", 10]
+  [2, "abc", 20]
+  [3, null, null]
+  [4, "X", 5]
+
+case function_key_ddl
+ddl:
+  CREATE INDEX i ON p (lower(b))
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE p (\n  a bigint NOT NULL,\n  b character varying,\n  v bigint,\n  \"_ExpressionIndex_i_0\" character varying GENERATED ALWAYS AS (lower(b)) STORED HIDDEN,\n  PRIMARY KEY(a)\n)"
+  "CREATE INDEX i ON p ()"
+expect@spanner:
+  statements:
+  "CREATE TABLE p (\n  a bigint NOT NULL,\n  b character varying,\n  v bigint,\n  PRIMARY KEY(a)\n)"
+  "CREATE INDEX i ON p ((lower(b)))"
+
+case mixed_keys_ddl
+ddl:
+  CREATE INDEX ei2 ON p (v, (v + 1))
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE p (\n  a bigint NOT NULL,\n  b character varying,\n  v bigint,\n  \"_ExpressionIndex_ei2_0\" bigint GENERATED ALWAYS AS ((v + '1'::bigint)) STORED HIDDEN,\n  PRIMARY KEY(a)\n)"
+  "CREATE INDEX ei2 ON p (v)"
+expect@spanner:
+  statements:
+  "CREATE TABLE p (\n  a bigint NOT NULL,\n  b character varying,\n  v bigint,\n  PRIMARY KEY(a)\n)"
+  "CREATE INDEX ei2 ON p (v, (v + 1))"
+
+case spelling
+ddl:
+  CREATE INDEX i ON p (LOWER( b ), (v+1), ((v * 2)), v)
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE p (\n  a bigint NOT NULL,\n  b character varying,\n  v bigint,\n  \"_ExpressionIndex_i_0\" character varying GENERATED ALWAYS AS (lower(b)) STORED HIDDEN,\n  \"_ExpressionIndex_i_1\" bigint GENERATED ALWAYS AS ((v + '1'::bigint)) STORED HIDDEN,\n  \"_ExpressionIndex_i_2\" bigint GENERATED ALWAYS AS ((v * '2'::bigint)) STORED HIDDEN,\n  PRIMARY KEY(a)\n)"
+  "CREATE INDEX i ON p (v)"
+expect@spanner:
+  statements:
+  "CREATE TABLE p (\n  a bigint NOT NULL,\n  b character varying,\n  v bigint,\n  PRIMARY KEY(a)\n)"
+  "CREATE INDEX i ON p ((LOWER( b )), (v+1), ((v * 2)), v)"
+query:
+  SELECT column_name, expression FROM information_schema.index_columns WHERE index_name = 'i' ORDER BY ordinal_position
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] column "expression" does not exist
+expect@spanner:
+  columns: column_name STRING, expression STRING
+  ["_ExpressionIndex_i_0","LOWER( b )"]
+  ["_ExpressionIndex_i_1","v+1"]
+  ["_ExpressionIndex_i_2","(v * 2)"]
+  ["v",null]
+
+case expression_order
+ddl:
+  CREATE INDEX i ON p ((v + 1) DESC, (v * 2) NULLS FIRST, (v - 1) DESC NULLS LAST)
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE p (\n  a bigint NOT NULL,\n  b character varying,\n  v bigint,\n  \"_ExpressionIndex_i_0\" bigint GENERATED ALWAYS AS ((v + '1'::bigint)) STORED HIDDEN,\n  \"_ExpressionIndex_i_1\" bigint GENERATED ALWAYS AS ((v * '2'::bigint)) STORED HIDDEN,\n  \"_ExpressionIndex_i_2\" bigint GENERATED ALWAYS AS ((v - '1'::bigint)) STORED HIDDEN,\n  PRIMARY KEY(a)\n)"
+  "CREATE INDEX i ON p ()"
+expect@spanner:
+  statements:
+  "CREATE TABLE p (\n  a bigint NOT NULL,\n  b character varying,\n  v bigint,\n  PRIMARY KEY(a)\n)"
+  "CREATE INDEX i ON p ((v + 1) DESC, (v * 2) NULLS FIRST, (v - 1) DESC NULLS LAST)"
+
+case function_order
+ddl:
+  CREATE INDEX i ON p (lower(b) DESC)
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] syntax error at or near "DESC"
+expect@spanner:
+  same
+
+case unique_expression
+ddl:
+  CREATE UNIQUE INDEX u ON p (v, (v + 1))
+expect:
+  error: FAILED_PRECONDITION
+  message: Index u specifies a null filter on a nonexistent column v + 1.
+expect@spanner:
+  same
+
+case include_where
+ddl:
+  CREATE INDEX i ON p (v, (v + 1)) INCLUDE (b) WHERE v IS NOT NULL
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE p (\n  a bigint NOT NULL,\n  b character varying,\n  v bigint,\n  \"_ExpressionIndex_i_0\" bigint GENERATED ALWAYS AS ((v + '1'::bigint)) STORED HIDDEN,\n  PRIMARY KEY(a)\n)"
+  "CREATE INDEX i ON p (v) INCLUDE (b) WHERE (v IS NOT NULL)"
+expect@spanner:
+  statements:
+  "CREATE TABLE p (\n  a bigint NOT NULL,\n  b character varying,\n  v bigint,\n  PRIMARY KEY(a)\n)"
+  "CREATE INDEX i ON p (v, (v + 1)) INCLUDE (b) WHERE (v IS NOT NULL)"
+query:
+  SELECT a, b FROM p /*@ FORCE_INDEX = i */ WHERE v + 1 > 0 AND v IS NOT NULL
+expect:
+  columns: a INT64, b STRING
+  ["4","X"]
+  ["2","abc"]
+  ["1","Abc"]
+expect@spanner:
+  same
+
+case unique_existing_duplicates
+ddl:
+  CREATE UNIQUE INDEX u ON p (lower(b))
+expect:
+  error: FAILED_PRECONDITION
+  message: Index u specifies a null filter on a nonexistent column lower(b).
+expect@spanner:
+  same
+
+case information_schema
+ddl:
+  CREATE INDEX ei2 ON p (v, (v + 1));
+  CREATE INDEX i ON p (lower(b))
+query:
+  SELECT column_name, ordinal_position, spanner_type, is_generated, generation_expression, is_stored
+  FROM information_schema.columns WHERE table_name = 'p' ORDER BY ordinal_position
+expect:
+  columns: column_name STRING, ordinal_position INT64, spanner_type STRING, is_generated STRING, generation_expression STRING, is_stored STRING
+  ["a","1","bigint","NEVER",null,null]
+  ["b","2","character varying","NEVER",null,null]
+  ["v","3","bigint","NEVER",null,null]
+  ["_ExpressionIndex_ei2_0","4","bigint","ALWAYS","(v + '1'::bigint)","NO"]
+  ["_ExpressionIndex_i_0","5","character varying","ALWAYS","lower(b)","NO"]
+expect@spanner:
+  columns: column_name STRING, ordinal_position INT64, spanner_type STRING, is_generated STRING, generation_expression STRING, is_stored STRING
+  ["a","1","bigint","NEVER",null,null]
+  ["b","2","character varying","NEVER",null,null]
+  ["v","3","bigint","NEVER",null,null]
+query:
+  SELECT index_name, column_name, ordinal_position, column_ordering, is_nullable, spanner_type
+  FROM information_schema.index_columns WHERE table_name = 'p' ORDER BY index_name, ordinal_position
+expect:
+  columns: index_name STRING, column_name STRING, ordinal_position INT64, column_ordering STRING, is_nullable STRING, spanner_type STRING
+  ["PRIMARY_KEY","a","1","ASC","NO","bigint"]
+  ["ei2","v","1","ASC","YES","bigint"]
+expect@spanner:
+  columns: index_name STRING, column_name STRING, ordinal_position INT64, column_ordering STRING, is_nullable STRING, spanner_type STRING
+  ["PRIMARY_KEY","a","1","ASC","NO","bigint"]
+  ["ei2","v","1","ASC","YES","bigint"]
+  ["ei2","_ExpressionIndex_ei2_0","2","ASC","YES","bigint"]
+  ["i","_ExpressionIndex_i_0","1","ASC","YES","character varying"]
+query:
+  SELECT index_name, column_name, expression
+  FROM information_schema.index_columns WHERE table_name = 'p' ORDER BY index_name, ordinal_position
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] column "expression" does not exist
+expect@spanner:
+  columns: index_name STRING, column_name STRING, expression STRING
+  ["PRIMARY_KEY","a",null]
+  ["ei2","v",null]
+  ["ei2","_ExpressionIndex_ei2_0","v + 1"]
+  ["i","_ExpressionIndex_i_0","lower(b)"]
+query:
+  SELECT table_name, column_name, dependent_column
+  FROM information_schema.column_column_usage WHERE table_schema = 'public' ORDER BY dependent_column, column_name
+expect:
+  columns: table_name STRING, column_name STRING, dependent_column STRING
+  ["p","v","_ExpressionIndex_ei2_0"]
+  ["p","b","_ExpressionIndex_i_0"]
+expect@spanner:
+  columns: table_name STRING, column_name STRING, dependent_column STRING
+
+case pg_catalog
+ddl:
+  CREATE INDEX ei2 ON p (v, (v + 1))
+query:
+  SELECT a.attname, a.attnum, a.attgenerated FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid = a.attrelid WHERE c.relname = 'p' ORDER BY a.attnum
+expect:
+  columns: attname STRING, attnum INT64, attgenerated STRING
+  ["a","1","\u0000"]
+  ["b","2","\u0000"]
+  ["v","3","\u0000"]
+  ["_ExpressionIndex_ei2_0","4","s"]
+expect@spanner:
+  columns: attname STRING, attnum INT64, attgenerated STRING
+  ["a","1","\u0000"]
+  ["b","2","\u0000"]
+  ["v","3","\u0000"]
+query:
+  SELECT i.relname, i.relnatts, x.indnatts, x.indnkeyatts, x.indkey FROM pg_catalog.pg_index x JOIN pg_catalog.pg_class i ON i.oid = x.indexrelid WHERE i.relname = 'ei2'
+expect:
+  columns: relname STRING, relnatts INT64, indnatts INT64, indnkeyatts INT64, indkey ARRAY<INT64>
+  ["ei2","1","1","1",["3"]]
+expect@spanner:
+  columns: relname STRING, relnatts INT64, indnatts INT64, indnkeyatts INT64, indkey ARRAY<INT64>
+  ["ei2","2","2","2",["3","4"]]
+query:
+  SELECT indexname, indexdef FROM pg_catalog.pg_indexes WHERE tablename = 'p' ORDER BY indexname
+expect:
+  columns: indexname STRING, indexdef STRING
+  ["PK_p",null]
+  ["ei2",null]
+expect@spanner:
+  same
+
+case force_index_queries
+ddl:
+  CREATE INDEX i ON p (lower(b))
+query:
+  SELECT a FROM p /*@ FORCE_INDEX = i */ WHERE lower(b) = 'abc'
+expect:
+  columns: a INT64
+  ["1"]
+  ["2"]
+expect@spanner:
+  same
+query:
+  SELECT a, b FROM p /*@ FORCE_INDEX = i */ WHERE lower(b) >= 'b'
+expect:
+  columns: a INT64, b STRING
+  ["4","X"]
+expect@spanner:
+  same
+query:
+  SELECT a FROM p /*@ FORCE_INDEX = i */ WHERE lower(b) IS NULL
+expect:
+  columns: a INT64
+  ["3"]
+expect@spanner:
+  same
+query:
+  SELECT a, lower(b) AS l FROM p /*@ FORCE_INDEX = i */ ORDER BY l, a
+expect:
+  columns: a INT64, l STRING
+  ["1","abc"]
+  ["2","abc"]
+  ["4","x"]
+  ["3",null]
+expect@spanner:
+  same
+query:
+  SELECT count(*) FROM p /*@ FORCE_INDEX = i */
+expect:
+  columns: count INT64
+  ["4"]
+expect@spanner:
+  same
+
+case hidden_column
+ddl:
+  CREATE INDEX i ON p (lower(b))
+query:
+  SELECT "_ExpressionIndex_i_0" FROM p
+expect:
+  columns: _ExpressionIndex_i_0 STRING
+  ["abc"]
+  ["x"]
+  ["abc"]
+  [null]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Unrecognized name: _ExpressionIndex_i_0
+query:
+  SELECT * FROM p ORDER BY a
+expect:
+  columns: a INT64, b STRING, v INT64
+  ["1","Abc","10"]
+  ["2","abc","20"]
+  ["3",null,null]
+  ["4","X","5"]
+expect@spanner:
+  same
+insert p cols=a,_ExpressionIndex_i_0:
+  [9, "z"]
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot write into generated column `p._ExpressionIndex_i_0`.
+expect@spanner:
+  error: NOT_FOUND
+  message: Column not found in table p: _ExpressionIndex_i_0
+
+case writes_keep_index_current
+ddl:
+  CREATE INDEX ei2 ON p (v, (v + 1))
+dml:
+  UPDATE p SET v = 100 WHERE a = 4
+expect:
+  count: 1
+expect@spanner:
+  same
+insert p cols=a,b,v:
+  [5, "y", 7]
+delete p:
+  [1]
+query:
+  SELECT a FROM p /*@ FORCE_INDEX = ei2 */ WHERE v + 1 = 101
+expect:
+  columns: a INT64
+  ["4"]
+expect@spanner:
+  same
+query:
+  SELECT a, v FROM p /*@ FORCE_INDEX = ei2 */ WHERE v + 1 > 0 ORDER BY v
+expect:
+  columns: a INT64, v INT64
+  ["5","7"]
+  ["2","20"]
+  ["4","100"]
+expect@spanner:
+  same
+read p cols=a,v index=ei2:
+  all
+expect:
+  columns: a INT64, v INT64
+  ["5","7"]
+  ["2","20"]
+  ["4","100"]
+  ["3",null]
+expect@spanner:
+  same
+read p cols=a,v index=ei2:
+  [100, 101]
+expect:
+  error: FAILED_PRECONDITION
+  message: Wrong number of key parts for ei2. Expected 1 key parts, found 2 key parts. Supplied key: values { string_value: "100" } values { string_value: "101" }
+expect@spanner:
+  columns: a INT64, v INT64
+  ["4","100"]
+
+case drop_column_used
+ddl:
+  CREATE INDEX i ON p (lower(b))
+ddl:
+  ALTER TABLE p DROP COLUMN b
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot drop column b from table p because it is used by index i.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot drop column b from table p because it is used by index i.
+ddl:
+  ALTER TABLE p ALTER COLUMN b TYPE bytea
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot change the data type of column `b`, which has a dependent stored generated column.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot change the data type of column `b` that is directly or indirectly referenced by non stored generated column on Index i.
+ddl:
+  DROP INDEX i
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE p (\n  a bigint NOT NULL,\n  b character varying,\n  v bigint,\n  \"_ExpressionIndex_i_0\" character varying GENERATED ALWAYS AS (lower(b)) STORED HIDDEN,\n  PRIMARY KEY(a)\n)"
+expect@spanner:
+  statements:
+  "CREATE TABLE p (\n  a bigint NOT NULL,\n  b character varying,\n  v bigint,\n  PRIMARY KEY(a)\n)"
+ddl:
+  ALTER TABLE p DROP COLUMN b
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot drop column b from table p because it is used by index i.
+expect@spanner:
+  ok
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE p (\n  a bigint NOT NULL,\n  b character varying,\n  v bigint,\n  \"_ExpressionIndex_i_0\" character varying GENERATED ALWAYS AS (lower(b)) STORED HIDDEN,\n  PRIMARY KEY(a)\n)"
+expect@spanner:
+  statements:
+  "CREATE TABLE p (\n  a bigint NOT NULL,\n  v bigint,\n  PRIMARY KEY(a)\n)"
+
+case recreate_after_drop
+ddl:
+  CREATE INDEX i ON p (lower(b))
+ddl:
+  DROP INDEX i
+ddl:
+  CREATE INDEX i ON p ((v + 1))
+expect:
+  error: FAILED_PRECONDITION
+  message: Duplicate column name p._ExpressionIndex_i_0.
+expect@spanner:
+  ok
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE p (\n  a bigint NOT NULL,\n  b character varying,\n  v bigint,\n  \"_ExpressionIndex_i_0\" character varying GENERATED ALWAYS AS (lower(b)) STORED HIDDEN,\n  PRIMARY KEY(a)\n)"
+expect@spanner:
+  statements:
+  "CREATE TABLE p (\n  a bigint NOT NULL,\n  b character varying,\n  v bigint,\n  PRIMARY KEY(a)\n)"
+  "CREATE INDEX i ON p ((v + 1))"
+
+case same_expression_twice
+ddl:
+  CREATE INDEX i1 ON p (lower(b));
+  CREATE INDEX i2 ON p (lower(b))
+query:
+  SELECT index_name, column_name, ordinal_position
+  FROM information_schema.index_columns WHERE table_name = 'p' ORDER BY index_name, ordinal_position
+expect:
+  columns: index_name STRING, column_name STRING, ordinal_position INT64
+  ["PRIMARY_KEY","a","1"]
+expect@spanner:
+  columns: index_name STRING, column_name STRING, ordinal_position INT64
+  ["PRIMARY_KEY","a","1"]
+  ["i1","_ExpressionIndex_i1_0","1"]
+  ["i2","_ExpressionIndex_i2_0","1"]
+query:
+  SELECT column_name, generation_expression FROM information_schema.columns WHERE table_name = 'p' ORDER BY ordinal_position
+expect:
+  columns: column_name STRING, generation_expression STRING
+  ["a",null]
+  ["b",null]
+  ["v",null]
+  ["_ExpressionIndex_i1_0","lower(b)"]
+  ["_ExpressionIndex_i2_0","lower(b)"]
+expect@spanner:
+  columns: column_name STRING, generation_expression STRING
+  ["a",null]
+  ["b",null]
+  ["v",null]
+
+case add_column_after
+ddl:
+  CREATE INDEX i ON p (lower(b));
+  ALTER TABLE p ADD COLUMN w bigint
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE p (\n  a bigint NOT NULL,\n  b character varying,\n  v bigint,\n  \"_ExpressionIndex_i_0\" character varying GENERATED ALWAYS AS (lower(b)) STORED HIDDEN,\n  w bigint,\n  PRIMARY KEY(a)\n)"
+  "CREATE INDEX i ON p ()"
+expect@spanner:
+  statements:
+  "CREATE TABLE p (\n  a bigint NOT NULL,\n  b character varying,\n  v bigint,\n  w bigint,\n  PRIMARY KEY(a)\n)"
+  "CREATE INDEX i ON p ((lower(b)))"
+
+case unknown_column
+ddl:
+  CREATE INDEX i ON p ((nope + 1))
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] column "nope" does not exist
+expect@spanner:
+  same
+
+case non_deterministic
+ddl:
+  CREATE INDEX i ON p ((now()))
+expect:
+  error: FAILED_PRECONDITION
+  message: Expression is non-deterministic due to the use of non-deterministic function `CURRENT_TIMESTAMP`. Expression of expression index columns must yield the same value for the same dependent column values. Non-deterministic functions inside the expressions are not allowed.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Index `i` has a non-deterministic expression `now()`. Expression indexes must have expressions that yield the same value when data is written or when data is read. So having non-deterministic functions such as COMMIT_TIMESTAMP(), CURRENT_DATE() or CURRENT_TIMESTAMP() inside expressions are not allowed.
+
+case jsonb_key
+ddl:
+  CREATE INDEX i ON p ((to_jsonb(b)))
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Index i is defined on a column of unsupported type PG.JSONB.
+
+case array_key
+ddl:
+  CREATE INDEX i ON p ((ARRAY[v]))
+expect:
+  error: INTERNAL
+  message: GOOGLESQL_RET_CHECK failure (backend/schema/updater/ddl_type_conversion.cc:191) ddl_column_def.has_array_subtype() Missing array_subtype field for ddl::ColumnDefinition input: column_name: "_ExpressionIndex_i_0" type: ARRAY hidden: true generated_column { expression: "" stored: false expression_origin { original_expression: "ARRAY[v]" } }
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot reference an ARRAY in the creation of expression index i.
+
+case constant_key
+ddl:
+  CREATE INDEX i ON p ((1))
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE p (\n  a bigint NOT NULL,\n  b character varying,\n  v bigint,\n  \"_ExpressionIndex_i_0\" bigint GENERATED ALWAYS AS ('1'::bigint) STORED HIDDEN,\n  PRIMARY KEY(a)\n)"
+  "CREATE INDEX i ON p ()"
+expect@spanner:
+  statements:
+  "CREATE TABLE p (\n  a bigint NOT NULL,\n  b character varying,\n  v bigint,\n  PRIMARY KEY(a)\n)"
+  "CREATE INDEX i ON p ((1))"
+
+case casts
+ddl:
+  CREATE INDEX i ON p ((v::text), (b || 'x'), (substr(b, 1, 2)))
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE p (\n  a bigint NOT NULL,\n  b character varying,\n  v bigint,\n  \"_ExpressionIndex_i_0\" character varying GENERATED ALWAYS AS ((v)::text) STORED HIDDEN,\n  \"_ExpressionIndex_i_1\" character varying GENERATED ALWAYS AS ((b || 'x'::text)) STORED HIDDEN,\n  \"_ExpressionIndex_i_2\" character varying GENERATED ALWAYS AS (substr(b, '1'::bigint, '2'::bigint)) STORED HIDDEN,\n  PRIMARY KEY(a)\n)"
+  "CREATE INDEX i ON p ()"
+expect@spanner:
+  statements:
+  "CREATE TABLE p (\n  a bigint NOT NULL,\n  b character varying,\n  v bigint,\n  PRIMARY KEY(a)\n)"
+  "CREATE INDEX i ON p ((v::text), (b || 'x'), (substr(b, 1, 2)))"
+query:
+  SELECT a FROM p /*@ FORCE_INDEX = i */ WHERE v::text = '10'
+expect:
+  columns: a INT64
+  ["1"]
+expect@spanner:
+  same
+
+case interleaved
+ddl:
+  CREATE TABLE c (a bigint, k bigint, t varchar, PRIMARY KEY (a, k)) INTERLEAVE IN PARENT p;
+  CREATE INDEX ci ON c (a, upper(t)) INTERLEAVE IN p
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE p (\n  a bigint NOT NULL,\n  b character varying,\n  v bigint,\n  PRIMARY KEY(a)\n)"
+  "CREATE TABLE c (\n  a bigint NOT NULL,\n  k bigint NOT NULL,\n  t character varying,\n  \"_ExpressionIndex_ci_0\" character varying GENERATED ALWAYS AS (upper(t)) STORED HIDDEN,\n  PRIMARY KEY(a, k)\n) INTERLEAVE IN PARENT p ON DELETE NO ACTION"
+  "CREATE INDEX ci ON c (a) INTERLEAVE IN p"
+expect@spanner:
+  statements:
+  "CREATE TABLE p (\n  a bigint NOT NULL,\n  b character varying,\n  v bigint,\n  PRIMARY KEY(a)\n)"
+  "CREATE TABLE c (\n  a bigint NOT NULL,\n  k bigint NOT NULL,\n  t character varying,\n  PRIMARY KEY(a, k)\n) INTERLEAVE IN PARENT p"
+  "CREATE INDEX ci ON c (a, (upper(t))) INTERLEAVE IN p"
+
+case drop_table_with_expression_index
+ddl:
+  CREATE INDEX i ON p (lower(b))
+ddl:
+  DROP TABLE p
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot drop table p with indices: i.
+expect@spanner:
+  same
+ddl:
+  DROP INDEX i;
+  DROP TABLE p
+get_ddl
+expect:
+  statements:
+expect@spanner:
+  same

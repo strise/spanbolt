@@ -557,14 +557,6 @@ fn unsupported_ddl_is_unimplemented() {
             "ALTER VECTOR INDEX",
         ),
         ("DROP VECTOR INDEX V", "DROP VECTOR INDEX"),
-        (
-            "CREATE INDEX I ON P((JSON_VALUE(j, '$.city')))",
-            "An index key expression",
-        ),
-        (
-            "CREATE INDEX I ON P(s, (LOWER(s)))",
-            "An index key expression",
-        ),
     ] {
         let e = parse_statement(sql).expect_err(sql);
         assert_eq!(
@@ -829,6 +821,77 @@ fn interleave_in_rejects_on_delete() {
     .unwrap_err();
     assert_eq!(
         kind(&e),
+        ("Inv", "Cannot SET ON DELETE on an INTERLEAVE IN table D.")
+    );
+}
+
+#[test]
+fn set_interleave() {
+    let mut s = applied(&[
+        "CREATE TABLE D (id INT64 NOT NULL, c INT64 NOT NULL) PRIMARY KEY (id, c), INTERLEAVE IN P",
+    ])
+    .unwrap();
+    for (sql, printed) in [
+        (
+            "ALTER TABLE D SET INTERLEAVE IN PARENT P",
+            "ALTER TABLE D SET INTERLEAVE IN PARENT P",
+        ),
+        (
+            "alter table D set interleave in parent P on delete no action",
+            "ALTER TABLE D SET INTERLEAVE IN PARENT P ON DELETE NO ACTION",
+        ),
+        (
+            "ALTER TABLE D SET INTERLEAVE IN P",
+            "ALTER TABLE D SET INTERLEAVE IN P",
+        ),
+    ] {
+        assert_eq!(print_statement(&parse_statement(sql).unwrap()), printed);
+    }
+    // INTERLEAVE IN -> IN PARENT checks the rows have parents.
+    let st = parse_statement("ALTER TABLE D SET INTERLEAVE IN PARENT P").unwrap();
+    assert_eq!(
+        s.data_checks(&st),
+        vec![DataCheck::ParentRows { table: "D".into() }]
+    );
+    let cascade =
+        parse_statement("ALTER TABLE D SET INTERLEAVE IN PARENT P ON DELETE CASCADE").unwrap();
+    assert_eq!(
+        kind(&s.apply(&cascade).unwrap_err()),
+        (
+            "Unimpl",
+            "Altering the table D from INTERLEAVE IN to INTERLEAVE IN PARENT ON DELETE CASCADE is not supported. Please migrate the table to INTERLEAVE IN PARENT ON DELETE NO ACTION first, then migrate it to ON DELETE CASCADE."
+        )
+    );
+    s.apply(&st).unwrap();
+    s.apply(&parse_statement("ALTER TABLE D SET ON DELETE CASCADE").unwrap())
+        .unwrap();
+    let il = s.table("D").unwrap().interleave.clone().unwrap();
+    assert!(il.in_parent && il.on_delete_explicit);
+    // Only between INTERLEAVE IN and IN PARENT of the same parent.
+    for (sql, msg) in [
+        (
+            "ALTER TABLE P SET INTERLEAVE IN PARENT P",
+            "Cannot change interleaving behavior of table P.",
+        ),
+        (
+            "ALTER TABLE D SET INTERLEAVE IN PARENT C",
+            "Cannot change the interleaving table of table D.",
+        ),
+    ] {
+        let st = parse_statement(sql).unwrap();
+        assert_eq!(kind(&s.apply(&st).unwrap_err()), ("Pre", msg));
+        assert_eq!(
+            kind(&s.clone().apply_emulator_compat(&st).unwrap_err()),
+            ("Inv", msg)
+        );
+    }
+    assert_eq!(
+        kind(
+            &s.apply(
+                &parse_statement("ALTER TABLE D SET INTERLEAVE IN P ON DELETE CASCADE").unwrap()
+            )
+            .unwrap_err()
+        ),
         ("Inv", "Cannot SET ON DELETE on an INTERLEAVE IN table D.")
     );
 }
@@ -1543,4 +1606,86 @@ fn reversed_skip_range() {
             .iter()
             .any(|(k, v)| k == "skip_range_min" && v == "1")
     );
+}
+
+#[test]
+fn expression_index_keys() {
+    use spanbolt_ddl::{ColumnType, Statement};
+    let typed = |sql: &str| {
+        let mut stmt = parse_statement(sql).expect(sql);
+        let Statement::CreateIndex { expressions, .. } = &mut stmt else {
+            panic!("not an index: {sql}")
+        };
+        for e in expressions.iter_mut() {
+            e.ty = Some(ColumnType::Int64);
+        }
+        stmt
+    };
+    let stmt = typed("CREATE INDEX E ON G (x, (x + 1), ABS(x))");
+    let Statement::CreateIndex { expressions, .. } = &stmt else {
+        unreachable!()
+    };
+    let keys: Vec<_> = expressions
+        .iter()
+        .map(|e| (e.position, e.expr.as_str()))
+        .collect();
+    assert_eq!(keys, [(1, "(x + 1)"), (2, "ABS(x)")]);
+
+    // Production: the key parts name the hidden columns, GetDatabaseDdl shows the expressions and
+    // DROP INDEX removes the columns.
+    let mut s = base();
+    s.apply(&stmt).unwrap();
+    let g = s.table("G").unwrap();
+    let hidden: Vec<_> = g
+        .columns
+        .iter()
+        .filter(|c| c.is_expression_index_key())
+        .map(|c| c.name.as_str())
+        .collect();
+    assert_eq!(hidden, ["_ExpressionIndex_E_0", "_ExpressionIndex_E_1"]);
+    let ix = s.index("E").unwrap();
+    let key: Vec<_> = ix.key.iter().map(|k| k.column.as_str()).collect();
+    assert_eq!(key, ["x", "_ExpressionIndex_E_0", "_ExpressionIndex_E_1"]);
+    s.apply(&parse_statement("DROP INDEX E").unwrap()).unwrap();
+    assert!(
+        !s.table("G")
+            .unwrap()
+            .columns
+            .iter()
+            .any(|c| c.is_expression_index_key())
+    );
+
+    // The emulator leaves the expressions out of the key and keeps the columns after DROP INDEX.
+    let mut s = base();
+    s.apply_emulator_compat(&stmt).unwrap();
+    let key: Vec<_> = s
+        .index("E")
+        .unwrap()
+        .key
+        .iter()
+        .map(|k| k.column.clone())
+        .collect();
+    assert_eq!(key, ["x"]);
+    s.apply_emulator_compat(&parse_statement("DROP INDEX E").unwrap())
+        .unwrap();
+    assert_eq!(
+        s.table("G")
+            .unwrap()
+            .columns
+            .iter()
+            .filter(|c| c.is_expression_index_key())
+            .count(),
+        2
+    );
+
+    // Without the SQL engine nothing types the expression.
+    let e = base()
+        .apply(&parse_statement("CREATE INDEX I ON G (ABS(x))").unwrap())
+        .expect_err("untyped");
+    assert_eq!(kind(&e).0, "Unimpl");
+    let e = parse_statement("CREATE INDEX I ON G (())").expect_err("empty");
+    assert_eq!(kind(&e).0, "Inv");
+    // GoogleSQL expression keys take no ASC or DESC.
+    let e = parse_statement("CREATE INDEX I ON G (ABS(x) DESC)").expect_err("DESC");
+    assert_eq!(kind(&e).0, "Inv");
 }

@@ -1,3 +1,5 @@
 {"name":"pg/time_zone/database_time_zone","status":"pass"}
+{"name":"pg/time_zone/database_time_zone_runtime_casts","status":"pass"}
+{"name":"pg/time_zone/database_time_zone_schema_literals","status":"pass"}
 {"name":"pg/time_zone/default_is_los_angeles","status":"pass"}
 {"name":"pg/time_zone/utc","status":"pass"}

@@ -250,6 +250,23 @@ pub fn json_row(j: &Json) -> Result<ListValue, String> {
 }
 
 /// Typed conversion for query parameters.
+/// A parameter value sent without a type, as clients send one: integers and strings as strings,
+/// other numbers as numbers.
+pub fn json_untyped(j: &Json) -> Value {
+    let kind = match j {
+        Json::Null => return null(),
+        Json::Bool(b) => Kind::BoolValue(*b),
+        Json::Number(n) if n.is_f64() => Kind::NumberValue(n.as_f64().unwrap_or_default()),
+        Json::Number(n) => Kind::StringValue(n.to_string()),
+        Json::String(s) => Kind::StringValue(s.clone()),
+        Json::Array(a) => Kind::ListValue(ListValue {
+            values: a.iter().map(json_untyped).collect(),
+        }),
+        Json::Object(_) => Kind::StringValue(j.to_string()),
+    };
+    Value { kind: Some(kind) }
+}
+
 pub fn json_to_typed(j: &Json, t: &Type) -> Result<Value, String> {
     if j.is_null() {
         return Ok(null());

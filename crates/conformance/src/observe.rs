@@ -20,6 +20,8 @@ pub struct Observation {
     pub error: Option<String>,
     pub message: Option<MessageRule>,
     pub columns: Option<String>,
+    /// `ResultSetMetadata.undeclared_parameters` of a `plan` step, as `columns:` prints types.
+    pub undeclared: Option<String>,
     pub rows: Vec<Json>,
     pub count: Option<i64>,
     pub counts: Option<Vec<i64>>,
@@ -47,6 +49,7 @@ impl Observation {
     pub fn is_ok(&self) -> bool {
         self.error.is_none()
             && self.columns.is_none()
+            && self.undeclared.is_none()
             && self.rows.is_empty()
             && self.count.is_none()
             && self.counts.is_none()
@@ -80,6 +83,9 @@ impl Observation {
         }
         if let Some(c) = &self.columns {
             out.push(format!("columns: {c}"));
+        }
+        if let Some(u) = &self.undeclared {
+            out.push(format!("undeclared: {u}"));
         }
         out.extend(self.rows.iter().map(Json::to_string));
         if let Some(st) = &self.statements {
@@ -355,6 +361,13 @@ pub fn compare(expected: &Observation, actual: &Observation, ordered: bool) -> R
             "columns:\n  - {}\n  + {}",
             expected.columns.as_deref().unwrap_or("(none)"),
             actual.columns.as_deref().unwrap_or("(none)")
+        ));
+    }
+    if expected.undeclared != actual.undeclared {
+        diffs.push(format!(
+            "undeclared:\n  - {}\n  + {}",
+            expected.undeclared.as_deref().unwrap_or("(none)"),
+            actual.undeclared.as_deref().unwrap_or("(none)")
         ));
     }
     if expected.statements != actual.statements {

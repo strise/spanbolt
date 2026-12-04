@@ -1,0 +1,58 @@
+# BIT_REVERSE(value, preserve_sign): the bits of an INT64 in reverse order, keeping the sign bit
+# where preserve_sign is true.
+tags: functions
+
+case bit_reverse_values
+query:
+  SELECT BIT_REVERSE(1, true) a, BIT_REVERSE(1, false) b, BIT_REVERSE(0, true) c,
+    BIT_REVERSE(-1, true) d, BIT_REVERSE(-1, false) e, BIT_REVERSE(6, true) f,
+    BIT_REVERSE(-6, true) g, BIT_REVERSE(-6, false) h,
+    BIT_REVERSE(9223372036854775807, true) i, BIT_REVERSE(9223372036854775807, false) j,
+    BIT_REVERSE(-9223372036854775808, true) k, BIT_REVERSE(-9223372036854775808, false) l,
+    BIT_REVERSE(4611686018427387904, true) m
+expect:
+  columns: a INT64, b INT64, c INT64, d INT64, e INT64, f INT64, g INT64, h INT64, i INT64, j INT64, k INT64, l INT64, m INT64
+  ["4611686018427387904","-9223372036854775808","0","-1","-1","3458764513820540928","-5764607523034234881","6917529027641081855","9223372036854775807","-2","-9223372036854775808","1","1"]
+expect@spanner:
+  same
+
+case bit_reverse_nulls
+query:
+  SELECT BIT_REVERSE(NULL, true) a, BIT_REVERSE(1, CAST(NULL AS BOOL)) b, BIT_REVERSE(CAST(NULL AS INT64), CAST(NULL AS BOOL)) c
+expect:
+  columns: a INT64, b INT64, c INT64
+  [null,null,null]
+expect@spanner:
+  same
+
+case bit_reverse_untyped_null_flag
+query:
+  SELECT BIT_REVERSE(1, NULL)
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function SPANNER:BIT_REVERSE Argument types: INT64, NULL Signature: BIT_REVERSE(INT64, BOOL) Argument 2: Unable to coerce type INT64 to expected type BOOL [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function SPANNER:BIT_REVERSE\n Argument types: INT64, NULL\n Signature: BIT_REVERSE(INT64, BOOL)\n Argument 2: Unable to coerce type INT64 to expected type BOOL [at 1:8]
+
+case bit_reverse_param
+query:
+  SELECT BIT_REVERSE(@v, @s) r
+params:
+  @v INT64 = 12345
+  @s BOOL = true
+expect:
+  columns: r INT64
+  ["5622181184818642944"]
+expect@spanner:
+  same
+
+case bit_reverse_wrong_type
+query:
+  SELECT BIT_REVERSE(1.5, true)
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function SPANNER:BIT_REVERSE Argument types: FLOAT64, BOOL Signature: BIT_REVERSE(INT64, BOOL) Argument 1: Unable to coerce type FLOAT64 to expected type INT64 [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function SPANNER:BIT_REVERSE\n Argument types: FLOAT64, BOOL\n Signature: BIT_REVERSE(INT64, BOOL)\n Argument 1: Unable to coerce type FLOAT64 to expected type INT64 [at 1:8]

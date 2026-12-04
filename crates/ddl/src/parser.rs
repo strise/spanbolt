@@ -1398,10 +1398,19 @@ impl<'a> Parser<'a> {
             return Ok(Statement::AlterLocalityGroup { name, options });
         }
         if self.eat_kw("SEQUENCE") {
+            // The emulator accepts IF EXISTS here; Cloud Spanner's GoogleSQL parser doesn't.
+            let if_exists = self.if_exists();
+            if if_exists && !self.emulator {
+                return Err(self.statement_error("IF EXISTS is not supported in ALTER SEQUENCE"));
+            }
             let name = self.path()?;
             self.expect_kw("SET")?;
             let options = self.options()?;
-            return Ok(Statement::AlterSequence { name, options });
+            return Ok(Statement::AlterSequence {
+                name,
+                options,
+                if_exists,
+            });
         }
         if self.eat_kws(&["CHANGE", "STREAM"]) {
             let name = self.path()?;
@@ -1628,8 +1637,10 @@ impl<'a> Parser<'a> {
             });
         }
         if self.eat_kw("SCHEMA") {
+            let if_exists = self.if_exists();
             return Ok(Statement::DropSchema {
                 name: self.ident()?,
+                if_exists,
             });
         }
         for (kws, kind) in [

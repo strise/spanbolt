@@ -1,0 +1,69 @@
+# information_schema.schemata as psql's \dn reads it through PGAdapter (SELECT * FROM
+# information_schema.schemata): the owners and effective_timestamp production fills in. The
+# timestamp is a commit time, so the queries ask only whether it is null, positive and shared.
+dialect: postgresql
+tags: information_schema
+
+case schemata_empty_database
+query:
+  SELECT schema_name, schema_owner, default_character_set_catalog, default_character_set_schema, default_character_set_name, sql_path, effective_timestamp IS NULL AS no_ts, effective_timestamp > 0 AS positive FROM information_schema.schemata ORDER BY schema_name
+expect:
+  columns: schema_name STRING, schema_owner STRING, default_character_set_catalog STRING, default_character_set_schema STRING, default_character_set_name STRING, sql_path STRING, no_ts BOOL, positive BOOL
+  ["information_schema","","","","","",false,false]
+  ["pg_catalog","","","","","",false,false]
+  ["public","","","","","",false,false]
+  ["spanner_sys","","","","","",false,false]
+expect@spanner:
+  columns: schema_name STRING, schema_owner STRING, default_character_set_catalog STRING, default_character_set_schema STRING, default_character_set_name STRING, sql_path STRING, no_ts BOOL, positive BOOL
+  ["information_schema","spanner_system",null,null,null,null,true,null]
+  ["pg_catalog","spanner_system",null,null,null,null,true,null]
+  ["public","spanner_admin",null,null,null,null,false,false]
+  ["spanner_sys","spanner_system",null,null,null,null,true,null]
+
+case schemata_after_ddl
+schema:
+  CREATE SCHEMA app;
+  CREATE TABLE app.items (item_id bigint NOT NULL PRIMARY KEY)
+query:
+  SELECT schema_name, schema_owner, effective_timestamp IS NULL AS no_ts, effective_timestamp > 0 AS positive FROM information_schema.schemata ORDER BY schema_name
+expect:
+  columns: schema_name STRING, schema_owner STRING, no_ts BOOL, positive BOOL
+  ["app","",false,false]
+  ["information_schema","",false,false]
+  ["pg_catalog","",false,false]
+  ["public","",false,false]
+  ["spanner_sys","",false,false]
+expect@spanner:
+  columns: schema_name STRING, schema_owner STRING, no_ts BOOL, positive BOOL
+  ["app","spanner_admin",false,true]
+  ["information_schema","spanner_system",true,null]
+  ["pg_catalog","spanner_system",true,null]
+  ["public","spanner_admin",false,true]
+  ["spanner_sys","spanner_system",true,null]
+ddl:
+  CREATE SCHEMA later
+query:
+  SELECT schema_name, effective_timestamp IS NULL AS no_ts, effective_timestamp > 0 AS positive FROM information_schema.schemata ORDER BY schema_name
+expect:
+  columns: schema_name STRING, no_ts BOOL, positive BOOL
+  ["app",false,false]
+  ["information_schema",false,false]
+  ["later",false,false]
+  ["pg_catalog",false,false]
+  ["public",false,false]
+  ["spanner_sys",false,false]
+expect@spanner:
+  columns: schema_name STRING, no_ts BOOL, positive BOOL
+  ["app",false,true]
+  ["information_schema",true,null]
+  ["later",false,true]
+  ["pg_catalog",true,null]
+  ["public",false,true]
+  ["spanner_sys",true,null]
+query:
+  SELECT count(DISTINCT effective_timestamp) AS n FROM information_schema.schemata
+expect:
+  columns: n INT64
+  ["1"]
+expect@spanner:
+  same

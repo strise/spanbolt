@@ -125,8 +125,8 @@ Steps take `key=value` options in the header. `txn=NAME` runs the step in a tran
 
 | Step | Body | Notes |
 |---|---|---|
-| `query [ordered\|unordered] [txn=] [bound=] [session=S]:` | SQL | Rows compared in order only if the SQL has a top-level `ORDER BY` (override with `ordered`/`unordered`). `session=S` runs it in a session saved by `create_session`. |
-| `dml [txn=]:` | SQL | Expects `count:` and, with `THEN RETURN`, rows. |
+| `query [ordered\|unordered] [plan\|undeclared] [txn=] [bound=] [session=S]:` | SQL | Rows compared in order only if the SQL has a top-level `ORDER BY` (override with `ordered`/`unordered`). `session=S` runs it in a session saved by `create_session`. `plan` sends `QueryMode.PLAN`; `plan` and `undeclared` record the result's `undeclared_parameters` as `undeclared:`. |
+| `dml [plan\|undeclared] [txn=]:` | SQL | Expects `count:` and, with `THEN RETURN`, rows. `plan`/`undeclared` as for `query`. |
 | `pdml:` | SQL | Partitioned DML; expects `count:` (lower bound). |
 | `batch [txn=]:` | statements, `;` at line end | `ExecuteBatchDml`; expects `counts:` and optionally `error:`. |
 | `insert\|update\|insert_or_update\|replace TABLE cols=A,B [txn=] [save=TS]:` | one JSON array per row | Mutations. |
@@ -166,6 +166,8 @@ arrays; STRUCT params are arrays of field values. Param types: `INT64`, `FLOAT32
 `STRING`, `BYTES`, `NUMERIC`, `DATE`, `TIMESTAMP`, `JSON`, `ARRAY<T>`, `STRUCT<a INT64, b STRING>`,
 and the PostgreSQL types that are a type code plus a `type_annotation`: `PG_NUMERIC`, `PG_JSONB`,
 `PG_OID` (they print the same way in `columns:`, so a `PG_NUMERIC` column never matches `NUMERIC`).
+The type `?` sends the value with no type, as an untyped parameter (`@p ? = 5`): integers and
+strings go as JSON strings, other numbers as numbers, arrays as lists.
 
 In a `dialect: postgresql` case, the placeholders `$1`, `$2`, ... are the parameters named `p1`,
 `p2`, ...: write them as `@p1 INT64 = 1`.
@@ -181,6 +183,7 @@ expect:
   ["1", ["a", null]]                  # one row per line, values in Spanner's JSON wire form
   count: 3                            # DML row count (PDML: lower bound)
   counts: [1, 1]                      # batch DML per-statement counts
+  undeclared: p1 INT64, p2 STRING     # `plan`/`undeclared` steps: ResultSetMetadata.undeclared_parameters
   statements:                         # get_ddl; one JSON string per following line
   "CREATE TABLE ..."
 ```
@@ -209,7 +212,7 @@ Comparison rules:
 | `mutations` | NOT NULL, duplicate keys, missing interleave parents, cascade / NO ACTION deletes, unique indexes, foreign keys, CHECK, generated columns, defaults, mutation order within a commit, key ordering. |
 | `read` | Read API key sets, ranges with every open/closed combination, index reads (NULL_FILTERED, DESC, STORING), limits. |
 | `txn` | Visibility of buffered mutations, read-your-writes DML, rollback, read-only transactions, stale reads with every timestamp bound. |
-| `pg` | PostgreSQL-dialect databases (`dialect: postgresql`): queries (joins, aggregates, NULLS FIRST/LAST, LIMIT/OFFSET, subqueries, CTEs, `$n` parameters, double precision with NaN), DML with RETURNING, batch and partitioned DML, mutations and the Read API, and numeric, jsonb and oid (normalisation, NaN order, casts, parameters, keys and indexes). Cases on types or functions spanbolt doesn't support yet (#215) report `UNIMPLEMENTED`. |
+| `pg` | PostgreSQL-dialect databases (`dialect: postgresql`): queries (joins, aggregates, NULLS FIRST/LAST, LIMIT/OFFSET, subqueries, CTEs, `$n` parameters, double precision with NaN), DML with RETURNING, batch and partitioned DML, mutations and the Read API, and numeric, jsonb and oid (normalisation, NaN order, casts, parameters, keys and indexes). QueryMode PLAN and undeclared parameters (`plan_mode`), `information_schema` and `pg_catalog`. Cases on what spanbolt doesn't support yet report `UNIMPLEMENTED`, each with an open issue under #215. |
 | `sql` | Query shapes taken from real application code, against small synthetic schemas: joins, aggregates, UNNEST/arrays, subqueries, CTEs, set operations, expressions, strings, dates, JSON, hashing, hints and NULL_FILTERED errors, DML, batch and partitioned DML, INFORMATION_SCHEMA, SEARCH. |
 
 Cases marked `skip:` say why. The concurrent read-write transaction cases are skipped because the

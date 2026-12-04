@@ -499,7 +499,7 @@ fn production_pg_error(stmt: &Statement, e: Status) -> Status {
     {
         return Status::invalid_argument(e.message());
     }
-    if let Statement::DropSchema { name } = stmt
+    if let Statement::DropSchema { name, .. } = stmt
         && e.code() == tonic::Code::FailedPrecondition
         && e.message().starts_with("Cannot drop schema")
     {

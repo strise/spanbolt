@@ -85,6 +85,8 @@ jobs:
         with:
           go-version-file: scripts/go-smoke/go.mod
           cache-dependency-path: scripts/go-smoke/go.sum
+      - name: Install psql for the PGAdapter smoke test
+        run: command -v psql || { sudo apt-get update -q && sudo apt-get install -y -q postgresql-client; }
       - name: Smoke test
         run: IMAGE=spanbolt:ci scripts/docker-smoke.sh
       - if: env.PUBLISH == 'true'

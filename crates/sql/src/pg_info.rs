@@ -435,6 +435,9 @@ fn information_schema(cat: &SqlCatalog, it: &InfoTable) -> Result<Vec<Named>> {
             for t in schema.tables.values() {
                 let (sch, name) = split(&t.name);
                 for c in &t.columns {
+                    if !compat && c.is_expression_index_key() {
+                        continue;
+                    }
                     let Some((expr, _)) = c.generated.as_ref().and_then(|g| g.expr()) else {
                         continue;
                     };
@@ -725,6 +728,10 @@ fn columns(cat: &SqlCatalog, out: &mut Vec<Named>) {
 fn table_columns(cat: &SqlCatalog, t: &Table, out: &mut Vec<Named>) {
     let (sch, name) = split(&t.name);
     for (pos, c) in t.columns.iter().enumerate() {
+        // Cloud Spanner doesn't list the hidden column of an expression index key.
+        if !cat.emulator_compat && c.is_expression_index_key() {
+            continue;
+        }
         let num = crate::pg_oids::column_number(&cat.schema, cat.emulator_compat, t, &c.name);
         let pos = num.map_or(pos, |n| n as usize - 1);
         let mut r = column_base(sch, name, &c.name, pos);

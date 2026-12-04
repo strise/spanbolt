@@ -181,6 +181,24 @@ fn prod_value_error(
 /// element type for an ARRAY column. A NUMERIC, PG.NUMERIC or JSON string that doesn't parse gets
 /// its parser's error instead, and PG.JSONB values a bare INVALID_ARGUMENT. Only runs on a failed
 /// write.
+/// Production hides an expression index key's generated column: a write naming it finds no
+/// such column.
+pub fn prod_hidden_column_error(
+    cat: &spanbolt_storage::Catalog,
+    w: &pb::mutation::Write,
+) -> Option<spanbolt_storage::Error> {
+    let tm = cat.table_id(&w.table).map(|t| cat.table(t))?;
+    w.columns.iter().find_map(|n| {
+        let cm = &tm.columns[tm.column(n)?];
+        (cm.expr.is_some() && spanbolt_ddl::expression_index_of(&cm.name).is_some()).then(|| {
+            spanbolt_storage::Error::not_found(format!(
+                "Column not found in table {}: {n}",
+                tm.name
+            ))
+        })
+    })
+}
+
 pub fn prod_write_error(
     cat: &spanbolt_storage::Catalog,
     w: &pb::mutation::Write,

@@ -68,8 +68,11 @@ suite and the conformance cases exercise.
   still missing is tracked under #215.
 - Not supported: `APPROX_*` distance functions with `options`, backups, IAM policies, the
   emulator's own command-line flags (see below for what to use instead), change stream reads
-  (`READ_<stream>`), and these DDL statements: queues, placements, user-defined functions, vector
-  indexes and expression index keys.
+  (`READ_<stream>`), and these DDL statements: queues, placements, user-defined functions and
+  vector indexes.
+- Expression index keys (`CREATE INDEX I ON T (LOWER(S))`, PostgreSQL `(lower(s))`) are kept in a
+  hidden generated column per key, as in Cloud Spanner. `FORCE_INDEX` uses the index, but
+  predicates on the expression don't narrow its key range: the scan reads the whole index.
 - Proto bundles (`CREATE/ALTER/DROP PROTO BUNDLE`) and PROTO and ENUM columns: DDL, mutations,
   the Read API, `INFORMATION_SCHEMA`, and SQL (field access, `NEW`, `REPLACE_FIELDS`, casts to and
   from STRING, BYTES and INT64, `TO_JSON`, DML and `UPDATE ... SET col.field`). Not supported:

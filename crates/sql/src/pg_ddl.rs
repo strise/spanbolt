@@ -11,9 +11,9 @@ use googlesql_sys::pg;
 use prost::Message;
 use spanbolt_ddl::{
     AlterIndex, AlterTable, CheckConstraint, Column, ColumnType, CsTarget, DEFAULT_LOCALITY_GROUP,
-    Dialect, ForeignKey, Generated, Index, Interleave, KeyPart, LocalityGroup, ObjectKind,
-    OnDelete, RowDeletionPolicy, Schema, SearchIndex, Sequence, SortOrder, Statement, Table, View,
-    quote_path, quote_string, string_literal_value,
+    Dialect, ForeignKey, Generated, Index, IndexExpression, Interleave, KeyPart, LocalityGroup,
+    ObjectKind, OnDelete, RowDeletionPolicy, Schema, SearchIndex, Sequence, SortOrder, Statement,
+    Table, View, quote_path, quote_string, string_literal_value,
 };
 use spanbolt_storage::{Code, Error, Result};
 
@@ -231,10 +231,14 @@ fn map_statement(schema: &Schema, s: Pb, production: bool) -> Result<Statement> 
             if_exists: exists(a.existence_modifier, E::IfExists),
             action: alter_table(schema, &a, production)?,
         },
-        Pb::CreateIndex(i) => Statement::CreateIndex {
-            if_not_exists: exists(i.existence_modifier, E::IfNotExists),
-            index: index(&i)?,
-        },
+        Pb::CreateIndex(i) => {
+            let (index, expressions) = index(&i)?;
+            Statement::CreateIndex {
+                if_not_exists: exists(i.existence_modifier, E::IfNotExists),
+                index,
+                expressions,
+            }
+        }
         Pb::DropIndex(i) => Statement::DropIndex {
             name: i.index_name().to_string(),
             if_exists: exists(i.existence_modifier, E::IfExists),
@@ -795,9 +799,6 @@ fn column(c: &pb::ColumnDefinition, production: bool) -> Result<Column> {
 
 fn key_part(k: &pb::KeyPartClause) -> Result<KeyPart> {
     use pb::key_part_clause::Order;
-    if k.expression_index.is_some() {
-        return Err(unimplemented("An index on an expression"));
-    }
     Ok(KeyPart {
         column: k.key_name().to_string(),
         order: match k.order() {
@@ -885,9 +886,24 @@ fn table(t: &pb::CreateTable, production: bool) -> Result<Table> {
     })
 }
 
-fn index(i: &pb::CreateIndex) -> Result<Index> {
+/// An index and its expression keys, whose PostgreSQL text [`translate_expressions`] translates.
+fn index(i: &pb::CreateIndex) -> Result<(Index, Vec<IndexExpression>)> {
     let nulls: Vec<String> = i.null_filtered_column.clone();
-    Ok(Index {
+    let expressions = i
+        .key
+        .iter()
+        .enumerate()
+        .filter_map(|(position, k)| {
+            let x = k.expression_index.as_ref()?;
+            Some(IndexExpression {
+                position,
+                expr: String::new(),
+                origin: origin(&x.expression_origin),
+                ty: None,
+            })
+        })
+        .collect();
+    let index = Index {
         name: i.index_name().to_string(),
         table: i.index_base_name().to_string(),
         key: i.key.iter().map(key_part).collect::<Result<_>>()?,
@@ -901,10 +917,19 @@ fn index(i: &pb::CreateIndex) -> Result<Index> {
         interleave_in: i.interleave_in_table.clone().filter(|s| !s.is_empty()),
         filter: (!nulls.is_empty()).then(|| spanbolt_ddl::null_filter_sql(&nulls)),
         locality_group: locality_group_option(&i.set_options)?.flatten(),
-    })
+    };
+    Ok((index, expressions))
 }
 
 fn search_index(i: &pb::CreateSearchIndex) -> Result<SearchIndex> {
+    let keys = i.token_column_definition.iter().filter_map(|t| t.token_column.as_ref());
+    if keys
+        .chain(&i.partition_by)
+        .chain(&i.order_by)
+        .any(|k| k.expression_index.is_some())
+    {
+        return Err(unimplemented("A search index on an expression"));
+    }
     let mut columns = Vec::with_capacity(i.token_column_definition.len());
     for t in &i.token_column_definition {
         if !t.set_options.is_empty() {
@@ -1396,6 +1421,33 @@ fn translate_expressions(schema: &Schema, stmt: &mut Statement, production: bool
             }
             Ok(())
         }
+        Statement::CreateIndex {
+            index, expressions, ..
+        } => {
+            let Some(t) = schema.table_exact(&index.table) else {
+                return Ok(());
+            };
+            let mut cat = None;
+            for e in expressions.iter_mut().filter(|e| e.expr.is_empty()) {
+                let Some(text) = e.origin.clone() else {
+                    continue;
+                };
+                let cat = match &mut cat {
+                    Some(c) => c,
+                    None => cat.insert(catalog(&[t])?),
+                };
+                let tr = cat
+                    .pg_translate_expression(&t.name, &text)
+                    .map_err(map_error)?;
+                e.expr = tr.googlesql;
+                // Cloud Spanner prints the key as written; the emulator its hidden column with
+                // the translation deparsed.
+                if !production {
+                    e.origin = Some(tr.pg);
+                }
+            }
+            Ok(())
+        }
         Statement::CreateView { view, .. } => {
             let Some(text) = view.origin.clone() else {
                 return Ok(());
@@ -1558,9 +1610,11 @@ fn dump_column(c: &Column, form: Form) -> pb::ColumnDefinition {
             d.identity_column = Some(identity_definition(options.as_deref()));
         }
         Some(Generated::Expr { expr, stored }) => {
+            // The emulator prints the hidden column of an expression index key as STORED.
+            let stored = *stored || form == Form::Emulator && c.is_expression_index_key();
             d.generated_column = Some(pb::column_definition::GeneratedColumnDefinition {
                 expression: Some(expr.clone()),
-                stored: Some(*stored),
+                stored: Some(stored),
                 expression_origin: expression_origin(&c.origin),
             });
         }
@@ -1677,7 +1731,9 @@ fn dump_table(t: &Table, form: Form) -> pb::CreateTable {
     d
 }
 
-fn dump_index(i: &Index, form: Form) -> pb::CreateIndex {
+/// With `table` (Cloud Spanner's form), a key part on the hidden column of an expression key
+/// as the expression it holds.
+fn dump_index(i: &Index, form: Form, table: Option<&Table>) -> pb::CreateIndex {
     let set_options = if form == Form::Emulator {
         Vec::new()
     } else {
@@ -1697,6 +1753,15 @@ fn dump_index(i: &Index, form: Form) -> pb::CreateIndex {
                     key_name: Some(k.column.clone()),
                     ..Default::default()
                 };
+                if let Some(c) = table
+                    .and_then(|t| t.column_exact(&k.column))
+                    .filter(|c| c.is_expression_index_key())
+                {
+                    p.expression_index = Some(pb::key_part_clause::Expression {
+                        expression: column_expr(c).map(str::to_string),
+                        expression_origin: expression_origin(&c.origin),
+                    });
+                }
                 p.set_order(dump_order(&k.order));
                 p
             })
@@ -1990,7 +2055,7 @@ fn dump(schema: &Schema, form: Form) -> Vec<Pb> {
     let mut indexes: Vec<(&String, Pb)> = schema
         .indexes
         .iter()
-        .map(|(k, i)| (k, Pb::CreateIndex(dump_index(i, form))))
+        .map(|(k, i)| (k, Pb::CreateIndex(dump_index(i, form, None))))
         .collect();
     indexes.extend(schema.search_indexes.iter().map(|(k, i)| {
         let pb = if form == Form::Emulator {
@@ -2143,6 +2208,11 @@ pub fn get_ddl(schema: &Schema, emulator_compat: bool, database_id: &str) -> Res
         std::collections::HashMap::new();
     for t in schema.production_table_order() {
         let mut table = dump_table(t, Form::Snapshot);
+        // The hidden columns of expression index keys don't print.
+        table.column.retain(|c| {
+            t.column_exact(c.column_name())
+                .is_none_or(|c| !c.is_expression_index_key())
+        });
         let lower = t.name.to_ascii_lowercase();
         printed.insert(lower.clone());
         let mut inline = Vec::new();
@@ -2193,7 +2263,7 @@ pub fn get_ddl(schema: &Schema, emulator_compat: bool, database_id: &str) -> Res
             .map(|i| {
                 (
                     i.name.as_str(),
-                    Pb::CreateIndex(dump_index(i, Form::Snapshot)),
+                    Pb::CreateIndex(dump_index(i, Form::Snapshot, Some(t))),
                 )
             })
             .chain(

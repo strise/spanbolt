@@ -99,9 +99,9 @@
     "ddl": {
       "error": 0,
       "fail": 11,
-      "pass": 763,
+      "pass": 771,
       "skipped": 1,
-      "total": 782,
+      "total": 790,
       "unimplemented": 7
     },
     "diverges-from-emulator": {
@@ -163,9 +163,9 @@
     "functions": {
       "error": 0,
       "fail": 0,
-      "pass": 9,
+      "pass": 17,
       "skipped": 0,
-      "total": 9,
+      "total": 17,
       "unimplemented": 0
     },
     "generated": {
@@ -203,9 +203,9 @@
     "information_schema": {
       "error": 0,
       "fail": 16,
-      "pass": 47,
+      "pass": 49,
       "skipped": 0,
-      "total": 63,
+      "total": 65,
       "unimplemented": 0
     },
     "int64": {
@@ -323,9 +323,9 @@
     "pg": {
       "error": 0,
       "fail": 14,
-      "pass": 760,
+      "pass": 790,
       "skipped": 0,
-      "total": 774,
+      "total": 804,
       "unimplemented": 0
     },
     "pg-ddl": {
@@ -451,9 +451,9 @@
     "sql": {
       "error": 0,
       "fail": 46,
-      "pass": 4289,
+      "pass": 4315,
       "skipped": 4,
-      "total": 4363,
+      "total": 4389,
       "unimplemented": 24
     },
     "string": {
@@ -2548,6 +2548,38 @@
     {
       "detail": null,
       "name": "ddl/identity_sequence_kind/identity_kind_information_schema",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/if_exists/alter_sequence_if_exists_missing",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/if_exists/alter_sequence_if_exists_present",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/if_exists/drop_schema_if_exists_missing",
+      "status": "pass",
+      "tags": [
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "ddl/if_exists/drop_schema_if_exists_present",
       "status": "pass",
       "tags": [
         "ddl"
@@ -8072,6 +8104,33 @@
     },
     {
       "detail": null,
+      "name": "pg/bit_reverse/bit_reverse_values",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/bit_reverse/bit_reverse_nulls",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/bit_reverse/bit_reverse_param",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "functions"
+      ]
+    },
+    {
+      "detail": null,
       "name": "pg/catalog_numeric_jsonb/columns",
       "status": "pass",
       "tags": [
@@ -8621,6 +8680,42 @@
     {
       "detail": null,
       "name": "pg/ddl_expressions/add_column_default_on_numeric_jsonb_table",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_if_exists/alter_sequence_if_exists_missing",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_if_exists/alter_sequence_if_exists_present",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_if_exists/drop_schema_if_exists_missing",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/ddl_if_exists/drop_schema_if_exists_present",
       "status": "pass",
       "tags": [
         "pg",
@@ -10492,7 +10587,7 @@
       ]
     },
     {
-      "detail": "line 208:\n  rows (unordered): expected 4, got 4\n    - [\"<any>\",\"public\",\"concerts\",\"IDX_concerts_singer_id_N_E69EF1394455F7E2\",\"INDEX\",\"\",\"NO\",\"YES\",\"READ_WRITE\",\"YES\"]\n    + [\"k7f316x1271\",\"public\",\"concerts\",\"IDX_concerts_singer_id_N_E92CCCE963BE681C\",\"INDEX\",\"\",\"NO\",\"YES\",\"READ_WRITE\",\"YES\"]",
+      "detail": "line 208:\n  rows (unordered): expected 4, got 4\n    - [\"<any>\",\"public\",\"concerts\",\"IDX_concerts_singer_id_N_E69EF1394455F7E2\",\"INDEX\",\"\",\"NO\",\"YES\",\"READ_WRITE\",\"YES\"]\n    + [\"kpz24ax1283\",\"public\",\"concerts\",\"IDX_concerts_singer_id_N_E92CCCE963BE681C\",\"INDEX\",\"\",\"NO\",\"YES\",\"READ_WRITE\",\"YES\"]",
       "name": "pg/holdout_pg_catalog/pgadapter/psql_di_and_dn",
       "status": "fail",
       "tags": [
@@ -11511,6 +11606,22 @@
     {
       "detail": null,
       "name": "pg/information_schema/ordinal_after_add_column",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/information_schema_numeric_jsonb/columns",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/information_schema_numeric_jsonb/index_columns",
       "status": "pass",
       "tags": [
         "pg"
@@ -13238,6 +13349,158 @@
     },
     {
       "detail": null,
+      "name": "pg/plan_mode/select_where_param",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/plan_mode/select_untyped_param",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/plan_mode/select_cast_and_untyped",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/plan_mode/select_types",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/plan_mode/select_any_array",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/plan_mode/select_limit_offset",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/plan_mode/select_ten_params",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/plan_mode/select_no_params",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/plan_mode/select_declared_param",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/plan_mode/select_declared_and_undeclared",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/plan_mode/select_bad_sql",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/plan_mode/insert_plan_changes_nothing",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/plan_mode/insert_literal_plan_changes_nothing",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/plan_mode/update_returning_plan",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/plan_mode/delete_plan_in_transaction",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/plan_mode/normal_typed_params",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/plan_mode/normal_untyped_param",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/plan_mode/normal_typed_and_untyped",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/plan_mode/normal_dml_untyped",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
       "name": "pg/query/pk_equality",
       "status": "pass",
       "tags": [
@@ -14058,6 +14321,24 @@
       "status": "pass",
       "tags": [
         "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/schemata_effective_timestamp/schemata_empty_database",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "information_schema"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/schemata_effective_timestamp/schemata_after_ddl",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "information_schema"
       ]
     },
     {
@@ -15779,6 +16060,51 @@
         "sql",
         "dml",
         "batch"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/bit_reverse/bit_reverse_values",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/bit_reverse/bit_reverse_nulls",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/bit_reverse/bit_reverse_untyped_null_flag",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/bit_reverse/bit_reverse_param",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/bit_reverse/bit_reverse_wrong_type",
+      "status": "pass",
+      "tags": [
+        "sql",
+        "functions"
       ]
     },
     {
@@ -46268,6 +46594,174 @@
     },
     {
       "detail": null,
+      "name": "sql/plan_mode/select_where_param",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/select_untyped_param",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/select_arithmetic_and_untyped",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/select_types",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/select_in_unnest",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/select_array_function",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/select_struct_field_of_untyped",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/select_limit_offset",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/select_param_name_case",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/select_no_params",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/select_declared_param",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/select_declared_and_undeclared",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/select_bad_sql",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/insert_plan_changes_nothing",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/insert_literal_plan_changes_nothing",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/update_then_return_plan",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/delete_plan_in_transaction",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/normal_typed_params",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/normal_untyped_param",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/normal_typed_and_untyped",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "sql/plan_mode/normal_dml_untyped",
+      "status": "pass",
+      "tags": [
+        "sql"
+      ]
+    },
+    {
+      "detail": null,
       "name": "sql/prod_fidelity/window_rank_dense_rank",
       "status": "pass",
       "tags": [
@@ -57167,13 +57661,13 @@
       ]
     }
   ],
-  "target": "127.0.0.1:63919",
+  "target": "127.0.0.1:54671",
   "totals": {
     "error": 0,
     "fail": 81,
-    "pass": 6151,
+    "pass": 6211,
     "skipped": 24,
-    "total": 6287,
+    "total": 6347,
     "unimplemented": 31
   },
   "unimplemented": "skip"

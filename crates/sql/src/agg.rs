@@ -619,7 +619,13 @@ fn mean_step(mean: &mut f64, n: &mut i64, v: &Value) {
         _ => return,
     };
     *n += 1;
-    *mean += (x - *mean) * (1.0 / *n as f64);
+    // The first value is the mean as it is, so the average of -0.0 is -0.0
+    // (`sql/avg_float/negative_zero_alone`); 0 + (-0 - 0) would be +0.
+    if *n == 1 {
+        *mean = x;
+    } else {
+        *mean += (x - *mean) * (1.0 / *n as f64);
+    }
 }
 
 fn mean_finish(mean: f64, n: i64) -> Value {

@@ -2,6 +2,7 @@
 # Merge gate. Run in a worktree before handing over, and by the coordinator before merging.
 #   scripts/gate.sh            fmt, clippy, tests, conformance twice: default server vs conformance/baselines/prod (check --oracle spanner), --emulator-compat vs conformance/baselines/emulator
 #   GATE_UPDATE_BASELINES=1    also write each run's statuses into conformance/baselines/<mode> (regressions still fail the gate)
+#                              Without it, a case under conformance/cases with no entry in a mode's baseline fails the gate.
 #   GATE_EXTRA='<command>'     also run this command last (through the shell); it fails the gate if it fails
 #   GATE_BASE=origin/main      the ref recorded expectations are compared against (default main)
 #   GATE_PORT=24720            port for the conformance servers (one run after the other); default: a free port the OS picks

@@ -31,10 +31,8 @@ expect@spanner:
   "CREATE TABLE docs (\n  id bigint NOT NULL,\n  kind character varying(16) NOT NULL,\n  rank bigint NOT NULL,\n  title character varying,\n  body character varying,\n  tags character varying[],\n  weight double precision,\n  title_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(title)) STORED HIDDEN,\n  body_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(body, language_tag => 'en-us'::text)) STORED HIDDEN,\n  tags_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(tags)) STORED HIDDEN,\n  title_substr spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_substring(title, ngram_size_max => '4'::bigint, ngram_size_min => '2'::bigint)) STORED HIDDEN,\n  PRIMARY KEY(id)\n)"
   "CREATE SEARCH INDEX docs_search ON docs(title_tokens, body_tokens, tags_tokens, title_substr) INCLUDE (weight)"
 
-# Known difference from Cloud Spanner (#318): spanner_pg's catalog in the shim has no tokenize_number(double precision, ...)
-# signature, so spanbolt's error says the function does not exist, while Cloud Spanner maps it and
-# then reports "Postgres function ... is not supported". The Cloud Spanner expectation fails here
-# until a shim release that ships for another reason carries the signature.
+# Cloud Spanner has a pg_proc entry for tokenize_number(double precision, ...) that maps to no
+# function: "Postgres function ... is not supported". The emulator has none: "does not exist".
 case tokenlist_more_tokenizers
 ddl:
   CREATE TABLE more (
@@ -122,10 +120,8 @@ expect@spanner:
   "CREATE TABLE docs (\n  id bigint NOT NULL,\n  kind character varying(16) NOT NULL,\n  rank bigint NOT NULL,\n  title character varying,\n  body character varying,\n  tags character varying[],\n  weight double precision,\n  title_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(title)) STORED HIDDEN,\n  body_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(body, language_tag => 'en-us'::text)) STORED HIDDEN,\n  tags_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(tags)) STORED HIDDEN,\n  title_substr spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_substring(title, ngram_size_max => '4'::bigint, ngram_size_min => '2'::bigint)) STORED HIDDEN,\n  kind_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.token(kind)) STORED HIDDEN,\n  PRIMARY KEY(id)\n)"
   "CREATE SEARCH INDEX docs_search ON docs(title_tokens, body_tokens, tags_tokens, title_substr) INCLUDE (weight)"
 
-# Known difference from Cloud Spanner (#318): spanner_pg's catalog in the shim has no token(text[])
-# signature, so spanbolt's error says the function does not exist, while Cloud Spanner maps it and
-# then reports "Postgres function ... is not supported". The Cloud Spanner expectation fails here
-# until a shim release that ships for another reason carries the signature.
+# Cloud Spanner has a pg_proc entry for token(text[]) that maps to no function: "Postgres
+# function ... is not supported". The emulator has none: "does not exist".
 case token_on_text_array
 ddl:
   ALTER TABLE docs ADD COLUMN extra_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.token(tags)) STORED HIDDEN
@@ -506,9 +502,8 @@ expect:
 expect@spanner:
   same
 
-# Known difference from Cloud Spanner (#319), kept on purpose: Cloud Spanner returns a hidden
-# TOKENLIST column as a column of TYPE_CODE_UNSPECIFIED. spanbolt keeps the TOKENLIST error, which
-# says what is wrong, so the Cloud Spanner expectation fails here.
+# Cloud Spanner returns a hidden TOKENLIST column as TYPE_CODE_UNSPECIFIED when there are no rows;
+# the emulator refuses the query.
 case select_hidden_tokenlist
 query:
   SELECT title_tokens FROM docs
@@ -529,9 +524,8 @@ expect:
 expect@spanner:
   same
 
-# Known difference from Cloud Spanner (#319), kept on purpose: Cloud Spanner answers a write to a
-# TOKENLIST column with INTERNAL. spanbolt keeps the generated-column error, which says what is
-# wrong, so the Cloud Spanner expectation fails here.
+# Cloud Spanner answers a mutation writing a TOKENLIST column with INTERNAL; the emulator with its
+# generated-column error.
 case write_tokenlist_column
 insert docs cols=id,kind,rank,title_tokens:
   [1, "news", 1, "abc"]
@@ -541,6 +535,136 @@ expect:
 expect@spanner:
   error: INTERNAL
   message: Internal error encountered.
+
+# #319: what Cloud Spanner returns for a hidden TOKENLIST column when the table has rows, and
+# the other ways to read or write one.
+case select_hidden_tokenlist_rows
+insert docs cols=id,kind,rank,title:
+  [1, "news", 1, "Acme rockets"]
+  [2, "news", 2, null]
+query:
+  SELECT id, title_tokens FROM docs ORDER BY id
+expect:
+  error: INVALID_ARGUMENT
+  message~: ^TOKENLIST is an internal-only type and cannot be returned to the user by SQL query\.; when converting column title_tokens of type 0x[0-9a-f]+ at position 1 in row cursor$
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: TOKENLIST is an internal-only type and cannot be returned to the user by SQL query. Please use DEBUG_TOKENLIST(<tokenlist_column>) to inspect the content of TOKENLIST for diagnostic purposes.
+
+case select_hidden_tokenlist_rows_stream
+insert docs cols=id,kind,rank,title:
+  [1, "news", 1, "Acme rockets"]
+  [2, "news", 2, null]
+query stream:
+  SELECT title_tokens, id FROM docs ORDER BY id
+expect:
+  error: INVALID_ARGUMENT
+  message~: ^TOKENLIST is an internal-only type and cannot be returned to the user by SQL query\.; when converting column title_tokens of type 0x[0-9a-f]+ at position 0 in row cursor$
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: TOKENLIST is an internal-only type and cannot be returned to the user by SQL query. Please use DEBUG_TOKENLIST(<tokenlist_column>) to inspect the content of TOKENLIST for diagnostic purposes.
+
+case select_tokenlist_expression
+insert docs cols=id,kind,rank,title:
+  [1, "news", 1, "Acme rockets"]
+  [2, "news", 2, null]
+query:
+  SELECT spanner.tokenize_fulltext(title) AS t FROM docs ORDER BY id
+expect:
+  error: INVALID_ARGUMENT
+  message~: ^TOKENLIST is an internal-only type and cannot be returned to the user by SQL query\.; when converting column t of type 0x[0-9a-f]+ at position 0 in row cursor$
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: TOKENLIST is an internal-only type and cannot be returned to the user by SQL query. Please use DEBUG_TOKENLIST(<tokenlist_column>) to inspect the content of TOKENLIST for diagnostic purposes.
+
+case select_hidden_tokenlist_where
+insert docs cols=id,kind,rank,title:
+  [1, "news", 1, "Acme rockets"]
+  [2, "news", 2, null]
+query:
+  SELECT id FROM docs WHERE title_tokens IS NULL ORDER BY id
+expect:
+  columns: id INT64
+expect@spanner:
+  columns: id INT64
+  ["2"]
+
+case read_hidden_tokenlist
+insert docs cols=id,kind,rank,title:
+  [1, "news", 1, "Acme rockets"]
+  [2, "news", 2, null]
+read docs cols=id,title_tokens:
+  all
+expect:
+  error: INVALID_ARGUMENT
+  message~: ^TOKENLIST is an internal-only type and cannot be returned to the user by SQL query\.; when converting column title_tokens of type 0x[0-9a-f]+ at position 1 in row cursor$
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: TOKENLIST is an internal-only type and cannot be returned to the user by SQL query. Please use DEBUG_TOKENLIST(<tokenlist_column>) to inspect the content of TOKENLIST for diagnostic purposes.
+
+case update_tokenlist_column
+insert docs cols=id,kind,rank,title:
+  [1, "news", 1, "Acme rockets"]
+  [2, "news", 2, null]
+update docs cols=id,title_tokens:
+  [1, "abc"]
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot write into generated column `docs.title_tokens`.
+expect@spanner:
+  error: INTERNAL
+  message: Internal error encountered.
+
+case insert_or_update_tokenlist_column
+insert_or_update docs cols=id,kind,rank,title_tokens:
+  [1, "news", 1, "abc"]
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot write into generated column `docs.title_tokens`.
+expect@spanner:
+  error: INTERNAL
+  message: Internal error encountered.
+
+case replace_tokenlist_column
+replace docs cols=id,kind,rank,title_tokens:
+  [1, "news", 1, "abc"]
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot write into generated column `docs.title_tokens`.
+expect@spanner:
+  error: INTERNAL
+  message: Internal error encountered.
+
+case write_tokenlist_column_null
+insert docs cols=id,kind,rank,title_tokens:
+  [1, "news", 1, null]
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot write into generated column `docs.title_tokens`.
+expect@spanner:
+  error: INTERNAL
+  message: Internal error encountered.
+
+case dml_insert_tokenlist_column
+dml:
+  INSERT INTO docs (id, kind, rank, title_tokens) VALUES (1, 'news', 1, NULL)
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot insert into column "title_tokens", which is a non-writable column
+expect@spanner:
+  same
+
+case dml_update_tokenlist_column
+insert docs cols=id,kind,rank,title:
+  [1, "news", 1, "Acme rockets"]
+  [2, "news", 2, null]
+dml:
+  UPDATE docs SET title_tokens = NULL WHERE id = 1
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot UPDATE value on non-writable column "title_tokens"
+expect@spanner:
+  same
 
 # The clauses of search_index_all_clauses without disable_automatic_uid_column, which Cloud
 # Spanner refuses for now.

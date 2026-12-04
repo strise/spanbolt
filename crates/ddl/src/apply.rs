@@ -159,11 +159,12 @@ fn base_type(ty: &ColumnType) -> std::borrow::Cow<'static, str> {
     name.into()
 }
 
-/// An array's element type, else `ty`.
-fn base_elem(ty: &ColumnType) -> &ColumnType {
+/// A type as the emulator prints it in a refused type change: `base_type`, with an array's
+/// element type (`ARRAY<STRING>`).
+fn emulator_type_name(ty: &ColumnType) -> std::borrow::Cow<'static, str> {
     match ty {
-        ColumnType::Array(e) => base_elem(e),
-        t => t,
+        ColumnType::Array(e) => format!("ARRAY<{}>", emulator_type_name(e)).into(),
+        t => base_type(t),
     }
 }
 
@@ -1600,26 +1601,23 @@ impl Schema {
                     )));
                 }
                 if !type_change_ok(&old.ty, &column.ty) {
-                    let is_proto = |t: &ColumnType| {
-                        matches!(base_elem(t), ColumnType::Proto(_) | ColumnType::Enum(_))
-                    };
-                    // Recorded from Cloud Spanner for PROTO and ENUM columns, and for any
-                    // column of a PostgreSQL database (`pg/ddl_dump_options.case`).
-                    let pg = self.dialect == crate::schema::Dialect::PostgreSql;
-                    if !compat && (pg || is_proto(&old.ty) || is_proto(&column.ty)) {
+                    if compat {
                         return Err(inv(format!(
-                            "Cannot change type of column {}.{} from {} to {}.",
-                            t.name,
+                            "Cannot change type of column `{}` from `{}` to `{}`",
                             old.name,
-                            base_type_name(&old.ty),
-                            base_type_name(&column.ty)
+                            emulator_type_name(&old.ty),
+                            emulator_type_name(&column.ty)
                         )));
                     }
+                    // Cloud Spanner names base types only, and none at all when both sides are
+                    // arrays (`ddl/alter_column_type.case`, `pg/ddl_alter_column_type.case`).
+                    let (from, to) = match (&old.ty, &column.ty) {
+                        (ColumnType::Array(_), ColumnType::Array(_)) => ("", ""),
+                        (o, n) => (base_type_name(o), base_type_name(n)),
+                    };
                     return Err(inv(format!(
-                        "Cannot change type of column `{}` from `{}` to `{}`",
-                        old.name,
-                        base_type(&old.ty),
-                        base_type(&column.ty)
+                        "Cannot change type of column {}.{} from {from} to {to}.",
+                        t.name, old.name
                     )));
                 }
                 if without_lengths(&old.ty) != without_lengths(&column.ty) {

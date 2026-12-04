@@ -262,7 +262,7 @@ fn rejects_like_the_emulator() {
         (
             "ALTER TABLE P ALTER COLUMN s INT64",
             Inv,
-            "Cannot change type of column `s` from `STRING` to `INT64`",
+            "Cannot change type of column P.s from STRING to INT64.",
         ),
         (
             "ALTER TABLE P ALTER COLUMN id INT64",

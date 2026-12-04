@@ -213,12 +213,14 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
         }),
         "snippet" => {
             let cache = eval::SnippetCache::default();
-            // PostgreSQL's spanner.snippet returns jsonb, in jsonb's own text form.
+            // PostgreSQL's spanner.snippet returns jsonb: Cloud Spanner keeps the JSON text as
+            // SNIPPET writes it, the emulator gives jsonb's own text form.
             let jsonb = matches!(sig.ret, Type::PgJsonb);
             f(move |_, a| match eval::snippet(a, emu, &cache)? {
-                Value::Json(j) if jsonb => spanbolt_storage::pg_jsonb::normalize(&j)
+                Value::Json(j) if jsonb && emu => spanbolt_storage::pg_jsonb::normalize(&j)
                     .map(|n| Value::PgJsonb(n.into()))
                     .map_err(|_| Error::internal("SNIPPET produced invalid JSON")),
+                Value::Json(j) if jsonb => Ok(Value::PgJsonb(j)),
                 v => Ok(v),
             })
         }

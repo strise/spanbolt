@@ -922,7 +922,10 @@ fn index(i: &pb::CreateIndex) -> Result<(Index, Vec<IndexExpression>)> {
 }
 
 fn search_index(i: &pb::CreateSearchIndex) -> Result<SearchIndex> {
-    let keys = i.token_column_definition.iter().filter_map(|t| t.token_column.as_ref());
+    let keys = i
+        .token_column_definition
+        .iter()
+        .filter_map(|t| t.token_column.as_ref());
     if keys
         .chain(&i.partition_by)
         .chain(&i.order_by)
@@ -1810,7 +1813,16 @@ fn dump_search_index(i: &SearchIndex) -> pb::CreateSearchIndex {
                 set_options: Vec::new(),
             })
             .collect(),
-        partition_by: i.partition_by.iter().map(name).collect(),
+        // PostgreSQL's default ASC (NULLS LAST), which the deparser prints bare.
+        partition_by: i
+            .partition_by
+            .iter()
+            .map(|c| {
+                let mut p = name(c);
+                p.set_order(pb::key_part_clause::Order::AscNullsLast);
+                p
+            })
+            .collect(),
         order_by: i.order_by.iter().map(key_part_clause).collect(),
         null_filtered_column: i
             .filter

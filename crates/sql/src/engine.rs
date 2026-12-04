@@ -694,6 +694,10 @@ impl Engine {
                         "{msg}; when converting column {name} of type {:p} at position {i} in row cursor",
                         t as *const Type
                     )
+                } else if pg {
+                    format!(
+                        "{msg} Please use DEBUG_TOKENLIST(<tokenlist_column>) to inspect the content of TOKENLIST for diagnostic purposes."
+                    )
                 } else {
                     msg.to_string()
                 },

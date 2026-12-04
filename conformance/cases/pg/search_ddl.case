@@ -81,29 +81,42 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: TOKENLIST column docs.extra_tokens must be HIDDEN.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: TOKENLIST or ARRAY<TOKENLIST> column docs.extra_tokens must be HIDDEN.
 
 case tokenlist_virtual
 ddl:
   ALTER TABLE docs ADD COLUMN extra_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(body)) VIRTUAL HIDDEN
 expect:
   ok
+expect@spanner:
+  same
 
 case tokenlist_hidden_not_tokenlist
 ddl:
   ALTER TABLE docs ADD COLUMN extra varchar GENERATED ALWAYS AS (upper(body)) STORED HIDDEN
 expect:
   ok
+expect@spanner:
+  same
 
 case tokenlist_add_column
 ddl:
   ALTER TABLE docs ADD COLUMN kind_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.token(kind)) STORED HIDDEN
 expect:
   ok
+expect@spanner:
+  same
 get_ddl
 expect:
   statements:
   "CREATE TABLE docs (\n  id bigint NOT NULL,\n  kind character varying(16) NOT NULL,\n  rank bigint NOT NULL,\n  title character varying,\n  body character varying,\n  tags character varying[],\n  weight double precision,\n  title_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(title)) STORED HIDDEN,\n  body_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(body, language_tag => 'en-us'::text)) STORED HIDDEN,\n  tags_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(tags)) STORED HIDDEN,\n  title_substr spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_substring(title, ngram_size_max => '4'::bigint, ngram_size_min => '2'::bigint)) STORED HIDDEN,\n  kind_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.token(kind)) STORED HIDDEN,\n  PRIMARY KEY(id)\n)"
   "CREATE INDEX docs_search ON docs (title_tokens NULLS FIRST, body_tokens NULLS FIRST, tags_tokens NULLS FIRST, title_substr NULLS FIRST) INCLUDE (weight)"
+expect@spanner:
+  statements:
+  "CREATE TABLE docs (\n  id bigint NOT NULL,\n  kind character varying(16) NOT NULL,\n  rank bigint NOT NULL,\n  title character varying,\n  body character varying,\n  tags character varying[],\n  weight double precision,\n  title_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(title)) STORED HIDDEN,\n  body_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(body, language_tag => 'en-us'::text)) STORED HIDDEN,\n  tags_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(tags)) STORED HIDDEN,\n  title_substr spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_substring(title, ngram_size_max => '4'::bigint, ngram_size_min => '2'::bigint)) STORED HIDDEN,\n  kind_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.token(kind)) STORED HIDDEN,\n  PRIMARY KEY(id)\n)"
+  "CREATE SEARCH INDEX docs_search ON docs(title_tokens, body_tokens, tags_tokens, title_substr) INCLUDE (weight)"
 
 case token_on_text_array
 ddl:
@@ -111,6 +124,9 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: [ERROR] function spanner.token(text[]) does not exist Hint: No function matches the given name and argument types. You might need to add explicit type casts.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Postgres function token(text[]) is not supported
 
 case tokenize_on_wrong_type
 ddl:
@@ -118,42 +134,66 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: [ERROR] function spanner.tokenize_fulltext(bigint) does not exist Hint: No function matches the given name and argument types. You might need to add explicit type casts.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: [ERROR] function spanner.tokenize_fulltext(bigint) does not exist\nHint: No function matches the given name and argument types. You might need to add explicit type casts.
 
 case search_index_all_clauses
 ddl:
   CREATE SEARCH INDEX docs_by_kind ON docs(body_tokens) INCLUDE (title) PARTITION BY kind ORDER BY rank DESC WHERE title IS NOT NULL WITH (sort_order_sharding = true, disable_automatic_uid_column = true)
 expect:
   ok
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: Spanner team apologizes for the inconvenience! Setting `disable_automatic_uid_column` on search index docs_by_kind is temporarily unsupported due to potential issues. It will come back soon!
 get_ddl
 expect:
   statements:
   "CREATE TABLE docs (\n  id bigint NOT NULL,\n  kind character varying(16) NOT NULL,\n  rank bigint NOT NULL,\n  title character varying,\n  body character varying,\n  tags character varying[],\n  weight double precision,\n  title_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(title)) STORED HIDDEN,\n  body_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(body, language_tag => 'en-us'::text)) STORED HIDDEN,\n  tags_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(tags)) STORED HIDDEN,\n  title_substr spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_substring(title, ngram_size_max => '4'::bigint, ngram_size_min => '2'::bigint)) STORED HIDDEN,\n  PRIMARY KEY(id)\n)"
   "CREATE INDEX docs_by_kind ON docs (body_tokens NULLS FIRST) INCLUDE (title) WHERE (title IS NOT NULL)"
   "CREATE INDEX docs_search ON docs (title_tokens NULLS FIRST, body_tokens NULLS FIRST, tags_tokens NULLS FIRST, title_substr NULLS FIRST) INCLUDE (weight)"
+expect@spanner:
+  statements:
+  "CREATE TABLE docs (\n  id bigint NOT NULL,\n  kind character varying(16) NOT NULL,\n  rank bigint NOT NULL,\n  title character varying,\n  body character varying,\n  tags character varying[],\n  weight double precision,\n  title_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(title)) STORED HIDDEN,\n  body_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(body, language_tag => 'en-us'::text)) STORED HIDDEN,\n  tags_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(tags)) STORED HIDDEN,\n  title_substr spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_substring(title, ngram_size_max => '4'::bigint, ngram_size_min => '2'::bigint)) STORED HIDDEN,\n  PRIMARY KEY(id)\n)"
+  "CREATE SEARCH INDEX docs_search ON docs(title_tokens, body_tokens, tags_tokens, title_substr) INCLUDE (weight)"
 
 case search_index_order_by_asc
 ddl:
   CREATE SEARCH INDEX docs_by_rank ON docs(title_tokens) ORDER BY rank
 expect:
   ok
+expect@spanner:
+  same
 get_ddl
 expect:
   statements:
   "CREATE TABLE docs (\n  id bigint NOT NULL,\n  kind character varying(16) NOT NULL,\n  rank bigint NOT NULL,\n  title character varying,\n  body character varying,\n  tags character varying[],\n  weight double precision,\n  title_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(title)) STORED HIDDEN,\n  body_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(body, language_tag => 'en-us'::text)) STORED HIDDEN,\n  tags_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(tags)) STORED HIDDEN,\n  title_substr spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_substring(title, ngram_size_max => '4'::bigint, ngram_size_min => '2'::bigint)) STORED HIDDEN,\n  PRIMARY KEY(id)\n)"
   "CREATE INDEX docs_by_rank ON docs (title_tokens NULLS FIRST)"
   "CREATE INDEX docs_search ON docs (title_tokens NULLS FIRST, body_tokens NULLS FIRST, tags_tokens NULLS FIRST, title_substr NULLS FIRST) INCLUDE (weight)"
+expect@spanner:
+  statements:
+  "CREATE TABLE docs (\n  id bigint NOT NULL,\n  kind character varying(16) NOT NULL,\n  rank bigint NOT NULL,\n  title character varying,\n  body character varying,\n  tags character varying[],\n  weight double precision,\n  title_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(title)) STORED HIDDEN,\n  body_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(body, language_tag => 'en-us'::text)) STORED HIDDEN,\n  tags_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(tags)) STORED HIDDEN,\n  title_substr spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_substring(title, ngram_size_max => '4'::bigint, ngram_size_min => '2'::bigint)) STORED HIDDEN,\n  PRIMARY KEY(id)\n)"
+  "CREATE SEARCH INDEX docs_by_rank ON docs(title_tokens) ORDER BY rank"
+  "CREATE SEARCH INDEX docs_search ON docs(title_tokens, body_tokens, tags_tokens, title_substr) INCLUDE (weight)"
 
 case search_index_disable_uid_only
 ddl:
   CREATE SEARCH INDEX docs_no_uid ON docs(title_tokens) WITH (disable_automatic_uid_column = true)
 expect:
   ok
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: Spanner team apologizes for the inconvenience! Setting `disable_automatic_uid_column` on search index docs_no_uid is temporarily unsupported due to potential issues. It will come back soon!
 get_ddl
 expect:
   statements:
   "CREATE TABLE docs (\n  id bigint NOT NULL,\n  kind character varying(16) NOT NULL,\n  rank bigint NOT NULL,\n  title character varying,\n  body character varying,\n  tags character varying[],\n  weight double precision,\n  title_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(title)) STORED HIDDEN,\n  body_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(body, language_tag => 'en-us'::text)) STORED HIDDEN,\n  tags_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(tags)) STORED HIDDEN,\n  title_substr spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_substring(title, ngram_size_max => '4'::bigint, ngram_size_min => '2'::bigint)) STORED HIDDEN,\n  PRIMARY KEY(id)\n)"
   "CREATE INDEX docs_no_uid ON docs (title_tokens NULLS FIRST)"
   "CREATE INDEX docs_search ON docs (title_tokens NULLS FIRST, body_tokens NULLS FIRST, tags_tokens NULLS FIRST, title_substr NULLS FIRST) INCLUDE (weight)"
+expect@spanner:
+  statements:
+  "CREATE TABLE docs (\n  id bigint NOT NULL,\n  kind character varying(16) NOT NULL,\n  rank bigint NOT NULL,\n  title character varying,\n  body character varying,\n  tags character varying[],\n  weight double precision,\n  title_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(title)) STORED HIDDEN,\n  body_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(body, language_tag => 'en-us'::text)) STORED HIDDEN,\n  tags_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(tags)) STORED HIDDEN,\n  title_substr spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_substring(title, ngram_size_max => '4'::bigint, ngram_size_min => '2'::bigint)) STORED HIDDEN,\n  PRIMARY KEY(id)\n)"
+  "CREATE SEARCH INDEX docs_search ON docs(title_tokens, body_tokens, tags_tokens, title_substr) INCLUDE (weight)"
 
 case search_index_unknown_option
 ddl:
@@ -161,18 +201,26 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: Invalid search index option 'nosuch_option' in <CREATE SEARCH INDEX> statement.
+expect@spanner:
+  same
 
 case search_index_on_non_tokenlist
 ddl:
   CREATE SEARCH INDEX docs_bad ON docs(title)
 expect:
   ok
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Search Index docs_bad must be indexed on TOKENLIST columns but it is defined on title which is of type STRING.
 
 case search_index_missing_column
 ddl:
   CREATE SEARCH INDEX docs_bad ON docs(nosuch_tokens)
 expect:
   error: INVALID_ARGUMENT
+  message: Index docs_bad specifies key column nosuch_tokens which does not exist in the index's base table.
+expect@spanner:
+  error: FAILED_PRECONDITION
   message: Index docs_bad specifies key column nosuch_tokens which does not exist in the index's base table.
 
 case search_index_missing_table
@@ -181,6 +229,8 @@ ddl:
 expect:
   error: NOT_FOUND
   message: Table not found: nosuch
+expect@spanner:
+  same
 
 case search_index_duplicate_name
 ddl:
@@ -188,6 +238,8 @@ ddl:
 expect:
   error: FAILED_PRECONDITION
   message: Duplicate name in schema: docs_search.
+expect@spanner:
+  same
 
 case search_index_order_by_nullable
 ddl:
@@ -195,6 +247,9 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: Column weight in search index docs_bad must be NOT NULL.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Column weight in search index docs_bad has invalid column type. Only integer type is supported in ORDER BY clause.
 
 case search_index_interleave
 ddl:
@@ -209,21 +264,33 @@ ddl:
 expect:
   error: FAILED_PRECONDITION
   message: Index notes_search references parent key column id with incorrect type TOKENLIST (should be INT64).
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Uniform sharding search index notes_search is not allowed to interleave in top level table docs.
 get_ddl
 expect:
   statements:
   "CREATE TABLE docs (\n  id bigint NOT NULL,\n  kind character varying(16) NOT NULL,\n  rank bigint NOT NULL,\n  title character varying,\n  body character varying,\n  tags character varying[],\n  weight double precision,\n  title_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(title)) STORED HIDDEN,\n  body_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(body, language_tag => 'en-us'::text)) STORED HIDDEN,\n  tags_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(tags)) STORED HIDDEN,\n  title_substr spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_substring(title, ngram_size_max => '4'::bigint, ngram_size_min => '2'::bigint)) STORED HIDDEN,\n  PRIMARY KEY(id)\n)"
   "CREATE INDEX docs_search ON docs (title_tokens NULLS FIRST, body_tokens NULLS FIRST, tags_tokens NULLS FIRST, title_substr NULLS FIRST) INCLUDE (weight)"
+expect@spanner:
+  statements:
+  "CREATE TABLE docs (\n  id bigint NOT NULL,\n  kind character varying(16) NOT NULL,\n  rank bigint NOT NULL,\n  title character varying,\n  body character varying,\n  tags character varying[],\n  weight double precision,\n  title_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(title)) STORED HIDDEN,\n  body_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(body, language_tag => 'en-us'::text)) STORED HIDDEN,\n  tags_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(tags)) STORED HIDDEN,\n  title_substr spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_substring(title, ngram_size_max => '4'::bigint, ngram_size_min => '2'::bigint)) STORED HIDDEN,\n  PRIMARY KEY(id)\n)"
+  "CREATE SEARCH INDEX docs_search ON docs(title_tokens, body_tokens, tags_tokens, title_substr) INCLUDE (weight)"
+  "CREATE TABLE notes (\n  id bigint NOT NULL,\n  note_id bigint NOT NULL,\n  note character varying,\n  note_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(note)) STORED HIDDEN,\n  PRIMARY KEY(id, note_id)\n) INTERLEAVE IN PARENT docs ON DELETE CASCADE"
 
 case drop_search_index
 ddl:
   DROP SEARCH INDEX docs_search
 expect:
   ok
+expect@spanner:
+  same
 get_ddl
 expect:
   statements:
   "CREATE TABLE docs (\n  id bigint NOT NULL,\n  kind character varying(16) NOT NULL,\n  rank bigint NOT NULL,\n  title character varying,\n  body character varying,\n  tags character varying[],\n  weight double precision,\n  title_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(title)) STORED HIDDEN,\n  body_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(body, language_tag => 'en-us'::text)) STORED HIDDEN,\n  tags_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(tags)) STORED HIDDEN,\n  title_substr spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_substring(title, ngram_size_max => '4'::bigint, ngram_size_min => '2'::bigint)) STORED HIDDEN,\n  PRIMARY KEY(id)\n)"
+expect@spanner:
+  same
 
 case drop_search_index_if_exists
 ddl:
@@ -231,10 +298,14 @@ ddl:
   DROP SEARCH INDEX IF EXISTS docs_search
 expect:
   ok
+expect@spanner:
+  same
 get_ddl
 expect:
   statements:
   "CREATE TABLE docs (\n  id bigint NOT NULL,\n  kind character varying(16) NOT NULL,\n  rank bigint NOT NULL,\n  title character varying,\n  body character varying,\n  tags character varying[],\n  weight double precision,\n  title_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(title)) STORED HIDDEN,\n  body_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(body, language_tag => 'en-us'::text)) STORED HIDDEN,\n  tags_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(tags)) STORED HIDDEN,\n  title_substr spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_substring(title, ngram_size_max => '4'::bigint, ngram_size_min => '2'::bigint)) STORED HIDDEN,\n  PRIMARY KEY(id)\n)"
+expect@spanner:
+  same
 
 case drop_search_index_missing
 ddl:
@@ -242,12 +313,16 @@ ddl:
 expect:
   error: NOT_FOUND
   message: Index not found: nosuch
+expect@spanner:
+  same
 
 case drop_search_index_with_drop_index
 ddl:
   DROP INDEX docs_search
 expect:
   ok
+expect@spanner:
+  same
 
 case drop_index_with_drop_search_index
 ddl:
@@ -256,12 +331,17 @@ ddl:
 expect:
   error: NOT_FOUND
   message: Index not found: docs_by_rank
+expect@spanner:
+  same
 
 case drop_indexed_tokenlist_column
 ddl:
   ALTER TABLE docs DROP COLUMN title_tokens
 expect:
   error: FAILED_PRECONDITION
+  message: Cannot drop column title_tokens from table docs because it is used by index docs_search.
+expect@spanner:
+  error: INVALID_ARGUMENT
   message: Cannot drop column title_tokens from table docs because it is used by index docs_search.
 
 case drop_table_with_search_index
@@ -270,6 +350,8 @@ ddl:
 expect:
   error: FAILED_PRECONDITION
   message: Cannot drop table docs with indices: docs_search.
+expect@spanner:
+  same
 
 case drop_source_column
 ddl:
@@ -277,6 +359,9 @@ ddl:
 expect:
   error: FAILED_PRECONDITION
   message: Cannot drop column `title` from table `docs` because it is referenced by generated column `title_tokens`.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot drop column `title` from table `docs` because it is referenced by generated column `title_substr`.
 
 case information_schema_columns
 query:
@@ -294,6 +379,8 @@ expect:
   ["body_tokens","9","YES","spanner.tokenlist","spanner.tokenlist","ALWAYS","spanner.tokenize_fulltext(body, language_tag => 'en-us'::text)","YES","YES"]
   ["tags_tokens","10","YES","spanner.tokenlist","spanner.tokenlist","ALWAYS","spanner.tokenize_fulltext(tags)","YES","YES"]
   ["title_substr","11","YES","spanner.tokenlist","spanner.tokenlist","ALWAYS","spanner.tokenize_substring(title, ngram_size_max => '4'::bigint, ngram_size_min => '2'::bigint)","YES","YES"]
+expect@spanner:
+  same
 
 case information_schema_indexes
 query:
@@ -302,6 +389,8 @@ expect:
   columns: table_name STRING, index_name STRING, index_type STRING, parent_table_name STRING, is_unique STRING, is_null_filtered STRING, index_state STRING, spanner_is_managed STRING, filter STRING
   ["docs","PRIMARY_KEY","PRIMARY_KEY","","YES","NO",null,"NO",null]
   ["docs","docs_search","SEARCH","","YES","NO","READ_WRITE","NO",null]
+expect@spanner:
+  same
 
 case information_schema_index_columns
 query:
@@ -314,6 +403,14 @@ expect:
   ["docs","docs_search","SEARCH","title_substr","4",null,"YES","spanner.tokenlist"]
   ["docs","docs_search","SEARCH","title_tokens","1",null,"YES","spanner.tokenlist"]
   ["docs","docs_search","INDEX","weight",null,null,"YES","double precision"]
+expect@spanner:
+  columns: table_name STRING, index_name STRING, index_type STRING, column_name STRING, ordinal_position INT64, column_ordering STRING, is_nullable STRING, spanner_type STRING
+  ["docs","PRIMARY_KEY","PRIMARY_KEY","id","1","ASC","NO","bigint"]
+  ["docs","docs_search","SEARCH","body_tokens","2",null,"YES","spanner.tokenlist"]
+  ["docs","docs_search","SEARCH","tags_tokens","3",null,"YES","spanner.tokenlist"]
+  ["docs","docs_search","SEARCH","title_substr","4",null,"YES","spanner.tokenlist"]
+  ["docs","docs_search","SEARCH","title_tokens","1",null,"YES","spanner.tokenlist"]
+  ["docs","docs_search","SEARCH","weight",null,null,"YES","double precision"]
 
 case information_schema_all_clauses
 ddl:
@@ -325,6 +422,8 @@ expect:
   ["PRIMARY_KEY","PRIMARY_KEY","NO",null]
   ["docs_by_kind","SEARCH","NO","title IS NOT NULL"]
   ["docs_search","SEARCH","NO",null]
+expect@spanner:
+  same
 query:
   SELECT index_name, column_name, ordinal_position, column_ordering, is_nullable, spanner_type FROM information_schema.index_columns WHERE table_schema = 'public' ORDER BY index_name, column_name
 expect:
@@ -339,6 +438,8 @@ expect:
   ["docs_search","title_substr","4",null,"YES","spanner.tokenlist"]
   ["docs_search","title_tokens","1",null,"YES","spanner.tokenlist"]
   ["docs_search","weight",null,null,"YES","double precision"]
+expect@spanner:
+  same
 
 case information_schema_index_options
 query:
@@ -346,6 +447,8 @@ query:
 expect:
   error: INVALID_ARGUMENT
   message: relation "information_schema.index_options" does not exist
+expect@spanner:
+  columns: table_catalog STRING, table_schema STRING, table_name STRING, index_name STRING, index_type STRING, option_name STRING, option_type STRING, option_value STRING
 
 case pg_catalog_attributes
 query:
@@ -363,6 +466,8 @@ expect:
   ["body_tokens","50001","9",false,true,null,null]
   ["tags_tokens","50001","10",false,true,null,null]
   ["title_substr","50001","11",false,true,null,null]
+expect@spanner:
+  same
 
 case pg_catalog_classes
 query:
@@ -371,6 +476,8 @@ expect:
   columns: relname STRING, relkind STRING, relam PG_OID, relhasindex BOOL, relnatts INT64
   ["PK_docs","i","75002",false,"1"]
   ["docs","r","75001",true,"11"]
+expect@spanner:
+  same
 
 case pg_catalog_index
 query:
@@ -378,6 +485,8 @@ query:
 expect:
   columns: tab STRING, idx STRING, indnatts INT64, indnkeyatts INT64, indisunique BOOL, indisprimary BOOL, indkey ARRAY<INT64>
   ["docs","PK_docs","1","1",true,true,["1"]]
+expect@spanner:
+  same
 
 case pg_catalog_tokenlist_type
 query:
@@ -386,6 +495,8 @@ expect:
   columns: oid PG_OID, typname STRING, typlen INT64, typtype STRING, typcategory STRING
   ["50001","tokenlist","-1","b","X"]
   ["50002","_tokenlist","-1","b","A"]
+expect@spanner:
+  same
 
 case select_hidden_tokenlist
 query:
@@ -393,6 +504,8 @@ query:
 expect:
   error: INVALID_ARGUMENT
   message~: ^TOKENLIST is an internal-only type and cannot be returned to the user by SQL query\.; when converting column title_tokens of type 0x[0-9a-f]+ at position 0 in row cursor$
+expect@spanner:
+  columns: title_tokens TYPE_CODE_UNSPECIFIED
 
 case select_star_skips_hidden
 insert docs cols=id,kind,rank,title:
@@ -402,6 +515,8 @@ query:
 expect:
   columns: id INT64, kind STRING, rank INT64, title STRING, body STRING, tags ARRAY<STRING>, weight FLOAT64
   ["1","news","1","Acme",null,null,null]
+expect@spanner:
+  same
 
 case write_tokenlist_column
 insert docs cols=id,kind,rank,title_tokens:
@@ -409,3 +524,105 @@ insert docs cols=id,kind,rank,title_tokens:
 expect:
   error: FAILED_PRECONDITION
   message: Cannot write into generated column `docs.title_tokens`.
+expect@spanner:
+  error: INTERNAL
+  message: Internal error encountered.
+
+# The clauses of search_index_all_clauses without disable_automatic_uid_column, which Cloud
+# Spanner refuses for now.
+case search_index_clauses_with_uid
+ddl:
+  CREATE SEARCH INDEX docs_by_kind ON docs(body_tokens) INCLUDE (title) PARTITION BY kind ORDER BY rank DESC WHERE title IS NOT NULL WITH (sort_order_sharding = true)
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE docs (\n  id bigint NOT NULL,\n  kind character varying(16) NOT NULL,\n  rank bigint NOT NULL,\n  title character varying,\n  body character varying,\n  tags character varying[],\n  weight double precision,\n  title_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(title)) STORED HIDDEN,\n  body_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(body, language_tag => 'en-us'::text)) STORED HIDDEN,\n  tags_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(tags)) STORED HIDDEN,\n  title_substr spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_substring(title, ngram_size_max => '4'::bigint, ngram_size_min => '2'::bigint)) STORED HIDDEN,\n  PRIMARY KEY(id)\n)"
+  "CREATE INDEX docs_by_kind ON docs (body_tokens NULLS FIRST) INCLUDE (title) WHERE (title IS NOT NULL)"
+  "CREATE INDEX docs_search ON docs (title_tokens NULLS FIRST, body_tokens NULLS FIRST, tags_tokens NULLS FIRST, title_substr NULLS FIRST) INCLUDE (weight)"
+expect@spanner:
+  statements:
+  "CREATE TABLE docs (\n  id bigint NOT NULL,\n  kind character varying(16) NOT NULL,\n  rank bigint NOT NULL,\n  title character varying,\n  body character varying,\n  tags character varying[],\n  weight double precision,\n  title_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(title)) STORED HIDDEN,\n  body_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(body, language_tag => 'en-us'::text)) STORED HIDDEN,\n  tags_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(tags)) STORED HIDDEN,\n  title_substr spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_substring(title, ngram_size_max => '4'::bigint, ngram_size_min => '2'::bigint)) STORED HIDDEN,\n  PRIMARY KEY(id)\n)"
+  "CREATE SEARCH INDEX docs_by_kind ON docs(body_tokens) INCLUDE (title) PARTITION BY kind ORDER BY rank DESC WHERE title IS NOT NULL WITH (sort_order_sharding = true)"
+  "CREATE SEARCH INDEX docs_search ON docs(title_tokens, body_tokens, tags_tokens, title_substr) INCLUDE (weight)"
+
+case search_index_interleave_sorted
+ddl:
+  CREATE TABLE notes (
+    id bigint NOT NULL,
+    note_id bigint NOT NULL,
+    note varchar,
+    note_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(note)) STORED HIDDEN,
+    PRIMARY KEY (id, note_id)
+  ) INTERLEAVE IN PARENT docs ON DELETE CASCADE;
+  CREATE SEARCH INDEX notes_search ON notes(note_tokens) PARTITION BY id INTERLEAVE IN docs WITH (sort_order_sharding = true)
+expect:
+  error: FAILED_PRECONDITION
+  message: Index notes_search references parent key column id with incorrect type TOKENLIST (should be INT64).
+expect@spanner:
+  ok
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE docs (\n  id bigint NOT NULL,\n  kind character varying(16) NOT NULL,\n  rank bigint NOT NULL,\n  title character varying,\n  body character varying,\n  tags character varying[],\n  weight double precision,\n  title_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(title)) STORED HIDDEN,\n  body_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(body, language_tag => 'en-us'::text)) STORED HIDDEN,\n  tags_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(tags)) STORED HIDDEN,\n  title_substr spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_substring(title, ngram_size_max => '4'::bigint, ngram_size_min => '2'::bigint)) STORED HIDDEN,\n  PRIMARY KEY(id)\n)"
+  "CREATE INDEX docs_search ON docs (title_tokens NULLS FIRST, body_tokens NULLS FIRST, tags_tokens NULLS FIRST, title_substr NULLS FIRST) INCLUDE (weight)"
+expect@spanner:
+  statements:
+  "CREATE TABLE docs (\n  id bigint NOT NULL,\n  kind character varying(16) NOT NULL,\n  rank bigint NOT NULL,\n  title character varying,\n  body character varying,\n  tags character varying[],\n  weight double precision,\n  title_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(title)) STORED HIDDEN,\n  body_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(body, language_tag => 'en-us'::text)) STORED HIDDEN,\n  tags_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(tags)) STORED HIDDEN,\n  title_substr spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_substring(title, ngram_size_max => '4'::bigint, ngram_size_min => '2'::bigint)) STORED HIDDEN,\n  PRIMARY KEY(id)\n)"
+  "CREATE SEARCH INDEX docs_search ON docs(title_tokens, body_tokens, tags_tokens, title_substr) INCLUDE (weight)"
+  "CREATE TABLE notes (\n  id bigint NOT NULL,\n  note_id bigint NOT NULL,\n  note character varying,\n  note_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(note)) STORED HIDDEN,\n  PRIMARY KEY(id, note_id)\n) INTERLEAVE IN PARENT docs ON DELETE CASCADE"
+  "CREATE SEARCH INDEX notes_search ON notes(note_tokens) PARTITION BY id INTERLEAVE IN docs WITH (sort_order_sharding = true)"
+
+# Which generated column the error names when two read the dropped column.
+case drop_source_column_two_readers
+ddl:
+  CREATE TABLE pair (
+    id bigint NOT NULL,
+    words varchar,
+    a_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(words)) STORED HIDDEN,
+    z_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_substring(words)) STORED HIDDEN,
+    PRIMARY KEY (id)
+  );
+  ALTER TABLE pair DROP COLUMN words
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot drop column `words` from table `pair` because it is referenced by generated column `a_tokens`.
+expect@spanner:
+  same
+
+case drop_source_column_two_readers_reversed
+ddl:
+  CREATE TABLE pair (
+    id bigint NOT NULL,
+    words varchar,
+    z_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(words)) STORED HIDDEN,
+    a_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_substring(words)) STORED HIDDEN,
+    PRIMARY KEY (id)
+  );
+  ALTER TABLE pair DROP COLUMN words
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot drop column `words` from table `pair` because it is referenced by generated column `z_tokens`.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot drop column `words` from table `pair` because it is referenced by generated column `a_tokens`.
+
+case drop_source_column_plain_readers
+ddl:
+  CREATE TABLE pair (
+    id bigint NOT NULL,
+    words varchar,
+    z_len bigint GENERATED ALWAYS AS (length(words)) STORED,
+    a_len bigint GENERATED ALWAYS AS (length(words)) STORED,
+    PRIMARY KEY (id)
+  );
+  ALTER TABLE pair DROP COLUMN words
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot drop column `words` from table `pair` because it is referenced by generated column `z_len`.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot drop column `words` from table `pair` because it is referenced by generated column `a_len`.

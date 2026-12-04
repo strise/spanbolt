@@ -64,6 +64,8 @@ query:
 expect:
   columns: id INT64
   ["1"]
+expect@spanner:
+  same
 
 case search_phrase
 query:
@@ -80,6 +82,8 @@ query:
 expect:
   columns: id INT64
   ["1"]
+expect@spanner:
+  same
 
 case search_named_args
 query:
@@ -88,6 +92,8 @@ expect:
   columns: id INT64
   ["1"]
   ["2"]
+expect@spanner:
+  same
 
 case search_dialect_words
 query:
@@ -103,6 +109,8 @@ query:
 expect:
   columns: id INT64
   ["3"]
+expect@spanner:
+  same
 
 case search_with_filter
 query:
@@ -111,6 +119,8 @@ expect:
   columns: id INT64
   ["1"]
   ["2"]
+expect@spanner:
+  same
 
 case search_force_index
 query:
@@ -129,6 +139,9 @@ expect:
   columns: id INT64
   ["1"]
   ["2"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SEARCH is not supported in this query. Possible reasons are: There is no appropriate search index to use, or the function is used in unsupported query shapes. You can get more details on why a specific search index cannot be used by adding @{force_index} hint to the query.
 
 case search_without_index
 query:
@@ -136,6 +149,9 @@ query:
 expect:
   columns: id INT64
   ["1"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SEARCH is not supported in this query. Possible reasons are: There is no appropriate search index to use, or the function is used in unsupported query shapes. You can get more details on why a specific search index cannot be used by adding @{force_index} hint to the query.
 
 case search_in_select_list
 query:
@@ -146,6 +162,9 @@ expect:
   ["2",true]
   ["3",false]
   ["4",false]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The function SEARCH can only be used in a WHERE clause.
 
 case search_on_text
 query:
@@ -163,12 +182,17 @@ query:
 expect:
   error: INVALID_ARGUMENT
   message: [ERROR] function spanner.search(tokenlist) does not exist Hint: No function matches the given name and argument types. You might need to add explicit type casts.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: [ERROR] function spanner.search(spanner.tokenlist) does not exist\nHint: No function matches the given name and argument types. You might need to add explicit type casts.
 
 case search_null_query
 query:
   SELECT id FROM docs WHERE spanner.search(body_tokens, NULL)
 expect:
   columns: id INT64
+expect@spanner:
+  same
 
 case search_in_read_write_txn
 begin txn=t
@@ -177,6 +201,9 @@ query txn=t:
 expect:
   error: INVALID_ARGUMENT
   message: Invalid use of search related function: SQL Search functions are not supported for transactional queries by default
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SEARCH cannot be used in transactional queries by default.
 rollback txn=t
 
 case search_allowed_in_txn

@@ -30,10 +30,12 @@ cleanup() {
   if [ ${#NETWORKS[@]} -gt 0 ]; then docker network rm "${NETWORKS[@]}" >/dev/null 2>&1 || true; fi
 }
 trap cleanup EXIT
+# Pipes here end in readers that consume all input (grep >/dev/null, sed -n 1p), not grep -q or
+# head: under pipefail an early exit kills the producer with SIGPIPE and fails the pipeline.
 # Waits for a container's log line: <container> <regex> <what>.
 wait_log() {
   for _ in $(seq 1 300); do
-    if docker logs "$1" 2>&1 | grep -Eq "$2"; then return; fi
+    if docker logs "$1" 2>&1 | grep -E "$2" >/dev/null; then return; fi
     sleep 0.1
   done
   docker logs "$1"
@@ -48,10 +50,10 @@ if [ -z "${SMOKE_GRPC:-}" ]; then
   CONTAINER_STARTED=1
   # The same wait Testcontainers' SpannerEmulatorContainer uses.
   for _ in $(seq 1 300); do
-    if docker logs "$CONTAINER" 2>&1 | grep -Eq 'Cloud Spanner emulator running\.'; then break; fi
+    if docker logs "$CONTAINER" 2>&1 | grep -E 'Cloud Spanner emulator running\.' >/dev/null; then break; fi
     sleep 0.02
   done
-  docker logs "$CONTAINER" 2>&1 | grep -Eq 'Cloud Spanner emulator running\.' \
+  docker logs "$CONTAINER" 2>&1 | grep -E 'Cloud Spanner emulator running\.' >/dev/null \
     || { docker logs "$CONTAINER"; fail "no ready line"; }
   t1=$(python3 -c 'import time; print(time.time())')
   python3 -c "print(f'container start to ready line: {($t1 - $t0) * 1000:.0f} ms')"
@@ -65,8 +67,8 @@ if [ -z "${SMOKE_GRPC:-}" ]; then
   done
   rm -rf "$lic"
   echo "ok"
-  SMOKE_GRPC="127.0.0.1:$(docker port "$CONTAINER" 9010/tcp | head -1 | cut -d: -f2)"
-  SMOKE_REST="127.0.0.1:$(docker port "$CONTAINER" 9020/tcp | head -1 | cut -d: -f2)"
+  SMOKE_GRPC="127.0.0.1:$(docker port "$CONTAINER" 9010/tcp | sed -n 1p | cut -d: -f2)"
+  SMOKE_REST="127.0.0.1:$(docker port "$CONTAINER" 9020/tcp | sed -n 1p | cut -d: -f2)"
 fi
 REST="http://${SMOKE_REST:?set SMOKE_REST with SMOKE_GRPC}/v1"
 echo "gRPC $SMOKE_GRPC, REST $REST"
@@ -140,10 +142,10 @@ call POST "$SESSION:executeSql" '{"sql": "SELECT Id, Name FROM Smoke ORDER BY Id
 resp=$(curl -s -w '\n%{http_code}' -X POST "$REST/$SESSION:executeSql" -H 'Content-Type: application/json' -d '{"sql": "SELECT * FROM Nope"}')
 code=$(echo "$resp" | tail -1)
 [ "${code:0:1}" != 2 ] || fail "bad query gave HTTP $code"
-echo "$resp" | head -1 | python3 -c "import sys,json; e=json.load(sys.stdin); assert isinstance(e['code'], int), e; print('bad query -> HTTP $code', e)"
+echo "$resp" | sed -n 1p | python3 -c "import sys,json; e=json.load(sys.stdin); assert isinstance(e['code'], int), e; print('bad query -> HTTP $code', e)"
 resp=$(curl -s -w '\n%{http_code}' "$REST/projects/$PROJECT/instances/missing")
-echo "$resp" | tail -1 | grep -q 404 || fail "missing instance: $resp"
-echo "$resp" | head -1 | python3 -c "import sys,json; e=json.load(sys.stdin); assert e['code']==5 and e['details'][0]['@type'].endswith('ResourceInfo'), e; print('missing instance -> HTTP 404 with ResourceInfo')"
+echo "$resp" | tail -1 | grep 404 >/dev/null || fail "missing instance: $resp"
+echo "$resp" | sed -n 1p | python3 -c "import sys,json; e=json.load(sys.stdin); assert e['code']==5 and e['details'][0]['@type'].endswith('ResourceInfo'), e; print('missing instance -> HTTP 404 with ResourceInfo')"
 
 step "Python client (google-cloud-spanner)"
 SPANNER_EMULATOR_HOST="$SMOKE_GRPC" python3 - "$PROJECT" "$INSTANCE" <<'EOF'
@@ -198,11 +200,11 @@ if [ "${SMOKE_PGADAPTER:-1}" != 0 ]; then
       "$PGADAPTER_IMAGE" "${pga_args[@]}" -e "host.docker.internal:${SMOKE_GRPC##*:}" >/dev/null
   fi
   for _ in $(seq 1 300); do
-    if docker logs "$PGA" 2>&1 | grep -q 'Server started on port'; then break; fi
+    if docker logs "$PGA" 2>&1 | grep 'Server started on port' >/dev/null; then break; fi
     sleep 0.1
   done
-  docker logs "$PGA" 2>&1 | grep -q 'Server started on port' || { docker logs "$PGA"; fail "PGAdapter did not start"; }
-  PGPORT=$(docker port "$PGA" 5432/tcp | head -1 | cut -d: -f2)
+  docker logs "$PGA" 2>&1 | grep 'Server started on port' >/dev/null || { docker logs "$PGA"; fail "PGAdapter did not start"; }
+  PGPORT=$(docker port "$PGA" 5432/tcp | sed -n 1p | cut -d: -f2)
   pg() { PGPASSWORD=smoke psql -X -q -v ON_ERROR_STOP=1 -At -h 127.0.0.1 -p "$PGPORT" -U smoke -d pgsmoke "$@"; }
   expect() { # <expected output> <what>; stdin: the psql output
     local got; got=$(cat)
@@ -237,9 +239,9 @@ score|numeric
 info|jsonb
 born|date
 tags|character varying[]' "information_schema"
-  pg -c '\d singers' | grep -q '^score|numeric|' || fail "psql \\d singers: $(pg -c '\d singers')"
+  pg -c '\d singers' | grep '^score|numeric|' >/dev/null || fail "psql \\d singers: $(pg -c '\d singers')"
   echo "psql \\d: ok"
-  pg -c "SHOW DATABASE DDL" | grep -q 'CREATE INDEX singers_by_name ON singers' || fail "SHOW DATABASE DDL"
+  pg -c "SHOW DATABASE DDL" | grep 'CREATE INDEX singers_by_name ON singers' >/dev/null || fail "SHOW DATABASE DDL"
   echo "SHOW DATABASE DDL: ok"
 
   # The seven psql scenarios of #231 (scripts/pgadapter-psql.sh), in both server modes: the image
@@ -252,7 +254,7 @@ tags|character varying[]' "information_schema"
     docker run -d --name "$pga" "$@" -p "127.0.0.1::5432" "$PGADAPTER_IMAGE" \
       -p "$PROJECT" -i test-instance -r autoConfigEmulator=true -x -e "$target" >/dev/null
     wait_log "$pga" 'Server started on port' "PGAdapter ($mode) did not start"
-    scripts/pgadapter-psql.sh "127.0.0.1:$(docker port "$pga" 5432/tcp | head -1 | cut -d: -f2)" "$mode"
+    scripts/pgadapter-psql.sh "127.0.0.1:$(docker port "$pga" 5432/tcp | sed -n 1p | cut -d: -f2)" "$mode"
   }
   if [ -n "${CONTAINER_STARTED:-}" ]; then
     step "psql scenarios through PGAdapter (production mode)"

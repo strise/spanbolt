@@ -1188,21 +1188,16 @@ impl Writer {
                                     ),
                                 ));
                             }
-                            // Otherwise the duplicate is the last entry with this key written in
-                            // the transaction.
-                            let dup = self
-                                .deferred
-                                .iter()
-                                .rev()
-                                .find_map(|d| match d {
-                                    Deferred::Unique { ix: i, key: k, .. }
-                                        if i == ix && k.starts_with(p) =>
-                                    {
-                                        entries.get(&**k)
-                                    }
-                                    _ => None,
-                                })
-                                .unwrap_or(row);
+                            // Otherwise the rows clashing were all written by this statement, and
+                            // the duplicate is the second in primary key order, whatever order
+                            // the statement wrote them in.
+                            let dup = entries
+                                .range::<_, [u8]>((
+                                    std::ops::Bound::Included(p),
+                                    std::ops::Bound::Excluded(&end[..]),
+                                ))
+                                .nth(1)
+                                .map_or(row, |(_, other)| other);
                             return Err(Error::constraint(
                                 Code::AlreadyExists,
                                 format!(

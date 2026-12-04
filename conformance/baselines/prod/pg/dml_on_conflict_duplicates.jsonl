@@ -1,0 +1,8 @@
+{"name":"pg/dml_on_conflict_duplicates/key_target_shared_unique_key","status":"pass"}
+{"name":"pg/dml_on_conflict_duplicates/no_target_first_in_key_order","status":"pass"}
+{"name":"pg/dml_on_conflict_duplicates/no_target_last_in_key_order","status":"pass"}
+{"name":"pg/dml_on_conflict_duplicates/no_target_null_keys","status":"pass"}
+{"name":"pg/dml_on_conflict_duplicates/no_target_nullable_shared_key","status":"pass"}
+{"name":"pg/dml_on_conflict_duplicates/no_target_returning","status":"pass"}
+{"name":"pg/dml_on_conflict_duplicates/no_target_skipped_row_first","status":"pass"}
+{"name":"pg/dml_on_conflict_duplicates/no_target_skipped_row_last","status":"pass"}

@@ -39,8 +39,8 @@
 {"name":"sql/dml_on_conflict/unique_constraint","status":"pass"}
 {"name":"sql/dml_on_conflict/unique_existing_null_key","status":"pass"}
 {"name":"sql/dml_on_conflict/unique_no_target","status":"pass"}
-{"name":"sql/dml_on_conflict/unique_shared_key_in_statement","status":"unimplemented","detail":"line 373: UNIMPLEMENTED: ON CONFLICT DO NOTHING with two rows that have the same key in unique index U1ByU is not supported by spanbolt yet."}
-{"name":"sql/dml_on_conflict/unique_shared_key_with_skipped_row","status":"unimplemented","detail":"line 390: UNIMPLEMENTED: ON CONFLICT DO NOTHING with two rows that have the same key in unique index U1ByU is not supported by spanbolt yet."}
-{"name":"sql/dml_on_conflict/unique_shared_null_key_in_statement","status":"unimplemented","detail":"line 381: UNIMPLEMENTED: ON CONFLICT DO NOTHING with two rows that have the same key in unique index U1ByU is not supported by spanbolt yet."}
+{"name":"sql/dml_on_conflict/unique_shared_key_in_statement","status":"pass"}
+{"name":"sql/dml_on_conflict/unique_shared_key_with_skipped_row","status":"pass"}
+{"name":"sql/dml_on_conflict/unique_shared_null_key_in_statement","status":"pass"}
 {"name":"sql/dml_on_conflict/unique_target","status":"pass"}
 {"name":"sql/dml_on_conflict/unique_violation_key_target","status":"pass"}

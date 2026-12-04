@@ -152,6 +152,8 @@ pub struct Emulator {
     pub sql: Arc<dyn SqlEngine>,
     /// Follow the emulator's errors instead of production Spanner's (`--emulator-compat`).
     pub emulator_compat: bool,
+    /// Byte budget of each database's change stream records (`--change-stream-memory-mb`).
+    pub change_log_bytes: usize,
 }
 
 /// The most operations kept; past it the oldest go first. Every spanbolt operation is done when it
@@ -267,6 +269,7 @@ impl Emulator {
             id_salt: salt.wrapping_mul(0x9E37_79B9_7F4A_7C15),
             sql,
             emulator_compat: false,
+            change_log_bytes: spanbolt_txn::DEFAULT_CHANGE_LOG_BYTES,
         }
     }
 
@@ -439,7 +442,7 @@ impl Emulator {
     pub fn new_database(&self, schema: Schema) -> Result<Database, Status> {
         let mut state = DbState::new(schema).map_err(to_status)?;
         state.prod_messages = !self.emulator_compat;
-        Ok(Database::new(self.clock.clone(), state))
+        Ok(Database::new(self.clock.clone(), state).with_change_log_budget(self.change_log_bytes))
     }
 
     // ---- sessions ----
@@ -700,7 +703,8 @@ impl Emulator {
                     state: Arc::new(state),
                 });
                 let db = Database::at_version(self.clock.clone(), version)
-                    .with_sequences(Sequences::from_entries(d.sequences));
+                    .with_sequences(Sequences::from_entries(d.sequences))
+                    .with_change_log_budget(self.change_log_bytes);
                 dbs.insert(
                     id,
                     Arc::new(DatabaseEntry {

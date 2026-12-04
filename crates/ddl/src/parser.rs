@@ -1753,6 +1753,36 @@ impl ChangeStream {
         }
     }
 
+    /// What the stream tracks of `table`: `None` if nothing, `Some(None)` every column,
+    /// `Some(Some(cols))` its key and `cols`.
+    pub fn tracked_columns(&self, table: &str) -> Option<Option<&[String]>> {
+        match &self.target {
+            CsTarget::None => None,
+            CsTarget::All => Some(None),
+            CsTarget::Tables(ts) => ts
+                .iter()
+                .find(|(t, _)| t.eq_ignore_ascii_case(table))
+                .map(|(_, cols)| cols.as_deref()),
+        }
+    }
+
+    /// The value of option `key`, unquoted, if set to a string.
+    pub fn option(&self, key: &str) -> Option<String> {
+        self.options
+            .iter()
+            .find(|(k, _)| k == key)
+            .and_then(|(_, v)| crate::apply::unquote(v))
+    }
+
+    /// How long its records stay readable: `retention_period`, else Spanner's default of a day.
+    pub fn retention(&self) -> std::time::Duration {
+        let secs = self
+            .option("retention_period")
+            .and_then(|v| crate::apply::duration_secs(&v))
+            .unwrap_or(86_400);
+        std::time::Duration::from_secs(secs)
+    }
+
     /// The target after `FOR`, as written; `None` without one.
     fn target_sql(&self) -> Option<String> {
         match &self.target {

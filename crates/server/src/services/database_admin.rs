@@ -131,7 +131,7 @@ pub fn apply_ddl(
             .with_schema_drawing(schema, now, draws)
             .map_err(|e| DdlFailure::Data(i, to_status(e)))?;
         for check in &checks {
-            next.run_data_check(check)
+            next.run_data_check(check, now)
                 .map_err(|e| DdlFailure::Data(i, to_status(e)))?;
         }
         migrated = next;
@@ -917,10 +917,9 @@ impl DatabaseAdmin for DatabaseAdminService {
         }
         let mut schema_error: Option<Status> = None;
         let mut op_error: Option<(usize, Status)> = None;
-        let now = self.emu.clock.now();
         let descriptors = Arc::new(req.proto_descriptors.clone());
         let draws = entry.db.draws();
-        let result = entry.db.update_state(|s| {
+        let result = entry.db.update_state(|s, now| {
             let (mut keep, mut status) = match apply_ddl(
                 s,
                 &entry.name,

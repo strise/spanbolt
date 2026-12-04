@@ -1354,7 +1354,7 @@ fn run_upsert(
         }
     }
     if !muts.is_empty() {
-        rw.apply_dml_checked(muts, check, !partitioned)?;
+        rw.apply_dml_checked(muts, cx.now, check, !partitioned)?;
     }
     Ok(count)
 }
@@ -1552,6 +1552,7 @@ pub fn execute(
                                 rows: kept_rows,
                                 commit_ts_cells: kept_cells,
                             }],
+                            cx.now,
                             &check,
                             !partitioned,
                         )?;
@@ -1575,7 +1576,7 @@ pub fn execute(
                             commit_ts_cells: cells,
                         });
                     }
-                    rw.apply_dml_checked(muts, &check, !partitioned)?;
+                    rw.apply_dml_checked(muts, cx.now, &check, !partitioned)?;
                 }
             }
         }
@@ -1627,6 +1628,7 @@ pub fn execute(
                         rows,
                         commit_ts_cells: ts_cells,
                     }],
+                    cx.now,
                     &check,
                     !partitioned,
                 )?;
@@ -1642,6 +1644,7 @@ pub fn execute(
                         table: d.table,
                         keys: KeySet::keys(keys),
                     }],
+                    cx.now,
                     &check,
                     !partitioned,
                 )?;

@@ -1079,7 +1079,7 @@ impl Engine {
                     &p,
                     &params,
                     None,
-                    db.clock().now(),
+                    db.clock().statement_ts(),
                     database_id(&req.session),
                     mode,
                     sink,

@@ -649,10 +649,10 @@ fn schema_change_abort_names_the_change() {
     let muts = [put(&db, 1, "x")];
     let ddl = "ALTER DATABASE db SET OPTIONS (version_retention_period = '2h')";
     let ts = db
-        .update_state(|s| {
+        .update_state(|s, now| {
             let mut sch = (*s.schema).clone();
             sch.version += 1;
-            Ok((s.with_schema(sch)?, ddl.to_string()))
+            Ok((s.with_schema_at(sch, now)?, ddl.to_string()))
         })
         .unwrap_or_else(|e| panic!("{e}"));
     let err = a.commit(&a.catalog(), &muts).err();

@@ -40,12 +40,11 @@ impl Clock {
         }
     }
 
-    /// `CURRENT_TIMESTAMP()` for a statement in a read-write transaction: every later commit
-    /// timestamp is greater, so the value can be written to a commit-timestamp column.
+    /// `CURRENT_TIMESTAMP()` for a statement, and the time DEFAULT (CURRENT_TIMESTAMP()) fills
+    /// in: a timestamp of its own on the commit clock, after every commit timestamp and read
+    /// timestamp handed out so far, and before every later commit timestamp (#330).
     pub fn statement_ts(&self) -> Timestamp {
-        let now = self.now_micros();
-        self.last_micros.fetch_max(now, Ordering::AcqRel);
-        Timestamp::from_micros(now)
+        self.next_commit_ts()
     }
 
     /// A strong read's timestamp: now, and no earlier than any commit timestamp handed out; every

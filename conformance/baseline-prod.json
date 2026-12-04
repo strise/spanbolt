@@ -323,9 +323,9 @@
     "pg": {
       "error": 0,
       "fail": 14,
-      "pass": 790,
+      "pass": 817,
       "skipped": 0,
-      "total": 804,
+      "total": 831,
       "unimplemented": 0
     },
     "pg-ddl": {
@@ -10587,7 +10587,7 @@
       ]
     },
     {
-      "detail": "line 208:\n  rows (unordered): expected 4, got 4\n    - [\"<any>\",\"public\",\"concerts\",\"IDX_concerts_singer_id_N_E69EF1394455F7E2\",\"INDEX\",\"\",\"NO\",\"YES\",\"READ_WRITE\",\"YES\"]\n    + [\"kpz24ax1283\",\"public\",\"concerts\",\"IDX_concerts_singer_id_N_E92CCCE963BE681C\",\"INDEX\",\"\",\"NO\",\"YES\",\"READ_WRITE\",\"YES\"]",
+      "detail": "line 208:\n  rows (unordered): expected 4, got 4\n    - [\"<any>\",\"public\",\"concerts\",\"IDX_concerts_singer_id_N_E69EF1394455F7E2\",\"INDEX\",\"\",\"NO\",\"YES\",\"READ_WRITE\",\"YES\"]\n    + [\"k69p9vx1282\",\"public\",\"concerts\",\"IDX_concerts_singer_id_N_E92CCCE963BE681C\",\"INDEX\",\"\",\"NO\",\"YES\",\"READ_WRITE\",\"YES\"]",
       "name": "pg/holdout_pg_catalog/pgadapter/psql_di_and_dn",
       "status": "fail",
       "tags": [
@@ -11313,6 +11313,222 @@
       "tags": [
         "pg",
         "pg_queries"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_types/jsonb/jsonb_normalise_objects",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_types/jsonb/jsonb_normalise_scalars",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_types/jsonb/jsonb_invalid_mutations",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_types/jsonb/jsonb_array_mutation",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_types/jsonb/jsonb_params",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_types/jsonb/jsonb_dml",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_types/jsonb/jsonb_sql_null_vs_json_null",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_types/jsonb/jsonb_order_by",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_types/numeric/numeric_mutation_round_trip",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_types/numeric/numeric_invalid_mutations",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_types/numeric/numeric_array_mutation",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_types/numeric/numeric_order_nan",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_types/numeric/numeric_compare_params",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_types/numeric/numeric_distinct_group_by",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_types/numeric/numeric_params_and_literals",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_types/numeric/numeric_param_invalid",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_types/numeric/numeric_dml",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_types/numeric/numeric_unnest_order",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_types/numeric_keys/numeric_primary_key_rejected",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_types/numeric_keys/numeric_index_key_rejected",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_types/oid/oid_params",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_types/oid/oid_params_out_of_range",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_types/oid/oid_compare_and_order",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_types/round_trip/all_types_mutation_kinds",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_types/round_trip/all_types_dml_in_transaction",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_types/round_trip/storing_index_read",
+      "status": "pass",
+      "tags": [
+        "pg"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_types/round_trip/type_ddl_errors",
+      "status": "pass",
+      "tags": [
+        "pg"
       ]
     },
     {
@@ -57661,13 +57877,13 @@
       ]
     }
   ],
-  "target": "127.0.0.1:54671",
+  "target": "127.0.0.1:64461",
   "totals": {
     "error": 0,
     "fail": 81,
-    "pass": 6211,
+    "pass": 6238,
     "skipped": 24,
-    "total": 6347,
+    "total": 6374,
     "unimplemented": 31
   },
   "unimplemented": "skip"

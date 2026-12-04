@@ -1,0 +1,320 @@
+# PostgreSQL jsonb (#229): normalisation like PostgreSQL (key order, duplicate keys, whitespace,
+# numbers, escapes), arrays, parameters and the parse errors. jsonb operators and functions are #230.
+dialect: postgresql
+schema:
+  CREATE TABLE docs (
+    id bigint NOT NULL,
+    j jsonb,
+    ja jsonb[],
+    PRIMARY KEY (id)
+  )
+
+case jsonb_normalise_objects
+insert docs cols=id,j:
+  [1, "{\"b\":1,\"a\":2}"]
+  [2, "{\"a\":1,\"a\":2}"]
+  [3, "{\"aa\":1,\"b\":2,\"c\":3, \"ab\": 0, \"\": 9}"]
+  [4, "{\"x\": {\"z\": [1, 2], \"y\": null, \"x\": {\"b\":1, \"b\":{}}}}"]
+  [5, "{\"é\":1, \"z\":2, \"Z\":3}"]
+  [6, "{ }"]
+read docs cols=id,j:
+  all
+expect:
+  columns: id INT64, j PG_JSONB
+  ["1","{\"a\": 2, \"b\": 1}"]
+  ["2","{\"a\": 2}"]
+  ["3","{\"\": 9, \"b\": 2, \"c\": 3, \"aa\": 1, \"ab\": 0}"]
+  ["4","{\"x\": {\"x\": {\"b\": {}}, \"y\": null, \"z\": [1, 2]}}"]
+  ["5","{\"Z\": 3, \"z\": 2, \"é\": 1}"]
+  ["6","{}"]
+expect@spanner:
+  same
+
+case jsonb_normalise_scalars
+insert docs cols=id,j:
+  [1, "  [ 1 ,2,  3 ]  "]
+  [2, "1.0"]
+  [3, "1e2"]
+  [4, "[1.50, -0, 1E-2, -1.0e+3]"]
+  [5, "123456789012345678901234567890.12345678901234567890"]
+  [6, "null"]
+  [7, "true"]
+  [8, "\"\\u00e9 \\n \\/ \\t é \\\" \\\\\""]
+  [9, "\"\\ud83d\\ude00\""]
+  [10, "[{}, [], \"\", {\"\": null}]"]
+  [11, null]
+read docs cols=id,j:
+  all
+expect:
+  columns: id INT64, j PG_JSONB
+  ["1","[1, 2, 3]"]
+  ["2","1.0"]
+  ["3","100"]
+  ["4","[1.50, 0, 0.01, -1000]"]
+  ["5","123456789012345678901234567890.12345678901234567890"]
+  ["6","null"]
+  ["7","true"]
+  ["8","\"é \\n / \\t é \\\" \\\\\""]
+  ["9","\"😀\""]
+  ["10","[{}, [], \"\", {\"\": null}]"]
+  ["11",null]
+expect@spanner:
+  same
+
+case jsonb_invalid_mutations
+insert docs cols=id,j:
+  [1, "{a:1}"]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse {a:1} as a JSONB. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Request contains an invalid argument.
+insert docs cols=id,j:
+  [2, ""]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse as a JSONB. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Request contains an invalid argument.
+insert docs cols=id,j:
+  [3, "{} x"]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse {} x as a JSONB. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Request contains an invalid argument.
+insert docs cols=id,j:
+  [4, "\"\\u0000\""]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse "\u0000" as a JSONB. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Request contains an invalid argument.
+insert docs cols=id,j:
+  [5, "\"\\ud83d\""]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse "\ud83d" as a JSONB. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Request contains an invalid argument.
+insert docs cols=id,j:
+  [6, "NaN"]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse NaN as a JSONB. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Request contains an invalid argument.
+insert docs cols=id,j:
+  [7, "[1,]"]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse [1,] as a JSONB. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Request contains an invalid argument.
+read docs cols=id,j:
+  all
+expect:
+  columns: id INT64, j PG_JSONB
+expect@spanner:
+  same
+
+case jsonb_array_mutation
+insert docs cols=id,ja:
+  [1, ["{\"b\":1,\"a\":2}", null, "null", "[ ]", "\"s\""]]
+  [2, []]
+  [3, null]
+read docs cols=id,ja:
+  all
+expect:
+  columns: id INT64, ja ARRAY<PG_JSONB>
+  ["1",["{\"a\": 2, \"b\": 1}",null,"null","[]","\"s\""]]
+  ["2",[]]
+  ["3",null]
+expect@spanner:
+  same
+insert docs cols=id,ja:
+  [4, ["{}", "{"]]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse { as a JSONB. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details; When parsing array element #1: { string_value: "{" } in list_value { values { string_value: "{}" } values { string_value: "{" } }
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Request contains an invalid argument.
+
+case jsonb_params
+query:
+  SELECT $1 AS a, $2 AS b, $3 AS c
+params:
+  @p1 PG_JSONB = "{\"b\":1,\"a\":2,\"a\":3}"
+  @p2 ARRAY<PG_JSONB> = ["[1,2]", null, "null"]
+  @p3 PG_JSONB = null
+expect:
+  columns: a PG_JSONB, b ARRAY<PG_JSONB>, c PG_JSONB
+  ["{\"a\": 3, \"b\": 1}",["[1, 2]",null,"null"],null]
+expect@spanner:
+  same
+query:
+  SELECT $1 AS a
+params:
+  @p1 PG_JSONB = "{\"a\":"
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse {"a": as a JSONB. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Request contains an invalid argument.
+query:
+  SELECT $1 AS a
+params:
+  @p1 ARRAY<PG_JSONB> = ["{}", "nope"]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse nope as a JSONB. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details; When parsing array element #1: { string_value: "nope" } in list_value { values { string_value: "{}" } values { string_value: "nope" } }
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Request contains an invalid argument.
+
+case jsonb_dml
+dml:
+  INSERT INTO docs (id, j) VALUES (1, '{"b": [1,2], "a": "x"}'), ($1, $2) RETURNING id, j
+params:
+  @p1 INT64 = 2
+  @p2 PG_JSONB = "{\"k\":true,\"k\":false}"
+expect:
+  count: 2
+  columns: id INT64, j PG_JSONB
+  ["1","{\"a\": \"x\", \"b\": [1, 2]}"]
+  ["2","{\"k\": false}"]
+expect@spanner:
+  same
+dml:
+  UPDATE docs SET ja = $1 WHERE id = 1 RETURNING id, ja
+params:
+  @p1 ARRAY<PG_JSONB> = ["{\"z\":1,\"y\":2}", null, "[]"]
+expect:
+  count: 1
+  columns: id INT64, ja ARRAY<PG_JSONB>
+  ["1",["{\"y\": 2, \"z\": 1}",null,"[]"]]
+expect@spanner:
+  same
+dml:
+  UPDATE docs SET j = '  [ "c" , {"y":1,  "x":2} ]  ' WHERE id = 2
+expect:
+  count: 1
+expect@spanner:
+  same
+dml:
+  INSERT INTO docs (id, j) VALUES (3, '{bad')
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid input syntax for type json Detail: Token "bad" is invalid. Context Message: JSON data, line 1: {bad
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid input syntax for type json\nDetail: Token \"bad\" is invalid.\nContext Message: JSON data, line 1: {bad
+query:
+  SELECT id, j, ja FROM docs ORDER BY id
+expect:
+  columns: id INT64, j PG_JSONB, ja ARRAY<PG_JSONB>
+  ["1","{\"a\": \"x\", \"b\": [1, 2]}",["{\"y\": 2, \"z\": 1}",null,"[]"]]
+  ["2","[\"c\", {\"x\": 2, \"y\": 1}]",null]
+expect@spanner:
+  same
+
+case jsonb_sql_null_vs_json_null
+insert docs cols=id,j:
+  [1, "null"]
+  [2, null]
+  [3, "{}"]
+query:
+  SELECT id FROM docs WHERE j IS NULL ORDER BY id
+expect:
+  columns: id INT64
+  ["2"]
+expect@spanner:
+  same
+query:
+  SELECT id FROM docs WHERE j IS NOT NULL ORDER BY id
+expect:
+  columns: id INT64
+  ["1"]
+  ["3"]
+expect@spanner:
+  same
+
+case jsonb_order_by
+insert docs cols=id,j:
+  [1, "{}"]
+  [2, "{\"a\": 1}"]
+  [3, "{\"a\": 2}"]
+  [4, "{\"b\": 1}"]
+  [5, "{\"a\": 1, \"b\": 1}"]
+  [6, "[]"]
+  [7, "[1]"]
+  [8, "[0, 0]"]
+  [9, "true"]
+  [10, "false"]
+  [11, "1"]
+  [12, "1.5"]
+  [13, "-3"]
+  [14, "\"a\""]
+  [15, "\"b\""]
+  [16, "\"ab\""]
+  [17, "null"]
+  [18, null]
+query:
+  SELECT id FROM docs ORDER BY j, id
+expect:
+  error: UNIMPLEMENTED
+  message: Queries containing a ORDER BY clause on column with Type jsonb are not supported
+expect@spanner:
+  columns: id INT64
+  ["6"]
+  ["17"]
+  ["14"]
+  ["16"]
+  ["15"]
+  ["13"]
+  ["11"]
+  ["12"]
+  ["10"]
+  ["9"]
+  ["7"]
+  ["8"]
+  ["1"]
+  ["2"]
+  ["3"]
+  ["4"]
+  ["5"]
+  ["18"]
+query:
+  SELECT id FROM docs ORDER BY j DESC, id
+expect:
+  error: UNIMPLEMENTED
+  message: Queries containing a ORDER BY clause on column with Type jsonb are not supported
+expect@spanner:
+  columns: id INT64
+  ["18"]
+  ["5"]
+  ["4"]
+  ["3"]
+  ["2"]
+  ["1"]
+  ["8"]
+  ["7"]
+  ["9"]
+  ["10"]
+  ["12"]
+  ["11"]
+  ["13"]
+  ["15"]
+  ["16"]
+  ["14"]
+  ["17"]
+  ["6"]

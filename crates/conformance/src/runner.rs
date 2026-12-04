@@ -989,14 +989,14 @@ impl<'a> Ctx<'a> {
                     .map(|r| obs_of(&r.into_inner(), false)))
             }
             Verb::Batch => self.batch(step).await,
-            Verb::Write(_) | Verb::Delete => {
-                let m = mutation(step)?;
+            Verb::Write(_) | Verb::Delete | Verb::Send | Verb::Ack => {
+                let ms = mutations(step)?;
                 if let Some(name) = step.txn() {
                     let txn = self
                         .txns
                         .get_mut(name)
                         .ok_or_else(|| format!("no open transaction `{name}`"))?;
-                    txn.mutations.push(m);
+                    txn.mutations.extend(ms);
                     return Ok(Ok(Observation::default()));
                 }
                 let resp = self
@@ -1007,7 +1007,7 @@ impl<'a> Ctx<'a> {
                         transaction: Some(pb::commit_request::Transaction::SingleUseTransaction(
                             rw_options(),
                         )),
-                        mutations: vec![m],
+                        mutations: ms,
                         ..Default::default()
                     })
                     .await;
@@ -1620,6 +1620,59 @@ fn cols(step: &Step) -> Vec<String> {
         .get("cols")
         .map(|c| c.split(',').map(|s| s.trim().to_string()).collect())
         .unwrap_or_default()
+}
+
+/// The step's mutations: one for a write or delete, one per line for `send` and `ack`.
+fn mutations(step: &Step) -> Result<Vec<pb::Mutation>, String> {
+    use pb::mutation::Operation as Op;
+    let queue = step.table.clone().unwrap_or_default();
+    let lines = step.body.iter().map(|l| l.trim()).filter(|l| !l.is_empty());
+    let one = |op| pb::Mutation {
+        operation: Some(op),
+    };
+    match &step.verb {
+        Verb::Send => {
+            let deliver_time = match step.opts.get("deliver_time") {
+                Some(t) => Some(parse_rfc3339(t)?),
+                None => None,
+            };
+            lines
+                .map(|line| {
+                    let j: serde_json::Value =
+                        serde_json::from_str(line).map_err(|e| format!("message `{line}`: {e}"))?;
+                    let (key, payload) = match j.as_array().map(Vec::as_slice) {
+                        Some([key, payload]) => (value::json_row(key)?, value::json_to_proto(payload)),
+                        _ => return Err(format!("message `{line}`: expected [[key...], payload]")),
+                    };
+                    Ok(one(Op::Send(pb::mutation::Send {
+                        queue: queue.clone(),
+                        key: Some(key),
+                        deliver_time,
+                        payload: Some(payload),
+                    })))
+                })
+                .collect()
+        }
+        Verb::Ack => lines
+            .map(|line| {
+                let j: serde_json::Value =
+                    serde_json::from_str(line).map_err(|e| format!("key `{line}`: {e}"))?;
+                Ok(one(Op::Ack(pb::mutation::Ack {
+                    queue: queue.clone(),
+                    key: Some(value::json_row(&j)?),
+                    ignore_not_found: step.flags.iter().any(|f| f == "ignore_not_found"),
+                })))
+            })
+            .collect(),
+        _ => Ok(vec![mutation(step)?]),
+    }
+}
+
+/// `2026-01-01T00:00:00Z` (whole seconds).
+fn parse_rfc3339(s: &str) -> Result<prost_types::Timestamp, String> {
+    let seconds =
+        value::parse_timestamp_secs(s).ok_or_else(|| format!("bad timestamp `{s}`"))?;
+    Ok(prost_types::Timestamp { seconds, nanos: 0 })
 }
 
 fn mutation(step: &Step) -> Result<pb::Mutation, String> {

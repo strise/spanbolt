@@ -11,6 +11,7 @@ pub mod change_stream;
 mod dml;
 mod engine;
 mod exec;
+mod expr_key;
 mod expr_uses;
 mod func;
 mod func_array;

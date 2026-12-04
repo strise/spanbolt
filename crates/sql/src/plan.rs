@@ -747,11 +747,34 @@ enum Pred<'e> {
 }
 
 fn key_preds<'e>(conj: &[&'e AnyResolvedExprProto], ids: &[i64]) -> Vec<(i64, Pred<'e>)> {
+    key_preds_with(conj, ids, &|_| None)
+}
+
+/// The column id an operand that is not a column of `ids` stands for: an expression index key's
+/// synthetic id ([`expression_key_id`]) when it computes that key.
+type OperandKey<'a> = dyn Fn(&AnyResolvedExprProto) -> Option<i64> + 'a;
+
+/// The synthetic column id of the expression index key held by table column `c`, outside the
+/// analyser's (positive) column ids.
+fn expression_key_id(c: usize) -> i64 {
+    -1_000_000 - c as i64
+}
+
+fn key_preds_with<'e>(
+    conj: &[&'e AnyResolvedExprProto],
+    ids: &[i64],
+    operand_key: &OperandKey,
+) -> Vec<(i64, Pred<'e>)> {
     let mut out = Vec::new();
     for c in conj {
         let Some(b) = call_base(c) else { continue };
         let a = &b.argument_list;
-        let col = |i: usize| a.get(i).and_then(column_ref).filter(|id| ids.contains(id));
+        let col = |i: usize| {
+            a.get(i).and_then(|x| match column_ref(x) {
+                Some(id) => ids.contains(&id).then_some(id),
+                None => operand_key(x),
+            })
+        };
         let konst = |i: usize| a.get(i).filter(|x| is_const(x, ids));
         let same_type = |ci: usize, vi: usize| match (a.get(ci), a.get(vi)) {
             (Some(x), Some(y)) => match (type_of(x), type_of(y)) {
@@ -1765,7 +1788,33 @@ impl<'c> Planner<'c> {
             Some(Some(ix)) => {
                 self.check_null_filtered(ix, tid, t, hints, conj, &col_of)?;
                 self.reads[read_at].index = Some(ix);
-                (Some(ix), choose_key(&index_key(ix), &mut preds))
+                // A key part on an expression key's hidden column, which the scan doesn't read,
+                // is bound by filters on the key's expression (#316).
+                let cat = self.cat;
+                let keys: Vec<(i64, Arc<crate::expr_key::ExpressionKey>)> = storage
+                    .index(ix)
+                    .key
+                    .iter()
+                    .filter(|c| !idx.contains(c))
+                    .filter_map(|&c| {
+                        let k = crate::expr_key::expression_key(cat, tid, c)?;
+                        Some((expression_key_id(c), k))
+                    })
+                    .collect();
+                let mut key = index_key(ix);
+                for (k, &c) in key.iter_mut().zip(&storage.index(ix).key) {
+                    let id = expression_key_id(c);
+                    if k.is_none() && keys.iter().any(|(e, _)| *e == id) {
+                        *k = Some(id);
+                    }
+                }
+                let operand_key = |e: &AnyResolvedExprProto| {
+                    keys.iter()
+                        .find(|(_, k)| k.matches(e, &col_of))
+                        .map(|(id, _)| *id)
+                };
+                let mut preds = key_preds_with(conj, layout, &operand_key);
+                (Some(ix), choose_key(&key, &mut preds))
             }
             Some(None) => (None, choose_key(&table_key, &mut preds)),
             None => {

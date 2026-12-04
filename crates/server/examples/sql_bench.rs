@@ -5,7 +5,8 @@
 //! an equality / IN filter on the key that must be a key-range read, the same query over
 //! ExecuteStreamingSql, which must not be analysed twice (GoogleCloudPlatform/cloud-spanner-emulator
 //! PR #390), and three WITH entries used from nested `IN (SELECT ...)` filters over 60 outer rows
-//! (PR #412, 212 s on the emulator before the fix).
+//! (PR #412, 212 s on the emulator before the fix). An equality on an expression index key
+//! (`LOWER(Email)`) must read a key range of that index, not scan it whole (#316).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -70,6 +71,8 @@ fn params(
 
 #[tokio::main]
 async fn main() -> Result<(), BoxErr> {
+    // The expression index key's type comes from the SQL engine.
+    spanbolt_storage::expr::set_expr_evaluator(Some(Arc::new(spanbolt_sql::SchemaExprs::new()?)));
     let engine = Arc::new(spanbolt_sql::Engine::default());
     let emu = Arc::new(Emulator::new(engine.clone()));
     let server = spanbolt_server::spawn("127.0.0.1:0", emu.clone()).await?;
@@ -96,6 +99,15 @@ async fn main() -> Result<(), BoxErr> {
                 "CREATE INDEX UsersByEmail ON Users(Email)".into(),
                 "CREATE TABLE Orders (UserId INT64 NOT NULL, OrderId INT64 NOT NULL, Amount INT64) PRIMARY KEY (UserId, OrderId), INTERLEAVE IN PARENT Users ON DELETE CASCADE".into(),
             ],
+            ..Default::default()
+        })
+        .await?;
+    // Through UpdateDatabaseDdl: CreateDatabase applies its extra statements under the emulator's
+    // rules, which leave an expression key out of the index key (#350).
+    DatabaseAdminClient::new(channel.clone())
+        .update_database_ddl(da::UpdateDatabaseDdlRequest {
+            database: DB.into(),
+            statements: vec!["CREATE INDEX UsersByLowerEmail ON Users(LOWER(Email))".into()],
             ..Default::default()
         })
         .await?;
@@ -189,6 +201,13 @@ async fn main() -> Result<(), BoxErr> {
         (
             "index equality",
             "SELECT UserId, Email FROM Users WHERE Email = @k",
+            "k",
+            pb::TypeCode::String,
+            true,
+        ),
+        (
+            "expression index equality",
+            "SELECT UserId, Email FROM Users@{FORCE_INDEX=UsersByLowerEmail} WHERE LOWER(Email) = @k",
             "k",
             pb::TypeCode::String,
             true,

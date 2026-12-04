@@ -1,0 +1,3 @@
+{"name":"ddl/default_uuid_literal/uuid_bad_string_literal","status":"pass"}
+{"name":"ddl/default_uuid_literal/uuid_string_expression","status":"pass"}
+{"name":"ddl/default_uuid_literal/uuid_string_literal","status":"pass"}

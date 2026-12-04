@@ -31,6 +31,7 @@
 #include "googlesql/public/options.pb.h"
 #include "googlesql/public/simple_catalog.h"
 #include "googlesql/public/simple_property_graph.h"
+#include "googlesql/public/table_valued_function.h"
 #include "googlesql/public/types/type_factory.h"
 #include "googlesql/resolved_ast/resolved_ast.h"
 #include "googlesql/resolved_ast/resolved_ast.pb.h"
@@ -1079,6 +1080,88 @@ int32_t gsql_catalog_add_property_graph(gsql_catalog* catalog,
     }
   } catch (const std::exception& e) {
     status = absl::InvalidArgumentError(absl::StrCat("graph JSON: ", e.what()));
+  }
+  if (error != nullptr) {
+    *error = status.ok() ? gsql_buf{nullptr, 0}
+                         : CopyBytes(std::string(status.message()));
+  }
+  return static_cast<int32_t>(status.code());
+}
+
+namespace {
+
+// The emulator's change stream record type (common/constants.h,
+// kChangeStreamTvfOutputFormat with JSON).
+constexpr char kChangeRecordType[] =
+    "ARRAY<STRUCT<data_change_record ARRAY<STRUCT<commit_timestamp TIMESTAMP, "
+    "record_sequence STRING, server_transaction_id STRING, "
+    "is_last_record_in_transaction_in_partition BOOL, table_name STRING, "
+    "column_types ARRAY<STRUCT<name STRING, type JSON, is_primary_key BOOL, "
+    "ordinal_position INT64>>, mods ARRAY<STRUCT<keys JSON, new_values JSON, "
+    "old_values JSON>>, mod_type STRING, value_capture_type STRING, "
+    "number_of_records_in_transaction INT64, "
+    "number_of_partitions_in_transaction INT64, transaction_tag STRING, "
+    "is_system_transaction BOOL>>, heartbeat_record ARRAY<STRUCT<timestamp "
+    "TIMESTAMP>>, child_partitions_record ARRAY<STRUCT<start_timestamp "
+    "TIMESTAMP, record_sequence STRING, child_partitions ARRAY<STRUCT<token "
+    "STRING, parent_partition_tokens ARRAY<STRING>>>>>>>";
+
+// The emulator's QueryableChangeStreamTvf::Create
+// (backend/query/change_stream/queryable_change_stream_tvf.cc), immutable
+// key range partitions.
+absl::Status AddChangeStream(gsql_catalog& cat, const std::string& name,
+                             bool is_pg) {
+  const googlesql::Type* record = nullptr;
+  if (is_pg) {
+    record = spanbolt::pg::ExtendedType("PG.JSONB");
+    if (record == nullptr) {
+      return absl::InternalError("PG.JSONB is not a known type");
+    }
+  } else {
+    auto type = ColumnType(kChangeRecordType);
+    if (!type.ok()) return type.status();
+    record = *type;
+  }
+  const googlesql::Type* options = nullptr;
+  absl::Status made =
+      GlobalTypes()->MakeArrayType(googlesql::types::StringType(), &options);
+  if (!made.ok()) return made;
+  const std::pair<const char*, const googlesql::Type*> params[] = {
+      {"start_timestamp", googlesql::types::TimestampType()},
+      {"end_timestamp", googlesql::types::TimestampType()},
+      {"partition_token", googlesql::types::StringType()},
+      {"heartbeat_milliseconds", googlesql::types::Int64Type()},
+      {"read_options", options},
+  };
+  std::vector<googlesql::FunctionArgumentType> args;
+  for (const auto& [param, type] : params) {
+    auto option = googlesql::FunctionArgumentTypeOptions().set_argument_name(
+        param, googlesql::kPositionalOrNamed);
+    option.set_cardinality(googlesql::FunctionArgumentType::OPTIONAL);
+    option.set_default(googlesql::values::Null(type));
+    args.emplace_back(type, option);
+  }
+  googlesql::TVFRelation schema({googlesql::TVFSchemaColumn("ChangeRecord", record)});
+  googlesql::FunctionSignature signature(
+      googlesql::FunctionArgumentType::RelationWithSchema(
+          schema, /*extra_relation_input_columns_allowed=*/false),
+      args, /*context_ptr=*/nullptr);
+  cat.tables->AddOwnedTableValuedFunction(
+      name, std::make_unique<googlesql::FixedOutputSchemaTVF>(
+                std::vector<std::string>{name}, signature, schema));
+  return absl::OkStatus();
+}
+
+}  // namespace
+
+int32_t gsql_catalog_add_change_stream(gsql_catalog* catalog,
+                                       const char* name, size_t name_len,
+                                       int32_t is_pg, gsql_buf* error) {
+  absl::Status status;
+  try {
+    status = AddChangeStream(*catalog, std::string(name, name_len), is_pg != 0);
+  } catch (const std::exception& e) {
+    status = absl::InternalError(absl::StrCat("change stream: ", e.what()));
   }
   if (error != nullptr) {
     *error = status.ok() ? gsql_buf{nullptr, 0}

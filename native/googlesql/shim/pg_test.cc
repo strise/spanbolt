@@ -531,4 +531,49 @@ TEST(PgFmgr, LinkedOutBuiltinIsACleanError) {
   EXPECT_EQ(r->int64_value(), 42);
 }
 
+// A change stream's read function, as the emulator declares it: READ_<stream>
+// for GoogleSQL with its arguments positional or named, and
+// spanner.read_json_<stream> for PostgreSQL, found by its bare name in the
+// catalog. Each returns one column, ChangeRecord or the function's name.
+TEST(ChangeStream, ReadFunctionsResolveInBothDialects) {
+  gsql_catalog* catalog = NewCatalog();
+  ASSERT_NE(catalog, nullptr);
+  gsql_buf error{nullptr, 0};
+  ASSERT_EQ(gsql_catalog_add_change_stream(catalog, "READ_cs", 7, 0, &error),
+            0);
+  ASSERT_EQ(
+      gsql_catalog_add_change_stream(catalog, "read_json_cs", 12, 1, &error),
+      0);
+  for (const std::string sql :
+       {"SELECT ChangeRecord FROM READ_cs(@s, NULL, NULL, 10000)",
+        "SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, "
+        "end_timestamp => NULL, partition_token => NULL, "
+        "heartbeat_milliseconds => 10000, read_options => NULL)"}) {
+    const std::string params = R"({"s":"TIMESTAMP"})";
+    Result r = Take(gsql_analyze(catalog, sql.data(), sql.size(),
+                                 params.data(), params.size()));
+    ASSERT_EQ(r.code, 0) << sql << ": " << r.error;
+    googlesql::AnyResolvedStatementProto proto;
+    ASSERT_TRUE(proto.ParseFromString(r.proto));
+    const auto& query = proto.resolved_query_stmt_node();
+    ASSERT_EQ(query.output_column_list_size(), 1);
+    EXPECT_EQ(query.output_column_list(0).name(), "ChangeRecord");
+    EXPECT_NE(proto.DebugString().find("READ_cs"), std::string::npos);
+  }
+  Result pg = PgAnalyze(
+      catalog, "SELECT * FROM spanner.read_json_cs($1, NULL, NULL, 10000, NULL)",
+      R"({"p1":"TIMESTAMP"})");
+  ASSERT_EQ(pg.code, 0) << pg.error;
+  googlesql::AnyResolvedStatementProto proto;
+  ASSERT_TRUE(proto.ParseFromString(pg.proto));
+  ASSERT_EQ(proto.resolved_query_stmt_node().output_column_list_size(), 1);
+  EXPECT_EQ(proto.resolved_query_stmt_node().output_column_list(0).name(),
+            "read_json_cs");
+  const std::string other = "SELECT ChangeRecord FROM READ_other(NULL)";
+  Result unknown =
+      Take(gsql_analyze(catalog, other.data(), other.size(), "{}", 2));
+  EXPECT_NE(unknown.code, 0);
+  gsql_catalog_free(catalog);
+}
+
 }  // namespace

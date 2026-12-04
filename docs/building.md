@@ -110,7 +110,9 @@ Repackaging the same files gives the same bytes. Contents, no top directory:
 `native/googlesql-shim.env` is the one place that pins the shim: `GOOGLESQL_VERSION` (must match
 `MODULE.bazel`), `SHIM_VERSION`, `SHIM_SOURCE_SHA256` and one `SHA256_<platform>` per archive.
 `scripts/gate.sh` warns when the pin no longer matches the shim sources
-(`scripts/package-shim.sh --check`).
+(`scripts/package-shim.sh --check`). In a git checkout the source hash covers only the files git
+tracks, so untracked leftovers (`__pycache__`, editor swap files) don't change it: `git add` a new
+source file before packaging. Outside a checkout it covers every file.
 
 After changing the shim or upgrading googlesql:
 

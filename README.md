@@ -90,6 +90,10 @@ suite and the conformance cases exercise.
 - In a PostgreSQL database, `spanner.token(text[])` and `spanner.tokenize_number(double precision,
   ...)` fail with "function ... does not exist", where Cloud Spanner says "Postgres function ... is
   not supported". The shim's spanner_pg catalog lacks those signatures (#318).
+- Identity columns count one value at a time, as the emulator does. Cloud Spanner reserves counter
+  values in blocks, so after a few inserts PostgreSQL's `spanner.get_table_column_identity_state`
+  answers about 3000 there, where spanbolt and the emulator answer the next counter value (4 after
+  three inserts). The `pg/identity_state/exact_state` case is skipped on Cloud Spanner (#287).
 - Deeply nested queries fail with `RESOURCE_EXHAUSTED` ("Out of stack space ..."), as Cloud
   Spanner's do, but at fixed depths where Spanner's and the emulator's depend on their stack:
   types nested more than 1200 STRUCT and ARRAY levels (2000 with `--emulator-compat`; Spanner stops

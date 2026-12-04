@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use dashmap::DashMap;
@@ -43,6 +43,15 @@ pub struct DatabaseEntry {
     pub name: String,
     pub db: Arc<Database>,
     pub create_time: Timestamp,
+    /// `enable_drop_protection`, set by UpdateDatabase: DropDatabase, and DeleteInstance on its
+    /// instance, refuse while it is on. Not kept in snapshots.
+    pub drop_protection: AtomicBool,
+}
+
+impl DatabaseEntry {
+    pub fn drop_protected(&self) -> bool {
+        self.drop_protection.load(Ordering::Relaxed)
+    }
 }
 
 pub struct Session {
@@ -334,11 +343,20 @@ impl Emulator {
     }
 
     pub fn delete_instance(&self, name: &str) -> Result<(), Status> {
-        let inst = self
-            .instances
-            .write()
-            .remove(name)
-            .ok_or_else(|| instance_not_found(name))?;
+        let inst = {
+            let mut instances = self.instances.write();
+            let inst = instances
+                .get(name)
+                .ok_or_else(|| instance_not_found(name))?;
+            if inst.databases.read().values().any(|d| d.drop_protected()) {
+                return Err(Status::failed_precondition(format!(
+                    "Cannot delete instance {name} because it contains databases with drop protection enabled. Please disable drop protection for all databases in the instance before deleting it."
+                )));
+            }
+            instances
+                .remove(name)
+                .ok_or_else(|| instance_not_found(name))?
+        };
         for db in inst.databases.read().values() {
             db.db.mark_dropped();
         }
@@ -388,6 +406,7 @@ impl Emulator {
             name: name.to_string(),
             db: Arc::new(make()?),
             create_time: self.clock.now(),
+            drop_protection: AtomicBool::new(false),
         });
         dbs.insert(dn.id.to_string(), entry.clone());
         Ok(entry)
@@ -430,7 +449,15 @@ impl Emulator {
     pub fn drop_database(&self, name: &str) -> Result<(), Status> {
         let dn = names::database_name(name)?;
         let inst = self.instance(dn.instance)?;
-        let removed = inst.databases.write().remove(dn.id);
+        let removed = {
+            let mut dbs = inst.databases.write();
+            if dbs.get(dn.id).is_some_and(|d| d.drop_protected()) {
+                return Err(Status::failed_precondition(format!(
+                    "Cannot drop database {name} because the `enable_drop_protection` setting is currently enabled for it. Please disable the setting and try again."
+                )));
+            }
+            dbs.remove(dn.id)
+        };
         // The emulator answers OK for a database the instance doesn't have.
         let Some(entry) = removed else {
             return Ok(());
@@ -752,6 +779,7 @@ impl Emulator {
                         name: d.name,
                         db: Arc::new(db),
                         create_time: now,
+                        drop_protection: AtomicBool::new(false),
                     }),
                 );
                 n_dbs += 1;

@@ -732,6 +732,12 @@ fn sql_obs_of(rs: &pb::ResultSet, is_query: bool, step: &Step) -> Observation {
             .filter(|u| !u.fields.is_empty())
             .map(value::fields_text);
     }
+    if step.has_flag("explain") || step.has_flag("profile") {
+        obs.plan = Some(crate::plan::plan_summary(rs.stats.as_ref()));
+    }
+    if step.has_flag("profile") {
+        obs.stats = crate::plan::stats_summary(rs.stats.as_ref(), &step.sql());
+    }
     obs
 }
 
@@ -920,9 +926,12 @@ impl<'a> Ctx<'a> {
         seqno: i64,
     ) -> Result<pb::ExecuteSqlRequest, String> {
         let (params, param_types) = self.params(step)?;
-        let query_mode = match step.has_flag("plan") {
-            true => pb::execute_sql_request::QueryMode::Plan,
-            false => pb::execute_sql_request::QueryMode::Normal,
+        let query_mode = if step.has_flag("plan") || step.has_flag("explain") {
+            pb::execute_sql_request::QueryMode::Plan
+        } else if step.has_flag("profile") {
+            pb::execute_sql_request::QueryMode::Profile
+        } else {
+            pb::execute_sql_request::QueryMode::Normal
         };
         Ok(pb::ExecuteSqlRequest {
             query_mode: query_mode as i32,

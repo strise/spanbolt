@@ -654,6 +654,7 @@ impl ExprEvaluator for SchemaExprs {
             with: RefCell::new(Vec::new()),
             memo: RefCell::new(HashMap::new()),
             seq: *seq,
+            profile: None,
         };
         let mut it = op.open(&cx, &Env::EMPTY)?;
         let first = it.next().transpose()?;

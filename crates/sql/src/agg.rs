@@ -273,10 +273,24 @@ fn finish_fold(f: Fold) -> Result<Value> {
 }
 
 impl Op for Aggregate {
+    fn explain(&self, b: &mut crate::query_plan::PlanBuilder) -> usize {
+        let iterator = if self.group.is_empty() {
+            "Stream"
+        } else {
+            "Hash"
+        };
+        let n = b.node(
+            "Aggregate",
+            Some(crate::query_plan::key(self)),
+            &[("call_type", "Global"), ("iterator_type", iterator)],
+        );
+        b.child(n, self.input.as_ref(), "");
+        n
+    }
     fn open<'a>(&'a self, cx: &'a Cx<'a>, env: &'a Env<'a>) -> Result<RowIter<'a>> {
         let mut groups: HashMap<Key, usize> = HashMap::new();
         let mut order: Vec<(Vec<Value>, Vec<Acc>)> = Vec::new();
-        for r in self.input.open(cx, env)? {
+        for r in self.input.run(cx, env)? {
             let r = r?;
             let e = Env {
                 row: &r,

@@ -105,6 +105,71 @@ pub struct DmlPlan {
     bare_empty_returning: bool,
 }
 
+impl DmlPlan {
+    /// The statement's plan: `Apply Mutations` over the rows it writes. `stats`: the root's
+    /// execution stats, which Cloud Spanner reports in PLAN mode too (no rows).
+    pub fn explain(
+        &self,
+        b: &mut crate::query_plan::PlanBuilder,
+        stats: crate::query_plan::NodeStats,
+    ) -> usize {
+        let cat = b.catalog;
+        let table = cat.table(self.table).name.clone();
+        let operation = match &self.kind {
+            Kind::Insert { mode, .. } => match mode {
+                WriteKind::Insert => "INSERT",
+                WriteKind::Update => "UPDATE",
+                WriteKind::InsertOrUpdate => "INSERT_OR_UPDATE",
+                WriteKind::Replace => "REPLACE",
+            },
+            Kind::Update { .. } => "UPDATE",
+            Kind::Delete { .. } => "DELETE",
+        };
+        let root = b.node(
+            "Apply Mutations",
+            None,
+            &[("operation_type", operation), ("table", &table)],
+        );
+        b.set_stats_always(root, stats);
+        let ser = b.node("Serialize Result", None, &[]);
+        b.link(root, ser, "", "");
+        match &self.kind {
+            Kind::Insert {
+                source: Source::Values(rows),
+                ..
+            } => {
+                let values_row = |b: &mut crate::query_plan::PlanBuilder| {
+                    let c = b.node("Compute", None, &[]);
+                    let u = b.node("Unit Relation", None, &[]);
+                    b.link(c, u, "", "");
+                    c
+                };
+                if rows.len() == 1 {
+                    let c = values_row(b);
+                    b.link(ser, c, "", "");
+                } else {
+                    let u = b.node("Union All", None, &[]);
+                    b.link(ser, u, "", "");
+                    for _ in rows {
+                        let c = values_row(b);
+                        b.link(u, c, "", "");
+                    }
+                }
+            }
+            Kind::Insert {
+                source: Source::Query { op, .. },
+                ..
+            } => {
+                b.child(ser, op.as_ref(), "");
+            }
+            Kind::Update { scan, .. } | Kind::Delete { scan } => {
+                b.child(ser, scan.as_ref(), "");
+            }
+        }
+        root
+    }
+}
+
 fn nid(c: &Option<ResolvedColumnProto>) -> i64 {
     c.as_ref().and_then(|c| c.column_id).unwrap_or(-1)
 }
@@ -1390,6 +1455,7 @@ pub fn execute(
     now: Timestamp,
     database: &str,
     partitioned: bool,
+    profile: Option<&crate::query_plan::Profile>,
 ) -> Result<pb::ResultSet> {
     let state = rw.current_state()?;
     let tm = state.catalog.table(d.table).clone();
@@ -1404,6 +1470,7 @@ pub fn execute(
         with: RefCell::new(Vec::new()),
         memo: RefCell::new(HashMap::new()),
         seq: spanbolt_storage::sequence::SeqCx::new(&state.schema, Some(&draws)),
+        profile,
     };
     // THEN RETURN can't read a column the transaction (this statement included) wrote with
     // PENDING_COMMIT_TIMESTAMP().
@@ -1452,7 +1519,7 @@ pub fn execute(
                     }
                 }
                 Source::Query { op, positions } => {
-                    for r in op.open(&cx, &top)? {
+                    for r in op.run(&cx, &top)? {
                         let r = r?;
                         rows.push(
                             positions
@@ -1587,7 +1654,7 @@ pub fn execute(
             if state.prod_messages {
                 check_index_rewrite(&state.catalog, &tm, d.table, sets, &rw.pending_commit_ts())?;
             }
-            let olds: Vec<Row> = scan.open(&cx, &top)?.collect::<Result<_>>()?;
+            let olds: Vec<Row> = scan.run(&cx, &top)?.collect::<Result<_>>()?;
             if *sets_key && !olds.is_empty() {
                 return Err(Error::invalid_argument(
                     "Cannot modify a primary key column with UPDATE",
@@ -1633,7 +1700,7 @@ pub fn execute(
             }
         }
         Kind::Delete { scan } => {
-            let olds: Vec<Row> = scan.open(&cx, &top)?.collect::<Result<_>>()?;
+            let olds: Vec<Row> = scan.run(&cx, &top)?.collect::<Result<_>>()?;
             count = olds.len();
             if !olds.is_empty() {
                 let keys = olds.iter().map(|o| pk_of(o)).collect();

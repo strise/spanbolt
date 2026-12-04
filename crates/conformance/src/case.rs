@@ -811,6 +811,10 @@ fn parse_expect(body: &[String]) -> Result<Observation, String> {
             obs.columns = Some(v.trim().to_string());
         } else if let Some(v) = line.strip_prefix("undeclared:") {
             obs.undeclared = Some(v.trim().to_string());
+        } else if let Some(v) = line.strip_prefix("plan:") {
+            obs.plan = Some(v.trim().to_string());
+        } else if let Some(v) = line.strip_prefix("stats:") {
+            obs.stats = Some(v.trim().to_string());
         } else if let Some(v) = line.strip_prefix("counts:") {
             let c: Vec<i64> = serde_json::from_str(v.trim()).map_err(|e| format!("counts: {e}"))?;
             obs.counts = Some(c);

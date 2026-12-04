@@ -16,7 +16,7 @@ pub use parser::{
     ChangeStream, CsTarget, is_ddl, null_filter_columns, null_filter_sql, parse_statement,
     parse_statement_emulator_compat, quote_ident, quote_path, quote_string,
 };
-pub use printer::print_statement;
+pub use printer::{expression_keys_written_out, print_statement};
 pub use retention::{
     DEFAULT_VERSION_RETENTION, RANGE_ERROR as RETENTION_RANGE_ERROR, VERSION_RETENTION_PERIOD,
     in_production_range as retention_in_production_range,

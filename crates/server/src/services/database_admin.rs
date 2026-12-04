@@ -266,6 +266,40 @@ fn validate_exprs(
     Ok(())
 }
 
+/// Works out the types of a `CREATE INDEX`'s expression keys, which the statement needs to apply
+/// (without the SQL engine they stay unknown, and applying it is UNIMPLEMENTED).
+fn type_index_expressions(schema: &Schema, stmt: &mut Statement) -> Result<(), Status> {
+    let Statement::CreateIndex {
+        index,
+        if_not_exists,
+        expressions,
+    } = stmt
+    else {
+        return Ok(());
+    };
+    if expressions.is_empty() || *if_not_exists && schema.index(&index.name).is_some() {
+        return Ok(());
+    }
+    let Some(ev) = expr_evaluator() else {
+        return Ok(());
+    };
+    let Some(t) = schema.table(&index.table) else {
+        return Ok(());
+    };
+    let catalog = spanbolt_storage::Catalog::build(schema).map_err(to_status)?;
+    let Some(tm) = catalog.table_id(&t.name).map(|id| catalog.table(id)) else {
+        return Ok(());
+    };
+    for e in expressions.iter_mut() {
+        let written = e.origin.clone().unwrap_or_else(|| e.expr.clone());
+        let ty = ev
+            .expression_index_type(&e.expr, tm, &index.name, &written, schema)
+            .map_err(to_status)?;
+        e.ty = Some(ty);
+    }
+    Ok(())
+}
+
 /// Rejects an index that keys or stores a generated column that is not deterministic, which only
 /// a virtual column can be.
 fn check_index_determinism(schema: &Schema, stmt: &Statement) -> Result<(), Status> {
@@ -343,6 +377,7 @@ fn apply_schema(
     {
         *d = Some(descriptors.clone());
     }
+    type_index_expressions(schema, &mut stmt)?;
     let checks = schema.data_checks(&stmt);
     reject_not_null_without_default(&stmt, &checks)?;
     // `CREATE OR REPLACE VIEW` of an existing view words a bad query differently, and must
@@ -419,9 +454,10 @@ fn apply_pg_schema(
 ) -> Result<Vec<DataCheck>, Status> {
     let ddl = |e: spanbolt_ddl::DdlError| to_status(e.into());
     let pg = spanbolt_storage::pg::pg_ddl().map_err(to_status)?;
-    let stmt = pg
+    let mut stmt = pg
         .statement(schema, sql, emulator_compat)
         .map_err(|e| to_status(prod_pg_type_error(e, emulator_compat)))?;
+    type_index_expressions(schema, &mut stmt)?;
     let checks = schema.data_checks(&stmt);
     reject_not_null_without_default(&stmt, &checks)?;
     // A replaced view must keep the views that read it valid, and a table a view reads by a name

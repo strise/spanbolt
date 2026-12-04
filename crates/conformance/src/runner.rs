@@ -1737,6 +1737,31 @@ fn cols(step: &Step) -> Vec<String> {
 }
 
 /// The step's mutations: one for a write or delete, one per line for `send` and `ack`.
+/// A `send` step's `deliver_time`: RFC 3339, or `now`, `now+2s`, `now-1h` from the harness's clock
+/// when the step is built (a mutation reaches the server only when its transaction commits).
+fn deliver_time(t: &str) -> Result<prost_types::Timestamp, String> {
+    let Some(offset) = t.strip_prefix("now") else {
+        return parse_rfc3339(t);
+    };
+    let d = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?;
+    let mut nanos = i128::from(d.as_secs() as i64) * 1_000_000_000 + i128::from(d.subsec_nanos());
+    if !offset.is_empty() {
+        let o = parse_duration(&offset[1..])?;
+        let o = i128::from(o.seconds) * 1_000_000_000 + i128::from(o.nanos);
+        nanos += match offset.as_bytes()[0] {
+            b'+' => o,
+            b'-' => -o,
+            _ => return Err(format!("deliver_time `{t}`: expected now, now+D or now-D")),
+        };
+    }
+    Ok(prost_types::Timestamp {
+        seconds: nanos.div_euclid(1_000_000_000) as i64,
+        nanos: nanos.rem_euclid(1_000_000_000) as i32,
+    })
+}
+
 fn mutations(step: &Step) -> Result<Vec<pb::Mutation>, String> {
     use pb::mutation::Operation as Op;
     let queue = step.table.clone().unwrap_or_default();
@@ -1747,7 +1772,7 @@ fn mutations(step: &Step) -> Result<Vec<pb::Mutation>, String> {
     match &step.verb {
         Verb::Send => {
             let deliver_time = match step.opts.get("deliver_time") {
-                Some(t) => Some(parse_rfc3339(t)?),
+                Some(t) => Some(deliver_time(t)?),
                 None => None,
             };
             lines

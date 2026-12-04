@@ -1,0 +1,330 @@
+# The jsonb path operators #> and #>> and the functions behind them, jsonb_extract_path and
+# jsonb_extract_path_text (#293). Cloud Spanner evaluates them; the emulator's translator has no
+# function for them and answers UNIMPLEMENTED.
+dialect: postgresql
+schema:
+  CREATE TABLE jp_docs (
+    id bigint NOT NULL,
+    doc jsonb,
+    path character varying[],
+    PRIMARY KEY (id)
+  )
+insert jp_docs cols=id,doc,path:
+  [1, "{\"a\": {\"b\": [10, {\"c\": \"x\"}, null]}, \"n\": null, \"s\": \"str\", \"num\": 1.50, \"arr\": [1, [2, 3]], \"1\": \"one\", \"\": \"empty\"}", ["a", "b", "1", "c"]]
+  [2, "[1, [2, 3], {\"k\": \"v\"}]", ["1", "0"]]
+  [3, "\"scalar\"", []]
+  [4, "7", ["0"]]
+  [5, "null", ["a"]]
+  [6, null, ["a"]]
+  [7, "{}", null]
+  [8, "[]", ["-1"]]
+
+case object_steps
+query:
+  SELECT doc #> '{a,b,1}', doc #>> '{a,b,1,c}', doc #> '{a,b}' FROM jp_docs WHERE id = 1
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function jsonb_extract_path(jsonb, text[]) is not supported
+expect@spanner:
+  columns: ?column? PG_JSONB, ?column? STRING, ?column? PG_JSONB
+  ["{\"c\": \"x\"}","x","[10, {\"c\": \"x\"}, null]"]
+
+case array_steps
+query:
+  SELECT doc #> '{1,0}', doc #>> '{2,k}', doc #> '{1}' FROM jp_docs WHERE id = 2
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function jsonb_extract_path(jsonb, text[]) is not supported
+expect@spanner:
+  columns: ?column? PG_JSONB, ?column? STRING, ?column? PG_JSONB
+  ["2","v","[2, 3]"]
+
+case negative_index
+query:
+  SELECT doc #> '{-1}', doc #> '{-3}', doc #> '{-4}', doc #>> '{1,-1}' FROM jp_docs WHERE id = 2
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function jsonb_extract_path(jsonb, text[]) is not supported
+expect@spanner:
+  columns: ?column? PG_JSONB, ?column? PG_JSONB, ?column? PG_JSONB, ?column? STRING
+  ["{\"k\": \"v\"}","1",null,"3"]
+
+case index_spelling
+query:
+  SELECT doc #> '{" 1"}', doc #> '{+1}', doc #> '{"1 "}', doc #> '{01}', doc #> '{1.0}', doc #> '{0x1}' FROM jp_docs WHERE id = 2
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function jsonb_extract_path(jsonb, text[]) is not supported
+expect@spanner:
+  columns: ?column? PG_JSONB, ?column? PG_JSONB, ?column? PG_JSONB, ?column? PG_JSONB, ?column? PG_JSONB, ?column? PG_JSONB
+  ["[2, 3]","[2, 3]",null,"[2, 3]",null,null]
+
+case index_out_of_range
+query:
+  SELECT doc #> '{3}', doc #> '{2147483647}', doc #> '{2147483648}', doc #> '{-2147483648}' FROM jp_docs WHERE id = 2
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function jsonb_extract_path(jsonb, text[]) is not supported
+expect@spanner:
+  columns: ?column? PG_JSONB, ?column? PG_JSONB, ?column? PG_JSONB, ?column? PG_JSONB
+  [null,null,null,null]
+
+case numeric_key_on_object
+query:
+  SELECT doc #> '{1}', doc #>> '{""}', doc #> '{a,b,x}' FROM jp_docs WHERE id = 1
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function jsonb_extract_path(jsonb, text[]) is not supported
+expect@spanner:
+  columns: ?column? PG_JSONB, ?column? STRING, ?column? PG_JSONB
+  ["\"one\"","empty",null]
+
+case empty_path
+query:
+  SELECT id, doc #> '{}', doc #>> '{}' FROM jp_docs ORDER BY id
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function jsonb_extract_path(jsonb, text[]) is not supported
+expect@spanner:
+  columns: id INT64, ?column? PG_JSONB, ?column? STRING
+  ["1","{\"\": \"empty\", \"1\": \"one\", \"a\": {\"b\": [10, {\"c\": \"x\"}, null]}, \"n\": null, \"s\": \"str\", \"arr\": [1, [2, 3]], \"num\": 1.50}","{\"\": \"empty\", \"1\": \"one\", \"a\": {\"b\": [10, {\"c\": \"x\"}, null]}, \"n\": null, \"s\": \"str\", \"arr\": [1, [2, 3]], \"num\": 1.50}"]
+  ["2","[1, [2, 3], {\"k\": \"v\"}]","[1, [2, 3], {\"k\": \"v\"}]"]
+  ["3","\"scalar\"","scalar"]
+  ["4","7","7"]
+  ["5","null",null]
+  ["6",null,null]
+  ["7","{}","{}"]
+  ["8","[]","[]"]
+
+case through_scalar
+query:
+  SELECT doc #> '{s,x}', doc #> '{a,b,0,x}', doc #> '{n,x}' FROM jp_docs WHERE id = 1
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function jsonb_extract_path(jsonb, text[]) is not supported
+expect@spanner:
+  columns: ?column? PG_JSONB, ?column? PG_JSONB, ?column? PG_JSONB
+  [null,null,null]
+
+case scalar_root
+query:
+  SELECT id, doc #> '{0}', doc #>> '{a}' FROM jp_docs WHERE id IN (3, 4, 5) ORDER BY id
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function jsonb_extract_path(jsonb, text[]) is not supported
+expect@spanner:
+  columns: id INT64, ?column? PG_JSONB, ?column? STRING
+  ["3",null,null]
+  ["4",null,null]
+  ["5",null,null]
+
+case text_of_values
+query:
+  SELECT doc #>> '{n}', doc #>> '{num}', doc #>> '{arr}', doc #>> '{s}', doc #>> '{a,b,2}', doc #>> '{arr,0}' FROM jp_docs WHERE id = 1
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function jsonb_extract_path_text(jsonb, text[]) is not supported
+expect@spanner:
+  columns: ?column? STRING, ?column? STRING, ?column? STRING, ?column? STRING, ?column? STRING, ?column? STRING
+  [null,"1.50","[1, [2, 3]]","str",null,"1"]
+
+case json_null_values
+query:
+  SELECT doc #> '{n}', doc #> '{a,b,2}', doc #>> '{n}' IS NULL FROM jp_docs WHERE id = 1
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function jsonb_extract_path(jsonb, text[]) is not supported
+expect@spanner:
+  columns: ?column? PG_JSONB, ?column? PG_JSONB, ?column? BOOL
+  ["null","null",true]
+
+case null_in_path
+query:
+  SELECT doc #> '{a,NULL}', doc #>> ARRAY['a', NULL], doc #> NULL::text[], doc #>> NULL FROM jp_docs WHERE id = 1
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function jsonb_extract_path(jsonb, text[]) is not supported
+expect@spanner:
+  columns: ?column? PG_JSONB, ?column? STRING, ?column? PG_JSONB, ?column? STRING
+  [null,null,null,null]
+
+case path_from_column
+query:
+  SELECT id, doc #> path, doc #>> path FROM jp_docs ORDER BY id
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function jsonb_extract_path(jsonb, text[]) is not supported
+expect@spanner:
+  columns: id INT64, ?column? PG_JSONB, ?column? STRING
+  ["1","\"x\"","x"]
+  ["2","2","2"]
+  ["3","\"scalar\"","scalar"]
+  ["4",null,null]
+  ["5",null,null]
+  ["6",null,null]
+  ["7",null,null]
+  ["8",null,null]
+
+case path_parameter
+query:
+  SELECT doc #> $1, doc #>> $1 FROM jp_docs WHERE id = 1
+params:
+  @p1 ARRAY<STRING> = ["a", "b", "1"]
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function jsonb_extract_path(jsonb, text[]) is not supported
+expect@spanner:
+  columns: ?column? PG_JSONB, ?column? STRING
+  ["{\"c\": \"x\"}","{\"c\": \"x\"}"]
+
+case untyped_path_parameter
+query:
+  SELECT doc #>> $1 FROM jp_docs WHERE id = 2
+params:
+  @p1 ? = ["2", "k"]
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function jsonb_extract_path_text(jsonb, text[]) is not supported
+expect@spanner:
+  columns: ?column? STRING
+  ["v"]
+
+case array_constructor_path
+query:
+  SELECT doc #> ARRAY['a', 'b', '0'], doc #>> ARRAY['s'] FROM jp_docs WHERE id = 1
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function jsonb_extract_path(jsonb, text[]) is not supported
+expect@spanner:
+  columns: ?column? PG_JSONB, ?column? STRING
+  ["10","str"]
+
+case in_where
+query:
+  SELECT id FROM jp_docs WHERE doc #>> '{a,b,1,c}' = 'x' OR doc #>> '{2,k}' = 'v' ORDER BY id
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function jsonb_extract_path_text(jsonb, text[]) is not supported
+expect@spanner:
+  columns: id INT64
+  ["1"]
+  ["2"]
+
+case chained_with_arrow
+query:
+  SELECT doc #> '{a}' -> 'b' ->> 0, (doc -> 'a') #>> '{b,1,c}' FROM jp_docs WHERE id = 1
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function jsonb_extract_path(jsonb, text[]) is not supported
+expect@spanner:
+  columns: ?column? STRING, ?column? STRING
+  ["10","x"]
+
+case in_order_by
+query:
+  SELECT id FROM jp_docs WHERE id IN (1, 2) ORDER BY doc #>> '{0}' NULLS FIRST, id
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function jsonb_extract_path_text(jsonb, text[]) is not supported
+expect@spanner:
+  columns: id INT64
+  ["1"]
+  ["2"]
+
+case non_text_path
+query:
+  SELECT doc #> ARRAY[1, 0] FROM jp_docs WHERE id = 2
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] operator does not exist: jsonb #> bigint[] Hint: No operator matches the given name and argument types. You might need to add explicit type casts.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: [ERROR] operator does not exist: jsonb #> bigint[]\nHint: No operator matches the given name and argument types. You might need to add explicit type casts.
+
+case function_extract_path
+query:
+  SELECT jsonb_extract_path(doc, 'a', 'b', '1'), jsonb_extract_path_text(doc, 'a', 'b', '1', 'c') FROM jp_docs WHERE id = 1
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function jsonb_extract_path(jsonb, text[]) is not supported
+expect@spanner:
+  columns: jsonb_extract_path PG_JSONB, jsonb_extract_path_text STRING
+  ["{\"c\": \"x\"}","x"]
+
+case function_variadic_array
+query:
+  SELECT jsonb_extract_path(doc, VARIADIC ARRAY['2', 'k']), jsonb_extract_path_text(doc, VARIADIC '{1,1}'::text[]) FROM jp_docs WHERE id = 2
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function jsonb_extract_path(jsonb, text[]) is not supported
+expect@spanner:
+  columns: jsonb_extract_path PG_JSONB, jsonb_extract_path_text STRING
+  ["\"v\"","3"]
+
+case function_no_path
+query:
+  SELECT jsonb_extract_path(doc), jsonb_extract_path_text(doc) FROM jp_docs WHERE id = 3
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] function jsonb_extract_path(jsonb) does not exist Hint: No function matches the given name and argument types. You might need to add explicit type casts.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: [ERROR] function jsonb_extract_path(jsonb) does not exist\nHint: No function matches the given name and argument types. You might need to add explicit type casts.
+
+case literal_document
+query:
+  SELECT '{"a": [1, 2]}'::jsonb #> '{a,1}', '[{"b": true}]'::jsonb #>> '{0,b}'
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function jsonb_extract_path(jsonb, text[]) is not supported
+expect@spanner:
+  columns: ?column? PG_JSONB, ?column? STRING
+  ["2","true"]
+
+case dml_update
+dml:
+  UPDATE jp_docs SET doc = doc #> '{a,b}' WHERE id = 1 RETURNING id, doc
+expect:
+  error: UNIMPLEMENTED
+  message: Postgres function jsonb_extract_path(jsonb, text[]) is not supported
+expect@spanner:
+  count: 1
+  columns: id INT64, doc PG_JSONB
+  ["1","[10, {\"c\": \"x\"}, null]"]
+query:
+  SELECT doc FROM jp_docs WHERE id = 1
+expect:
+  columns: doc PG_JSONB
+  ["{\"\": \"empty\", \"1\": \"one\", \"a\": {\"b\": [10, {\"c\": \"x\"}, null]}, \"n\": null, \"s\": \"str\", \"arr\": [1, [2, 3]], \"num\": 1.50}"]
+expect@spanner:
+  columns: doc PG_JSONB
+  ["[10, {\"c\": \"x\"}, null]"]
+
+case generated_column
+ddl:
+  CREATE TABLE jp_gen (
+    id bigint NOT NULL,
+    doc jsonb,
+    c character varying GENERATED ALWAYS AS (doc #>> '{a,c}') STORED,
+    PRIMARY KEY (id)
+  )
+expect:
+  error: INVALID_ARGUMENT
+  message: Postgres function jsonb_extract_path_text(jsonb, text[]) is not supported
+expect@spanner:
+  ok
+insert jp_gen cols=id,doc:
+  [1, "{\"a\": {\"c\": \"x\"}}"]
+expect:
+  error: NOT_FOUND
+  message: Table not found: jp_gen
+expect@spanner:
+  ok
+query:
+  SELECT id, c FROM jp_gen
+expect:
+  error: INVALID_ARGUMENT
+  message: relation "jp_gen" does not exist
+expect@spanner:
+  columns: id INT64, c STRING
+  ["1","x"]

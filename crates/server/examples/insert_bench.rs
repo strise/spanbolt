@@ -177,6 +177,7 @@ fn phases(db: &Database, ids: &mut Uuids, explicit: bool) -> Result<Phases, BoxE
         mutations: &muts,
         dml_ops: 0,
         drawn: &[],
+        marks: Default::default(),
     })?;
     p.commit = t.elapsed();
     Ok(p)

@@ -25,7 +25,8 @@ const NOT_READ_WRITE: &str =
 enum Reader {
     ReadOnly(ReadOnlyTxn),
     ReadWrite(Arc<ReadWriteTxn>),
-    PartitionedDml,
+    /// Sent with `exclude_txn_from_change_streams` when true.
+    PartitionedDml(bool),
 }
 
 struct Resolved {
@@ -95,7 +96,10 @@ impl SpannerService {
         use pb::transaction_options::Mode;
         match &opts.mode {
             Some(Mode::ReadWrite(_)) => {
-                let txn = Arc::new(ReadWriteTxn::new(session.db.clone()));
+                let txn = Arc::new(
+                    ReadWriteTxn::new(session.db.clone())
+                        .excluding_change_streams(opts.exclude_txn_from_change_streams),
+                );
                 let id = self
                     .emu
                     .add_txn(session, TxnKind::ReadWrite(txn.clone()))
@@ -143,11 +147,14 @@ impl SpannerService {
             Some(Mode::PartitionedDml(_)) => {
                 let id = self
                     .emu
-                    .add_txn(session, TxnKind::PartitionedDml)
+                    .add_txn(
+                        session,
+                        TxnKind::PartitionedDml(opts.exclude_txn_from_change_streams),
+                    )
                     .to_be_bytes()
                     .to_vec();
                 Ok((
-                    Reader::PartitionedDml,
+                    Reader::PartitionedDml(opts.exclude_txn_from_change_streams),
                     pb::Transaction {
                         id,
                         ..Default::default()
@@ -213,7 +220,7 @@ impl SpannerService {
                 let reader = match &entry.kind {
                     TxnKind::ReadWrite(t) => Reader::ReadWrite(t.clone()),
                     TxnKind::ReadOnly(t) => Reader::ReadOnly(t.reader().map_err(to_status)?),
-                    TxnKind::PartitionedDml => Reader::PartitionedDml,
+                    TxnKind::PartitionedDml(x) => Reader::PartitionedDml(*x),
                 };
                 Ok(Resolved {
                     reader,
@@ -262,15 +269,19 @@ impl SpannerService {
                 let entry = self.emu.txn(session, id)?;
                 match &entry.kind {
                     TxnKind::ReadWrite(t) => Ok((t.clone(), Some(id.clone()))),
-                    TxnKind::ReadOnly(_) | TxnKind::PartitionedDml => {
+                    TxnKind::ReadOnly(_) | TxnKind::PartitionedDml(_) => {
                         Err(Status::failed_precondition(NOT_READ_WRITE))
                     }
                 }
             }
             Some(T::SingleUseTransaction(opts)) => match &opts.mode {
-                Some(pb::transaction_options::Mode::ReadWrite(_)) => {
-                    Ok((Arc::new(ReadWriteTxn::new(session.db.clone())), None))
-                }
+                Some(pb::transaction_options::Mode::ReadWrite(_)) => Ok((
+                    Arc::new(
+                        ReadWriteTxn::new(session.db.clone())
+                            .excluding_change_streams(opts.exclude_txn_from_change_streams),
+                    ),
+                    None,
+                )),
                 _ => Err(Status::invalid_argument(
                     "Single-use commit transactions must be read-write.",
                 )),
@@ -389,7 +400,7 @@ fn read_view(
             check_pending_read(t, &view, &req.columns, emulator_compat)?;
             Ok(view)
         }),
-        Reader::PartitionedDml => {
+        Reader::PartitionedDml(_) => {
             return Err(Status::failed_precondition(
                 "Partitioned DML transactions cannot be used for reads.",
             ));
@@ -565,7 +576,7 @@ fn sql_txn<'a>(r: &'a Reader) -> SqlTxn<'a> {
     match r {
         Reader::ReadOnly(t) => SqlTxn::ReadOnly(t),
         Reader::ReadWrite(t) => SqlTxn::ReadWrite(t),
-        Reader::PartitionedDml => SqlTxn::PartitionedDml,
+        Reader::PartitionedDml(x) => SqlTxn::PartitionedDml(*x),
     }
 }
 
@@ -851,7 +862,7 @@ impl Spanner for SpannerService {
         let entry = self.emu.txn(&session, &req.transaction_id)?;
         match &entry.kind {
             TxnKind::ReadWrite(t) => t.rollback(),
-            TxnKind::ReadOnly(_) | TxnKind::PartitionedDml => {
+            TxnKind::ReadOnly(_) | TxnKind::PartitionedDml(_) => {
                 return Err(Status::failed_precondition(NOT_READ_WRITE));
             }
         }

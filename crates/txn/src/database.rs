@@ -162,6 +162,8 @@ pub struct CommitInput<'a> {
     /// The sequence values the DML drew for DEFAULTs and identity columns when it ran, in order:
     /// re-applying it stores the same ones.
     pub drawn: &'a [i64],
+    /// What change streams record of the transaction beyond its rows.
+    pub marks: crate::TxnMarks,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -541,9 +543,15 @@ impl Database {
         }
         match (&latest.state.catalog.change_tracking, notes) {
             (Some(tracking), Some(notes)) => {
-                self.changes
-                    .write()
-                    .record(ts, &latest.state, &state, &written, notes, tracking);
+                self.changes.write().record(
+                    ts,
+                    &latest.state,
+                    &state,
+                    &written,
+                    notes,
+                    tracking,
+                    input.marks,
+                );
             }
             _ => {
                 if !self.changes.read().is_empty() {

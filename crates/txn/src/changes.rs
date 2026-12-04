@@ -23,6 +23,15 @@ use spanbolt_storage::{
 /// The default byte budget of one database's change log.
 pub const DEFAULT_CHANGE_LOG_BYTES: usize = 256 << 20;
 
+/// What change streams need to know of a transaction beyond its rows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TxnMarks {
+    /// Sent with `exclude_txn_from_change_streams`: streams with `allow_txn_exclusion` skip it.
+    pub exclude_from_change_streams: bool,
+    /// A partitioned DML transaction (production tags its records).
+    pub partitioned_dml: bool,
+}
+
 /// One row a commit changed.
 #[derive(Debug, Clone)]
 pub struct RowChange {
@@ -46,6 +55,7 @@ pub struct CommitChanges {
     pub catalog: Arc<Catalog>,
     /// By table id, then key.
     pub rows: Vec<RowChange>,
+    pub marks: TxnMarks,
     bytes: usize,
 }
 
@@ -128,7 +138,9 @@ impl ChangeLog {
     }
 
     /// Keeps the changes a commit made at `ts` from `before` to `after`, given the keys it wrote
-    /// and its notes, then prunes past `tracking`'s retention and the budget.
+    /// and its notes, then prunes past `tracking`'s retention and the budget. `marks`: the
+    /// transaction's marks.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn record(
         &mut self,
         ts: Timestamp,
@@ -137,6 +149,7 @@ impl ChangeLog {
         written: &[(Target, Key)],
         mut notes: RowNotes,
         tracking: &ChangeTracking,
+        marks: TxnMarks,
     ) {
         let mut seen: HashSet<(TableId, &Key)> = HashSet::new();
         let mut rows: Vec<RowChange> = Vec::new();
@@ -178,6 +191,7 @@ impl ChangeLog {
             schema: before.schema.clone(),
             catalog: before.catalog.clone(),
             rows,
+            marks,
             bytes,
         }));
         self.bytes += bytes;

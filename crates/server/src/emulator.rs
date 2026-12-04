@@ -130,7 +130,8 @@ impl IdleClock {
 pub enum TxnKind {
     ReadWrite(Arc<ReadWriteTxn>),
     ReadOnly(OpenReadOnlyTxn),
-    PartitionedDml,
+    /// Sent with `exclude_txn_from_change_streams` when true.
+    PartitionedDml(bool),
 }
 
 pub struct TxnEntry {

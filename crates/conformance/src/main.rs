@@ -382,11 +382,35 @@ fn check_baseline(
             problems.len()
         );
     }
-    Ok(if cmp.regressed.is_empty() && problems.is_empty() {
-        ExitCode::SUCCESS
+    // A case the baseline doesn't list could land failing unnoticed (#242). `--update-baseline`
+    // has just written it, so only a run that doesn't refresh the baseline judges this.
+    let missing = if a.update_baseline {
+        &[][..]
     } else {
-        ExitCode::FAILURE
-    })
+        cmp.new.as_slice()
+    };
+    for name in missing.iter().take(50) {
+        println!("  MISSING FROM BASELINE {name}");
+    }
+    if !missing.is_empty() {
+        if missing.len() > 50 {
+            println!("  ... {} more", missing.len() - 50);
+        }
+        println!(
+            "{} cases have no entry in baseline {}: refresh both baselines with \
+             `GATE_UPDATE_BASELINES=1 GATE_BASE=origin/main scripts/gate.sh` and commit \
+             conformance/baselines",
+            missing.len(),
+            dir.display()
+        );
+    }
+    Ok(
+        if cmp.regressed.is_empty() && problems.is_empty() && missing.is_empty() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        },
+    )
 }
 
 fn unix_now() -> i64 {

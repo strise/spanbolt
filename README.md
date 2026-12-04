@@ -134,10 +134,12 @@ suite and the conformance cases exercise.
   5000 field accesses and stops before 6000. GoogleSQL's serialized AST, which spanbolt decodes,
   repeats each node's whole type, so N nested constructors make N²/2 levels of type: 1000 of them
   took 1.5 GB to analyse, 5000 over 4 GB (#172).
-- `SCORE` with `enhance_query => true` scores like plain `SCORE`. Cloud Spanner's enhanced score
-  comes from Google's query expansion model: two made-up words in the same number of rows score
-  differently, and a word scores the same whatever its document frequency, so it can't be computed
-  from the data (#160).
+- `enhance_query => true` changes nothing: `SEARCH` matches only the query's words and `SCORE`
+  scores like plain `SCORE`, as the emulator does. Cloud Spanner expands the query with Google's
+  model: `SEARCH` also matches synonyms and inflections the row doesn't contain (`automobile`
+  matches `car` and `vehicle`, `vessel` matches `boat`), and `SCORE` weights each word by the
+  model, not by the data. So the rows and scores differ, and the `enhance_query` cases fail in
+  the production baseline (#160, #359).
 - Real Spanner takes locks where spanbolt aborts and lets the client retry. Both are outcomes the
   client libraries already handle, but the timing differs.
 - Tested on macOS (arm64) and in the linux/arm64 image. CI smoke-tests the linux/amd64 image; the

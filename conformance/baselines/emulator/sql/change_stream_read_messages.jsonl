@@ -1,0 +1,5 @@
+{"name":"sql/change_stream_read_messages/end_before_start_default_zone","status":"pass"}
+{"name":"sql/change_stream_read_messages/end_before_start_tokyo","status":"pass"}
+{"name":"sql/change_stream_read_messages/start_beyond_longest_retention","status":"pass"}
+{"name":"sql/change_stream_read_messages/start_too_far_ahead_tokyo","status":"pass"}
+{"name":"sql/change_stream_read_messages/start_too_old_tokyo","status":"pass"}

@@ -1091,9 +1091,13 @@ fn alter_table(schema: &Schema, a: &pb::AlterTable, production: bool) -> Result<
     })
 }
 
-/// The shim catalog JSON of `tables` (column names, GoogleSQL types, primary keys).
-fn catalog(tables: &[&Table]) -> Result<googlesql_sys::Catalog> {
-    catalog_of(tables.iter().map(|t| table_entry(&t.name, t)).collect())
+/// The shim catalog JSON of `tables` (column names, GoogleSQL types, primary keys); in
+/// `production` the translator takes Cloud Spanner's mappings (`#>>` in a generated column).
+fn catalog(tables: &[&Table], production: bool) -> Result<googlesql_sys::Catalog> {
+    catalog_of(
+        tables.iter().map(|t| table_entry(&t.name, t)).collect(),
+        production,
+    )
 }
 
 /// A table of the catalog for PostgreSQL expressions and views, as `name` (the table's own name
@@ -1118,8 +1122,13 @@ fn table_entry(name: &str, t: &Table) -> serde_json::Value {
     serde_json::json!({"name": name, "columns": columns, "primary_key": pk})
 }
 
-fn catalog_of(tables: Vec<serde_json::Value>) -> Result<googlesql_sys::Catalog> {
-    let json = serde_json::json!({ "tables": tables }).to_string();
+fn catalog_of(tables: Vec<serde_json::Value>, production: bool) -> Result<googlesql_sys::Catalog> {
+    let features: &[&str] = if production {
+        &["SPANBOLT_PRODUCTION"]
+    } else {
+        &[]
+    };
+    let json = serde_json::json!({ "tables": tables, "extra_features": features }).to_string();
     googlesql_sys::Catalog::new(&json).map_err(|e| {
         Error::internal(format!(
             "cannot build the catalog for PostgreSQL expressions: {e}"
@@ -1179,7 +1188,7 @@ fn view_catalog(
         .collect();
     for v in views {
         // A view that no longer analyses is left out, as the query catalog leaves it out.
-        let Ok(q) = crate::analyze::view(&catalog_of(entries.clone())?, &v.sql) else {
+        let Ok(q) = crate::analyze::view(&catalog_of(entries.clone(), production)?, &v.sql) else {
             continue;
         };
         let mut columns = Vec::new();
@@ -1195,7 +1204,7 @@ fn view_catalog(
         }
         entries.push(serde_json::json!({"name": v.name, "columns": columns}));
     }
-    catalog_of(entries)
+    catalog_of(entries, production)
 }
 
 /// Whether a view's deparsed query has a WITH clause at its top, which neither the emulator nor
@@ -1221,7 +1230,7 @@ fn translate_table(t: &mut Table, production: bool, time_zone: Option<&str>) -> 
     if !pending {
         return Ok(());
     }
-    let mut cat = catalog(&[t])?;
+    let mut cat = catalog(&[t], production)?;
     if let Some(tz) = time_zone {
         cat.set_time_zone(tz).map_err(map_error)?;
     }
@@ -1359,7 +1368,7 @@ fn translate_expressions(schema: &Schema, stmt: &mut Statement, production: bool
                 AlterTable::SetColumnOnUpdate {
                     on_update: Some(u), ..
                 } if pending_on_update(u) => {
-                    *u = catalog(&[&t])?
+                    *u = catalog(&[&t], production)?
                         .pg_translate_expression(&t.name, u)
                         .map_err(map_error)?
                         .googlesql;
@@ -1391,7 +1400,7 @@ fn translate_expressions(schema: &Schema, stmt: &mut Statement, production: bool
                 };
                 let cat = match &mut cat {
                     Some(c) => c,
-                    None => cat.insert(catalog(&[t])?),
+                    None => cat.insert(catalog(&[t], production)?),
                 };
                 let tr = cat
                     .pg_translate_expression(&t.name, &text)

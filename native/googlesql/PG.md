@@ -57,6 +57,13 @@ evaluators included.
     side become its `parameter_list` and are correlated inside the arguments. Without the marker
     the arguments see only the outer query, and the emulator's "Column reference is unsupported
     in this context" stands.
+  - `WITH ORDINALITY` on a function in FROM, under the same marker. On a table function
+    (`jsonb_array_elements`) `BuildGsqlResolvedTVFScan` adds an INT64 column, named by the alias,
+    to a copy of the TVF signature's result schema and to the scan's column list, so the
+    validator accepts it; spanbolt's planner numbers it from 1. On a set-returning function
+    planned as an ArrayScan (`jsonb_object_keys`) the scan gets an `array_offset_column` and
+    `ConvertZeroBasedOffsetToOneBasedOrdinal` adds one, as for `unnest`. Without the marker the
+    emulator's answers stand.
   - Two generator changes keep PostgreSQL's server code and unused catalog data out of the shim
     (the stripped shim is about 4.4 MB smaller; "What the shim links" below):
     - `Gen_fmgrtab.pl --keep` puts only the builtins in `pg/fmgr_builtins.txt` in fmgr's table.

@@ -41,14 +41,16 @@ impl TxnMarks {
         let TxnMarks {
             exclude_from_change_streams,
             partitioned_dml,
+            ttl,
         } = self;
-        exclude_from_change_streams as u8 | (partitioned_dml as u8) << 1
+        exclude_from_change_streams as u8 | (partitioned_dml as u8) << 1 | (ttl as u8) << 2
     }
 
     pub fn from_bits(b: u8) -> TxnMarks {
         TxnMarks {
             exclude_from_change_streams: b & 1 != 0,
             partitioned_dml: b & 2 != 0,
+            ttl: b & 4 != 0,
         }
     }
 }

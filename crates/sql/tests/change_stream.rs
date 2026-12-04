@@ -853,3 +853,93 @@ fn postgresql_checks() {
         assert_eq!(err.ends_with("+00:00."), compat, "{err}");
     }
 }
+
+/// Saves `db` to a snapshot image in memory and loads it back on a fresh clock, as a restart
+/// does.
+fn reload(db: &Arc<Database>) -> Arc<Database> {
+    use spanbolt_storage::snapshot::{self, DatabaseImage, InstanceImage};
+    use spanbolt_txn::Version;
+    let (v, changes) = db.image();
+    let image = InstanceImage {
+        name: "projects/p/instances/i".into(),
+        databases: vec![DatabaseImage {
+            name: "projects/p/instances/i/databases/d".into(),
+            commit_ts: v.ts,
+            state: v.state.clone(),
+            sequences: Vec::new(),
+            changes: Some(changes),
+        }],
+        ..Default::default()
+    };
+    let mut buf = Vec::new();
+    snapshot::write_to(&mut buf, &[image]).expect("save");
+    let mut loaded = snapshot::read_from(&buf[..]).expect("load");
+    let d = loaded.remove(0).databases.remove(0);
+    let version = Arc::new(Version {
+        ts: d.commit_ts,
+        state: d.state,
+    });
+    let db = Database::at_version(Arc::new(Clock::default()), version);
+    Arc::new(match d.changes {
+        Some(c) => db.with_change_log(c),
+        None => db,
+    })
+}
+
+#[test]
+fn records_and_tokens_survive_a_snapshot() {
+    let e = engine(false);
+    let db = database(&[
+        "CREATE TABLE A (k INT64 NOT NULL, v STRING(MAX)) PRIMARY KEY (k)",
+        "CREATE TABLE B (k STRING(MAX) NOT NULL, n INT64) PRIMARY KEY (k)",
+        "CREATE CHANGE STREAM cs FOR ALL",
+    ]);
+    let start = db.latest().ts;
+    commit(
+        &e,
+        &db,
+        &[
+            "INSERT INTO A (k, v) VALUES (1, 'one'), (2, 'two')",
+            "INSERT INTO B (k, n) VALUES ('x', 7)",
+        ],
+    );
+    // A schema change between commits: the log keeps the schema each commit applied to.
+    db.update_schema(|s| {
+        let mut schema = (*s.schema).clone();
+        schema.apply(&parse_statement("ALTER TABLE A ADD COLUMN w INT64").expect("parse"))?;
+        Ok(schema)
+    })
+    .expect("alter");
+    commit(
+        &e,
+        &db,
+        &[
+            "UPDATE A SET v = 'uno', w = 10 WHERE k = 1",
+            "DELETE FROM B WHERE k = 'x'",
+        ],
+    );
+    let end = later(db.latest().ts);
+    let before = records(&e, &db, start, end);
+    assert_eq!(before.len(), 4, "{before:?}");
+    let tokens = partitions(&e, &db, start);
+
+    let loaded = reload(&db);
+    assert_eq!(records(&e, &loaded, start, end), before);
+    // A partition token from before the load still reads.
+    let mut again = Vec::new();
+    for tok in &tokens {
+        let rows = stream(
+            &e,
+            &loaded,
+            &request(READ, Some(start), Some(end), Some(tok)),
+        )
+        .expect("old token reads");
+        again.extend(rows.iter().filter(|v| !parts(v)[0].is_empty()).map(data));
+    }
+    assert_eq!(again, before);
+    // Commits after the load follow on.
+    commit(&e, &loaded, &["INSERT INTO A (k, v) VALUES (3, 'three')"]);
+    let after = records(&e, &loaded, start, later(loaded.latest().ts));
+    assert_eq!(after.len(), 5, "{after:?}");
+    assert_eq!(after[..4], before[..]);
+}

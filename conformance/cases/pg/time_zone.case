@@ -23,6 +23,13 @@ expect:
 expect@spanner:
   columns: to_char STRING, extract PG_NUMERIC, date_trunc TIMESTAMP, to_timestamp TIMESTAMP
   ["2024-03-10 18:30 JST","18","2024-03-09T15:00:00Z","2024-03-10T00:00:00Z"]
+query:
+  SELECT '2024-03-10 01:02:03'::timestamptz AS cast_op, timestamptz '2024-03-10 01:02:03' AS typed, CAST('2024-03-10 01:02:03' AS timestamptz) AS cast_fn, '2024-03-10'::timestamptz AS date_only, '2024-03-10 01:02:03+00'::timestamptz AS with_offset
+expect:
+  columns: cast_op TIMESTAMP, typed TIMESTAMP, cast_fn TIMESTAMP, date_only TIMESTAMP, with_offset TIMESTAMP
+  ["2024-03-09T16:02:03Z","2024-03-09T16:02:03Z","2024-03-09T16:02:03Z","2024-03-09T15:00:00Z","2024-03-10T01:02:03Z"]
+expect@spanner:
+  same
 
 case utc
 ddl:
@@ -34,3 +41,38 @@ expect:
   ["2024-03-10 09:30 GMT","2024-03-01T00:00:00Z"]
 expect@spanner:
   same
+
+# Casts evaluated at run time, not folded from a literal (#244).
+case database_time_zone_runtime_casts
+ddl:
+  ALTER DATABASE "<dbid>" SET spanner.default_time_zone = 'Asia/Tokyo'
+query:
+  SELECT $1::timestamptz AS from_param, '2024-03-10'::date::timestamptz AS from_date, ('2024-03-09T20:00:00Z'::timestamptz)::date AS to_date
+params:
+  @p1 STRING = "2024-03-10 01:02:03"
+expect:
+  columns: from_param TIMESTAMP, from_date TIMESTAMP, to_date DATE
+  ["2024-03-09T16:02:03Z","2024-03-09T15:00:00Z","2024-03-10"]
+expect@spanner:
+  same
+
+# Timestamp literals in a column default and a generated column (#244).
+case database_time_zone_schema_literals
+ddl:
+  ALTER DATABASE "<dbid>" SET spanner.default_time_zone = 'Asia/Tokyo'
+ddl:
+  CREATE TABLE t (k bigint PRIMARY KEY, d timestamptz DEFAULT '2024-03-10 01:02:03'::timestamptz, g timestamptz GENERATED ALWAYS AS ('2024-03-10 01:02:03'::timestamptz) STORED)
+dml:
+  INSERT INTO t (k) VALUES (1)
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT d, g FROM t
+expect:
+  columns: d TIMESTAMP, g TIMESTAMP
+  ["2024-03-09T16:02:03Z","2024-03-09T16:02:03Z"]
+expect@spanner:
+  columns: d TIMESTAMP, g TIMESTAMP
+  ["2024-03-10T09:02:03Z","2024-03-10T09:02:03Z"]

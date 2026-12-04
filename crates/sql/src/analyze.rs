@@ -26,7 +26,13 @@ pub(crate) fn map_error(e: googlesql_sys::AnalyzeError) -> Error {
         return Error::invalid_argument(format!("Incomplete query parameters {name}"));
     }
     // Spanner and the emulator suggest no table or function for one that isn't found.
-    if (e.message.starts_with("Table not found: ") || e.message.starts_with("Function not found: "))
+    if [
+        "Table not found: ",
+        "Function not found: ",
+        "Table-valued function not found: ",
+    ]
+    .iter()
+    .any(|p| e.message.starts_with(p))
         && let Some(at) = e.message.find("; Did you mean ")
         && let Some(q) = e.message[at..].find('?')
     {
@@ -81,7 +87,7 @@ pub fn statement(
             return Err(if cat.emulator_compat {
                 e
             } else {
-                prod_analyzer_error(prod_proto_names(e))
+                prod_analyzer_error(prod_proto_names(crate::queue::given_argument_types(sql, e)))
             });
         }
     };

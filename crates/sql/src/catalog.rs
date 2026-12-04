@@ -667,6 +667,25 @@ pub fn build(
         gsql.add_change_stream(&format!("{prefix}{}", cs.name), pg)
             .map_err(|e| Error::internal(format!("change stream {}: {}", cs.name, e.message)))?;
     }
+    // Queues' functions. Cloud Spanner's PostgreSQL dialect wants every receive argument; the
+    // emulator gives each a NULL default.
+    for tm in storage.tables.iter().filter(|t| t.queue) {
+        let (receive, renew) = crate::queue::function_names(&tm.name, pg);
+        let columns: Vec<serde_json::Value> = tm
+            .columns
+            .iter()
+            .map(|c| serde_json::json!({"name": c.name, "type": types::gsql_name(&c.ty)}))
+            .collect();
+        let json = serde_json::json!({
+            "receive": receive,
+            "renew": renew,
+            "pg": pg,
+            "optional_args": emulator_compat || !pg,
+            "columns": columns,
+        });
+        gsql.add_queue(&json.to_string())
+            .map_err(|e| Error::internal(format!("queue {}: {}", tm.name, e.message)))?;
+    }
     Ok(SqlCatalog {
         gsql,
         schema,

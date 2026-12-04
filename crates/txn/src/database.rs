@@ -13,6 +13,7 @@ use spanbolt_storage::{
 
 use crate::changes::{ChangeLog, DEFAULT_CHANGE_LOG_BYTES};
 use crate::clock::Clock;
+use crate::queues::QueueLeases;
 use crate::transaction::ReadOnlyTxn;
 
 /// Versions kept for stale reads; older ones are dropped even inside the retention period.
@@ -190,6 +191,8 @@ pub struct Database {
     sequences: Arc<Sequences>,
     /// Data changes for change stream reads; written under the commit lock.
     changes: RwLock<ChangeLog>,
+    /// Leases on queue messages (`RECEIVE_<queue>`).
+    queue_leases: Mutex<QueueLeases>,
 }
 
 impl std::fmt::Debug for Database {
@@ -275,6 +278,7 @@ impl Database {
             dropped: AtomicBool::new(false),
             sequences: Arc::new(Sequences::new()),
             changes: RwLock::new(changes),
+            queue_leases: Mutex::new(QueueLeases::default()),
         }
     }
 
@@ -282,6 +286,11 @@ impl Database {
     pub fn with_change_log_budget(self, bytes: usize) -> Database {
         self.changes.write().set_budget(bytes);
         self
+    }
+
+    /// Leases on queue messages that receive queries handed out.
+    pub fn queue_leases(&self) -> &Mutex<QueueLeases> {
+        &self.queue_leases
     }
 
     /// The data changes kept for change stream reads.

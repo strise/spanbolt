@@ -14,6 +14,13 @@ pub enum Body {
     Dml(DmlPlan),
     /// A change stream read: `SELECT ChangeRecord FROM READ_<stream>(...)`.
     ChangeStream(crate::change_stream::ChangeStreamRead),
+    /// A query that calls a queue function (`RECEIVE_<queue>`, `RENEWLEASE_<queue>`): `op` reads
+    /// the function's rows from `crate::queue::ROWS`.
+    Queue {
+        op: BoxOp,
+        positions: Vec<usize>,
+        call: crate::queue::QueueCall,
+    },
 }
 
 pub struct Prepared {

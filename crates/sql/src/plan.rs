@@ -249,6 +249,12 @@ pub struct Planner<'c> {
     pub for_update: bool,
     /// The statement calls `GET_NEXT_SEQUENCE_VALUE` (read-write transactions only).
     pub draws_sequence: bool,
+    /// The query has the one shape a queue function may take (`crate::queue::shape_ok`).
+    pub queue_allowed: bool,
+    /// A DML statement in emulator mode: a queue function runs once, as the emulator's does.
+    pub queue_in_dml: bool,
+    /// The queue function the query calls.
+    pub queue: Option<crate::queue::QueueCall>,
 }
 
 /// What Cloud Spanner checks about where search functions appear in a statement.
@@ -1036,6 +1042,9 @@ impl<'c> Planner<'c> {
             optimizer_version_hint: false,
             for_update: false,
             draws_sequence: false,
+            queue_allowed: false,
+            queue_in_dml: false,
+            queue: None,
         }
     }
 
@@ -2474,6 +2483,9 @@ impl<'c> Planner<'c> {
     fn tvf_scan(&mut self, t: &ResolvedTvfScanProto, outer: &Scope) -> Result<Planned> {
         let name = t.tvf.as_ref().and_then(|f| f.name.as_deref()).unwrap_or("");
         crate::change_stream::check_nested(self.cat, t)?;
+        if let Some(p) = self.queue_scan(t, outer)? {
+            return Ok(p);
+        }
         let arg = match t.argument_list.as_slice() {
             [arg] if name == "pg.jsonb_array_elements" => arg.expr.as_ref(),
             _ => None,

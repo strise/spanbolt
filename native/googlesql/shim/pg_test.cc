@@ -190,6 +190,44 @@ TEST(PgAnalyze, ExtendedTypeParameters) {
   gsql_catalog_free(catalog);
 }
 
+// A table function over a column of an earlier FROM item (PostgreSQL's
+// implicit LATERAL): Cloud Spanner's translation (SPANBOLT_PRODUCTION) makes
+// it a LATERAL join; the emulator's refuses the column reference.
+TEST(PgAnalyze, LateralTableFunctionOnlyInProduction) {
+  const std::vector<std::string> statements = {
+      "SELECT p.id, e FROM prices p, jsonb_array_elements(p.doc -> 'a') e",
+      "SELECT p.id, e FROM prices p CROSS JOIN LATERAL "
+      "jsonb_array_elements(p.doc) AS e",
+      "SELECT p.id, e FROM prices p LEFT JOIN LATERAL "
+      "jsonb_array_elements(p.doc) AS e ON true",
+      "SELECT (SELECT count(*) FROM prices q, "
+      "jsonb_array_elements(q.doc -> p.id::text) e) FROM prices p",
+  };
+  for (bool production : {true, false}) {
+    nlohmann::json doc = nlohmann::json::parse(kCatalog);
+    if (production) doc["extra_features"] = {"SPANBOLT_PRODUCTION"};
+    std::string json = doc.dump();
+    gsql_buf error{nullptr, 0};
+    gsql_catalog* catalog = gsql_catalog_new(json.data(), json.size(), &error);
+    ASSERT_NE(catalog, nullptr);
+    for (const auto& sql : statements) {
+      Result r = PgAnalyze(catalog, sql);
+      if (production) {
+        ASSERT_EQ(r.code, 0) << sql << ": " << r.error;
+        googlesql::AnyResolvedStatementProto proto;
+        ASSERT_TRUE(proto.ParseFromString(r.proto));
+        EXPECT_NE(proto.DebugString().find("is_lateral: true"),
+                  std::string::npos)
+            << sql;
+      } else {
+        EXPECT_EQ(r.error, "Column reference is unsupported in this context")
+            << sql;
+      }
+    }
+    gsql_catalog_free(catalog);
+  }
+}
+
 // A PostgreSQL database's schema expression is the GoogleSQL translation,
 // analysed over its row (a parameter whose STRUCT nests the extended types)
 // with `pg.*` functions, GoogleSQL's over the extended types and casts to

@@ -115,15 +115,34 @@ pub fn to_string(v: &Value) -> Result<Option<String>> {
     }))
 }
 
+/// GoogleSQL's `Convert<double, int64_t>`: the value prints as `absl::StrCat` does (`%.6g`).
 pub fn f64_to_i64(f: f64) -> Result<i64> {
+    if !f.is_finite() {
+        return Err(out_of_range(format!(
+            "Illegal conversion of non-finite floating point number to an integer: {}",
+            crate::func_math::g6(f)
+        )));
+    }
     let r = f.round();
-    if !r.is_finite() || !(-9.223_372_036_854_776e18..9.223_372_036_854_776e18).contains(&r) {
+    if !(-9.223_372_036_854_776e18..9.223_372_036_854_776e18).contains(&r) {
         return Err(out_of_range(format!(
             "int64 out of range: {}",
-            format_f64(f)
+            crate::func_math::g6(f)
         )));
     }
     Ok(r as i64)
+}
+
+/// GoogleSQL's `Convert<double, float>`: a finite value beyond FLOAT32's range fails.
+fn f64_to_f32(f: f64) -> Result<f32> {
+    let x = f as f32;
+    if f.is_finite() && x.is_infinite() {
+        return Err(out_of_range(format!(
+            "float out of range: {}",
+            crate::func_math::g6(f)
+        )));
+    }
+    Ok(x)
 }
 
 pub fn numeric_to_i64(n: Numeric) -> Result<i64> {
@@ -236,7 +255,7 @@ pub fn cast(v: &Value, from: &Type, to: &Type) -> Result<Value> {
         (Value::Bool(b), Type::Int64) => Value::Int64(*b as i64),
         (Value::Float64(f), Type::Int64) => Value::Int64(f64_to_i64(*f)?),
         (Value::Float32(f), Type::Int64) => Value::Int64(f64_to_i64(*f as f64)?),
-        (Value::Float64(f), Type::Float32) => Value::Float32(*f as f32),
+        (Value::Float64(f), Type::Float32) => Value::Float32(f64_to_f32(*f)?),
         (Value::Float32(f), Type::Float64) => Value::Float64(*f as f64),
         (Value::Float64(f), Type::Numeric) => Value::Numeric(f64_to_numeric(*f)?),
         (Value::Float32(f), Type::Numeric) => Value::Numeric(f64_to_numeric(*f as f64)?),

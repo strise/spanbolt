@@ -49,6 +49,14 @@ evaluators included.
     `pg.jsonb_eq` and friends. `GetFunctionAndSignature` skips a mapped signature over an
     extended type whose post-resolution constraints fail (equality or ordering in emulator mode),
     so the emulator keeps its "Postgres function ... is not supported" answer.
+  - A table function in FROM may read columns of earlier FROM items (PostgreSQL's implicit
+    LATERAL: `FROM t, jsonb_array_elements(t.doc -> 'a')`, `CROSS JOIN LATERAL`, `LEFT JOIN
+    LATERAL ... ON true`), under the same `SPANBOLT_PRODUCTION` marker. `forward_query.cc`
+    resolves the function's arguments in a scope that sees the earlier items, then
+    `SpanboltLateralFunctionJoin` makes the join lateral: the TVF scan's references to the left
+    side become its `parameter_list` and are correlated inside the arguments. Without the marker
+    the arguments see only the outer query, and the emulator's "Column reference is unsupported
+    in this context" stands.
 - `patches/googlesql_pg.patch`:
   - Opens googlesql's `googlesql_implementation` package group, which spanner_pg's internal
     dependencies need.

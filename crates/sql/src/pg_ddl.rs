@@ -12,8 +12,8 @@ use prost::Message;
 use spanbolt_ddl::{
     AlterIndex, AlterTable, CheckConstraint, Column, ColumnType, CsTarget, DEFAULT_LOCALITY_GROUP,
     Dialect, ForeignKey, Generated, Index, Interleave, KeyPart, LocalityGroup, ObjectKind,
-    OnDelete, RowDeletionPolicy, Schema, Sequence, SortOrder, Statement, Table, View, quote_path,
-    quote_string, string_literal_value,
+    OnDelete, RowDeletionPolicy, Schema, SearchIndex, Sequence, SortOrder, Statement, Table, View,
+    quote_path, quote_string, string_literal_value,
 };
 use spanbolt_storage::{Code, Error, Result};
 
@@ -236,6 +236,13 @@ fn map_statement(schema: &Schema, s: Pb, production: bool) -> Result<Statement> 
             index: index(&i)?,
         },
         Pb::DropIndex(i) => Statement::DropIndex {
+            name: i.index_name().to_string(),
+            if_exists: exists(i.existence_modifier, E::IfExists),
+        },
+        Pb::CreateSearchIndex(i) => Statement::CreateSearchIndex {
+            index: search_index(&i)?,
+        },
+        Pb::DropSearchIndex(i) => Statement::DropSearchIndex {
             name: i.index_name().to_string(),
             if_exists: exists(i.existence_modifier, E::IfExists),
         },
@@ -654,6 +661,7 @@ fn column_type(c: &pb::ColumnDefinition) -> Result<ColumnType> {
         }
         T::PgNumeric => ColumnType::PgNumeric,
         T::PgJsonb => ColumnType::PgJsonb,
+        T::Tokenlist => ColumnType::TokenList,
         other => {
             return Err(unimplemented(format!(
                 "The column type {}",
@@ -893,6 +901,40 @@ fn index(i: &pb::CreateIndex) -> Result<Index> {
         interleave_in: i.interleave_in_table.clone().filter(|s| !s.is_empty()),
         filter: (!nulls.is_empty()).then(|| spanbolt_ddl::null_filter_sql(&nulls)),
         locality_group: locality_group_option(&i.set_options)?.flatten(),
+    })
+}
+
+fn search_index(i: &pb::CreateSearchIndex) -> Result<SearchIndex> {
+    let mut columns = Vec::with_capacity(i.token_column_definition.len());
+    for t in &i.token_column_definition {
+        if !t.set_options.is_empty() {
+            return Err(unimplemented("Options on a search index column"));
+        }
+        let k = t
+            .token_column
+            .as_ref()
+            .ok_or_else(|| Error::internal("search index column without a name"))?;
+        columns.push(key_part(k)?.column);
+    }
+    let nulls = &i.null_filtered_column;
+    Ok(SearchIndex {
+        name: i.index_name().to_string(),
+        table: i.index_base_name().to_string(),
+        columns,
+        storing: i
+            .stored_column_definition
+            .iter()
+            .map(|c| c.name().to_string())
+            .collect(),
+        partition_by: i
+            .partition_by
+            .iter()
+            .map(|k| k.key_name().to_string())
+            .collect(),
+        order_by: i.order_by.iter().map(key_part).collect::<Result<_>>()?,
+        options: i.set_options.iter().map(option).collect(),
+        filter: (!nulls.is_empty()).then(|| spanbolt_ddl::null_filter_sql(nulls)),
+        interleave_in: i.interleave_in_table.clone().filter(|s| !s.is_empty()),
     })
 }
 
@@ -1678,6 +1720,87 @@ fn dump_index(i: &Index, form: Form) -> pb::CreateIndex {
     }
 }
 
+fn key_part_clause(k: &KeyPart) -> pb::KeyPartClause {
+    let mut p = pb::KeyPartClause {
+        key_name: Some(k.column.clone()),
+        ..Default::default()
+    };
+    p.set_order(dump_order(&k.order));
+    p
+}
+
+fn dump_search_index(i: &SearchIndex) -> pb::CreateSearchIndex {
+    let name = |c: &String| pb::KeyPartClause {
+        key_name: Some(c.clone()),
+        ..Default::default()
+    };
+    pb::CreateSearchIndex {
+        index_name: Some(i.name.clone()),
+        index_base_name: Some(i.table.clone()),
+        token_column_definition: i
+            .columns
+            .iter()
+            .map(|c| pb::TokenColumnDefinition {
+                token_column: Some(name(c)),
+                set_options: Vec::new(),
+            })
+            .collect(),
+        partition_by: i.partition_by.iter().map(name).collect(),
+        order_by: i.order_by.iter().map(key_part_clause).collect(),
+        null_filtered_column: i
+            .filter
+            .as_deref()
+            .and_then(|f| spanbolt_ddl::null_filter_columns(f).ok())
+            .unwrap_or_default(),
+        interleave_in_table: i.interleave_in.clone(),
+        stored_column_definition: i
+            .storing
+            .iter()
+            .map(|s| pb::StoredColumnDefinition {
+                name: Some(s.clone()),
+            })
+            .collect(),
+        set_options: i.options.iter().map(|(k, v)| set_option(k, v)).collect(),
+        null_filtered: None,
+    }
+}
+
+/// The emulator's GetDatabaseDdl form of a search index: an index keyed on its token columns
+/// (NULLS FIRST), without PARTITION BY, ORDER BY or options.
+fn search_index_as_index(i: &SearchIndex) -> pb::CreateIndex {
+    pb::CreateIndex {
+        index_name: Some(i.name.clone()),
+        index_base_name: Some(i.table.clone()),
+        key: i
+            .columns
+            .iter()
+            .map(|c| {
+                let mut p = pb::KeyPartClause {
+                    key_name: Some(c.clone()),
+                    ..Default::default()
+                };
+                p.set_order(pb::key_part_clause::Order::Asc);
+                p
+            })
+            .collect(),
+        unique: Some(false),
+        stored_column_definition: i
+            .storing
+            .iter()
+            .map(|s| pb::StoredColumnDefinition {
+                name: Some(s.clone()),
+            })
+            .collect(),
+        null_filtered_column: i
+            .filter
+            .as_deref()
+            .and_then(|f| spanbolt_ddl::null_filter_columns(f).ok())
+            .unwrap_or_default(),
+        interleave_in_table: i.interleave_in.clone(),
+        ..Default::default()
+    }
+}
+
 /// The database's `default_sequence_kind`, which a sequence created without a kind takes (it
 /// can't be unset once set).
 fn default_sequence_kind(schema: &Schema) -> Option<String> {
@@ -1862,10 +1985,23 @@ fn dump(schema: &Schema, form: Form) -> Vec<Pb> {
             out.push(Pb::CreateTable(dump_table(t, form)));
         }
     }
-    // The emulator walks a hash map; name order is as good as any.
-    for i in schema.indexes.values() {
-        out.push(Pb::CreateIndex(dump_index(i, form)));
-    }
+    // The emulator walks a hash map; name order is as good as any. It prints a search index as
+    // an ordinary index over its token columns.
+    let mut indexes: Vec<(&String, Pb)> = schema
+        .indexes
+        .iter()
+        .map(|(k, i)| (k, Pb::CreateIndex(dump_index(i, form))))
+        .collect();
+    indexes.extend(schema.search_indexes.iter().map(|(k, i)| {
+        let pb = if form == Form::Emulator {
+            Pb::CreateIndex(search_index_as_index(i))
+        } else {
+            Pb::CreateSearchIndex(dump_search_index(i))
+        };
+        (k, pb)
+    }));
+    indexes.sort_by(|a, b| a.0.cmp(b.0));
+    out.extend(indexes.into_iter().map(|(_, pb)| pb));
     for key in ordered(schema, ObjectKind::View) {
         if let Some(v) = schema.views.get(key) {
             out.push(Pb::CreateFunction(dump_view(v)));
@@ -2049,16 +2185,27 @@ pub fn get_ddl(schema: &Schema, emulator_compat: bool, database_id: &str) -> Res
                 })
             }));
         }
-        let mut idx: Vec<&Index> = schema
+        // Indexes and search indexes, by name.
+        let mut idx: Vec<(&str, Pb)> = schema
             .indexes
             .values()
             .filter(|i| i.table.eq_ignore_ascii_case(&t.name))
+            .map(|i| {
+                (
+                    i.name.as_str(),
+                    Pb::CreateIndex(dump_index(i, Form::Snapshot)),
+                )
+            })
+            .chain(
+                schema
+                    .search_indexes
+                    .values()
+                    .filter(|i| i.table.eq_ignore_ascii_case(&t.name))
+                    .map(|i| (i.name.as_str(), Pb::CreateSearchIndex(dump_search_index(i)))),
+            )
             .collect();
-        idx.sort_by(|a, b| a.name.cmp(&b.name));
-        stmts.extend(
-            idx.into_iter()
-                .map(|i| Pb::CreateIndex(dump_index(i, Form::Snapshot))),
-        );
+        idx.sort_by(|a, b| a.0.cmp(b.0));
+        stmts.extend(idx.into_iter().map(|(_, s)| s));
     }
     let mut streams: Vec<_> = schema
         .opaque

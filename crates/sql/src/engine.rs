@@ -680,10 +680,23 @@ impl Engine {
         }
         // Schema expressions (generated TOKENLIST columns) may produce TOKENLIST; queries may not.
         if matches!(p.body, Body::Query { .. })
-            && p.fields.iter().any(|(_, t)| matches!(t, Type::TokenList))
+            && let Some((i, (name, t))) = p
+                .fields
+                .iter()
+                .enumerate()
+                .find(|(_, (_, t))| matches!(t, Type::TokenList))
         {
+            let msg = "TOKENLIST is an internal-only type and cannot be returned to the user by SQL query.";
+            // The emulator's PostgreSQL row cursor names the column and the address of its type.
             return Err(Error::invalid_argument(
-                "TOKENLIST is an internal-only type and cannot be returned to the user by SQL query.",
+                if pg && self.opts.emulator_compat {
+                    format!(
+                        "{msg}; when converting column {name} of type {:p} at position {i} in row cursor",
+                        t as *const Type
+                    )
+                } else {
+                    msg.to_string()
+                },
             ));
         }
         Ok(p)

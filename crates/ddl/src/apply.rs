@@ -2386,24 +2386,45 @@ impl Schema {
                         c.name
                     )));
                 }
-                // The emulator calls FLOAT32 FLOAT here.
-                Some(c) if c.ty != ColumnType::Int64 => {
+                // The emulator refuses a type that can't be a key column (it calls FLOAT32
+                // FLOAT) before its validator asks for NOT NULL (unless the index filters the
+                // column's NULLs) and then for an integer.
+                Some(c) => {
                     let ty = match c.ty {
                         ColumnType::Float32 => "FLOAT".to_string(),
                         _ => base_type(&c.ty).to_string(),
                     };
-                    return Err(inv(format!(
-                        "Search index {n} ordered by column {} with invalid type {ty}",
-                        c.name
-                    )));
+                    let invalid = || {
+                        inv(format!(
+                            "Search index {n} ordered by column {} with invalid type {ty}",
+                            c.name
+                        ))
+                    };
+                    let key_type = !matches!(
+                        c.ty,
+                        ColumnType::Float32
+                            | ColumnType::Json
+                            | ColumnType::Array(_)
+                            | ColumnType::PgNumeric
+                            | ColumnType::PgJsonb
+                    );
+                    if !key_type {
+                        return Err(invalid());
+                    }
+                    let null_filtered = index.filter.as_deref().is_some_and(|f| {
+                        crate::parser::null_filter_columns(f)
+                            .is_ok_and(|cols| cols.iter().any(|x| x.eq_ignore_ascii_case(&c.name)))
+                    });
+                    if !c.not_null && !null_filtered {
+                        return Err(inv(format!(
+                            "Column {} in search index {n} must be NOT NULL.",
+                            c.name
+                        )));
+                    }
+                    if c.ty != ColumnType::Int64 {
+                        return Err(invalid());
+                    }
                 }
-                Some(c) if !c.not_null => {
-                    return Err(inv(format!(
-                        "Column {} in search index {n} must be NOT NULL.",
-                        c.name
-                    )));
-                }
-                _ => {}
             }
         }
         self.check_index_counts(n, &t.name)?;
@@ -3117,6 +3138,9 @@ impl Schema {
                 let exact = self.indexes.get(&k).is_some_and(|i| i.name == *name);
                 if exact {
                     self.indexes.remove(&k);
+                } else if compat && self.search_indexes.get(&k).is_some_and(|i| i.name == *name) {
+                    // The emulator keeps search indexes with the others, so DROP INDEX finds them.
+                    self.search_indexes.remove(&k);
                 } else if !if_exists {
                     return Err(DdlError::NotFound(format!("Index not found: {name}")));
                 }

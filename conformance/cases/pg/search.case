@@ -1,0 +1,386 @@
+# Full-text search queries in a PostgreSQL database (#271): spanner.search, search_substring,
+# search_ngrams, score, score_ngrams, snippet and the tokenize functions, with and without a
+# search index.
+tags: search
+dialect: postgresql
+schema:
+  CREATE TABLE docs (
+    id bigint NOT NULL,
+    kind varchar(16),
+    title varchar,
+    body varchar,
+    tags varchar[],
+    weight double precision,
+    n bigint,
+    title_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(title)) STORED HIDDEN,
+    body_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(body)) STORED HIDDEN,
+    tags_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(tags)) STORED HIDDEN,
+    title_substr spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_substring(title)) STORED HIDDEN,
+    title_ngrams spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_ngrams(title)) STORED HIDDEN,
+    n_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_number(n, min=>0::bigint, max=>100::bigint)) STORED HIDDEN,
+    PRIMARY KEY (id)
+  );
+  CREATE SEARCH INDEX docs_search ON docs(title_tokens, body_tokens, tags_tokens, title_substr, title_ngrams, n_tokens) INCLUDE (weight);
+  CREATE TABLE plain (
+    id bigint NOT NULL,
+    body varchar,
+    body_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(body)) STORED HIDDEN,
+    PRIMARY KEY (id)
+  )
+insert docs cols=id,kind,title,body,tags,weight,n:
+  [1, "news", "Acme acquires Beta Holding", "The deal between Acme AS and Beta Holding closed on Friday.", ["merger", "nordic"], 0.9, 10]
+  [2, "news", "Beta Holding reports profit", "Quarterly profit rose sharply at Beta.", ["earnings"], 0.4, 20]
+  [3, "filing", "Annual report Delta ASA", "Delta ASA filed its annual report. No sanctions noted.", [], null, 30]
+  [4, "news", "Sanctions on shipping firms", "New sanctions target shipping firms in the region.", ["sanctions", "shipping"], 0.7, 40]
+insert plain cols=id,body:
+  [1, "Acme and Beta"]
+  [2, "Delta only"]
+
+case search_single_term
+query:
+  SELECT id FROM docs WHERE spanner.search(body_tokens, 'sanctions')
+expect:
+  columns: id INT64
+  ["3"]
+  ["4"]
+expect@spanner:
+  same
+
+case search_or_terms
+query:
+  SELECT id FROM docs WHERE spanner.search(title_tokens, $1)
+params:
+  @p1 STRING = "acme OR profit"
+expect:
+  columns: id INT64
+  ["1"]
+  ["2"]
+expect@spanner:
+  same
+
+case search_and_terms
+query:
+  SELECT id FROM docs WHERE spanner.search(body_tokens, 'beta holding')
+expect:
+  columns: id INT64
+  ["1"]
+
+case search_phrase
+query:
+  SELECT id FROM docs WHERE spanner.search(body_tokens, '"annual report"')
+expect:
+  columns: id INT64
+  ["3"]
+expect@spanner:
+  same
+
+case search_negation
+query:
+  SELECT id FROM docs WHERE spanner.search(title_tokens, 'beta -profit')
+expect:
+  columns: id INT64
+  ["1"]
+
+case search_named_args
+query:
+  SELECT id FROM docs WHERE spanner.search(body_tokens, 'beta', enhance_query=>false, language_tag=>'en-us')
+expect:
+  columns: id INT64
+  ["1"]
+  ["2"]
+
+case search_dialect_words
+query:
+  SELECT id FROM docs WHERE spanner.search(body_tokens, 'beta OR delta', dialect=>'words')
+expect:
+  columns: id INT64
+expect@spanner:
+  same
+
+case search_tokenlist_concat
+query:
+  SELECT id FROM docs WHERE spanner.search(spanner.tokenlist_concat(ARRAY[title_tokens, body_tokens]), 'delta')
+expect:
+  columns: id INT64
+  ["3"]
+
+case search_with_filter
+query:
+  SELECT id FROM docs WHERE spanner.search(body_tokens, 'beta') AND weight IS NOT NULL AND kind = 'news' ORDER BY id
+expect:
+  columns: id INT64
+  ["1"]
+  ["2"]
+
+case search_force_index
+query:
+  SELECT id, weight FROM docs /*@ force_index=docs_search */ WHERE spanner.search(title_tokens, 'beta') ORDER BY id
+expect:
+  columns: id INT64, weight FLOAT64
+  ["1",0.9]
+  ["2",0.4]
+expect@spanner:
+  same
+
+case search_force_base_table
+query:
+  SELECT id FROM docs /*@ force_index=_base_table */ WHERE spanner.search(title_tokens, 'beta')
+expect:
+  columns: id INT64
+  ["1"]
+  ["2"]
+
+case search_without_index
+query:
+  SELECT id FROM plain WHERE spanner.search(body_tokens, 'acme')
+expect:
+  columns: id INT64
+  ["1"]
+
+case search_in_select_list
+query:
+  SELECT id, spanner.search(title_tokens, 'beta') AS hit FROM docs ORDER BY id
+expect:
+  columns: id INT64, hit BOOL
+  ["1",true]
+  ["2",true]
+  ["3",false]
+  ["4",false]
+
+case search_on_text
+query:
+  SELECT id FROM docs WHERE spanner.search(body, 'beta')
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] function spanner.search(text, unknown) does not exist Hint: No function matches the given name and argument types. You might need to add explicit type casts.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: [ERROR] function spanner.search(text, unknown) does not exist\nHint: No function matches the given name and argument types. You might need to add explicit type casts.
+
+case search_wrong_arguments
+query:
+  SELECT id FROM docs WHERE spanner.search(body_tokens)
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] function spanner.search(tokenlist) does not exist Hint: No function matches the given name and argument types. You might need to add explicit type casts.
+
+case search_null_query
+query:
+  SELECT id FROM docs WHERE spanner.search(body_tokens, NULL)
+expect:
+  columns: id INT64
+
+case search_in_read_write_txn
+begin txn=t
+query txn=t:
+  SELECT id FROM docs WHERE spanner.search(title_tokens, 'beta')
+expect:
+  error: INVALID_ARGUMENT
+  message: Invalid use of search related function: SQL Search functions are not supported for transactional queries by default
+rollback txn=t
+
+case search_allowed_in_txn
+begin txn=t
+query txn=t:
+  /*@ allow_search_indexes_in_transaction=true */ SELECT id FROM docs WHERE spanner.search(title_tokens, 'beta') ORDER BY id
+expect:
+  columns: id INT64
+  ["1"]
+  ["2"]
+expect@spanner:
+  same
+rollback txn=t
+
+case search_substring
+query:
+  SELECT id FROM docs WHERE spanner.search_substring(title_substr, 'hold') ORDER BY id
+expect:
+  columns: id INT64
+  ["1"]
+  ["2"]
+expect@spanner:
+  same
+
+case search_substring_relative
+query:
+  SELECT id FROM docs WHERE spanner.search_substring(title_substr, 'ann', relative_search_type=>'word_prefix') ORDER BY id
+expect:
+  error: INVALID_ARGUMENT
+  message: The referenced substring TOKENLIST is not tokenized with 'word_prefix' support.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The referenced substring TOKENLIST is not tokenized with `word_prefix` support.
+
+case search_ngrams
+query:
+  SELECT id FROM docs WHERE spanner.search_ngrams(title_ngrams, 'holdin') ORDER BY id
+expect:
+  columns: id INT64
+  ["1"]
+  ["2"]
+expect@spanner:
+  same
+
+case search_ngrams_min
+query:
+  SELECT id FROM docs WHERE spanner.search_ngrams(title_ngrams, 'sanctoins', min_ngrams=>2::bigint) ORDER BY id
+expect:
+  columns: id INT64
+  ["4"]
+expect@spanner:
+  columns: id INT64
+
+case score_order
+query:
+  SELECT id, spanner.score(body_tokens, 'beta') > 0 AS scored FROM docs WHERE spanner.search(body_tokens, 'beta') ORDER BY spanner.score(body_tokens, 'beta') DESC, id
+expect:
+  columns: id INT64, scored BOOL
+  ["1",true]
+  ["2",true]
+expect@spanner:
+  same
+
+case score_value
+query:
+  SELECT id, spanner.score(body_tokens, 'sanctions') AS s FROM docs WHERE spanner.search(body_tokens, 'sanctions') ORDER BY id
+expect:
+  columns: id INT64, s FLOAT64
+  ["3",1.0]
+  ["4",1.0]
+expect@spanner:
+  columns: id INT64, s FLOAT64
+  ["3",1.2588917016983032]
+  ["4",1.2588917016983032]
+
+case score_without_search
+query:
+  SELECT id, spanner.score(body_tokens, 'beta') AS s FROM docs ORDER BY id
+expect:
+  columns: id INT64, s FLOAT64
+  ["1",1.0]
+  ["2",1.0]
+  ["3",0.0]
+  ["4",0.0]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: ESCORER_SCORE: This function may only be used with a compatible SEARCH predicate
+
+case score_ngrams
+query:
+  SELECT id, spanner.score_ngrams(title_ngrams, 'holding') AS s FROM docs WHERE spanner.search_ngrams(title_ngrams, 'holding') ORDER BY id
+expect:
+  columns: id INT64, s FLOAT64
+  ["1",0.20833333333333334]
+  ["2",0.2]
+expect@spanner:
+  columns: id INT64, s FLOAT64
+  ["1",0.16666666666666666]
+  ["2",0.125]
+
+case snippet
+query:
+  SELECT id, spanner.snippet(body, 'sanctions') AS snip FROM docs WHERE spanner.search(body_tokens, 'sanctions') ORDER BY id
+expect:
+  columns: id INT64, snip PG_JSONB
+  ["3","{\"snippets\": [{\"snippet\": \"Delta ASA filed its annual report. No sanctions noted.\", \"highlights\": [{\"end_position\": 48, \"start_position\": 39}]}]}"]
+  ["4","{\"snippets\": [{\"snippet\": \"New sanctions target shipping firms in the region.\", \"highlights\": [{\"end_position\": 14, \"start_position\": 5}]}]}"]
+expect@spanner:
+  columns: id INT64, snip PG_JSONB
+  ["3","{\"snippets\":[{\"highlights\":[{\"begin\":39,\"end\":48}],\"snippet\":\"Delta ASA filed its annual report. No sanctions noted\",\"source_begin\":1,\"source_end\":54}]}"]
+  ["4","{\"snippets\":[{\"highlights\":[{\"begin\":5,\"end\":14}],\"snippet\":\"New sanctions target shipping firms in the region\",\"source_begin\":1,\"source_end\":50}]}"]
+
+case snippet_options
+query:
+  SELECT id, spanner.snippet(body, 'beta', max_snippet_width=>20::bigint, max_snippets=>1::bigint) AS snip FROM docs WHERE spanner.search(body_tokens, 'beta') ORDER BY id
+expect:
+  columns: id INT64, snip PG_JSONB
+  ["1","{\"snippets\": [{\"snippet\": \"Beta Holding closed\", \"highlights\": [{\"end_position\": 5, \"start_position\": 1}]}]}"]
+  ["2","{\"snippets\": [{\"snippet\": \"sharply at Beta.\", \"highlights\": [{\"end_position\": 16, \"start_position\": 12}]}]}"]
+expect@spanner:
+  columns: id INT64, snip PG_JSONB
+  ["1","{\"snippets\":[{\"highlights\":[{\"begin\":5,\"end\":9}],\"snippet\":\"and Beta Holding\",\"source_begin\":26,\"source_end\":42}]}"]
+  ["2","{\"snippets\":[{\"highlights\":[{\"begin\":12,\"end\":16}],\"snippet\":\"sharply at Beta\",\"source_begin\":23,\"source_end\":38}]}"]
+
+case snippet_null
+query:
+  SELECT spanner.snippet(NULL::text, 'beta') AS snip
+expect:
+  columns: snip PG_JSONB
+  [null]
+expect@spanner:
+  same
+
+case search_tags_token
+query:
+  SELECT id FROM docs WHERE spanner.search(tags_tokens, 'shipping') ORDER BY id
+expect:
+  columns: id INT64
+  ["4"]
+expect@spanner:
+  same
+
+case search_number_tokens
+query:
+  SELECT id FROM docs WHERE spanner.search(n_tokens, '20')
+expect:
+  error: INVALID_ARGUMENT
+  message: SEARCH function's first argument must be a TOKENLIST column generated by TOKENIZE_FULLTEXT
+expect@spanner:
+  same
+
+case tokenize_in_select_list
+query:
+  SELECT spanner.tokenize_fulltext('a b') IS NULL AS n
+expect:
+  columns: n BOOL
+  [false]
+expect@spanner:
+  same
+
+case tokenize_fulltext_select
+query:
+  SELECT spanner.tokenize_fulltext('a b')
+expect:
+  error: INVALID_ARGUMENT
+  message~: ^TOKENLIST is an internal-only type and cannot be returned to the user by SQL query\.; when converting column tokenize_fulltext of type 0x[0-9a-f]+ at position 0 in row cursor$
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: TOKENLIST is an internal-only type and cannot be returned to the user by SQL query. Please use DEBUG_TOKENLIST(<tokenlist_column>) to inspect the content of TOKENLIST for diagnostic purposes.
+
+case token_function_search
+query:
+  SELECT id FROM docs WHERE spanner.search(spanner.token(kind), 'news') ORDER BY id
+expect:
+  error: INVALID_ARGUMENT
+  message: SEARCH function's first argument must be a TOKENLIST column generated by TOKENIZE_FULLTEXT
+expect@spanner:
+  same
+
+case tokenize_bool_search
+query:
+  SELECT id FROM docs WHERE spanner.search(spanner.tokenize_bool(weight IS NULL), 'true') ORDER BY id
+expect:
+  error: INVALID_ARGUMENT
+  message: SEARCH function's first argument must be a TOKENLIST column generated by TOKENIZE_FULLTEXT
+expect@spanner:
+  same
+
+case unknown_tokenizer
+query:
+  SELECT id FROM docs WHERE spanner.search(spanner.tokenize_nosuch(title), 'beta')
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] function spanner.tokenize_nosuch(text) does not exist Hint: No function matches the given name and argument types. You might need to add explicit type casts.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: [ERROR] function spanner.tokenize_nosuch(text) does not exist\nHint: No function matches the given name and argument types. You might need to add explicit type casts.
+
+case dml_with_search
+dml:
+  UPDATE docs SET weight = 1.0 WHERE spanner.search(title_tokens, 'beta')
+expect:
+  error: INVALID_ARGUMENT
+  message: Invalid use of search related function: SQL Search functions are not supported for transactional queries by default
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SEARCH cannot be used in transactional queries by default.

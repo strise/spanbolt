@@ -1,2 +1,4 @@
 {"name":"sql/tokenize_remove_diacritics/fulltext_remove_diacritics_column","status":"pass"}
+{"name":"sql/tokenize_remove_diacritics/fulltext_remove_diacritics_letters","status":"pass"}
 {"name":"sql/tokenize_remove_diacritics/fulltext_remove_diacritics_query","status":"pass"}
+{"name":"sql/tokenize_remove_diacritics/fulltext_remove_diacritics_regexp_array_transform","status":"pass"}

@@ -11,16 +11,28 @@
 
 use unicode_normalization::UnicodeNormalization;
 
-/// `remove_diacritics => true`: `s` without combining marks (`Héllo` is `Hello`), recomposed.
+/// `remove_diacritics => true`: `s` without combining marks (`Héllo` is `Hello`), recomposed,
+/// and with Cloud Spanner's letter foldings: `ø` is `o`, `æ` is `ae`, `ß` is `ss`.
 pub fn remove_diacritics(s: &str) -> std::borrow::Cow<'_, str> {
     if s.is_ascii() {
         return s.into();
     }
-    s.nfd()
+    let mut out = String::with_capacity(s.len());
+    for c in s
+        .nfd()
         .filter(|&c| unicode_normalization::char::canonical_combining_class(c) == 0)
-        .nfc()
-        .collect::<String>()
-        .into()
+    {
+        match c {
+            'ø' => out.push('o'),
+            'Ø' => out.push('O'),
+            'æ' => out.push_str("ae"),
+            'Æ' => out.push_str("AE"),
+            'ß' => out.push_str("ss"),
+            'ẞ' => out.push_str("SS"),
+            c => out.push(c),
+        }
+    }
+    out.nfc().collect::<String>().into()
 }
 
 /// `s` normalised as Cloud Spanner's fulltext and substring tokenizers normalise it.
@@ -345,7 +357,22 @@ const FOLD: &[(char, &str)] = &[
 
 #[cfg(test)]
 mod tests {
-    use super::normalize;
+    use super::{normalize, remove_diacritics};
+
+    #[test]
+    fn removes_diacritics_like_spanner() {
+        for (text, want) in [
+            ("Héllo", "Hello"),
+            ("Ångström café", "Angstrom cafe"),
+            ("Søndre Blåbær", "Sondre Blabaer"),
+            ("Æra Ørsted Ärlig Öl", "AEra Orsted Arlig Ol"),
+            ("Straße ẞ", "Strasse SS"),
+            ("cafe\u{301}", "cafe"),
+            ("A&B", "A&B"),
+        ] {
+            assert_eq!(remove_diacritics(text), want, "{text:?}");
+        }
+    }
 
     #[test]
     fn normalizes_like_spanner() {

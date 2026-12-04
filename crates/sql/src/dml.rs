@@ -324,9 +324,7 @@ type IndexKey = (IndexId, Vec<u8>);
 /// Checks pending rows before a DML statement applies (`ReadWriteTxn::apply_dml_checked`).
 type Check<'a> = dyn Fn(&[(TableId, usize)]) -> Result<()> + 'a;
 
-/// The keys each row would have in the unique indexes ON CONFLICT DO NOTHING checks. Two rows
-/// with the same key are UNIMPLEMENTED: which one Cloud Spanner keeps follows no rule we found
-/// (sometimes the first, sometimes the last, sometimes neither).
+/// The keys each row would have in the unique indexes ON CONFLICT DO NOTHING checks.
 fn conflict_index_keys(
     state: &spanbolt_storage::DbState,
     tm: &TableMeta,
@@ -338,7 +336,6 @@ fn conflict_index_keys(
     if indexes.is_empty() {
         return Ok(Vec::new());
     }
-    let mut seen: HashSet<IndexKey> = HashSet::new();
     let mut out = Vec::with_capacity(rows.len());
     for (r, row) in rows.iter().enumerate() {
         let mut full = vec![Value::Null; tm.columns.len()];
@@ -364,17 +361,37 @@ fn conflict_index_keys(
             let Some(pf) = index_prefix(im, &full)? else {
                 continue;
             };
-            if !seen.insert((ix, pf.clone())) {
-                return Err(unimplemented(format!(
-                    "ON CONFLICT DO NOTHING with two rows that have the same key in unique index {}",
-                    im.name
-                )));
-            }
             keys.push((ix, pf));
         }
         out.push(keys);
     }
     Ok(out)
+}
+
+/// The rows ON CONFLICT DO NOTHING drops because an earlier row of the same statement has one of
+/// their keys, before any row is checked against the table. With a conflict target the first row
+/// in statement order wins; without one Cloud Spanner visits the rows in primary key order. A
+/// dropped row claims no key, but a winner skipped later for clashing with the table does.
+fn shadowed(ignore: &Skip, encs: &[Vec<u8>], index_keys: &[Vec<IndexKey>]) -> Vec<bool> {
+    let mut order: Vec<usize> = (0..encs.len()).collect();
+    if ignore.key && !ignore.indexes.is_empty() {
+        order.sort_by(|&a, &b| encs[a].cmp(&encs[b]));
+    }
+    let mut pks: HashSet<&[u8]> = HashSet::new();
+    let mut claimed: HashSet<&IndexKey> = HashSet::new();
+    let mut out = vec![false; encs.len()];
+    for r in order {
+        let keys = index_keys.get(r).map(Vec::as_slice).unwrap_or_default();
+        if (ignore.key && pks.contains(&encs[r][..])) || keys.iter().any(|k| claimed.contains(k)) {
+            out[r] = true;
+            continue;
+        }
+        if ignore.key {
+            pks.insert(&encs[r]);
+        }
+        claimed.extend(keys);
+    }
+    out
 }
 
 fn is_do_update(oc: &ResolvedOnConflictClauseProto) -> bool {
@@ -1434,11 +1451,18 @@ pub fn execute(
                 let mut seen: HashSet<Vec<u8>> = HashSet::new();
                 let index_keys =
                     conflict_index_keys(&state, &tm, &ignore.indexes, columns, &rows, &defaults)?;
+                let encs = keys
+                    .iter()
+                    .map(|k| encode_key(k, &tm.pk_order))
+                    .collect::<Result<Vec<_>>>()?;
+                let dropped = shadowed(ignore, &encs, &index_keys);
                 let mut kept_rows = Vec::new();
                 let mut kept_cells = Vec::new();
                 let mut kept_defaults: Vec<Vec<usize>> = Vec::new();
-                for (r, (row, key)) in rows.into_iter().zip(keys).enumerate() {
-                    let enc = encode_key(&key, &tm.pk_order)?;
+                for (r, ((row, key), enc)) in rows.into_iter().zip(keys).zip(encs).enumerate() {
+                    if dropped[r] {
+                        continue;
+                    }
                     let repeated = seen.contains(&enc);
                     let exists = repeated || state.tables[d.table].get(&enc[..]).is_some();
                     if exists && *mode == WriteKind::Insert {

@@ -1,0 +1,526 @@
+# Expression index keys (#275): `CREATE INDEX i ON t (LOWER(s))`, `(v, (v + 1))`. Cloud Spanner keeps
+# each expression in a hidden generated column `_ExpressionIndex_<index>_<n>` that SQL can't name;
+# the emulator adds the same column but leaves the expression out of the index key.
+tags: ddl
+schema:
+  CREATE TABLE T (
+    A INT64 NOT NULL,
+    S STRING(MAX),
+    V INT64,
+  ) PRIMARY KEY (A)
+insert T cols=A,S,V:
+  [1, "Abc", 10]
+  [2, "abc", 20]
+  [3, null, null]
+  [4, "X", 5]
+
+case function_key_ddl
+ddl:
+  CREATE INDEX I ON T (LOWER(S))
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE T (\n  A INT64 NOT NULL,\n  S STRING(MAX),\n  V INT64,\n  _ExpressionIndex_I_0 STRING(MAX) AS LOWER(S) HIDDEN,\n) PRIMARY KEY(A)"
+  "CREATE INDEX I ON T()"
+expect@spanner:
+  statements:
+  "CREATE TABLE T (\n  A INT64 NOT NULL,\n  S STRING(MAX),\n  V INT64,\n) PRIMARY KEY(A)"
+  "CREATE INDEX I ON T(LOWER(S))"
+
+case mixed_keys_ddl
+ddl:
+  CREATE INDEX E ON T (V, (V + 1))
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE T (\n  A INT64 NOT NULL,\n  S STRING(MAX),\n  V INT64,\n  _ExpressionIndex_E_0 INT64 AS (V + 1) HIDDEN,\n) PRIMARY KEY(A)"
+  "CREATE INDEX E ON T(V)"
+expect@spanner:
+  statements:
+  "CREATE TABLE T (\n  A INT64 NOT NULL,\n  S STRING(MAX),\n  V INT64,\n) PRIMARY KEY(A)"
+  "CREATE INDEX E ON T(V, (V + 1))"
+
+case spelling
+ddl:
+  CREATE INDEX I ON T (lower( S ), (V+1), ((V * 2)), V)
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE T (\n  A INT64 NOT NULL,\n  S STRING(MAX),\n  V INT64,\n  _ExpressionIndex_I_0 STRING(MAX) AS lower(S) HIDDEN,\n  _ExpressionIndex_I_1 INT64 AS (V+1) HIDDEN,\n  _ExpressionIndex_I_2 INT64 AS ((V * 2)) HIDDEN,\n) PRIMARY KEY(A)"
+  "CREATE INDEX I ON T(V)"
+expect@spanner:
+  statements:
+  "CREATE TABLE T (\n  A INT64 NOT NULL,\n  S STRING(MAX),\n  V INT64,\n) PRIMARY KEY(A)"
+  "CREATE INDEX I ON T(lower(S), (V+1), ((V * 2)), V)"
+query:
+  SELECT COLUMN_NAME, EXPRESSION FROM INFORMATION_SCHEMA.INDEX_COLUMNS WHERE INDEX_NAME = 'I' ORDER BY ORDINAL_POSITION
+expect:
+  error: INVALID_ARGUMENT
+  message: Unrecognized name: EXPRESSION [at 1:21]
+expect@spanner:
+  columns: COLUMN_NAME STRING, EXPRESSION STRING
+  ["_ExpressionIndex_I_0","lower(S)"]
+  ["_ExpressionIndex_I_1","(V+1)"]
+  ["_ExpressionIndex_I_2","((V * 2))"]
+  ["V",null]
+
+case expression_order
+ddl:
+  CREATE INDEX I ON T ((V + 1) DESC)
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: CREATE INDEX I ON T ((V + 1) DESC) : Syntax error on line 1, column 30: Expecting ')' but found 'DESC'
+expect@spanner:
+  same
+
+case function_order
+ddl:
+  CREATE INDEX I ON T (LOWER(S) DESC)
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: CREATE INDEX I ON T (LOWER(S) DESC) : Syntax error on line 1, column 31: Expecting ')' but found 'DESC'
+expect@spanner:
+  same
+
+case unique_null_filtered_storing
+ddl:
+  CREATE UNIQUE NULL_FILTERED INDEX U ON T ((V + 1)) STORING (S)
+expect:
+  error: FAILED_PRECONDITION
+  message: Found uniqueness violation on index U, duplicate key: {}
+expect@spanner:
+  ok
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE T (\n  A INT64 NOT NULL,\n  S STRING(MAX),\n  V INT64,\n) PRIMARY KEY(A)"
+expect@spanner:
+  statements:
+  "CREATE TABLE T (\n  A INT64 NOT NULL,\n  S STRING(MAX),\n  V INT64,\n) PRIMARY KEY(A)"
+  "CREATE UNIQUE NULL_FILTERED INDEX U ON T((V + 1)) STORING (S)"
+query:
+  SELECT A, S FROM T@{FORCE_INDEX=U} WHERE V + 1 > 0
+expect:
+  error: INVALID_ARGUMENT
+  message: The table does not have a secondary index called U
+expect@spanner:
+  columns: A INT64, S STRING
+  ["4","X"]
+  ["1","Abc"]
+  ["2","abc"]
+insert T cols=A,S,V:
+  [5, "y", 20]
+expect@spanner:
+  error: ALREADY_EXISTS
+  message: Unique index violation on index U at index key [21,2]. It conflicts with row [2] in table T.
+
+case unique_existing_duplicates
+ddl:
+  CREATE UNIQUE INDEX U ON T (LOWER(S))
+expect:
+  error: FAILED_PRECONDITION
+  message: Found uniqueness violation on index U, duplicate key: {}
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Found uniqueness violation: [abc,1] [abc,2].
+
+case information_schema
+ddl:
+  CREATE INDEX E ON T (V, (V + 1));
+  CREATE INDEX I ON T (LOWER(S))
+query:
+  SELECT COLUMN_NAME, ORDINAL_POSITION, SPANNER_TYPE, IS_GENERATED, GENERATION_EXPRESSION, IS_STORED, IS_HIDDEN
+  FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'T' ORDER BY ORDINAL_POSITION
+expect:
+  columns: COLUMN_NAME STRING, ORDINAL_POSITION INT64, SPANNER_TYPE STRING, IS_GENERATED STRING, GENERATION_EXPRESSION STRING, IS_STORED STRING, IS_HIDDEN BOOL
+  ["A","1","INT64","NEVER",null,null,false]
+  ["S","2","STRING(MAX)","NEVER",null,null,false]
+  ["V","3","INT64","NEVER",null,null,false]
+  ["_ExpressionIndex_E_0","4","INT64","ALWAYS","V + 1","NO",true]
+  ["_ExpressionIndex_I_0","5","STRING(MAX)","ALWAYS","LOWER(S","NO",true]
+expect@spanner:
+  columns: COLUMN_NAME STRING, ORDINAL_POSITION INT64, SPANNER_TYPE STRING, IS_GENERATED STRING, GENERATION_EXPRESSION STRING, IS_STORED STRING, IS_HIDDEN BOOL
+  ["A","1","INT64","NEVER",null,null,false]
+  ["S","2","STRING(MAX)","NEVER",null,null,false]
+  ["V","3","INT64","NEVER",null,null,false]
+query:
+  SELECT INDEX_NAME, COLUMN_NAME, ORDINAL_POSITION, COLUMN_ORDERING, IS_NULLABLE, SPANNER_TYPE
+  FROM INFORMATION_SCHEMA.INDEX_COLUMNS WHERE TABLE_NAME = 'T' ORDER BY INDEX_NAME, ORDINAL_POSITION
+expect:
+  columns: INDEX_NAME STRING, COLUMN_NAME STRING, ORDINAL_POSITION INT64, COLUMN_ORDERING STRING, IS_NULLABLE STRING, SPANNER_TYPE STRING
+  ["E","V","1","ASC","YES","INT64"]
+  ["PRIMARY_KEY","A","1","ASC","NO","INT64"]
+expect@spanner:
+  columns: INDEX_NAME STRING, COLUMN_NAME STRING, ORDINAL_POSITION INT64, COLUMN_ORDERING STRING, IS_NULLABLE STRING, SPANNER_TYPE STRING
+  ["E","V","1","ASC","YES","INT64"]
+  ["E","_ExpressionIndex_E_0","2","ASC","YES","INT64"]
+  ["I","_ExpressionIndex_I_0","1","ASC","YES","STRING(MAX)"]
+  ["PRIMARY_KEY","A","1","ASC","NO","INT64"]
+query:
+  SELECT INDEX_NAME, COLUMN_NAME, EXPRESSION
+  FROM INFORMATION_SCHEMA.INDEX_COLUMNS WHERE TABLE_NAME = 'T' ORDER BY INDEX_NAME, ORDINAL_POSITION
+expect:
+  error: INVALID_ARGUMENT
+  message: Unrecognized name: EXPRESSION [at 1:33]
+expect@spanner:
+  columns: INDEX_NAME STRING, COLUMN_NAME STRING, EXPRESSION STRING
+  ["E","V",null]
+  ["E","_ExpressionIndex_E_0","(V + 1)"]
+  ["I","_ExpressionIndex_I_0","LOWER(S)"]
+  ["PRIMARY_KEY","A",null]
+query:
+  SELECT INDEX_NAME, INDEX_TYPE, IS_UNIQUE, IS_NULL_FILTERED, INDEX_STATE
+  FROM INFORMATION_SCHEMA.INDEXES WHERE TABLE_NAME = 'T' ORDER BY INDEX_NAME
+expect:
+  columns: INDEX_NAME STRING, INDEX_TYPE STRING, IS_UNIQUE BOOL, IS_NULL_FILTERED BOOL, INDEX_STATE STRING
+  ["E","INDEX",false,false,"READ_WRITE"]
+  ["I","INDEX",false,false,"READ_WRITE"]
+  ["PRIMARY_KEY","PRIMARY_KEY",true,false,null]
+expect@spanner:
+  same
+query:
+  SELECT TABLE_NAME, COLUMN_NAME, DEPENDENT_COLUMN
+  FROM INFORMATION_SCHEMA.COLUMN_COLUMN_USAGE WHERE TABLE_SCHEMA = '' ORDER BY DEPENDENT_COLUMN, COLUMN_NAME
+expect:
+  columns: TABLE_NAME STRING, COLUMN_NAME STRING, DEPENDENT_COLUMN STRING
+  ["T","V","_ExpressionIndex_E_0"]
+  ["T","S","_ExpressionIndex_I_0"]
+expect@spanner:
+  columns: TABLE_NAME STRING, COLUMN_NAME STRING, DEPENDENT_COLUMN STRING
+
+case force_index_queries
+ddl:
+  CREATE INDEX I ON T (LOWER(S))
+query:
+  SELECT A FROM T@{FORCE_INDEX=I} WHERE LOWER(S) = 'abc'
+expect:
+  columns: A INT64
+  ["1"]
+  ["2"]
+expect@spanner:
+  same
+query:
+  SELECT A, S FROM T@{FORCE_INDEX=I} WHERE LOWER(S) >= 'b'
+expect:
+  columns: A INT64, S STRING
+  ["4","X"]
+expect@spanner:
+  same
+query:
+  SELECT A FROM T@{FORCE_INDEX=I} WHERE LOWER(S) IS NULL
+expect:
+  columns: A INT64
+  ["3"]
+expect@spanner:
+  same
+query:
+  SELECT A, LOWER(S) AS L FROM T@{FORCE_INDEX=I} ORDER BY L, A
+expect:
+  columns: A INT64, L STRING
+  ["3",null]
+  ["1","abc"]
+  ["2","abc"]
+  ["4","x"]
+expect@spanner:
+  same
+query:
+  SELECT COUNT(*) FROM T@{FORCE_INDEX=I}
+expect:
+  columns: INT64
+  ["4"]
+expect@spanner:
+  same
+
+case hidden_column
+ddl:
+  CREATE INDEX I ON T (LOWER(S))
+query:
+  SELECT _ExpressionIndex_I_0 FROM T
+expect:
+  columns: _ExpressionIndex_I_0 STRING
+  ["abc"]
+  ["x"]
+  ["abc"]
+  [null]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Unrecognized name: _ExpressionIndex_I_0
+query:
+  SELECT * FROM T ORDER BY A
+expect:
+  columns: A INT64, S STRING, V INT64
+  ["1","Abc","10"]
+  ["2","abc","20"]
+  ["3",null,null]
+  ["4","X","5"]
+expect@spanner:
+  same
+insert T cols=A,_ExpressionIndex_I_0:
+  [9, "z"]
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot write into generated column `T._ExpressionIndex_I_0`.
+expect@spanner:
+  error: NOT_FOUND
+  message: Column not found in table T: _ExpressionIndex_I_0
+
+case writes_keep_index_current
+ddl:
+  CREATE INDEX E ON T (V, (V + 1))
+dml:
+  UPDATE T SET V = 100 WHERE A = 4
+expect:
+  count: 1
+expect@spanner:
+  same
+insert T cols=A,S,V:
+  [5, "y", 7]
+delete T:
+  [1]
+query:
+  SELECT A FROM T@{FORCE_INDEX=E} WHERE V + 1 = 101
+expect:
+  columns: A INT64
+  ["4"]
+expect@spanner:
+  same
+query:
+  SELECT A, V FROM T@{FORCE_INDEX=E} WHERE V + 1 > 0 ORDER BY V
+expect:
+  columns: A INT64, V INT64
+  ["5","7"]
+  ["2","20"]
+  ["4","100"]
+expect@spanner:
+  same
+read T cols=A,V index=E:
+  all
+expect:
+  columns: A INT64, V INT64
+  ["3",null]
+  ["5","7"]
+  ["2","20"]
+  ["4","100"]
+expect@spanner:
+  same
+read T cols=A,V index=E:
+  [100]
+expect:
+  columns: A INT64, V INT64
+  ["4","100"]
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Wrong number of key parts for E. Expected: 2. Got: ["100"]
+
+case drop_column_used
+ddl:
+  CREATE INDEX I ON T (LOWER(S))
+ddl:
+  ALTER TABLE T DROP COLUMN S
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot drop column S from table T because it is used by index I.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot drop column S from table T because it is used by index I.
+ddl:
+  ALTER TABLE T ALTER COLUMN S BYTES(MAX)
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot change the data type of column `S`, which has a dependent stored generated column.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot change the data type of column `S` that is directly or indirectly referenced by non stored generated column on Index I.
+ddl:
+  DROP INDEX I
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE T (\n  A INT64 NOT NULL,\n  S STRING(MAX),\n  V INT64,\n  _ExpressionIndex_I_0 STRING(MAX) AS LOWER(S) HIDDEN,\n) PRIMARY KEY(A)"
+expect@spanner:
+  statements:
+  "CREATE TABLE T (\n  A INT64 NOT NULL,\n  S STRING(MAX),\n  V INT64,\n) PRIMARY KEY(A)"
+ddl:
+  ALTER TABLE T DROP COLUMN S
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot drop column S from table T because it is used by index I.
+expect@spanner:
+  ok
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE T (\n  A INT64 NOT NULL,\n  S STRING(MAX),\n  V INT64,\n  _ExpressionIndex_I_0 STRING(MAX) AS LOWER(S) HIDDEN,\n) PRIMARY KEY(A)"
+expect@spanner:
+  statements:
+  "CREATE TABLE T (\n  A INT64 NOT NULL,\n  V INT64,\n) PRIMARY KEY(A)"
+
+case recreate_after_drop
+ddl:
+  CREATE INDEX I ON T (LOWER(S))
+ddl:
+  DROP INDEX I
+ddl:
+  CREATE INDEX I ON T ((V + 1))
+expect:
+  error: FAILED_PRECONDITION
+  message: Duplicate column name T._ExpressionIndex_I_0.
+expect@spanner:
+  ok
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE T (\n  A INT64 NOT NULL,\n  S STRING(MAX),\n  V INT64,\n  _ExpressionIndex_I_0 STRING(MAX) AS LOWER(S) HIDDEN,\n) PRIMARY KEY(A)"
+expect@spanner:
+  statements:
+  "CREATE TABLE T (\n  A INT64 NOT NULL,\n  S STRING(MAX),\n  V INT64,\n) PRIMARY KEY(A)"
+  "CREATE INDEX I ON T((V + 1))"
+
+case same_expression_twice
+ddl:
+  CREATE INDEX I1 ON T (LOWER(S));
+  CREATE INDEX I2 ON T (LOWER(S))
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE T (\n  A INT64 NOT NULL,\n  S STRING(MAX),\n  V INT64,\n  _ExpressionIndex_I1_0 STRING(MAX) AS LOWER(S) HIDDEN,\n  _ExpressionIndex_I2_0 STRING(MAX) AS LOWER(S) HIDDEN,\n) PRIMARY KEY(A)"
+  "CREATE INDEX I1 ON T()"
+  "CREATE INDEX I2 ON T()"
+expect@spanner:
+  statements:
+  "CREATE TABLE T (\n  A INT64 NOT NULL,\n  S STRING(MAX),\n  V INT64,\n) PRIMARY KEY(A)"
+  "CREATE INDEX I1 ON T(LOWER(S))"
+  "CREATE INDEX I2 ON T(LOWER(S))"
+
+case add_column_after
+ddl:
+  CREATE INDEX I ON T (LOWER(S));
+  ALTER TABLE T ADD COLUMN W INT64
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE T (\n  A INT64 NOT NULL,\n  S STRING(MAX),\n  V INT64,\n  _ExpressionIndex_I_0 STRING(MAX) AS LOWER(S) HIDDEN,\n  W INT64,\n) PRIMARY KEY(A)"
+  "CREATE INDEX I ON T()"
+expect@spanner:
+  statements:
+  "CREATE TABLE T (\n  A INT64 NOT NULL,\n  S STRING(MAX),\n  V INT64,\n  W INT64,\n) PRIMARY KEY(A)"
+  "CREATE INDEX I ON T(LOWER(S))"
+
+case unknown_column
+ddl:
+  CREATE INDEX I ON T ((Nope + 1))
+expect:
+  error: INVALID_ARGUMENT
+  message: Unrecognized name: Nope [at 1:2]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error parsing the definition of expression index column on table `T`: Unrecognized name: Nope [at 1:2]
+
+case non_deterministic
+ddl:
+  CREATE INDEX I ON T ((CURRENT_TIMESTAMP()))
+expect:
+  error: FAILED_PRECONDITION
+  message: Expression is non-deterministic due to the use of non-deterministic function `CURRENT_TIMESTAMP`. Expression of expression index columns must yield the same value for the same dependent column values. Non-deterministic functions inside the expressions are not allowed.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Index `I` has a non-deterministic expression `(CURRENT_TIMESTAMP())`. Expression indexes must have expressions that yield the same value when data is written or when data is read. So having non-deterministic functions such as COMMIT_TIMESTAMP(), CURRENT_DATE() or CURRENT_TIMESTAMP() inside expressions are not allowed.
+
+case json_key
+ddl:
+  CREATE INDEX I ON T ((TO_JSON(S)))
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Index I is defined on a column of unsupported type JSON.
+
+case array_key
+ddl:
+  CREATE INDEX I ON T ((ARRAY<INT64>[V]))
+expect:
+  error: INTERNAL
+  message: GOOGLESQL_RET_CHECK failure (backend/schema/updater/ddl_type_conversion.cc:191) ddl_column_def.has_array_subtype() Missing array_subtype field for ddl::ColumnDefinition input: column_name: "_ExpressionIndex_I_0" type: ARRAY hidden: true generated_column { expression: "(ARRAY<INT64>[V])" stored: false }
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot reference an ARRAY in the creation of expression index I.
+
+case constant_key
+ddl:
+  CREATE INDEX I ON T ((1))
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE T (\n  A INT64 NOT NULL,\n  S STRING(MAX),\n  V INT64,\n  _ExpressionIndex_I_0 INT64 AS (1) HIDDEN,\n) PRIMARY KEY(A)"
+  "CREATE INDEX I ON T()"
+expect@spanner:
+  statements:
+  "CREATE TABLE T (\n  A INT64 NOT NULL,\n  S STRING(MAX),\n  V INT64,\n) PRIMARY KEY(A)"
+  "CREATE INDEX I ON T((1))"
+
+case unparenthesized
+ddl:
+  CREATE INDEX I ON T (V + 1)
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: CREATE INDEX I ON T (V + 1) : Syntax error on line 1, column 24: Expecting ')' but found '+'
+expect@spanner:
+  same
+
+case repeated_expression
+ddl:
+  CREATE INDEX I ON T ((V + 1), (V + 1))
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE T (\n  A INT64 NOT NULL,\n  S STRING(MAX),\n  V INT64,\n  _ExpressionIndex_I_0 INT64 AS (V + 1) HIDDEN,\n  _ExpressionIndex_I_1 INT64 AS (V + 1) HIDDEN,\n) PRIMARY KEY(A)"
+  "CREATE INDEX I ON T()"
+expect@spanner:
+  statements:
+  "CREATE TABLE T (\n  A INT64 NOT NULL,\n  S STRING(MAX),\n  V INT64,\n) PRIMARY KEY(A)"
+  "CREATE INDEX I ON T((V + 1), (V + 1))"
+
+case interleaved
+ddl:
+  CREATE INDEX I ON T (LOWER(S)) INTERLEAVE IN T
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: CREATE INDEX I ON T (LOWER(S)) INTERLEAVE IN T : Syntax error on line 1, column 32: Expecting 'EOF' but found 'INTERLEAVE'
+expect@spanner:
+  same
+
+case long_index_name
+ddl:
+  CREATE INDEX IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII ON T (LOWER(S))
+expect:
+  error: INVALID_ARGUMENT
+  message: Column name not valid: _ExpressionIndex_IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII_0.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Column name not valid: T._ExpressionIndex_IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII_0.
+
+case drop_table_with_expression_index
+ddl:
+  CREATE INDEX I ON T (LOWER(S))
+ddl:
+  DROP TABLE T
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot drop table T with indices: I.
+expect@spanner:
+  same
+ddl:
+  DROP INDEX I;
+  DROP TABLE T
+get_ddl
+expect:
+  statements:
+expect@spanner:
+  same
+
+case search_index_expression
+ddl:
+  CREATE SEARCH INDEX SI ON T (LOWER(S))
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: CREATE SEARCH INDEX SI ON T (LOWER(S)) : Syntax error on line 1, column 35: Expecting ')' but found '('
+expect@spanner:
+  same

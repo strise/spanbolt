@@ -270,6 +270,9 @@ delete Parent:
 expect:
   error: FAILED_PRECONDITION
   message: Delete failed because one or more keys exist within the child table: Parent Table: Parent Child Table: NoCascade Key: {Int64(2)}
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Integrity constraint violation during DELETE/REPLACE. Found child row [2,1] in table NoCascade.
 
 case no_action_child_deleted_first
 begin txn=t

@@ -39,7 +39,8 @@ step "recorded expectations untouched"
 base=$(git merge-base HEAD "${GATE_BASE:-main}" 2>/dev/null || echo "${GATE_BASE:-main}")
 # Only additions are allowed in case files; deleted or changed lines need an explicit sign-off.
 removed=$(git diff "$base" -- conformance/cases | grep -E '^-[^-]' | grep -v -E '^-\s*$' || true)
-if [ -n "$removed" ] && ! git log "$base"..HEAD --format=%B | grep -q '\[expectation-edit\]'; then
+# Not `grep -q`: it exits at the first match, git log dies of SIGPIPE, and pipefail fails the check.
+if [ -n "$removed" ] && ! git log "$base"..HEAD --format=%B | grep '\[expectation-edit\]' >/dev/null; then
   echo "FAILED: existing conformance lines changed (needs a commit tagged [expectation-edit] and a reason):"
   echo "$removed" | head -20
   fail=1

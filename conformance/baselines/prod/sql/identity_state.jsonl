@@ -1,0 +1,27 @@
+{"name":"sql/identity_state/after_inserts","status":"pass"}
+{"name":"sql/identity_state/backquoted","status":"pass"}
+{"name":"sql/identity_state/block_reservation","status":"pass"}
+{"name":"sql/identity_state/column_argument","status":"pass"}
+{"name":"sql/identity_state/default_column","status":"pass"}
+{"name":"sql/identity_state/empty","status":"pass"}
+{"name":"sql/identity_state/exact_state","status":"skipped","detail":"Cloud Spanner's counter state depends on the blocks it reserves (block_reservation)"}
+{"name":"sql/identity_state/folded_names","status":"pass"}
+{"name":"sql/identity_state/four_parts","status":"pass"}
+{"name":"sql/identity_state/integer_argument","status":"pass"}
+{"name":"sql/identity_state/named_argument","status":"pass"}
+{"name":"sql/identity_state/named_schema","status":"pass"}
+{"name":"sql/identity_state/named_schema_unused","status":"pass"}
+{"name":"sql/identity_state/no_argument","status":"pass"}
+{"name":"sql/identity_state/no_dot","status":"pass"}
+{"name":"sql/identity_state/non_identity_column","status":"pass"}
+{"name":"sql/identity_state/parameter","status":"pass"}
+{"name":"sql/identity_state/per_row","status":"pass"}
+{"name":"sql/identity_state/result_type","status":"pass"}
+{"name":"sql/identity_state/spaces","status":"pass"}
+{"name":"sql/identity_state/table_without_schema","status":"pass"}
+{"name":"sql/identity_state/two_arguments","status":"pass"}
+{"name":"sql/identity_state/unknown_column","status":"pass"}
+{"name":"sql/identity_state/unknown_column_named_schema","status":"pass"}
+{"name":"sql/identity_state/unknown_schema","status":"pass"}
+{"name":"sql/identity_state/unknown_table","status":"pass"}
+{"name":"sql/identity_state/unused","status":"pass"}

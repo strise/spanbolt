@@ -209,6 +209,19 @@ fn number_shape_error(a: &[Value], array: bool) -> Option<Error> {
     })
 }
 
+/// Cloud Spanner's tokenizers give a NULL TOKENLIST for a NULL value (after checking their
+/// options); the emulator's mark the value NULL inside the list.
+fn null_value(
+    emulator: bool,
+    a: &[Value],
+    r: spanbolt_storage::Result<Value>,
+) -> spanbolt_storage::Result<Value> {
+    match r {
+        Ok(_) if !emulator && a.first().is_some_and(Value::is_null) => Ok(Value::Null),
+        r => r,
+    }
+}
+
 pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
     let float = |t: Option<&Type>| match t {
         Some(Type::Float64) => true,
@@ -218,16 +231,19 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
     let emu = sig.emulator_compat;
     Some(match sig.name {
         "debug_tokenlist" => f(|_, a| debug::debug_tokenlist(a)),
-        "token" => f(|_, a| tokens::token(a)),
-        "tokenize_fulltext" => f(move |_, a| tokens::tokenize_fulltext(a, emu)),
-        "tokenize_substring" => f(move |_, a| tokens::tokenize_substring(a, emu)),
+        "token" => f(move |_, a| null_value(emu, a, tokens::token(a))),
+        "tokenize_fulltext" => f(move |_, a| null_value(emu, a, tokens::tokenize_fulltext(a, emu))),
+        "tokenize_substring" => {
+            f(move |_, a| null_value(emu, a, tokens::tokenize_substring(a, emu)))
+        }
         "tokenize_ngrams" => f(move |_, a| {
-            tokens::tokenize_ngrams(a, emu).map_err(|e| {
+            let r = tokens::tokenize_ngrams(a, emu).map_err(|e| {
                 prod_message(emu, e, |m| format!("Invalid use of TOKENIZE_NGRAMS: {m}"))
-            })
+            });
+            null_value(emu, a, r)
         }),
-        "tokenize_bool" => f(|_, a| tokens::tokenize_bool(a)),
-        "tokenize_json" => f(|_, a| tokens::tokenize_json(a)),
+        "tokenize_bool" => f(move |_, a| null_value(emu, a, tokens::tokenize_bool(a))),
+        "tokenize_json" => f(move |_, a| null_value(emu, a, tokens::tokenize_json(a))),
         "tokenize_number" => {
             let float_value = float(sig.args.first());
             let float_bounds = sig.args.iter().skip(3).take(3).any(|t| float(Some(t)));
@@ -235,8 +251,9 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
                 if !emu {
                     tokens::prod_number_options(a)?;
                 }
-                tokens::tokenize_number(a, float_bounds, float_value)
-                    .map_err(|e| prod_message(emu, e, prod_tokenize_number))
+                let r = tokens::tokenize_number(a, float_bounds, float_value)
+                    .map_err(|e| prod_message(emu, e, prod_tokenize_number));
+                null_value(emu, a, r)
             })
         }
         "tokenlist_concat" => f(move |_, a| tokens::tokenlist_concat(a, emu)),

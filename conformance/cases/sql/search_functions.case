@@ -807,6 +807,61 @@ expect:
 expect@spanner:
   same
 
+# #319: a TOKENLIST column with no rows to return, read with the Read API, and written by a
+# mutation (PostgreSQL's answers are in pg/search_ddl.case).
+case select_tokenlist_column_no_rows
+query:
+  SELECT Id, Code_Token FROM Docs WHERE Id < 0
+expect:
+  error: INVALID_ARGUMENT
+  message~: ^TOKENLIST is an internal-only type and cannot be returned to the user by SQL query\.; when converting column Code_Token of type 0x[0-9a-f]+ at position 1 in row cursor$
+expect@spanner:
+  columns: Id INT64, Code_Token TYPE_CODE_UNSPECIFIED
+
+case read_tokenlist_column
+read Docs cols=Id,Code_Token:
+  all
+expect:
+  error: INVALID_ARGUMENT
+  message~: ^TOKENLIST is an internal-only type and cannot be returned to the user by SQL query\.; when converting column Code_Token of type 0x[0-9a-f]+ at position 1 in row cursor$
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot read generated column without STORED attribute 'Code_Token', from Spanner's Read API. Use a SQL query to read instead.
+
+case write_tokenlist_column
+insert Docs cols=Id,Code_Token:
+  [100, null]
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot write into generated column `Docs.Code_Token`.
+expect@spanner:
+  error: NOT_FOUND
+  message: Column not found in table Docs: Code_Token
+
+# Which tokenizers give a NULL TOKENLIST for a NULL value (row 4 has NULL Parts, Code, Amount,
+# Ratio, Flag and Meta; row 5 NULL Body).
+case tokenlist_is_null
+query:
+  SELECT Id, Body_Tokens IS NULL AS b, Parts_Tokens IS NULL AS p, Body_Substr IS NULL AS bs,
+    Code_Substr IS NULL AS cs, Code_Ngrams IS NULL AS cn, Code_Token IS NULL AS ct,
+    Amount_Tokens IS NULL AS a, Ratio_Tokens IS NULL AS r, Flag_Tokens IS NULL AS f,
+    Meta_Tokens IS NULL AS m
+  FROM Docs ORDER BY Id
+expect:
+  columns: Id INT64, b BOOL, p BOOL, bs BOOL, cs BOOL, cn BOOL, ct BOOL, a BOOL, r BOOL, f BOOL, m BOOL
+  ["1",false,false,false,false,false,false,false,false,false,false]
+  ["2",false,false,false,false,false,false,false,false,false,false]
+  ["3",false,false,false,false,false,false,false,false,false,false]
+  ["4",false,false,false,false,false,false,false,false,false,false]
+  ["5",false,false,false,false,false,false,false,false,false,false]
+expect@spanner:
+  columns: Id INT64, b BOOL, p BOOL, bs BOOL, cs BOOL, cn BOOL, ct BOOL, a BOOL, r BOOL, f BOOL, m BOOL
+  ["1",false,false,false,false,false,false,false,false,false,false]
+  ["2",false,false,false,false,false,false,false,false,false,true]
+  ["3",false,false,false,false,false,false,false,false,false,false]
+  ["4",false,true,false,true,true,true,true,true,true,true]
+  ["5",true,false,true,false,false,false,false,false,false,false]
+
 case snippet_default
 query:
   SELECT Id, SNIPPET(Body, 'spanner') AS s FROM Docs WHERE Id IN (1, 3)

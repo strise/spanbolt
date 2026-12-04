@@ -103,13 +103,6 @@ suite and the conformance cases exercise.
   fails. Replaying a snapshot numbers oids statement by statement, where Cloud Spanner numbers a
   batch at once, so production-mode oids can change after a restore. The oid order of two change
   streams of the same kind created in one batch wasn't confirmed against production (#253).
-- In a PostgreSQL database, a query that returns a hidden `spanner.tokenlist` column fails with
-  the TOKENLIST error, where Cloud Spanner returns a column of type `TYPE_CODE_UNSPECIFIED`. A
-  mutation that writes such a column fails with the generated-column error, where Cloud Spanner
-  answers `INTERNAL`. spanbolt keeps both errors on purpose, because they say what is wrong (#319).
-- In a PostgreSQL database, `spanner.token(text[])` and `spanner.tokenize_number(double precision,
-  ...)` fail with "function ... does not exist", where Cloud Spanner says "Postgres function ... is
-  not supported". The shim's spanner_pg catalog lacks those signatures (#318).
 - Identity columns count one value at a time, as the emulator does. Cloud Spanner reserves counter
   values in blocks, so after a few inserts PostgreSQL's `spanner.get_table_column_identity_state`
   answers about 3000 there, where spanbolt and the emulator answer the next counter value (4 after

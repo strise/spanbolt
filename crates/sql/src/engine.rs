@@ -694,29 +694,21 @@ impl Engine {
             return Err(e.clone());
         }
         // Schema expressions (generated TOKENLIST columns) may produce TOKENLIST; queries may not.
-        if matches!(p.body, Body::Query { .. })
+        // The emulator refuses the query when it converts the result's metadata, naming the column
+        // and the address of its type; Cloud Spanner describes the column as TYPE_CODE_UNSPECIFIED
+        // and fails once there is a row to return (`run_query`).
+        if self.opts.emulator_compat
+            && matches!(p.body, Body::Query { .. })
             && let Some((i, (name, t))) = p
                 .fields
                 .iter()
                 .enumerate()
                 .find(|(_, (_, t))| matches!(t, Type::TokenList))
         {
-            let msg = "TOKENLIST is an internal-only type and cannot be returned to the user by SQL query.";
-            // The emulator's PostgreSQL row cursor names the column and the address of its type.
-            return Err(Error::invalid_argument(
-                if pg && self.opts.emulator_compat {
-                    format!(
-                        "{msg}; when converting column {name} of type {:p} at position {i} in row cursor",
-                        t as *const Type
-                    )
-                } else if pg {
-                    format!(
-                        "{msg} Please use DEBUG_TOKENLIST(<tokenlist_column>) to inspect the content of TOKENLIST for diagnostic purposes."
-                    )
-                } else {
-                    msg.to_string()
-                },
-            ));
+            return Err(Error::invalid_argument(format!(
+                "{TOKENLIST_OUTPUT}; when converting column {name} of type {:p} at position {i} in row cursor",
+                t as *const Type
+            )));
         }
         Ok(p)
     }
@@ -1242,6 +1234,8 @@ impl Engine {
         if mode == QueryMode::Plan {
             return Ok(Some(stats(None)));
         }
+        // Cloud Spanner returns a TOKENLIST column's metadata and fails on the first row.
+        let tokenlist = p.fields.iter().any(|(_, t)| matches!(t, Type::TokenList));
         let draws = db.draws();
         let cx = Cx {
             state,
@@ -1256,6 +1250,9 @@ impl Engine {
         };
         for r in op.open(&cx, &Env::EMPTY)? {
             let r = r?;
+            if tokenlist {
+                return Err(tokenlist_output_error(p.pg));
+            }
             sink.row(
                 positions
                     .iter()
@@ -1462,6 +1459,22 @@ pub fn rpc_status(e: &Error) -> spanbolt_proto::google::rpc::Status {
     }
 }
 
+const TOKENLIST_OUTPUT: &str =
+    "TOKENLIST is an internal-only type and cannot be returned to the user by SQL query.";
+
+/// Cloud Spanner's error for a query (or a PostgreSQL read) returning a TOKENLIST value.
+pub fn tokenlist_output_error(pg: bool) -> Error {
+    Error::invalid_argument(if pg {
+        format!(
+            "{TOKENLIST_OUTPUT} Please use DEBUG_TOKENLIST(<tokenlist_column>) to inspect the content of TOKENLIST for diagnostic purposes."
+        )
+    } else {
+        TOKENLIST_OUTPUT.to_string()
+    })
+}
+
+/// A result's metadata. Cloud Spanner gives a TOKENLIST column no type
+/// (the emulator refuses such a query before this).
 pub fn metadata(fields: &[(String, Type)]) -> pb::ResultSetMetadata {
     pb::ResultSetMetadata {
         row_type: Some(pb::StructType {
@@ -1469,7 +1482,11 @@ pub fn metadata(fields: &[(String, Type)]) -> pb::ResultSetMetadata {
                 .iter()
                 .map(|(n, t)| pb::struct_type::Field {
                     name: n.clone(),
-                    r#type: Some(types::spanner_type(t)),
+                    r#type: Some(if matches!(t, Type::TokenList) {
+                        pb::Type::default()
+                    } else {
+                        types::spanner_type(t)
+                    }),
                 })
                 .collect(),
         }),

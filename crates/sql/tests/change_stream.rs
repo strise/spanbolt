@@ -9,7 +9,7 @@ use serde_json::json;
 use spanbolt_ddl::{Dialect, Schema, parse_statement};
 use spanbolt_proto::spanner as pb;
 use spanbolt_sql::{Engine, Options, RowSink, Txn};
-use spanbolt_storage::{DbState, Timestamp};
+use spanbolt_storage::{DbState, Mutation, Timestamp, WriteKind};
 use spanbolt_txn::{Clock, Database, ReadOnlyTxn, ReadWriteTxn};
 
 fn database(ddl: &[&str]) -> Arc<Database> {
@@ -272,6 +272,221 @@ fn tracked_columns_only() {
     // An update of an untracked column has no record.
     let t = commit(&e, &db, &["UPDATE T SET n = 3 WHERE k = 1"]);
     assert_eq!(records(&e, &db, t, later(t)), Vec::<String>::new());
+}
+
+/// Runs DML statements in one transaction sent with `exclude_txn_from_change_streams`.
+fn commit_excluded(e: &Engine, db: &Arc<Database>, sql: &str) -> Timestamp {
+    let txn = Arc::new(ReadWriteTxn::new(db.clone()).excluding_change_streams(true));
+    let req = pb::ExecuteSqlRequest {
+        sql: sql.into(),
+        seqno: 1,
+        ..Default::default()
+    };
+    e.execute_sql(db, Txn::ReadWrite(&txn), &req)
+        .unwrap_or_else(|err| panic!("{sql}: {err}"));
+    txn.commit(&txn.catalog(), &[]).expect("commit").ts
+}
+
+/// The `value_capture_type` and `transaction_tag` of every data record of the stream.
+fn capture_and_tag(
+    e: &Engine,
+    db: &Arc<Database>,
+    start: Timestamp,
+    end: Timestamp,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    for tok in partitions(e, db, start) {
+        let rows = stream(e, db, &request(READ, Some(start), Some(end), Some(&tok)))
+            .expect("partition read");
+        for v in rows.iter().filter(|v| !parts(v)[0].is_empty()) {
+            let r = list(&parts(v)[0][0]);
+            out.push(format!("{} {:?}", text(&r[8]), text(&r[11])));
+        }
+    }
+    out
+}
+
+#[test]
+fn value_capture_types() {
+    for (capture, update, delete) in [
+        (
+            "NEW_VALUES",
+            r#"[k,v] {"k":"1"} {"v":"b"} {}"#,
+            r#"[k,v,n] {"k":"1"} {} {}"#,
+        ),
+        (
+            "NEW_ROW",
+            r#"[k,v,n] {"k":"1"} {"n":"5","v":"b"} {}"#,
+            r#"[k,v,n] {"k":"1"} {} {}"#,
+        ),
+        (
+            "NEW_ROW_AND_OLD_VALUES",
+            r#"[k,v,n] {"k":"1"} {"n":"5","v":"b"} {"v":"a"}"#,
+            r#"[k,v,n] {"k":"1"} {} {"n":"5","v":"b"}"#,
+        ),
+    ] {
+        let db = database(&[
+            "CREATE TABLE T (k INT64 NOT NULL, v STRING(MAX), n INT64) PRIMARY KEY (k)",
+            &format!("CREATE CHANGE STREAM cs FOR ALL OPTIONS (value_capture_type = '{capture}')"),
+        ]);
+        let e = engine(false);
+        let t0 = commit(&e, &db, &["INSERT INTO T (k, v, n) VALUES (1, 'a', 5)"]);
+        commit(&e, &db, &["UPDATE T SET v = 'b' WHERE k = 1"]);
+        let t2 = commit(&e, &db, &["DELETE FROM T WHERE k = 1"]);
+        let recs = records(&e, &db, t0, later(t2));
+        assert_eq!(recs.len(), 3, "{capture}: {recs:?}");
+        assert!(
+            recs[0].ends_with(r#"[k,v,n] {"k":"1"} {"n":"5","v":"a"} {}"#),
+            "{capture}: {recs:?}"
+        );
+        assert!(
+            recs[1].ends_with(&format!("UPDATE {update}")),
+            "{capture}: {recs:?}"
+        );
+        assert!(
+            recs[2].ends_with(&format!("DELETE {delete}")),
+            "{capture}: {recs:?}"
+        );
+        assert!(
+            capture_and_tag(&e, &db, t0, later(t2))
+                .iter()
+                .all(|c| *c == format!("{capture} \"\"")),
+            "{capture}"
+        );
+    }
+}
+
+#[test]
+fn untracked_update_with_new_row_by_mode() {
+    let db = database(&[
+        "CREATE TABLE T (k INT64 NOT NULL, v STRING(MAX), n INT64) PRIMARY KEY (k)",
+        "CREATE CHANGE STREAM cs FOR T(v) OPTIONS (value_capture_type = 'NEW_ROW_AND_OLD_VALUES')",
+    ]);
+    // Production records nothing for an update of untracked columns only; the emulator records
+    // the tracked row with old values JSON null.
+    for (compat, want) in [
+        (false, vec![]),
+        (
+            true,
+            vec![r#"00000000 true T UPDATE [k,v] {"k":"1"} {"v":"a"} null"#.to_string()],
+        ),
+    ] {
+        let e = engine(compat);
+        commit(
+            &e,
+            &db,
+            &["INSERT OR UPDATE INTO T (k, v, n) VALUES (1, 'a', 1)"],
+        );
+        // A mutation writing n only (the emulator's DML would write the whole row).
+        let cat = db.latest().state.catalog.clone();
+        let m = Mutation::write(
+            &cat,
+            WriteKind::Update,
+            "T",
+            &["k".to_string(), "n".to_string()],
+            &[prost_types::ListValue {
+                values: vec![s("1"), s("7")],
+            }],
+        )
+        .expect("mutation");
+        let txn = ReadWriteTxn::new(db.clone());
+        let t = txn.commit(&txn.catalog(), &[m]).expect("commit").ts;
+        assert_eq!(records(&e, &db, t, later(t)), want, "compat {compat}");
+    }
+}
+
+#[test]
+fn excluded_mod_types() {
+    let db = database(&[
+        "CREATE TABLE T (k INT64 NOT NULL, v STRING(MAX)) PRIMARY KEY (k)",
+        "CREATE CHANGE STREAM cs FOR ALL OPTIONS (exclude_insert = true, exclude_delete = true)",
+    ]);
+    let e = engine(false);
+    let t0 = commit(&e, &db, &["INSERT INTO T (k, v) VALUES (1, 'a'), (2, 'b')"]);
+    let t1 = commit(
+        &e,
+        &db,
+        &[
+            "UPDATE T SET v = 'c' WHERE k = 1",
+            "DELETE FROM T WHERE k = 2",
+        ],
+    );
+    // The update is the transaction's only record left.
+    assert_eq!(
+        records(&e, &db, t0, later(t1)),
+        [r#"00000000 true T UPDATE [k,v] {"k":"1"} {"v":"c"} {"v":"a"}"#]
+    );
+}
+
+#[test]
+fn transactions_excluded_from_streams_that_allow_it() {
+    let db = database(&[
+        "CREATE TABLE T (k INT64 NOT NULL) PRIMARY KEY (k)",
+        "CREATE CHANGE STREAM cs FOR ALL OPTIONS (allow_txn_exclusion = true)",
+        "CREATE CHANGE STREAM plain FOR ALL",
+    ]);
+    let e = engine(false);
+    let t0 = commit(&e, &db, &["INSERT INTO T (k) VALUES (1)"]);
+    commit_excluded(&e, &db, "INSERT INTO T (k) VALUES (2)");
+    let t2 = commit(&e, &db, &["INSERT INTO T (k) VALUES (3)"]);
+    let keys = |recs: Vec<String>| -> Vec<String> {
+        recs.iter()
+            .map(|r| r.split_whitespace().nth(5).unwrap_or_default().to_string())
+            .collect()
+    };
+    assert_eq!(
+        keys(records(&e, &db, t0, later(t2))),
+        [r#"{"k":"1"}"#, r#"{"k":"3"}"#]
+    );
+    // A stream without allow_txn_exclusion still records the excluded transaction.
+    let plain = READ.replace("READ_cs", "READ_plain");
+    let mut n = 0;
+    let initial = stream(&e, &db, &request(&plain, Some(t0), None, None)).expect("initial");
+    for v in &initial {
+        let child = list(&parts(v)[2][0]);
+        let tok = text(&list(&list(&child[2])[0])[0]);
+        let rows = stream(
+            &e,
+            &db,
+            &request(&plain, Some(t0), Some(later(t2)), Some(&tok)),
+        )
+        .expect("partition");
+        n += rows.iter().filter(|v| !parts(v)[0].is_empty()).count();
+    }
+    assert_eq!(n, 3);
+}
+
+#[test]
+fn partitioned_dml_is_tagged_in_production() {
+    let db = database(&[
+        "CREATE TABLE T (k INT64 NOT NULL, n INT64) PRIMARY KEY (k)",
+        "CREATE CHANGE STREAM cs FOR ALL",
+    ]);
+    for (compat, tag) in [(false, "PartitionedUpdateMutationPoolOnServer"), (true, "")] {
+        let e = engine(compat);
+        let t0 = commit(&e, &db, &["INSERT OR UPDATE INTO T (k, n) VALUES (1, 0)"]);
+        let req = pb::ExecuteSqlRequest {
+            sql: "UPDATE T SET n = n + 1 WHERE true".into(),
+            ..Default::default()
+        };
+        e.execute_sql(&db, Txn::PartitionedDml(false), &req)
+            .expect("pdml");
+        let end = db.clock().now();
+        let got = capture_and_tag(&e, &db, t0, end);
+        assert_eq!(
+            got,
+            [
+                "OLD_AND_NEW_VALUES \"\"".to_string(),
+                format!("OLD_AND_NEW_VALUES {tag:?}")
+            ],
+            "compat {compat}"
+        );
+        // Sent with exclude_txn_from_change_streams, it is still recorded by a stream without
+        // allow_txn_exclusion.
+        e.execute_sql(&db, Txn::PartitionedDml(true), &req)
+            .expect("pdml");
+        assert_eq!(capture_and_tag(&e, &db, t0, db.clock().now()).len(), 3);
+    }
 }
 
 #[test]

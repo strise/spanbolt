@@ -641,9 +641,11 @@ impl Ctx<'_> {
     }
 }
 
-fn rw_options() -> pb::TransactionOptions {
+/// Read-write options; with the step flag `exclude_txn`, `exclude_txn_from_change_streams`.
+fn rw_options(step: &Step) -> pb::TransactionOptions {
     pb::TransactionOptions {
         mode: Some(topts::Mode::ReadWrite(Default::default())),
+        exclude_txn_from_change_streams: step.has_flag("exclude_txn"),
         ..Default::default()
     }
 }
@@ -1088,6 +1090,7 @@ impl<'a> Ctx<'a> {
                 let session = self.session.clone();
                 let opts = pb::TransactionOptions {
                     mode: Some(topts::Mode::PartitionedDml(Default::default())),
+                    exclude_txn_from_change_streams: step.has_flag("exclude_txn"),
                     ..Default::default()
                 };
                 let id = match self.begin(&session, opts).await {
@@ -1119,7 +1122,7 @@ impl<'a> Ctx<'a> {
                     .commit(pb::CommitRequest {
                         session: self.session.clone(),
                         transaction: Some(pb::commit_request::Transaction::SingleUseTransaction(
-                            rw_options(),
+                            rw_options(step),
                         )),
                         mutations: ms,
                         ..Default::default()
@@ -1165,7 +1168,7 @@ impl<'a> Ctx<'a> {
                 let options = if step.has_flag("ro") {
                     ro_options(self.bound(step)?, step)
                 } else {
-                    rw_options()
+                    rw_options(step)
                 };
                 // Each transaction gets its own session: a session runs one transaction at a time.
                 let session = match Self::create_session(self.t, &self.db).await {
@@ -1639,7 +1642,7 @@ impl<'a> Ctx<'a> {
                 .map(|r| sql_obs_of(&r.into_inner(), false, step)));
         }
         let session = self.session.clone();
-        let id = match self.begin(&session, rw_options()).await {
+        let id = match self.begin(&session, rw_options(step)).await {
             Ok(id) => id,
             Err(s) => return Ok(Err(s)),
         };
@@ -1679,7 +1682,7 @@ impl<'a> Ctx<'a> {
             }
             None => {
                 let session = self.session.clone();
-                match self.begin(&session, rw_options()).await {
+                match self.begin(&session, rw_options(step)).await {
                     Ok(id) => (session, id, 1, true),
                     Err(s) => return Ok(Err(s)),
                 }
@@ -1891,6 +1894,18 @@ pub fn key_set(body: &[String]) -> Result<pb::KeySet, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exclude_txn_flag() {
+        let text = "schema:\n  CREATE TABLE T (k INT64) PRIMARY KEY (k)\n\ncase c\n\
+                    insert T cols=k exclude_txn:\n  [1]\nbegin txn=w exclude_txn\n\
+                    dml:\n  DELETE FROM T WHERE true\n";
+        let cases = crate::case::parse(text, "x.case", 0).unwrap();
+        let steps = &cases[0].steps;
+        assert!(rw_options(&steps[0]).exclude_txn_from_change_streams);
+        assert!(rw_options(&steps[1]).exclude_txn_from_change_streams);
+        assert!(!rw_options(&steps[2]).exclude_txn_from_change_streams);
+    }
 
     #[test]
     fn oracle_token_source() {

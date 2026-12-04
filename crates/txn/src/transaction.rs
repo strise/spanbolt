@@ -43,6 +43,8 @@ struct Inner {
 pub struct ReadWriteTxn {
     db: Arc<Database>,
     inner: Mutex<Inner>,
+    /// What change streams record of it beyond its rows.
+    marks: crate::TxnMarks,
 }
 
 /// The state a read sees, with the spans it covers already recorded in the read set.
@@ -69,7 +71,21 @@ impl ReadWriteTxn {
                 commit: None,
                 invalid: None,
             }),
+            marks: crate::TxnMarks::default(),
         }
+    }
+
+    /// Marks the transaction as sent with `exclude_txn_from_change_streams` (when `on`): change
+    /// streams with `allow_txn_exclusion` keep no records of it.
+    pub fn excluding_change_streams(mut self, on: bool) -> ReadWriteTxn {
+        self.marks.exclude_from_change_streams = on;
+        self
+    }
+
+    /// Marks the transaction as a batch of a partitioned DML statement.
+    pub fn partitioned_dml(mut self) -> ReadWriteTxn {
+        self.marks.partitioned_dml = true;
+        self
     }
 
     pub fn database(&self) -> &Arc<Database> {
@@ -256,6 +272,7 @@ impl ReadWriteTxn {
             mutations: muts,
             dml_ops,
             drawn: &inner.drawn,
+            marks: self.marks,
         });
         match &result {
             Ok(c) => {

@@ -1,0 +1,919 @@
+# Change stream reads (#278): the options and column lists that shape a stream's records. Each
+# case writes the same four commits unless it says otherwise: an insert of two rows, an update of
+# v, an update of n, a delete. `change_stream` observes the records by shape
+# (crates/conformance/README.md). Writes happen in the cases, not the prelude: on spanbolt a case
+# database is a clone, which starts with no change records.
+tags: change_streams
+
+case new_values
+schema:
+  CREATE TABLE T (
+    k INT64 NOT NULL,
+    v STRING(MAX),
+    n INT64,
+  ) PRIMARY KEY (k);
+  CREATE CHANGE STREAM cs FOR ALL OPTIONS ( value_capture_type = 'NEW_VALUES' )
+insert T cols=k,v,n save=C1:
+  [1, "a", 10]
+  [2, "b", 20]
+update T cols=k,v:
+  [1, "a2"]
+update T cols=k,n:
+  [1, 11]
+delete T save=C4:
+  [2]
+change_stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$C1"
+  @e TIMESTAMP = "$C4+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"10","v":"a"},{}],[{"k":"2"},{"n":"20","v":"b"},{}]]]
+  ["data","t2","x2","00000000",true,"T","UPDATE","NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a2"},{}]]]
+  ["data","t3","x3","00000000",true,"T","UPDATE","NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"11"},{}]]]
+  ["data","t4","x4","00000000",true,"T","DELETE","NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{},{}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"10","v":"a"},{}],[{"k":"2"},{"n":"20","v":"b"},{}]]]
+  ["data","t2","x2","00000000",true,"T","UPDATE","NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a2"},{}]]]
+  ["data","t3","x3","00000000",true,"T","UPDATE","NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"11"},{}]]]
+  ["data","t4","x4","00000000",true,"T","DELETE","NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{},{}]]]
+
+case new_row
+schema:
+  CREATE TABLE T (
+    k INT64 NOT NULL,
+    v STRING(MAX),
+    n INT64,
+  ) PRIMARY KEY (k);
+  CREATE CHANGE STREAM cs FOR ALL OPTIONS ( value_capture_type = 'NEW_ROW' )
+insert T cols=k,v,n save=C1:
+  [1, "a", 10]
+  [2, "b", 20]
+update T cols=k,v:
+  [1, "a2"]
+update T cols=k,n:
+  [1, 11]
+delete T save=C4:
+  [2]
+change_stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$C1"
+  @e TIMESTAMP = "$C4+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","NEW_ROW",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"10","v":"a"},{}],[{"k":"2"},{"n":"20","v":"b"},{}]]]
+  ["data","t2","x2","00000000",true,"T","UPDATE","NEW_ROW",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"10","v":"a2"},{}]]]
+  ["data","t3","x3","00000000",true,"T","UPDATE","NEW_ROW",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"11","v":"a2"},{}]]]
+  ["data","t4","x4","00000000",true,"T","DELETE","NEW_ROW",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{},{}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","NEW_ROW",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"10","v":"a"},{}],[{"k":"2"},{"n":"20","v":"b"},{}]]]
+  ["data","t2","x2","00000000",true,"T","UPDATE","NEW_ROW",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"10","v":"a2"},{}]]]
+  ["data","t3","x3","00000000",true,"T","UPDATE","NEW_ROW",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"11","v":"a2"},{}]]]
+  ["data","t4","x4","00000000",true,"T","DELETE","NEW_ROW",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{},{}]]]
+
+case new_row_and_old_values
+schema:
+  CREATE TABLE T (
+    k INT64 NOT NULL,
+    v STRING(MAX),
+    n INT64,
+  ) PRIMARY KEY (k);
+  CREATE CHANGE STREAM cs FOR ALL OPTIONS ( value_capture_type = 'NEW_ROW_AND_OLD_VALUES' )
+insert T cols=k,v,n save=C1:
+  [1, "a", 10]
+  [2, "b", 20]
+update T cols=k,v:
+  [1, "a2"]
+update T cols=k,n:
+  [1, 11]
+delete T save=C4:
+  [2]
+change_stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$C1"
+  @e TIMESTAMP = "$C4+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","NEW_ROW_AND_OLD_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"10","v":"a"},{}],[{"k":"2"},{"n":"20","v":"b"},{}]]]
+  ["data","t2","x2","00000000",true,"T","UPDATE","NEW_ROW_AND_OLD_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"10","v":"a2"},{"v":"a"}]]]
+  ["data","t3","x3","00000000",true,"T","UPDATE","NEW_ROW_AND_OLD_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"11","v":"a2"},{"n":"10"}]]]
+  ["data","t4","x4","00000000",true,"T","DELETE","NEW_ROW_AND_OLD_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{},{"n":"20","v":"b"}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","NEW_ROW_AND_OLD_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"10","v":"a"},{}],[{"k":"2"},{"n":"20","v":"b"},{}]]]
+  ["data","t2","x2","00000000",true,"T","UPDATE","NEW_ROW_AND_OLD_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"10","v":"a2"},{"v":"a"}]]]
+  ["data","t3","x3","00000000",true,"T","UPDATE","NEW_ROW_AND_OLD_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"11","v":"a2"},{"n":"10"}]]]
+  ["data","t4","x4","00000000",true,"T","DELETE","NEW_ROW_AND_OLD_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{},{"n":"20","v":"b"}]]]
+
+case old_and_new_values
+schema:
+  CREATE TABLE T (
+    k INT64 NOT NULL,
+    v STRING(MAX),
+    n INT64,
+  ) PRIMARY KEY (k);
+  CREATE CHANGE STREAM cs FOR ALL OPTIONS ( value_capture_type = 'OLD_AND_NEW_VALUES' )
+insert T cols=k,v,n save=C1:
+  [1, "a", 10]
+  [2, "b", 20]
+update T cols=k,v:
+  [1, "a2"]
+update T cols=k,n:
+  [1, 11]
+delete T save=C4:
+  [2]
+change_stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$C1"
+  @e TIMESTAMP = "$C4+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"10","v":"a"},{}],[{"k":"2"},{"n":"20","v":"b"},{}]]]
+  ["data","t2","x2","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a2"},{"v":"a"}]]]
+  ["data","t3","x3","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"11"},{"n":"10"}]]]
+  ["data","t4","x4","00000000",true,"T","DELETE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{},{"n":"20","v":"b"}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"10","v":"a"},{}],[{"k":"2"},{"n":"20","v":"b"},{}]]]
+  ["data","t2","x2","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a2"},{"v":"a"}]]]
+  ["data","t3","x3","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"11"},{"n":"10"}]]]
+  ["data","t4","x4","00000000",true,"T","DELETE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{},{"n":"20","v":"b"}]]]
+
+case column_list
+# Only v is tracked: the update of n alone writes no record.
+schema:
+  CREATE TABLE T (
+    k INT64 NOT NULL,
+    v STRING(MAX),
+    n INT64,
+  ) PRIMARY KEY (k);
+  CREATE CHANGE STREAM cs FOR T(v)
+insert T cols=k,v,n save=C1:
+  [1, "a", 10]
+  [2, "b", 20]
+update T cols=k,v:
+  [1, "a2"]
+update T cols=k,n:
+  [1, 11]
+delete T save=C4:
+  [2]
+change_stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$C1"
+  @e TIMESTAMP = "$C4+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a"},{}],[{"k":"2"},{"v":"b"},{}]]]
+  ["data","t2","x2","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a2"},{"v":"a"}]]]
+  ["data","t3","x3","00000000",true,"T","DELETE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"2"},{},{"v":"b"}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a"},{}],[{"k":"2"},{"v":"b"},{}]]]
+  ["data","t2","x2","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a2"},{"v":"a"}]]]
+  ["data","t3","x3","00000000",true,"T","DELETE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"2"},{},{"v":"b"}]]]
+
+case column_list_new_values
+schema:
+  CREATE TABLE T (
+    k INT64 NOT NULL,
+    v STRING(MAX),
+    n INT64,
+  ) PRIMARY KEY (k);
+  CREATE CHANGE STREAM cs FOR T(v) OPTIONS ( value_capture_type = 'NEW_VALUES' )
+insert T cols=k,v,n save=C1:
+  [1, "a", 10]
+  [2, "b", 20]
+update T cols=k,v:
+  [1, "a2"]
+update T cols=k,n:
+  [1, 11]
+delete T save=C4:
+  [2]
+change_stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$C1"
+  @e TIMESTAMP = "$C4+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a"},{}],[{"k":"2"},{"v":"b"},{}]]]
+  ["data","t2","x2","00000000",true,"T","UPDATE","NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a2"},{}]]]
+  ["data","t3","x3","00000000",true,"T","DELETE","NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"2"},{},{}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a"},{}],[{"k":"2"},{"v":"b"},{}]]]
+  ["data","t2","x2","00000000",true,"T","UPDATE","NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a2"},{}]]]
+  ["data","t3","x3","00000000",true,"T","DELETE","NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"2"},{},{}]]]
+
+case column_list_new_row
+schema:
+  CREATE TABLE T (
+    k INT64 NOT NULL,
+    v STRING(MAX),
+    n INT64,
+  ) PRIMARY KEY (k);
+  CREATE CHANGE STREAM cs FOR T(v) OPTIONS ( value_capture_type = 'NEW_ROW' )
+insert T cols=k,v,n save=C1:
+  [1, "a", 10]
+  [2, "b", 20]
+update T cols=k,v:
+  [1, "a2"]
+update T cols=k,n:
+  [1, 11]
+delete T save=C4:
+  [2]
+change_stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$C1"
+  @e TIMESTAMP = "$C4+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","NEW_ROW",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a"},{}],[{"k":"2"},{"v":"b"},{}]]]
+  ["data","t2","x2","00000000",true,"T","UPDATE","NEW_ROW",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a2"},{}]]]
+  ["data","t3","x3","00000000",true,"T","UPDATE","NEW_ROW",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a2"},{}]]]
+  ["data","t4","x4","00000000",true,"T","DELETE","NEW_ROW",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"2"},{},{}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","NEW_ROW",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a"},{}],[{"k":"2"},{"v":"b"},{}]]]
+  ["data","t2","x2","00000000",true,"T","UPDATE","NEW_ROW",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a2"},{}]]]
+  ["data","t3","x3","00000000",true,"T","DELETE","NEW_ROW",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"2"},{},{}]]]
+
+case column_list_new_row_and_old_values
+schema:
+  CREATE TABLE T (
+    k INT64 NOT NULL,
+    v STRING(MAX),
+    n INT64,
+  ) PRIMARY KEY (k);
+  CREATE CHANGE STREAM cs FOR T(v) OPTIONS ( value_capture_type = 'NEW_ROW_AND_OLD_VALUES' )
+insert T cols=k,v,n save=C1:
+  [1, "a", 10]
+  [2, "b", 20]
+update T cols=k,v:
+  [1, "a2"]
+update T cols=k,n:
+  [1, 11]
+delete T save=C4:
+  [2]
+change_stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$C1"
+  @e TIMESTAMP = "$C4+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","NEW_ROW_AND_OLD_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a"},{}],[{"k":"2"},{"v":"b"},{}]]]
+  ["data","t2","x2","00000000",true,"T","UPDATE","NEW_ROW_AND_OLD_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a2"},{"v":"a"}]]]
+  ["data","t3","x3","00000000",true,"T","UPDATE","NEW_ROW_AND_OLD_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a2"},null]]]
+  ["data","t4","x4","00000000",true,"T","DELETE","NEW_ROW_AND_OLD_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"2"},{},{"v":"b"}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","NEW_ROW_AND_OLD_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a"},{}],[{"k":"2"},{"v":"b"},{}]]]
+  ["data","t2","x2","00000000",true,"T","UPDATE","NEW_ROW_AND_OLD_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a2"},{"v":"a"}]]]
+  ["data","t3","x3","00000000",true,"T","DELETE","NEW_ROW_AND_OLD_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"2"},{},{"v":"b"}]]]
+
+case keys_only
+# `FOR T()` tracks the key columns only.
+schema:
+  CREATE TABLE T (
+    k INT64 NOT NULL,
+    v STRING(MAX),
+    n INT64,
+  ) PRIMARY KEY (k);
+  CREATE CHANGE STREAM cs FOR T()
+insert T cols=k,v,n save=C1:
+  [1, "a", 10]
+  [2, "b", 20]
+update T cols=k,v:
+  [1, "a2"]
+update T cols=k,n:
+  [1, 11]
+delete T save=C4:
+  [2]
+change_stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$C1"
+  @e TIMESTAMP = "$C4+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1]],[[{"k":"1"},{},{}],[{"k":"2"},{},{}]]]
+  ["data","t2","x2","00000000",true,"T","DELETE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1]],[[{"k":"2"},{},{}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1]],[[{"k":"1"},{},{}],[{"k":"2"},{},{}]]]
+  ["data","t2","x2","00000000",true,"T","DELETE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1]],[[{"k":"2"},{},{}]]]
+
+case keys_only_new_row
+schema:
+  CREATE TABLE T (
+    k INT64 NOT NULL,
+    v STRING(MAX),
+    n INT64,
+  ) PRIMARY KEY (k);
+  CREATE CHANGE STREAM cs FOR T() OPTIONS ( value_capture_type = 'NEW_ROW' )
+insert T cols=k,v,n save=C1:
+  [1, "a", 10]
+  [2, "b", 20]
+update T cols=k,v:
+  [1, "a2"]
+update T cols=k,n:
+  [1, 11]
+delete T save=C4:
+  [2]
+change_stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$C1"
+  @e TIMESTAMP = "$C4+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","NEW_ROW",1,1,"",false,[["k",{"code":"INT64"},true,1]],[[{"k":"1"},{},{}],[{"k":"2"},{},{}]]]
+  ["data","t2","x2","00000000",true,"T","DELETE","NEW_ROW",1,1,"",false,[["k",{"code":"INT64"},true,1]],[[{"k":"2"},{},{}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","NEW_ROW",1,1,"",false,[["k",{"code":"INT64"},true,1]],[[{"k":"1"},{},{}],[{"k":"2"},{},{}]]]
+  ["data","t2","x2","00000000",true,"T","DELETE","NEW_ROW",1,1,"",false,[["k",{"code":"INT64"},true,1]],[[{"k":"2"},{},{}]]]
+
+case exclude_insert
+schema:
+  CREATE TABLE T (
+    k INT64 NOT NULL,
+    v STRING(MAX),
+    n INT64,
+  ) PRIMARY KEY (k);
+  CREATE CHANGE STREAM cs FOR ALL OPTIONS ( exclude_insert = true )
+insert T cols=k,v,n save=C1:
+  [1, "a", 10]
+  [2, "b", 20]
+update T cols=k,v:
+  [1, "a2"]
+update T cols=k,n:
+  [1, 11]
+delete T save=C4:
+  [2]
+change_stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$C1"
+  @e TIMESTAMP = "$C4+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a2"},{"v":"a"}]]]
+  ["data","t2","x2","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"11"},{"n":"10"}]]]
+  ["data","t3","x3","00000000",true,"T","DELETE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{},{"n":"20","v":"b"}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a2"},{"v":"a"}]]]
+  ["data","t2","x2","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"11"},{"n":"10"}]]]
+  ["data","t3","x3","00000000",true,"T","DELETE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{},{"n":"20","v":"b"}]]]
+
+case exclude_update
+schema:
+  CREATE TABLE T (
+    k INT64 NOT NULL,
+    v STRING(MAX),
+    n INT64,
+  ) PRIMARY KEY (k);
+  CREATE CHANGE STREAM cs FOR ALL OPTIONS ( exclude_update = true )
+insert T cols=k,v,n save=C1:
+  [1, "a", 10]
+  [2, "b", 20]
+update T cols=k,v:
+  [1, "a2"]
+update T cols=k,n:
+  [1, 11]
+delete T save=C4:
+  [2]
+change_stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$C1"
+  @e TIMESTAMP = "$C4+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"10","v":"a"},{}],[{"k":"2"},{"n":"20","v":"b"},{}]]]
+  ["data","t2","x2","00000000",true,"T","DELETE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{},{"n":"20","v":"b"}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"10","v":"a"},{}],[{"k":"2"},{"n":"20","v":"b"},{}]]]
+  ["data","t2","x2","00000000",true,"T","DELETE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{},{"n":"20","v":"b"}]]]
+
+case exclude_delete
+schema:
+  CREATE TABLE T (
+    k INT64 NOT NULL,
+    v STRING(MAX),
+    n INT64,
+  ) PRIMARY KEY (k);
+  CREATE CHANGE STREAM cs FOR ALL OPTIONS ( exclude_delete = true )
+insert T cols=k,v,n save=C1:
+  [1, "a", 10]
+  [2, "b", 20]
+update T cols=k,v:
+  [1, "a2"]
+update T cols=k,n:
+  [1, 11]
+delete T save=C4:
+  [2]
+change_stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$C1"
+  @e TIMESTAMP = "$C4+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"10","v":"a"},{}],[{"k":"2"},{"n":"20","v":"b"},{}]]]
+  ["data","t2","x2","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a2"},{"v":"a"}]]]
+  ["data","t3","x3","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"11"},{"n":"10"}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"10","v":"a"},{}],[{"k":"2"},{"n":"20","v":"b"},{}]]]
+  ["data","t2","x2","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a2"},{"v":"a"}]]]
+  ["data","t3","x3","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"11"},{"n":"10"}]]]
+
+case exclude_all_but_update_new_row
+schema:
+  CREATE TABLE T (
+    k INT64 NOT NULL,
+    v STRING(MAX),
+    n INT64,
+  ) PRIMARY KEY (k);
+  CREATE CHANGE STREAM cs FOR ALL OPTIONS ( value_capture_type = 'NEW_ROW', exclude_insert = true, exclude_delete = true )
+insert T cols=k,v,n save=C1:
+  [1, "a", 10]
+  [2, "b", 20]
+update T cols=k,v:
+  [1, "a2"]
+update T cols=k,n:
+  [1, 11]
+delete T save=C4:
+  [2]
+change_stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$C1"
+  @e TIMESTAMP = "$C4+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"T","UPDATE","NEW_ROW",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"10","v":"a2"},{}]]]
+  ["data","t2","x2","00000000",true,"T","UPDATE","NEW_ROW",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"11","v":"a2"},{}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"T","UPDATE","NEW_ROW",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"10","v":"a2"},{}]]]
+  ["data","t2","x2","00000000",true,"T","UPDATE","NEW_ROW",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"11","v":"a2"},{}]]]
+
+case exclude_false
+schema:
+  CREATE TABLE T (
+    k INT64 NOT NULL,
+    v STRING(MAX),
+    n INT64,
+  ) PRIMARY KEY (k);
+  CREATE CHANGE STREAM cs FOR ALL OPTIONS ( exclude_insert = false, exclude_update = false, exclude_delete = false )
+insert T cols=k,v,n save=C1:
+  [1, "a", 10]
+  [2, "b", 20]
+update T cols=k,v:
+  [1, "a2"]
+update T cols=k,n:
+  [1, 11]
+delete T save=C4:
+  [2]
+change_stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$C1"
+  @e TIMESTAMP = "$C4+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"10","v":"a"},{}],[{"k":"2"},{"n":"20","v":"b"},{}]]]
+  ["data","t2","x2","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a2"},{"v":"a"}]]]
+  ["data","t3","x3","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"11"},{"n":"10"}]]]
+  ["data","t4","x4","00000000",true,"T","DELETE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{},{"n":"20","v":"b"}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"10","v":"a"},{}],[{"k":"2"},{"n":"20","v":"b"},{}]]]
+  ["data","t2","x2","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a2"},{"v":"a"}]]]
+  ["data","t3","x3","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"11"},{"n":"10"}]]]
+  ["data","t4","x4","00000000",true,"T","DELETE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{},{"n":"20","v":"b"}]]]
+
+case exclude_ttl_deletes
+# Only deletes by a row deletion policy are excluded; a client's delete is recorded.
+schema:
+  CREATE TABLE T (
+    k INT64 NOT NULL,
+    v STRING(MAX),
+    n INT64,
+  ) PRIMARY KEY (k);
+  CREATE CHANGE STREAM cs FOR ALL OPTIONS ( exclude_ttl_deletes = true )
+insert T cols=k,v,n save=C1:
+  [1, "a", 10]
+  [2, "b", 20]
+update T cols=k,v:
+  [1, "a2"]
+update T cols=k,n:
+  [1, 11]
+delete T save=C4:
+  [2]
+change_stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$C1"
+  @e TIMESTAMP = "$C4+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"10","v":"a"},{}],[{"k":"2"},{"n":"20","v":"b"},{}]]]
+  ["data","t2","x2","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a2"},{"v":"a"}]]]
+  ["data","t3","x3","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"11"},{"n":"10"}]]]
+  ["data","t4","x4","00000000",true,"T","DELETE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{},{"n":"20","v":"b"}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"10","v":"a"},{}],[{"k":"2"},{"n":"20","v":"b"},{}]]]
+  ["data","t2","x2","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a2"},{"v":"a"}]]]
+  ["data","t3","x3","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"11"},{"n":"10"}]]]
+  ["data","t4","x4","00000000",true,"T","DELETE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{},{"n":"20","v":"b"}]]]
+
+case allow_txn_exclusion
+# Transactions sent with exclude_txn_from_change_streams write no records to a stream with
+# allow_txn_exclusion, and still write them to one without.
+schema:
+  CREATE TABLE T (
+    k INT64 NOT NULL,
+    v STRING(MAX),
+    n INT64,
+  ) PRIMARY KEY (k);
+  CREATE CHANGE STREAM cs FOR ALL OPTIONS ( allow_txn_exclusion = true );
+  CREATE CHANGE STREAM plain FOR ALL
+insert T cols=k,v save=C1:
+  [1, "a"]
+insert T cols=k,v exclude_txn:
+  [2, "b"]
+dml exclude_txn:
+  UPDATE T SET n = 5 WHERE k = 1
+expect:
+  count: 1
+expect@spanner:
+  same
+begin txn=w exclude_txn
+update T cols=k,v txn=w:
+  [2, "b2"]
+commit txn=w
+pdml exclude_txn:
+  UPDATE T SET n = 7 WHERE k = 2
+expect:
+  count: 1
+expect@spanner:
+  same
+insert T cols=k,v save=C5:
+  [3, "c"]
+change_stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$C1"
+  @e TIMESTAMP = "$C5+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":null,"v":"a"},{}]]]
+  ["data","t2","x2","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"3"},{"n":null,"v":"c"},{}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":null,"v":"a"},{}]]]
+  ["data","t2","x2","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"3"},{"n":null,"v":"c"},{}]]]
+change_stream:
+  SELECT ChangeRecord FROM READ_plain(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$C1"
+  @e TIMESTAMP = "$C5+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":null,"v":"a"},{}]]]
+  ["data","t2","x2","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{"n":null,"v":"b"},{}]]]
+  ["data","t3","x3","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"5","v":"a"},{"n":null,"v":"a"}]]]
+  ["data","t4","x4","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"2"},{"v":"b2"},{"v":"b"}]]]
+  ["data","t5","x5","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{"n":"7","v":"b2"},{"n":null,"v":"b2"}]]]
+  ["data","t6","x6","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"3"},{"n":null,"v":"c"},{}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":null,"v":"a"},{}]]]
+  ["data","t2","x2","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{"n":null,"v":"b"},{}]]]
+  ["data","t3","x3","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"5"},{"n":null}]]]
+  ["data","t4","x4","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"2"},{"v":"b2"},{"v":"b"}]]]
+  ["data","t5","x5","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"PartitionedUpdateMutationPoolOnServer",false,[["k",{"code":"INT64"},true,1],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{"n":"7"},{"n":null}]]]
+  ["data","t6","x6","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"3"},{"n":null,"v":"c"},{}]]]
+
+case allow_txn_exclusion_false
+schema:
+  CREATE TABLE T (
+    k INT64 NOT NULL,
+    v STRING(MAX),
+    n INT64,
+  ) PRIMARY KEY (k);
+  CREATE CHANGE STREAM cs FOR ALL OPTIONS ( allow_txn_exclusion = false )
+insert T cols=k,v save=C1:
+  [1, "a"]
+insert T cols=k,v exclude_txn:
+  [2, "b"]
+dml exclude_txn:
+  UPDATE T SET n = 5 WHERE k = 1
+expect:
+  count: 1
+expect@spanner:
+  same
+begin txn=w exclude_txn
+update T cols=k,v txn=w:
+  [2, "b2"]
+commit txn=w
+pdml exclude_txn:
+  UPDATE T SET n = 7 WHERE k = 2
+expect:
+  count: 1
+expect@spanner:
+  same
+insert T cols=k,v save=C5:
+  [3, "c"]
+change_stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$C1"
+  @e TIMESTAMP = "$C5+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":null,"v":"a"},{}]]]
+  ["data","t2","x2","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{"n":null,"v":"b"},{}]]]
+  ["data","t3","x3","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"5","v":"a"},{"n":null,"v":"a"}]]]
+  ["data","t4","x4","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"2"},{"v":"b2"},{"v":"b"}]]]
+  ["data","t5","x5","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{"n":"7","v":"b2"},{"n":null,"v":"b2"}]]]
+  ["data","t6","x6","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"3"},{"n":null,"v":"c"},{}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":null,"v":"a"},{}]]]
+  ["data","t2","x2","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{"n":null,"v":"b"},{}]]]
+  ["data","t3","x3","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"5"},{"n":null}]]]
+  ["data","t4","x4","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"2"},{"v":"b2"},{"v":"b"}]]]
+  ["data","t5","x5","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"PartitionedUpdateMutationPoolOnServer",false,[["k",{"code":"INT64"},true,1],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{"n":"7"},{"n":null}]]]
+  ["data","t6","x6","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"3"},{"n":null,"v":"c"},{}]]]
+
+case alter_value_capture_type
+# The new value_capture_type applies to the commits after the ALTER only.
+schema:
+  CREATE TABLE T (
+    k INT64 NOT NULL,
+    v STRING(MAX),
+    n INT64,
+  ) PRIMARY KEY (k);
+  CREATE CHANGE STREAM cs FOR ALL
+insert T cols=k,v,n save=C1:
+  [1, "a", 10]
+ddl:
+  ALTER CHANGE STREAM cs SET OPTIONS ( value_capture_type = 'NEW_ROW' )
+update T cols=k,v:
+  [1, "a2"]
+delete T save=C3:
+  [1]
+change_stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$C1"
+  @e TIMESTAMP = "$C3+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"10","v":"a"},{}]]]
+  ["data","t2","x2","00000000",true,"T","UPDATE","NEW_ROW",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"10","v":"a2"},{}]]]
+  ["data","t3","x3","00000000",true,"T","DELETE","NEW_ROW",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{},{}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"10","v":"a"},{}]]]
+  ["data","t2","x2","00000000",true,"T","UPDATE","NEW_ROW",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"10","v":"a2"},{}]]]
+  ["data","t3","x3","00000000",true,"T","DELETE","NEW_ROW",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{},{}]]]
+
+case alter_column_list
+# The new column list applies to the commits after the ALTER only.
+schema:
+  CREATE TABLE T (
+    k INT64 NOT NULL,
+    v STRING(MAX),
+    n INT64,
+  ) PRIMARY KEY (k);
+  CREATE CHANGE STREAM cs FOR ALL
+insert T cols=k,v,n save=C1:
+  [1, "a", 10]
+ddl:
+  ALTER CHANGE STREAM cs SET FOR T(n)
+update T cols=k,v:
+  [1, "a2"]
+update T cols=k,v,n save=C3:
+  [1, "a3", 12]
+change_stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$C1"
+  @e TIMESTAMP = "$C3+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"10","v":"a"},{}]]]
+  ["data","t2","x2","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"12"},{"n":"10"}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"10","v":"a"},{}]]]
+  ["data","t2","x2","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"12"},{"n":"10"}]]]
+
+case alter_exclude_insert
+# exclude_insert set by an ALTER drops the inserts after it only.
+schema:
+  CREATE TABLE T (
+    k INT64 NOT NULL,
+    v STRING(MAX),
+    n INT64,
+  ) PRIMARY KEY (k);
+  CREATE CHANGE STREAM cs FOR ALL
+insert T cols=k,v save=C1:
+  [1, "a"]
+ddl:
+  ALTER CHANGE STREAM cs SET OPTIONS ( exclude_insert = true )
+insert T cols=k,v save=C3:
+  [2, "b"]
+change_stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$C1"
+  @e TIMESTAMP = "$C3+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":null,"v":"a"},{}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":null,"v":"a"},{}]]]
+
+case exclude_delete_in_a_transaction
+# One transaction writes three records' worth (INSERT T k=1, DELETE T k=2, INSERT U); the
+# excluded DELETE is in the middle: how the remaining records are counted and numbered.
+schema:
+  CREATE TABLE T (
+    k INT64 NOT NULL,
+    v STRING(MAX),
+  ) PRIMARY KEY (k);
+  CREATE TABLE U (
+    a STRING(10) NOT NULL,
+  ) PRIMARY KEY (a);
+  CREATE CHANGE STREAM cs FOR ALL OPTIONS ( exclude_delete = true )
+insert T cols=k,v save=C0:
+  [2, "b"]
+begin txn=w
+insert T cols=k,v txn=w:
+  [1, "a"]
+delete T txn=w:
+  [2]
+insert U cols=a txn=w:
+  ["x"]
+commit txn=w save=C1
+change_stream any_record_order:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$C1"
+  @e TIMESTAMP = "$C1+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",false,"T","INSERT","OLD_AND_NEW_VALUES",2,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a"},{}]]]
+  ["data","t1","x1","00000001",true,"U","INSERT","OLD_AND_NEW_VALUES",2,1,"",false,[["a",{"code":"STRING"},true,1]],[[{"a":"x"},{},{}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",false,"T","INSERT","OLD_AND_NEW_VALUES",2,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a"},{}]]]
+  ["data","t1","x1","00000001",true,"U","INSERT","OLD_AND_NEW_VALUES",2,1,"",false,[["a",{"code":"STRING"},true,1]],[[{"a":"x"},{},{}]]]
+
+case exclude_insert_in_a_transaction
+# The same transaction with inserts excluded: only the DELETE is left.
+schema:
+  CREATE TABLE T (
+    k INT64 NOT NULL,
+    v STRING(MAX),
+  ) PRIMARY KEY (k);
+  CREATE TABLE U (
+    a STRING(10) NOT NULL,
+  ) PRIMARY KEY (a);
+  CREATE CHANGE STREAM cs FOR ALL OPTIONS ( exclude_insert = true )
+insert T cols=k,v save=C0:
+  [2, "b"]
+begin txn=w
+insert T cols=k,v txn=w:
+  [1, "a"]
+delete T txn=w:
+  [2]
+insert U cols=a txn=w:
+  ["x"]
+commit txn=w save=C1
+change_stream any_record_order:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$C1"
+  @e TIMESTAMP = "$C1+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"T","DELETE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"2"},{},{"v":"b"}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"T","DELETE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"2"},{},{"v":"b"}]]]

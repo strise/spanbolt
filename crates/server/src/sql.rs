@@ -14,8 +14,9 @@ pub enum SqlTxn<'a> {
     /// Read-write: reads go through `ReadWriteTxn::read`/`current_state` (recording the read set);
     /// DML effects through `ReadWriteTxn::apply_dml`.
     ReadWrite(&'a Arc<ReadWriteTxn>),
-    /// Partitioned DML: the engine commits independent batches on the database.
-    PartitionedDml,
+    /// Partitioned DML: the engine commits independent batches on the database; true when sent
+    /// with `exclude_txn_from_change_streams`.
+    PartitionedDml(bool),
 }
 
 /// Receives a statement's result as it is produced: the metadata once, then each row.
@@ -196,7 +197,7 @@ fn engine_txn(txn: SqlTxn<'_>) -> spanbolt_sql::Txn<'_> {
     match txn {
         SqlTxn::ReadOnly(t) => spanbolt_sql::Txn::ReadOnly(t),
         SqlTxn::ReadWrite(t) => spanbolt_sql::Txn::ReadWrite(t),
-        SqlTxn::PartitionedDml => spanbolt_sql::Txn::PartitionedDml,
+        SqlTxn::PartitionedDml(x) => spanbolt_sql::Txn::PartitionedDml(x),
     }
 }
 

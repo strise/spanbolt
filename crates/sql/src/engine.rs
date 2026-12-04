@@ -22,7 +22,8 @@ use crate::types::{self, Type};
 pub enum Txn<'a> {
     ReadOnly(&'a ReadOnlyTxn),
     ReadWrite(&'a Arc<ReadWriteTxn>),
-    PartitionedDml,
+    /// Partitioned DML; true when sent with `exclude_txn_from_change_streams`.
+    PartitionedDml(bool),
 }
 
 /// Receives a statement's result as the executor produces it: the metadata once, then each row.
@@ -1139,10 +1140,14 @@ impl Engine {
                     ),
                 }
             }
-            Txn::PartitionedDml => {
+            Txn::PartitionedDml(exclude) => {
                 let mut last = None;
                 for _ in 0..10 {
-                    let rw = Arc::new(ReadWriteTxn::new(db.clone()));
+                    let rw = Arc::new(
+                        ReadWriteTxn::new(db.clone())
+                            .partitioned_dml()
+                            .excluding_change_streams(exclude),
+                    );
                     let state = rw.current_state()?;
                     let cat = self.catalog(&state)?;
                     let p = self.prepare(&cat, &st)?;

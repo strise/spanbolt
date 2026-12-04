@@ -191,6 +191,11 @@ Steps take `key=value` options in the header. `txn=NAME` runs the step in a tran
 | `params:` | `@name TYPE = <json>` per line | Attaches to the preceding `query`/`dml`/`pdml`. |
 | `expect:` | see below | Attaches to the preceding step. Written by `record`. |
 
+The flag `exclude_txn` on a read-write step that runs in its own transaction (`insert`, `update`,
+`insert_or_update`, `replace`, `delete`, `dml`, `batch`), on `pdml` and on a read-write `begin` sends
+the transaction with `exclude_txn_from_change_streams` (`insert T cols=k exclude_txn:`,
+`begin txn=w exclude_txn`).
+
 `save=TS` stores the commit timestamp under `TS`; on a read-only `begin` or a single-use `read`/`query` it
 asks for `return_read_timestamp` and stores the read timestamp. `wait=D` on `begin`, `read` and `query`
 sleeps before the request; `bound=` accepts `strong`,

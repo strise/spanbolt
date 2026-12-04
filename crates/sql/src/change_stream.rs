@@ -16,6 +16,12 @@
 //! name. Data goes to one partition (the second in production, the first in the emulator); the
 //! other only heartbeats.
 //!
+//! Records follow the stream's definition at each commit (its tables and columns, its
+//! `value_capture_type`, `exclude_insert` / `exclude_update` / `exclude_delete`, and
+//! `allow_txn_exclusion` for transactions sent with `exclude_txn_from_change_streams`), so an
+//! ALTER applies to later commits only. spanbolt runs no row deletion policy, so
+//! `exclude_ttl_deletes` has nothing to exclude.
+//!
 //! Both dialects build the same [`Record`]s; GoogleSQL returns each as a `ChangeRecord` STRUCT
 //! array, PostgreSQL as a jsonb object with the same fields ([`Format`]).
 
@@ -564,29 +570,6 @@ fn token_error(tok: &str, compat: bool) -> Error {
     })
 }
 
-/// Options of the stream this slice doesn't read yet.
-fn check_supported(stream: &ChangeStream) -> Result<()> {
-    if let Some(v) = stream.option("value_capture_type")
-        && !v.eq_ignore_ascii_case("OLD_AND_NEW_VALUES")
-    {
-        return Err(crate::types::unimplemented(format!(
-            "Reading a change stream with value_capture_type {v}"
-        )));
-    }
-    for o in ["exclude_insert", "exclude_update", "exclude_delete"] {
-        if stream
-            .options
-            .iter()
-            .any(|(k, v)| k.eq_ignore_ascii_case(o) && v.eq_ignore_ascii_case("true"))
-        {
-            return Err(crate::types::unimplemented(format!(
-                "Reading a change stream with {o}"
-            )));
-        }
-    }
-    Ok(())
-}
-
 /// Partition reads streaming now (tests watch that a cancelled read stops).
 static LIVE_READS: AtomicUsize = AtomicUsize::new(0);
 
@@ -641,7 +624,9 @@ pub fn run(
     };
     let stream = find_stream(call.schema, &read.stream)
         .ok_or_else(|| Error::not_found(format!("Change stream {} not found", read.stream)))?;
-    let now = call.db.clock().now();
+    // On the commit clock: no earlier than any commit timestamp handed out, as the live window's
+    // upper bound ([`Database::change_horizon`]) is (#330).
+    let now = call.db.clock().read_ts();
     let (start, end, heartbeat) = check_values(&args, call, &stream, now)?;
     if compat && let Some(e) = txn_error(call.txn, compat) {
         return Err(e);
@@ -663,7 +648,6 @@ pub fn run(
             _ => return Err(token_error(t, compat)),
         },
     };
-    check_supported(&stream)?;
     sink.metadata(crate::engine::metadata(call.fields))?;
     if call.plan {
         return Ok(Some(crate::engine::stats(None)));
@@ -849,7 +833,9 @@ struct DataRecord {
     /// Each mod's keys, new values and old values.
     mods: Vec<[Json; 3]>,
     mod_type: &'static str,
+    capture: Capture,
     records: usize,
+    tag: &'static str,
 }
 
 fn seq(n: usize) -> String {
@@ -961,10 +947,10 @@ impl DataRecord {
                 array(column_types),
                 array(mods),
                 s(self.mod_type),
-                s("OLD_AND_NEW_VALUES"),
+                s(self.capture.name()),
                 Value::Int64(self.records as i64),
                 Value::Int64(1),
-                s(""),
+                s(self.tag),
                 Value::Bool(false),
             ]
             .into(),
@@ -1009,11 +995,11 @@ impl DataRecord {
             ("mod_type", Json::String(self.mod_type.into())),
             (
                 "value_capture_type",
-                Json::String("OLD_AND_NEW_VALUES".into()),
+                Json::String(self.capture.name().into()),
             ),
             ("number_of_records_in_transaction", Json::from(self.records)),
             ("number_of_partitions_in_transaction", Json::from(1)),
-            ("transaction_tag", Json::String(String::new())),
+            ("transaction_tag", Json::String(self.tag.into())),
             ("is_system_transaction", Json::Bool(false)),
         ])
     }
@@ -1112,7 +1098,19 @@ impl Renderer {
         let Some(cs) = self.definition(&c.schema) else {
             return Vec::new();
         };
-        let mods = mods(c, &cs, self.compat);
+        if c.marks.exclude_from_change_streams && flag(&cs, "allow_txn_exclusion") {
+            return Vec::new();
+        }
+        let capture = Capture::of(&cs);
+        let excluded = |mod_type: &str| flag(&cs, &format!("exclude_{}", mod_type.to_lowercase()));
+        let mut mods = mods(c, &cs, capture, self.compat);
+        mods.retain(|m| !excluded(m.mod_type));
+        // Production tags a partitioned DML statement's records.
+        let tag = if c.marks.partitioned_dml && !self.compat {
+            "PartitionedUpdateMutationPoolOnServer"
+        } else {
+            ""
+        };
         // A record per run of mods with the same table, mod type and columns.
         let mut groups: Vec<Vec<&Mod>> = Vec::new();
         for m in &mods {
@@ -1164,15 +1162,73 @@ impl Renderer {
                     column_types,
                     mods,
                     mod_type: g[0].mod_type,
+                    capture,
                     records: n,
+                    tag,
                 })
             })
             .collect()
     }
 }
 
+/// A change stream's `value_capture_type`: what a record says of a row's values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Capture {
+    /// The columns an update wrote, before and after (the default).
+    OldAndNewValues,
+    /// The columns an update wrote, after only.
+    NewValues,
+    /// Every tracked column after an insert or update; nothing before.
+    NewRow,
+    /// Every tracked column after, and the columns an update wrote before.
+    NewRowAndOldValues,
+}
+
+impl Capture {
+    fn of(cs: &ChangeStream) -> Capture {
+        match cs
+            .option("value_capture_type")
+            .unwrap_or_default()
+            .to_ascii_uppercase()
+            .as_str()
+        {
+            "NEW_VALUES" => Capture::NewValues,
+            "NEW_ROW" => Capture::NewRow,
+            "NEW_ROW_AND_OLD_VALUES" => Capture::NewRowAndOldValues,
+            _ => Capture::OldAndNewValues,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Capture::OldAndNewValues => "OLD_AND_NEW_VALUES",
+            Capture::NewValues => "NEW_VALUES",
+            Capture::NewRow => "NEW_ROW",
+            Capture::NewRowAndOldValues => "NEW_ROW_AND_OLD_VALUES",
+        }
+    }
+
+    /// Whether records carry old values.
+    fn old_values(self) -> bool {
+        matches!(self, Capture::OldAndNewValues | Capture::NewRowAndOldValues)
+    }
+
+    /// Whether an update's record carries the whole tracked row, not only the columns written.
+    fn new_row(self) -> bool {
+        matches!(self, Capture::NewRow | Capture::NewRowAndOldValues)
+    }
+}
+
+/// Whether the stream's boolean option `name` (`exclude_insert`, `allow_txn_exclusion`, ...) is
+/// set to true.
+fn flag(cs: &ChangeStream, name: &str) -> bool {
+    cs.options
+        .iter()
+        .any(|(k, v)| k.eq_ignore_ascii_case(name) && v.eq_ignore_ascii_case("true"))
+}
+
 /// The mods of `c` that `cs` tracks: tables by name, rows by key.
-fn mods(c: &CommitChanges, cs: &ChangeStream, compat: bool) -> Vec<Mod> {
+fn mods(c: &CommitChanges, cs: &ChangeStream, capture: Capture, compat: bool) -> Vec<Mod> {
     let tables = &c.catalog.tables;
     let mut rows: Vec<&RowChange> = c.rows.iter().collect();
     // Rows come by table id, then key; production orders a transaction's tables by name.
@@ -1200,13 +1256,20 @@ fn mods(c: &CommitChanges, cs: &ChangeStream, compat: bool) -> Vec<Mod> {
         let Some((_, Some(cols))) = &tracked else {
             continue;
         };
-        row_mods(c, r, cols, compat, &mut out);
+        row_mods(c, r, cols, capture, compat, &mut out);
     }
     out
 }
 
 /// The mods of one changed row: `cols` are the tracked non-key columns, in table order.
-fn row_mods(c: &CommitChanges, r: &RowChange, cols: &[usize], compat: bool, out: &mut Vec<Mod>) {
+fn row_mods(
+    c: &CommitChanges,
+    r: &RowChange,
+    cols: &[usize],
+    capture: Capture,
+    compat: bool,
+    out: &mut Vec<Mod>,
+) {
     let tm = &c.catalog.tables[r.table];
     let object = |row: &[Value], which: &[usize]| -> Json {
         let m: BTreeMap<String, Json> = which
@@ -1244,7 +1307,11 @@ fn row_mods(c: &CommitChanges, r: &RowChange, cols: &[usize], compat: bool, out:
         columns: with_keys(cols),
         keys: keys.clone(),
         new: empty(),
-        old: object(old, cols),
+        old: if capture.old_values() {
+            object(old, cols)
+        } else {
+            empty()
+        },
     };
     match (&r.old, &r.new) {
         (None, Some(new)) => out.push(insert(new)),
@@ -1267,16 +1334,25 @@ fn row_mods(c: &CommitChanges, r: &RowChange, cols: &[usize], compat: bool, out:
                     .filter(|c| r.note.columns.contains(c))
                     .collect()
             };
-            if written.is_empty() {
+            // An update of untracked columns only has no record; the emulator still records
+            // one with the whole tracked row (and old values JSON null) for NEW_ROW and
+            // NEW_ROW_AND_OLD_VALUES.
+            let untracked = written.is_empty();
+            if untracked && !(compat && capture.new_row() && !cols.is_empty()) {
                 return;
             }
+            let shown: &[usize] = if capture.new_row() { cols } else { &written };
             out.push(Mod {
                 table: r.table,
                 mod_type: "UPDATE",
-                columns: with_keys(&written),
+                columns: with_keys(shown),
                 keys,
-                new: object(new, &written),
-                old: object(old, &written),
+                new: object(new, shown),
+                old: match capture {
+                    Capture::NewValues | Capture::NewRow => empty(),
+                    _ if untracked => Json::Null,
+                    _ => object(old, &written),
+                },
             });
         }
         (None, None) => {}

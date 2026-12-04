@@ -162,6 +162,8 @@ pub struct CommitInput<'a> {
     /// The sequence values the DML drew for DEFAULTs and identity columns when it ran, in order:
     /// re-applying it stores the same ones.
     pub drawn: &'a [i64],
+    /// What change streams record of the transaction beyond its rows.
+    pub marks: crate::TxnMarks,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -246,8 +248,9 @@ impl Database {
     /// A database whose only version is `version` (snapshot load), created empty just before it.
     pub fn at_version(clock: Arc<Clock>, version: Arc<Version>) -> Database {
         let created = empty_at(&version, version.ts);
-        // The change log isn't saved: it starts now.
-        let loaded = clock.now().max(version.ts);
+        // The change log isn't saved: it starts now, on the commit clock, so every later commit
+        // is after it (#330).
+        let loaded = clock.read_ts().max(version.ts);
         Database::with_created(clock, version, created, loaded)
     }
 
@@ -325,7 +328,8 @@ impl Database {
     pub fn clone_database(&self) -> Database {
         let latest = self.latest();
         let created = empty_at(&latest, self.clock.now().max(latest.ts));
-        let since = created.ts;
+        // The clone's change log starts on the commit clock: its later commits are after it (#330).
+        let since = self.clock.read_ts().max(created.ts);
         Database::with_created(self.clock.clone(), latest, created, since)
             .with_sequences(self.sequences.copy())
             .with_change_log_budget(self.changes.read().budget())
@@ -541,9 +545,15 @@ impl Database {
         }
         match (&latest.state.catalog.change_tracking, notes) {
             (Some(tracking), Some(notes)) => {
-                self.changes
-                    .write()
-                    .record(ts, &latest.state, &state, &written, notes, tracking);
+                self.changes.write().record(
+                    ts,
+                    &latest.state,
+                    &state,
+                    &written,
+                    notes,
+                    tracking,
+                    input.marks,
+                );
             }
             _ => {
                 if !self.changes.read().is_empty() {

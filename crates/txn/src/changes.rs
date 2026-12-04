@@ -10,7 +10,7 @@
 //! (`--change-stream-memory-mb`). Production never drops records inside the retention period, so
 //! the budget prune warns; a read that starts before what was dropped fails as too old.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -60,6 +60,11 @@ pub struct ChangeLog {
     pruned: Option<Timestamp>,
     warned: bool,
     next_txn: u64,
+    /// When the log started keeping changes: the database's creation, clone or load. Nothing
+    /// before it can be read. Also names the database's incarnation in partition tokens.
+    floor: Timestamp,
+    /// When each change stream (by lower-case name) was created, if after `floor`.
+    streams: HashMap<String, Timestamp>,
 }
 
 impl ChangeLog {
@@ -71,11 +76,55 @@ impl ChangeLog {
             pruned: None,
             warned: false,
             next_txn: 1,
+            floor: Timestamp::from_nanos(0),
+            streams: HashMap::new(),
         }
     }
 
     pub fn budget(&self) -> usize {
         self.budget
+    }
+
+    pub(crate) fn set_budget(&mut self, bytes: usize) {
+        self.budget = bytes;
+        self.prune_budget();
+    }
+
+    /// Starts the log at `ts`: the database was created, cloned or loaded then.
+    pub(crate) fn start_at(&mut self, ts: Timestamp) {
+        self.floor = ts;
+    }
+
+    /// When the log started keeping changes (the database's creation, clone or load): reads
+    /// can't start before it, and partition tokens name the database's incarnation by it.
+    pub fn since(&self) -> Timestamp {
+        self.floor
+    }
+
+    /// When the change stream `name` started recording: its creation, or [`ChangeLog::since`]
+    /// for a stream older than the log.
+    pub fn stream_created(&self, name: &str) -> Timestamp {
+        self.streams
+            .get(&name.to_ascii_lowercase())
+            .copied()
+            .unwrap_or(self.floor)
+            .max(self.floor)
+    }
+
+    /// Notes the change streams a schema change at `ts` created or dropped.
+    pub(crate) fn streams_changed(&mut self, before: &Schema, after: &Schema, ts: Timestamp) {
+        let names = |s: &Schema| -> HashSet<String> {
+            s.opaque
+                .iter()
+                .filter(|o| o.kind.eq_ignore_ascii_case("CHANGE STREAM"))
+                .map(|o| o.name.to_ascii_lowercase())
+                .collect()
+        };
+        let (old, new) = (names(before), names(after));
+        self.streams.retain(|n, _| new.contains(n));
+        for n in new.difference(&old) {
+            self.streams.insert(n.clone(), ts);
+        }
     }
 
     /// Keeps the changes a commit made at `ts` from `before` to `after`, given the keys it wrote

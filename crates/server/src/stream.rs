@@ -120,6 +120,8 @@ pub struct PartialWriter<'a> {
     skip: u64,
     /// Rows produced so far, skipped ones included.
     rows: u64,
+    /// Whether the client went away.
+    closed: Option<&'a dyn Fn() -> bool>,
 }
 
 impl<'a> PartialWriter<'a> {
@@ -135,7 +137,14 @@ impl<'a> PartialWriter<'a> {
             read_ts: None,
             skip: 0,
             rows: 0,
+            closed: None,
         }
+    }
+
+    /// Lets a statement that runs until cancelled see that the client went away.
+    pub fn watch(mut self, closed: &'a dyn Fn() -> bool) -> Self {
+        self.closed = Some(closed);
+        self
     }
 
     #[cfg(test)]
@@ -164,7 +173,7 @@ impl<'a> PartialWriter<'a> {
         .encode()
     }
 
-    fn flush(&mut self, at_row_boundary: bool) -> Result<(), Status> {
+    fn send(&mut self, at_row_boundary: bool) -> Result<(), Status> {
         if at_row_boundary {
             self.cur.resume_token = self.token();
         }
@@ -207,7 +216,7 @@ impl<'a> PartialWriter<'a> {
                 return Ok(());
             }
             if room < MIN_SPLIT.min(self.chunk) && self.count > 0 {
-                self.flush(at_boundary)?;
+                self.send(at_boundary)?;
                 continue;
             }
             let (head, tail) = split(v, room.max(1));
@@ -217,7 +226,7 @@ impl<'a> PartialWriter<'a> {
                 return Ok(());
             };
             self.cur.chunked_value = true;
-            self.flush(false)?;
+            self.send(false)?;
             at_boundary = false;
             v = tail;
         }
@@ -256,16 +265,27 @@ impl RowSink for PartialWriter<'_> {
         // row when the row does not fit; only rows larger than a chunk end partials mid-row.
         let len: usize = values.iter().map(|v| v.encoded_len() + 2).sum();
         if self.count > 0 && self.size + len > self.chunk {
-            self.flush(true)?;
+            self.send(true)?;
         }
         for (i, v) in values.into_iter().enumerate() {
             self.push(v, i == 0)?;
         }
         self.rows += 1;
         if self.size >= self.chunk {
-            self.flush(true)?;
+            self.send(true)?;
         }
         Ok(())
+    }
+
+    fn flush(&mut self) -> Result<(), Status> {
+        if self.count == 0 && self.cur.metadata.is_none() {
+            return Ok(());
+        }
+        self.send(true)
+    }
+
+    fn closed(&self) -> bool {
+        self.closed.is_some_and(|c| c())
     }
 }
 
@@ -370,18 +390,21 @@ fn list(values: Vec<Value>) -> Value {
 }
 
 /// Runs `produce` on a blocking thread and streams the partials it emits. An error before the
-/// first partial is returned as the RPC's status; a later one ends the stream.
+/// first partial is returned as the RPC's status; a later one ends the stream. `produce` also
+/// gets a check for whether the client went away.
 pub async fn spawn<F>(produce: F) -> Result<ResultStream<Bytes>, Status>
 where
-    F: FnOnce(&mut Emit<'_>) -> Result<(), Status> + Send + 'static,
+    F: FnOnce(&mut Emit<'_>, &dyn Fn() -> bool) -> Result<(), Status> + Send + 'static,
 {
     let (tx, mut rx) = tokio::sync::mpsc::channel(IN_FLIGHT);
     tokio::task::spawn_blocking(move || {
+        let watch = tx.clone();
+        let closed = move || watch.is_closed();
         let mut emit = |p: Bytes| {
             tx.blocking_send(Ok(p))
                 .map_err(|_| Status::cancelled("The client cancelled the stream."))
         };
-        if let Err(s) = produce(&mut emit) {
+        if let Err(s) = produce(&mut emit, &closed) {
             let _ = tx.blocking_send(Err(s));
         }
     });
@@ -573,7 +596,7 @@ mod tests {
         const ROWS: u64 = 1_000_000;
         let produced = Arc::new(AtomicU64::new(0));
         let p = produced.clone();
-        let mut out = spawn(move |emit| {
+        let mut out = spawn(move |emit, _| {
             let mut counting = |part: Bytes| {
                 p.fetch_add(1, Ordering::SeqCst);
                 emit(part)

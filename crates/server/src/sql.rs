@@ -23,6 +23,14 @@ pub enum SqlTxn<'a> {
 pub trait RowSink {
     fn metadata(&mut self, m: pb::ResultSetMetadata) -> Result<(), Status>;
     fn row(&mut self, values: Vec<prost_types::Value>) -> Result<(), Status>;
+    /// Sends what the sink holds now, at a row boundary (a read that streams in real time).
+    fn flush(&mut self) -> Result<(), Status> {
+        Ok(())
+    }
+    /// The client went away: a read that runs until cancelled stops.
+    fn closed(&self) -> bool {
+        false
+    }
 }
 
 pub trait SqlEngine: Send + Sync + 'static {
@@ -143,6 +151,13 @@ impl SqlEngine for spanbolt_sql::Engine {
             fn row(&mut self, values: Vec<prost_types::Value>) -> spanbolt_storage::Result<()> {
                 let r = self.sink.row(values);
                 self.keep(r)
+            }
+            fn flush(&mut self) -> spanbolt_storage::Result<()> {
+                let r = self.sink.flush();
+                self.keep(r)
+            }
+            fn closed(&self) -> bool {
+                self.sink.closed()
             }
         }
         let mut a = Adapter { sink, failed: None };

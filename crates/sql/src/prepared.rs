@@ -12,6 +12,8 @@ pub enum Body {
         positions: Vec<usize>,
     },
     Dml(DmlPlan),
+    /// A change stream read: `SELECT ChangeRecord FROM READ_<stream>(...)`.
+    ChangeStream(crate::change_stream::ChangeStreamRead),
 }
 
 pub struct Prepared {

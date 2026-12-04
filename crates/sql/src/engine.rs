@@ -30,6 +30,14 @@ pub enum Txn<'a> {
 pub trait RowSink {
     fn metadata(&mut self, m: pb::ResultSetMetadata) -> Result<()>;
     fn row(&mut self, values: Vec<prost_types::Value>) -> Result<()>;
+    /// Sends what the sink holds now (at a row boundary), for a read that streams in real time.
+    fn flush(&mut self) -> Result<()> {
+        Ok(())
+    }
+    /// The receiver went away: a read that runs until cancelled stops.
+    fn closed(&self) -> bool {
+        false
+    }
 }
 
 /// Collects a whole result set (unary ExecuteSql).
@@ -72,6 +80,12 @@ impl RowSink for WithUndeclared<'_> {
     }
     fn row(&mut self, values: Vec<prost_types::Value>) -> Result<()> {
         self.sink.row(values)
+    }
+    fn flush(&mut self) -> Result<()> {
+        self.sink.flush()
+    }
+    fn closed(&self) -> bool {
+        self.sink.closed()
     }
 }
 
@@ -791,6 +805,23 @@ impl Engine {
                         f.0.clear();
                     }
                 }
+                if let Some(read) =
+                    crate::change_stream::plan(&mut planner, &q, self.opts.emulator_compat)?
+                {
+                    return Ok(Prepared {
+                        body: Body::ChangeStream(read),
+                        params: planner.param_types,
+                        fields,
+                        search: planner.search,
+                        subplans: planner.subplans,
+                        reads: planner.reads,
+                        reads_info_schema: planner.reads_info_schema,
+                        needs_optimizer_version: None,
+                        for_update: planner.for_update,
+                        draws_sequence: planner.draws_sequence,
+                        pg: false,
+                    });
+                }
                 check_no_struct_columns(&fields)?;
                 let p = planner.scan(scan, &Scope::TOP)?;
                 planner.finish_search()?;
@@ -949,7 +980,7 @@ impl Engine {
         req: &pb::ExecuteSqlRequest,
     ) -> Result<pb::ResultSet> {
         let mut c = Collect::default();
-        let stats = self.execute_sql_into(db, txn, req, &mut c)?;
+        let stats = self.execute(db, txn, req, &mut c, true)?;
         Ok(pb::ResultSet {
             metadata: c.metadata,
             rows: c.rows,
@@ -966,6 +997,18 @@ impl Engine {
         txn: Txn<'_>,
         req: &pb::ExecuteSqlRequest,
         sink: &mut dyn RowSink,
+    ) -> Result<Option<pb::ResultSetStats>> {
+        self.execute(db, txn, req, sink, false)
+    }
+
+    /// `unary`: the request is ExecuteSql, not ExecuteStreamingSql.
+    fn execute(
+        &self,
+        db: &Arc<Database>,
+        txn: Txn<'_>,
+        req: &pb::ExecuteSqlRequest,
+        sink: &mut dyn RowSink,
+        unary: bool,
     ) -> Result<Option<pb::ResultSetStats>> {
         let mode = pb::execute_sql_request::QueryMode::try_from(req.query_mode)
             .unwrap_or(pb::execute_sql_request::QueryMode::Normal);
@@ -985,6 +1028,11 @@ impl Engine {
                 let state = t.version.state.clone();
                 let cat = self.catalog(&state)?;
                 let p = self.prepare(&cat, &st)?;
+                if let Body::ChangeStream(read) = &p.body {
+                    let params = self.bind_values(&p, &st, plan)?;
+                    let call = self.change_stream_call(db, &cat, &p, &params, req, false, unary);
+                    return crate::change_stream::run(read, &call, sink);
+                }
                 if let Body::Dml(_) = p.body {
                     use pb::transaction_selector::Selector;
                     // Without a selector the emulator treats the request as a read-only
@@ -1023,6 +1071,11 @@ impl Engine {
                 let state = rw.query_state()?;
                 let cat = self.catalog(&state)?;
                 let p = self.prepare(&cat, &st)?;
+                if let Body::ChangeStream(read) = &p.body {
+                    let params = self.bind_values(&p, &st, plan)?;
+                    let call = self.change_stream_call(db, &cat, &p, &params, req, true, unary);
+                    return crate::change_stream::run(read, &call, sink);
+                }
                 if matches!(p.body, Body::Dml(_)) {
                     rw.check_active()?;
                 }
@@ -1041,7 +1094,7 @@ impl Engine {
                             pb::result_set_stats::RowCount::RowCountExact(0),
                         ))))
                     }
-                    Body::Query { .. } => self.run_query(
+                    Body::Query { .. } | Body::ChangeStream(_) => self.run_query(
                         db,
                         &cat,
                         &state,
@@ -1076,6 +1129,11 @@ impl Engine {
                     let state = rw.current_state()?;
                     let cat = self.catalog(&state)?;
                     let p = self.prepare(&cat, &st)?;
+                    if let Body::ChangeStream(read) = &p.body {
+                        let params = self.bind_values(&p, &st, plan)?;
+                        let call = self.change_stream_call(db, &cat, &p, &params, req, true, unary);
+                        return crate::change_stream::run(read, &call, sink);
+                    }
                     let Body::Dml(d) = &p.body else {
                         return Err(Error::invalid_argument(
                             "Partitioned DML transactions can only execute DML statements.",
@@ -1111,6 +1169,32 @@ impl Engine {
                 }
                 Err(last.unwrap_or_else(|| Error::aborted("Partitioned DML aborted")))
             }
+        }
+    }
+
+    /// What a change stream read runs against; `read_write`: in a read-write or partitioned DML
+    /// transaction.
+    #[allow(clippy::too_many_arguments)]
+    fn change_stream_call<'a>(
+        &self,
+        db: &'a Database,
+        cat: &'a SqlCatalog,
+        p: &'a Prepared,
+        params: &'a [Value],
+        req: &pb::ExecuteSqlRequest,
+        read_write: bool,
+        unary: bool,
+    ) -> crate::change_stream::Call<'a> {
+        let compat = self.opts.emulator_compat;
+        crate::change_stream::Call {
+            db,
+            schema: &cat.schema,
+            params,
+            txn: crate::change_stream::TxnUse::of(req.transaction.as_ref(), read_write, compat),
+            unary,
+            plan: req.query_mode == pb::execute_sql_request::QueryMode::Plan as i32,
+            compat,
+            fields: &p.fields,
         }
     }
 
@@ -1212,7 +1296,7 @@ impl Engine {
                         database_id(&req.session),
                         false,
                     ),
-                    Body::Query { .. } => Err(Error::invalid_argument(
+                    Body::Query { .. } | Body::ChangeStream(_) => Err(Error::invalid_argument(
                         "ExecuteBatchDml only supports DML statements.",
                     )),
                 }
@@ -1259,6 +1343,7 @@ impl Engine {
         match &p.body {
             Body::Query { op, .. } => Ok(crate::plan::explain(op.as_ref(), &p.subplans)),
             Body::Dml(_) => Ok("DML".into()),
+            Body::ChangeStream(read) => Ok(format!("ChangeStream({})", read.stream)),
         }
     }
 

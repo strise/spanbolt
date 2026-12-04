@@ -1075,11 +1075,23 @@ pub struct RowNote {
     pub replaced: bool,
     /// Last written by DML.
     pub dml: bool,
-    deleted: bool,
+    pub(crate) deleted: bool,
 }
 
 /// [`RowNote`]s by table and key.
 pub type RowNotes = std::collections::HashMap<(TableId, Key), RowNote>;
+
+/// One row a commit changed, as a database's change log keeps it for change stream reads.
+#[derive(Debug, Clone)]
+pub struct RowChange {
+    pub table: TableId,
+    pub key: Key,
+    /// The row as last committed before this commit; `None` if it didn't exist.
+    pub old: Option<Row>,
+    /// The row this commit left; `None` if it deleted it.
+    pub new: Option<Row>,
+    pub note: RowNote,
+}
 
 /// Applies mutations to a private copy of a state, enforcing Spanner's constraints and keeping
 /// indexes in sync. Records every key it writes.

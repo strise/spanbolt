@@ -250,3 +250,31 @@ fn the_budget_drops_the_oldest_and_says_how_far() {
     let first = kept[0].ts;
     assert!(log.pruned_until().is_some_and(|p| p < first));
 }
+
+/// A snapshot load restores the change log and its start, less what passed the retention period
+/// while the database was saved.
+#[test]
+fn a_load_restores_the_log_within_retention() {
+    let db = db(
+        &["CREATE CHANGE STREAM cs0 FOR ALL OPTIONS (retention_period = '1d')"],
+        None,
+    );
+    let t1 = commit(&db, &[write(&db, WriteKind::Insert, "T", &["K"], &["1"])]);
+    let t2 = commit(&db, &[write(&db, WriteKind::Insert, "T", &["K"], &["2"])]);
+    let since = db.changes().read().since();
+    let load_at = |now: Timestamp| {
+        let (v, image) = db.image();
+        let clock = Arc::new(Clock::default());
+        clock.set(Some(now));
+        let loaded = Database::at_version(clock, v).with_change_log(image);
+        let log = loaded.changes().read();
+        assert_eq!(log.since(), since);
+        log.between(since, t2).iter().map(|c| c.ts).collect::<Vec<_>>()
+    };
+    let day = 86_400_000_000_000i128;
+    assert_eq!(load_at(t2), [t1, t2]);
+    // A day after t1 but not after t2: t1's changes are gone.
+    let mid = Timestamp::from_nanos(t1.as_nanos() + day + (t2.as_nanos() - t1.as_nanos()) / 2);
+    assert_eq!(load_at(mid), [t2]);
+    assert!(load_at(Timestamp::from_nanos(t2.as_nanos() + day + 1_000)).is_empty());
+}

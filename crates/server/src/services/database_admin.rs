@@ -45,6 +45,7 @@ fn to_proto(entry: &DatabaseEntry, emulator_compat: bool) -> da::Database {
             Dialect::GoogleSql => da::DatabaseDialect::GoogleStandardSql,
             Dialect::PostgreSql => da::DatabaseDialect::Postgresql,
         } as i32,
+        enable_drop_protection: entry.drop_protected(),
         ..Default::default()
     }
 }
@@ -131,7 +132,7 @@ pub fn apply_ddl(
             .with_schema_drawing(schema, now, draws)
             .map_err(|e| DdlFailure::Data(i, to_status(e)))?;
         for check in &checks {
-            next.run_data_check(check)
+            next.run_data_check(check, now)
                 .map_err(|e| DdlFailure::Data(i, to_status(e)))?;
         }
         migrated = next;
@@ -837,13 +838,26 @@ impl DatabaseAdmin for DatabaseAdminService {
         &self,
         req: Request<da::UpdateDatabaseRequest>,
     ) -> Result<Response<Operation>, Status> {
+        // The emulator doesn't implement UpdateDatabase.
+        if self.emu.emulator_compat {
+            return Err(Status::unimplemented(""));
+        }
         let req = req.into_inner();
         let spec = req
             .database
             .ok_or_else(|| Status::invalid_argument("Missing database"))?;
         let entry = self.emu.database(&spec.name)?;
-        let mut proto = to_proto(&entry, self.emu.emulator_compat);
-        proto.enable_drop_protection = spec.enable_drop_protection;
+        let masked = req
+            .update_mask
+            .as_ref()
+            .is_none_or(|m| m.paths.iter().any(|p| p == "enable_drop_protection"));
+        if masked {
+            entry.drop_protection.store(
+                spec.enable_drop_protection,
+                std::sync::atomic::Ordering::Relaxed,
+            );
+        }
+        let proto = to_proto(&entry, self.emu.emulator_compat);
         let meta = da::UpdateDatabaseMetadata {
             request: None,
             progress: None,
@@ -917,10 +931,9 @@ impl DatabaseAdmin for DatabaseAdminService {
         }
         let mut schema_error: Option<Status> = None;
         let mut op_error: Option<(usize, Status)> = None;
-        let now = self.emu.clock.now();
         let descriptors = Arc::new(req.proto_descriptors.clone());
         let draws = entry.db.draws();
-        let result = entry.db.update_state(|s| {
+        let result = entry.db.update_state(|s, now| {
             let (mut keep, mut status) = match apply_ddl(
                 s,
                 &entry.name,

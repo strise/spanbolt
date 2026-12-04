@@ -22,6 +22,10 @@ pub struct Observation {
     pub columns: Option<String>,
     /// `ResultSetMetadata.undeclared_parameters` of a `plan` step, as `columns:` prints types.
     pub undeclared: Option<String>,
+    /// `explain`/`profile` steps: the query plan's summary (`crate::plan`).
+    pub plan: Option<String>,
+    /// `profile` steps: the query stats' summary.
+    pub stats: Option<String>,
     pub rows: Vec<Json>,
     pub count: Option<i64>,
     pub counts: Option<Vec<i64>>,
@@ -52,6 +56,8 @@ impl Observation {
         self.error.is_none()
             && self.columns.is_none()
             && self.undeclared.is_none()
+            && self.plan.is_none()
+            && self.stats.is_none()
             && self.rows.is_empty()
             && self.count.is_none()
             && self.counts.is_none()
@@ -88,6 +94,12 @@ impl Observation {
         }
         if let Some(u) = &self.undeclared {
             out.push(format!("undeclared: {u}"));
+        }
+        if let Some(p) = &self.plan {
+            out.push(format!("plan: {p}"));
+        }
+        if let Some(s) = &self.stats {
+            out.push(format!("stats: {s}"));
         }
         out.extend(self.rows.iter().map(Json::to_string));
         if let Some(st) = &self.statements {
@@ -417,6 +429,18 @@ pub fn compare(expected: &Observation, actual: &Observation, ordered: bool) -> R
             expected.undeclared.as_deref().unwrap_or("(none)"),
             actual.undeclared.as_deref().unwrap_or("(none)")
         ));
+    }
+    for (name, e, a) in [
+        ("plan", &expected.plan, &actual.plan),
+        ("stats", &expected.stats, &actual.stats),
+    ] {
+        if e != a {
+            diffs.push(format!(
+                "{name}:\n  - {}\n  + {}",
+                e.as_deref().unwrap_or("(none)"),
+                a.as_deref().unwrap_or("(none)")
+            ));
+        }
     }
     if expected.statements != actual.statements {
         let fmt = |s: &Option<Vec<String>>| {

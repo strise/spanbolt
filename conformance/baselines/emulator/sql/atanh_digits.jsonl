@@ -1,0 +1,2 @@
+{"name":"sql/atanh_digits/below_one_half","status":"pass"}
+{"name":"sql/atanh_digits/one_half_and_above","status":"pass"}

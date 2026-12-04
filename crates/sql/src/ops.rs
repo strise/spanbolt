@@ -17,6 +17,9 @@ fn line(out: &mut String, depth: usize, s: &str) {
 pub struct SingleRow;
 
 impl Op for SingleRow {
+    fn explain(&self, b: &mut crate::query_plan::PlanBuilder) -> usize {
+        b.node("Unit Relation", Some(crate::query_plan::key(self)), &[])
+    }
     fn open<'a>(&'a self, _: &'a Cx<'a>, _: &'a Env<'a>) -> Result<RowIter<'a>> {
         Ok(Box::new(std::iter::once(Ok(Vec::new()))))
     }
@@ -31,8 +34,13 @@ pub struct Filter {
 }
 
 impl Op for Filter {
+    fn explain(&self, b: &mut crate::query_plan::PlanBuilder) -> usize {
+        let n = b.node("Filter", Some(crate::query_plan::key(self)), &[]);
+        b.child(n, self.input.as_ref(), "");
+        n
+    }
     fn open<'a>(&'a self, cx: &'a Cx<'a>, env: &'a Env<'a>) -> Result<RowIter<'a>> {
-        let it = self.input.open(cx, env)?;
+        let it = self.input.run(cx, env)?;
         Ok(Box::new(it.filter_map(move |r| match r {
             Ok(row) => {
                 let e = Env {
@@ -61,8 +69,13 @@ pub struct Compute {
 }
 
 impl Op for Compute {
+    fn explain(&self, b: &mut crate::query_plan::PlanBuilder) -> usize {
+        let n = b.node("Compute", Some(crate::query_plan::key(self)), &[]);
+        b.child(n, self.input.as_ref(), "");
+        n
+    }
     fn open<'a>(&'a self, cx: &'a Cx<'a>, env: &'a Env<'a>) -> Result<RowIter<'a>> {
-        let it = self.input.open(cx, env)?;
+        let it = self.input.run(cx, env)?;
         Ok(Box::new(it.map(move |r| {
             let mut row = r?;
             let n = row.len();
@@ -94,8 +107,11 @@ pub struct Select {
 }
 
 impl Op for Select {
+    fn explain(&self, b: &mut crate::query_plan::PlanBuilder) -> usize {
+        self.input.explain(b)
+    }
     fn open<'a>(&'a self, cx: &'a Cx<'a>, env: &'a Env<'a>) -> Result<RowIter<'a>> {
-        let it = self.input.open(cx, env)?;
+        let it = self.input.run(cx, env)?;
         Ok(Box::new(it.map(move |r| {
             let row = r?;
             Ok(self
@@ -131,12 +147,25 @@ pub struct NestedLoop {
 }
 
 impl Op for NestedLoop {
+    fn explain(&self, b: &mut crate::query_plan::PlanBuilder) -> usize {
+        let (name, join) = match self.kind {
+            JoinKind::Inner => ("Cross Apply", None),
+            JoinKind::Left => ("Outer Apply", None),
+            JoinKind::Right => ("Nested Loop Join", Some("RIGHT OUTER")),
+            JoinKind::Full => ("Nested Loop Join", Some("FULL OUTER")),
+        };
+        let meta: Vec<(&str, &str)> = join.map(|j| ("join_type", j)).into_iter().collect();
+        let n = b.node(name, Some(crate::query_plan::key(self)), &meta);
+        b.child(n, self.left.as_ref(), "Input");
+        b.child(n, self.right.as_ref(), "Map");
+        n
+    }
     fn open<'a>(&'a self, cx: &'a Cx<'a>, env: &'a Env<'a>) -> Result<RowIter<'a>> {
-        let left = self.left.open(cx, env)?;
+        let left = self.left.run(cx, env)?;
         let build = if self.dependent {
             Build::Dependent(&*self.right)
         } else {
-            Build::All(self.right.open(cx, env)?.collect::<Result<_>>()?)
+            Build::All(self.right.run(cx, env)?.collect::<Result<_>>()?)
         };
         Ok(Box::new(JoinIter::new(
             cx,
@@ -179,6 +208,11 @@ pub struct HashLookup {
 }
 
 impl Op for HashLookup {
+    fn explain(&self, b: &mut crate::query_plan::PlanBuilder) -> usize {
+        let n = b.node("Hash Lookup", Some(crate::query_plan::key(self)), &[]);
+        b.child(n, self.input.as_ref(), "");
+        n
+    }
     fn open<'a>(&'a self, cx: &'a Cx<'a>, env: &'a Env<'a>) -> Result<RowIter<'a>> {
         let mut key = Vec::with_capacity(self.probe.len());
         for p in &self.probe {
@@ -194,7 +228,7 @@ impl Op for HashLookup {
             Some(m) => m,
             None => {
                 let mut buckets: HashMap<Key, Vec<Row>> = HashMap::new();
-                for r in self.input.open(cx, env)? {
+                for r in self.input.run(cx, env)? {
                     let r = r?;
                     let k: Vec<Value> = self
                         .build
@@ -257,8 +291,24 @@ fn eval_key(cx: &Cx, env: &Env, row: &[Value], keys: &[Eval]) -> Result<Option<K
 }
 
 impl Op for HashJoin {
+    fn explain(&self, b: &mut crate::query_plan::PlanBuilder) -> usize {
+        let join = match self.kind {
+            JoinKind::Inner => "INNER",
+            JoinKind::Left => "LEFT OUTER",
+            JoinKind::Right => "RIGHT OUTER",
+            JoinKind::Full => "FULL OUTER",
+        };
+        let n = b.node(
+            "Hash Join",
+            Some(crate::query_plan::key(self)),
+            &[("join_type", join)],
+        );
+        b.child(n, self.right.as_ref(), "Build");
+        b.child(n, self.left.as_ref(), "Probe");
+        n
+    }
     fn open<'a>(&'a self, cx: &'a Cx<'a>, env: &'a Env<'a>) -> Result<RowIter<'a>> {
-        let rows: Vec<Row> = self.right.open(cx, env)?.collect::<Result<_>>()?;
+        let rows: Vec<Row> = self.right.run(cx, env)?.collect::<Result<_>>()?;
         // Chains of build rows per key, in build order: `heads[key]`, then `next[i]`.
         let mut heads: HashMap<Key, usize> = HashMap::with_capacity(rows.len());
         let mut next = vec![NONE; rows.len()];
@@ -267,7 +317,7 @@ impl Op for HashJoin {
                 next[i] = heads.insert(k, i).unwrap_or(NONE);
             }
         }
-        let left = self.left.open(cx, env)?;
+        let left = self.left.run(cx, env)?;
         Ok(Box::new(JoinIter::new(
             cx,
             env,
@@ -388,7 +438,7 @@ impl<'a> JoinIter<'a> {
                     row: &left,
                     up: Some(self.env),
                 };
-                let own = op.open(self.cx, &e)?.collect::<Result<Vec<_>>>()?;
+                let own = op.run(self.cx, &e)?.collect::<Result<Vec<_>>>()?;
                 (own, 0)
             }
         };
@@ -521,9 +571,16 @@ pub struct Unnest {
 }
 
 impl Op for Unnest {
+    fn explain(&self, b: &mut crate::query_plan::PlanBuilder) -> usize {
+        let n = b.node("Array Unnest", Some(crate::query_plan::key(self)), &[]);
+        if let Some(i) = &self.input {
+            b.child(n, i.as_ref(), "Input");
+        }
+        n
+    }
     fn open<'a>(&'a self, cx: &'a Cx<'a>, env: &'a Env<'a>) -> Result<RowIter<'a>> {
         let mut inputs: RowIter<'a> = match &self.input {
-            Some(i) => i.open(cx, env)?,
+            Some(i) => i.run(cx, env)?,
             None => Box::new(std::iter::once(Ok(Vec::new()))),
         };
         // The input row being expanded, its array, the next element and whether any matched.
@@ -641,9 +698,18 @@ pub fn compare_keys(keys: &[SortKey], a: &[Value], b: &[Value]) -> std::cmp::Ord
 }
 
 impl Op for Sort {
+    fn explain(&self, b: &mut crate::query_plan::PlanBuilder) -> usize {
+        let n = b.node(
+            "Sort",
+            Some(crate::query_plan::key(self)),
+            &[("call_type", "Global")],
+        );
+        b.child(n, self.input.as_ref(), "");
+        n
+    }
     fn open<'a>(&'a self, cx: &'a Cx<'a>, env: &'a Env<'a>) -> Result<RowIter<'a>> {
         let mut rows: Vec<(Vec<Value>, Row)> = Vec::new();
-        for r in self.input.open(cx, env)? {
+        for r in self.input.run(cx, env)? {
             let r = r?;
             let e = Env {
                 row: &r,
@@ -715,9 +781,18 @@ fn counts(cx: &Cx, env: &Env, l: &Limit) -> Result<(Option<usize>, usize)> {
 }
 
 impl Op for Limit {
+    fn explain(&self, b: &mut crate::query_plan::PlanBuilder) -> usize {
+        let n = b.node(
+            "Limit",
+            Some(crate::query_plan::key(self)),
+            &[("call_type", "Global")],
+        );
+        b.child(n, self.input.as_ref(), "");
+        n
+    }
     fn open<'a>(&'a self, cx: &'a Cx<'a>, env: &'a Env<'a>) -> Result<RowIter<'a>> {
         let (limit, offset) = counts(cx, env, self)?;
-        let it = self.input.open(cx, env)?.skip(offset);
+        let it = self.input.run(cx, env)?.skip(offset);
         Ok(match limit {
             Some(n) => Box::new(it.take(n)),
             None => Box::new(it),
@@ -745,6 +820,21 @@ pub struct SetOp {
 }
 
 impl Op for SetOp {
+    fn explain(&self, b: &mut crate::query_plan::PlanBuilder) -> usize {
+        let name = match self.kind {
+            SetKind::UnionAll => "Union All",
+            SetKind::UnionDistinct => "Union Distinct",
+            SetKind::IntersectAll => "Intersect All",
+            SetKind::IntersectDistinct => "Intersect Distinct",
+            SetKind::ExceptAll => "Except All",
+            SetKind::ExceptDistinct => "Except Distinct",
+        };
+        let n = b.node(name, Some(crate::query_plan::key(self)), &[]);
+        for i in &self.inputs {
+            b.child(n, i.as_ref(), "");
+        }
+        n
+    }
     fn open<'a>(&'a self, cx: &'a Cx<'a>, env: &'a Env<'a>) -> Result<RowIter<'a>> {
         let text = cx.cat.emulator_compat;
         let Some((first, others)) = self.inputs.split_first() else {
@@ -753,7 +843,7 @@ impl Op for SetOp {
         Ok(match self.kind {
             // Inputs are opened one after the other, as the previous one runs out.
             SetKind::UnionAll => {
-                Box::new(self.inputs.iter().map(move |i| i.open(cx, env)).flat_map(
+                Box::new(self.inputs.iter().map(move |i| i.run(cx, env)).flat_map(
                     |r| -> RowIter<'a> {
                         match r {
                             Ok(it) => it,
@@ -767,7 +857,7 @@ impl Op for SetOp {
                 Box::new(
                     self.inputs
                         .iter()
-                        .map(move |i| i.open(cx, env))
+                        .map(move |i| i.run(cx, env))
                         .flat_map(|r| -> RowIter<'a> {
                             match r {
                                 Ok(it) => it,
@@ -786,13 +876,13 @@ impl Op for SetOp {
                 let mut counts: Vec<HashMap<Key, usize>> = Vec::with_capacity(others.len());
                 for o in others {
                     let mut c: HashMap<Key, usize> = HashMap::new();
-                    for r in o.open(cx, env)? {
+                    for r in o.run(cx, env)? {
                         *c.entry(Key::grouping(r?, text)).or_default() += 1;
                     }
                     counts.push(c);
                 }
                 let intersect = self.kind == SetKind::IntersectAll;
-                Box::new(first.open(cx, env)?.filter(move |r| {
+                Box::new(first.run(cx, env)?.filter(move |r| {
                     let Ok(r) = r else { return true };
                     let k = Key::grouping(r.clone(), text);
                     counts.iter_mut().all(|c| match c.get_mut(&k) {
@@ -808,14 +898,14 @@ impl Op for SetOp {
                 let mut sets: Vec<HashSet<Key>> = Vec::with_capacity(others.len());
                 for o in others {
                     sets.push(
-                        o.open(cx, env)?
+                        o.run(cx, env)?
                             .map(|r| r.map(|r| Key::grouping(r, text)))
                             .collect::<Result<_>>()?,
                     );
                 }
                 let intersect = self.kind == SetKind::IntersectDistinct;
                 let mut seen = HashSet::new();
-                Box::new(first.open(cx, env)?.filter(move |r| {
+                Box::new(first.run(cx, env)?.filter(move |r| {
                     let Ok(r) = r else { return true };
                     let k = Key::grouping(r.clone(), text);
                     let keep = if intersect {
@@ -842,13 +932,22 @@ pub struct With {
 }
 
 impl Op for With {
+    fn explain(&self, b: &mut crate::query_plan::PlanBuilder) -> usize {
+        let n = b.node("With", Some(crate::query_plan::key(self)), &[]);
+        for (name, op) in &self.entries {
+            let c = op.explain(b);
+            b.link(n, c, "Definition", name);
+        }
+        b.child(n, self.body.as_ref(), "Body");
+        n
+    }
     fn open<'a>(&'a self, cx: &'a Cx<'a>, env: &'a Env<'a>) -> Result<RowIter<'a>> {
         // Entries are materialised in order; each sees the ones before it.
         let depth = cx.with.borrow().len();
         let mut frames = Vec::with_capacity(self.entries.len());
         let mut entries = || -> Result<()> {
             for (name, op) in &self.entries {
-                let rows: Vec<Row> = op.open(cx, env)?.collect::<Result<_>>()?;
+                let rows: Vec<Row> = op.run(cx, env)?.collect::<Result<_>>()?;
                 let frame = (name.clone(), Rc::new(rows));
                 cx.with.borrow_mut().push(frame.clone());
                 frames.push(frame);
@@ -856,7 +955,7 @@ impl Op for With {
             Ok(())
         };
         let r = entries();
-        let body = r.and_then(|_| self.body.open(cx, env));
+        let body = r.and_then(|_| self.body.run(cx, env));
         cx.with.borrow_mut().truncate(depth);
         // The body streams. Operators below it may open WITH references lazily, so the entries
         // are in scope again for every step. Enclosing WITHs are on the call stack, so their
@@ -884,6 +983,13 @@ pub struct WithRef {
 }
 
 impl Op for WithRef {
+    fn explain(&self, b: &mut crate::query_plan::PlanBuilder) -> usize {
+        b.node(
+            "With Scan",
+            Some(crate::query_plan::key(self)),
+            &[("scan_target", &self.name)],
+        )
+    }
     fn open<'a>(&'a self, cx: &'a Cx<'a>, _: &'a Env<'a>) -> Result<RowIter<'a>> {
         let rows = cx
             .with
@@ -909,6 +1015,15 @@ pub struct Generated {
 }
 
 impl Op for Generated {
+    fn explain(&self, b: &mut crate::query_plan::PlanBuilder) -> usize {
+        b.scan(
+            &self.name,
+            false,
+            true,
+            Some(crate::query_plan::key(self)),
+            &[],
+        )
+    }
     fn open<'a>(&'a self, cx: &'a Cx<'a>, env: &'a Env<'a>) -> Result<RowIter<'a>> {
         let info = cx.cat.info_rows(&self.name)?;
         if let Some(ev) = &self.lookup {
@@ -989,6 +1104,19 @@ impl SampleRng {
 }
 
 impl Op for Sample {
+    fn explain(&self, b: &mut crate::query_plan::PlanBuilder) -> usize {
+        let method = match self.method {
+            SampleMethod::Bernoulli => "BERNOULLI",
+            SampleMethod::Reservoir => "RESERVOIR",
+        };
+        let n = b.node(
+            "Sample",
+            Some(crate::query_plan::key(self)),
+            &[("method", method)],
+        );
+        b.child(n, self.input.as_ref(), "");
+        n
+    }
     fn open<'a>(&'a self, cx: &'a Cx<'a>, env: &'a Env<'a>) -> Result<RowIter<'a>> {
         let size = (self.size)(cx, env)?;
         let percent_error = || out_of_range("Sample size as percent must be in range [0,100].");
@@ -1013,7 +1141,7 @@ impl Op for Sample {
                     return Err(percent_error());
                 }
                 let weight = self.weight.then(|| Value::Float64(100.0 / percent));
-                let it = self.input.open(cx, env)?;
+                let it = self.input.run(cx, env)?;
                 Ok(Box::new(it.filter_map(move |r| match r {
                     Ok(mut row) => (rng.unit() * 100.0 < percent).then(|| {
                         row.extend(weight.clone());
@@ -1039,7 +1167,7 @@ impl Op for Sample {
                 // No capacity up front: `k` can be far larger than the input.
                 let mut kept: Vec<Row> = Vec::new();
                 let mut seen = 0u64;
-                for r in self.input.open(cx, env)? {
+                for r in self.input.run(cx, env)? {
                     let r = r?;
                     seen += 1;
                     if (kept.len() as u64) < k {

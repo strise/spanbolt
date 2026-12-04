@@ -1,0 +1,9 @@
+{"name":"ddl/queues_phantom/drop_and_recreate","status":"pass"}
+{"name":"ddl/queues_phantom/in_schema","status":"pass"}
+{"name":"ddl/queues_phantom/queries","status":"pass"}
+{"name":"ddl/queues_phantom/replace_view","status":"pass"}
+{"name":"ddl/queues_phantom/table_ddl","status":"pass"}
+{"name":"ddl/queues_phantom/two_views","status":"pass"}
+{"name":"ddl/queues_phantom/view_on_view","status":"pass"}
+{"name":"ddl/queues_phantom/views_between","status":"pass"}
+{"name":"ddl/queues_phantom/writes","status":"pass"}

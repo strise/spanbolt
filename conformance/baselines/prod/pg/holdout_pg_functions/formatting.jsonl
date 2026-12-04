@@ -1,0 +1,7 @@
+{"name":"pg/holdout_pg_functions/formatting/to_char_datetime","status":"pass"}
+{"name":"pg/holdout_pg_functions/formatting/to_char_float","status":"pass"}
+{"name":"pg/holdout_pg_functions/formatting/to_char_int","status":"pass"}
+{"name":"pg/holdout_pg_functions/formatting/to_char_numeric","status":"pass"}
+{"name":"pg/holdout_pg_functions/formatting/to_date_formats","status":"pass"}
+{"name":"pg/holdout_pg_functions/formatting/to_number_formats","status":"pass"}
+{"name":"pg/holdout_pg_functions/formatting/to_timestamp_formats","status":"pass"}

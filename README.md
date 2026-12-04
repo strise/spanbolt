@@ -106,7 +106,7 @@ suite and the conformance cases exercise.
 - Generated names for unnamed CHECK and FOREIGN KEY constraints, and for a PostgreSQL database's
   managed indexes, end in a hash of the rest of the name. spanbolt uses the emulator's hash in
   both modes. Cloud Spanner's hash is different and we haven't reproduced it, so errors and
-  `INFORMATION_SCHEMA` that show those names differ from production by that hash (#146, #253).
+  `INFORMATION_SCHEMA` that show those names differ from production by that hash (#146, #377).
 - Identity columns count one value at a time, as the emulator does. Cloud Spanner reserves counter
   values in blocks, so after a few inserts PostgreSQL's `spanner.get_table_column_identity_state`
   answers about 3000 there, where spanbolt and the emulator answer the next counter value (4 after

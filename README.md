@@ -206,7 +206,7 @@ spanbolt doesn't take the emulator's flags. What each one maps to:
 | `--enable_fault_injection`, `--abort_current_transaction_probability` | `Control.InjectAbort`: the next `n` commits fail with `ABORTED`, deterministically instead of at random. |
 | `--log_requests` | `SPANBOLT_TIMING=<path>`: one JSON line per call with its timing (not the messages). |
 | `--override_max_databases_per_instance`, `MAX_DATABASES_PER_INSTANCE` | Not needed: spanbolt has no limit. |
-| `--override_change_stream_partition_token_alive_seconds`, `--enable_change_stream_churning` | Not supported: a change stream's partitions never split or end before `end_timestamp`. |
+| `--override_change_stream_partition_token_alive_seconds`, `--enable_change_stream_churning` | `--change-stream-churn-seconds N`: partitions split, merge and move every `N` seconds, and reads end with child partitions records. Default 20, as the emulator, with `--emulator-compat`; off (0) otherwise. |
 | `--copy_emulator_stdout`, `--copy_emulator_stderr` | Not needed: one process, logs go to stderr. |
 
 `--emulator-compat` is more than the null-filtered check: it follows the emulator wherever it and

@@ -974,7 +974,9 @@ impl<'a> Ctx<'a> {
     /// `change_stream [token=NAME]:` runs its SQL with the parameter `NAME` (`t` by default; `p3`
     /// for PostgreSQL's `$3`) NULL, then once per partition token the results name, recursively,
     /// each in a single-use strong read-only transaction over `ExecuteStreamingSql`, and observes
-    /// the records (see [`change_stream::observe`]). The first error ends the step.
+    /// the records (see [`change_stream::observe`]). The first error ends the step. With `ends` it
+    /// reads only the initial query's partitions and observes how each ends
+    /// ([`change_stream::observe_ends`]).
     async fn change_stream(&mut self, step: &Step) -> Result<Result<Observation, Status>, String> {
         let token_param = step
             .opts
@@ -994,6 +996,7 @@ impl<'a> Ctx<'a> {
         let mut queue: std::collections::VecDeque<Option<String>> = [None].into();
         let mut seen = std::collections::HashSet::new();
         let mut read = 0;
+        let ends = step.has_flag("ends");
         while let Some(token) = queue.pop_front() {
             if !change_stream::under_limit(read) {
                 return Err(format!("more than {read} partitions"));
@@ -1019,9 +1022,12 @@ impl<'a> Ctx<'a> {
                 Err(s) => return Ok(Err(s)),
             };
             let recs = change_stream::records(&rs);
-            for t in change_stream::child_tokens(&recs) {
-                if seen.insert(t.clone()) {
-                    queue.push_back(Some(t));
+            // `ends` reads the initial query's partitions only, and keeps how each ends.
+            if token.is_none() || !ends {
+                for t in change_stream::child_tokens(&recs) {
+                    if seen.insert(t.clone()) {
+                        queue.push_back(Some(t));
+                    }
                 }
             }
             match token {
@@ -1029,7 +1035,11 @@ impl<'a> Ctx<'a> {
                 Some(_) => partitions.extend(recs),
             }
         }
-        Ok(Ok(change_stream::observe(&initial, &partitions)))
+        let mut obs = change_stream::observe(&initial, &partitions);
+        if ends {
+            change_stream::observe_ends(&mut obs, &partitions);
+        }
+        Ok(Ok(obs))
     }
 
     /// The request of a `change_stream` step for `token` (the initial query without one).

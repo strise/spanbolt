@@ -1,0 +1,33 @@
+# Change stream partitions that move, split and merge (#331). The emulator churns every partition
+# 20 to 40 seconds after it starts: one lineage moves (1 to 1 partition), the other splits and
+# merges in turn. `change_stream ends` reads only the initial query's partitions, for 45 seconds,
+# and observes the child partitions record each one ends with. Production churns under load, not on
+# a timer: its partitions run to the end timestamp.
+tags: change_streams
+schema:
+  CREATE TABLE T (
+    k INT64 NOT NULL,
+    v STRING(MAX),
+  ) PRIMARY KEY (k);
+  CREATE CHANGE STREAM cs FOR T
+
+case initial_partitions_end
+insert T cols=k,v save=C1:
+  [1, "a"]
+change_stream ends:
+  SELECT ChangeRecord FROM READ_cs(@s, @e, @t, 1000)
+params:
+  @s TIMESTAMP = "$C1"
+  @e TIMESTAMP = "$C1+45s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a"},{}]]]
+  ["partition_end",1,[1]]
+  ["partition_end",2,[1,1]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a"},{}]]]

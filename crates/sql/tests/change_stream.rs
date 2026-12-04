@@ -853,3 +853,92 @@ fn postgresql_checks() {
         assert_eq!(err.ends_with("+00:00."), compat, "{err}");
     }
 }
+
+/// The child partitions of a child partitions record: each token with its parents' tokens.
+fn children(v: &prost_types::Value) -> (String, Vec<(String, Vec<String>)>) {
+    let [_, _, c] = parts(v);
+    let r = list(&c[0]);
+    let kids = list(&r[2])
+        .iter()
+        .map(|k| {
+            let k = list(k);
+            (text(&k[0]), list(&k[1]).iter().map(text).collect())
+        })
+        .collect();
+    (text(&r[1]), kids)
+}
+
+#[test]
+fn churned_partitions_split_merge_and_move() {
+    let e = engine(true);
+    let every = std::time::Duration::from_millis(300);
+    let db = Arc::new(
+        Arc::into_inner(database(&[
+            "CREATE TABLE A (k INT64 NOT NULL) PRIMARY KEY (k)",
+            "CREATE CHANGE STREAM cs FOR ALL",
+        ]))
+        .expect("one owner")
+        .with_change_stream_churn(Some(every)),
+    );
+    let start = db.changes().read().since();
+    // A commit in each of the first four epochs.
+    for k in 1..=4 {
+        commit(&e, &db, &[&format!("INSERT INTO A (k) VALUES ({k})")]);
+        std::thread::sleep(every);
+    }
+    let end = db.latest().ts;
+
+    let initial = partitions(&e, &db, start);
+    assert_eq!(initial.len(), 2);
+    // Follow every partition to `end`, as a client does: each one's data, then its children.
+    let mut keys = Vec::new();
+    let mut ends = Vec::new();
+    let mut wave: Vec<(String, Timestamp)> = initial.into_iter().map(|t| (t, start)).collect();
+    let mut seen = std::collections::HashSet::new();
+    while let Some((tok, from)) = wave.pop() {
+        if !seen.insert(tok.clone()) {
+            continue;
+        }
+        let rows = stream(&e, &db, &request(READ, Some(from), Some(end), Some(&tok)))
+            .expect("partition read");
+        for v in &rows {
+            let [d, _, c] = parts(v);
+            if !d.is_empty() {
+                keys.push(data(v));
+            }
+            if !c.is_empty() {
+                let r = list(&c[0]);
+                let at = Timestamp::parse(&text(&r[0])).expect("timestamp");
+                let (seq, kids) = children(v);
+                assert_eq!(seq, "00000000");
+                ends.push((
+                    kids.len(),
+                    kids.iter().map(|(_, p)| p.len()).collect::<Vec<_>>(),
+                ));
+                for (k, parents) in kids {
+                    assert!(parents.contains(&tok), "{parents:?} has {tok}");
+                    wave.push((k, at));
+                }
+            }
+        }
+    }
+    // Every commit once, whichever partitions it went through.
+    keys.sort();
+    assert_eq!(keys.len(), 4, "{keys:?}");
+    // The moving lineage hands over to one child; the other splits (2 children, 1 parent each)
+    // and merges (both parents name the same child, which has 2 parents).
+    assert!(ends.contains(&(1, vec![1])), "{ends:?}");
+    assert!(ends.contains(&(2, vec![1, 1])), "{ends:?}");
+    assert!(ends.contains(&(1, vec![2])), "{ends:?}");
+
+    // The initial query in an odd epoch returns the three partitions live then.
+    let odd = Timestamp::from_nanos(start.as_nanos() + every.as_nanos() as i128 * 3 / 2);
+    assert_eq!(partitions(&e, &db, odd).len(), 3);
+    // A start outside a partition's lifetime is refused.
+    let tok = partitions(&e, &db, start).remove(0);
+    let err = error(&e, &db, &request(READ, Some(odd), Some(end), Some(&tok)));
+    assert!(
+        err.contains("Specified start_timestamp is invalid for the partition"),
+        "{err}"
+    );
+}

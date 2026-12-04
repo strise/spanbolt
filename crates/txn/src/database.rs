@@ -284,6 +284,12 @@ impl Database {
         self
     }
 
+    /// Churns change stream partitions every `every` (`None`: never), as the emulator does.
+    pub fn with_change_stream_churn(self, every: Option<Duration>) -> Database {
+        self.changes.write().set_churn(every);
+        self
+    }
+
     /// The data changes kept for change stream reads.
     pub fn changes(&self) -> &RwLock<ChangeLog> {
         &self.changes
@@ -333,6 +339,7 @@ impl Database {
         Database::with_created(self.clock.clone(), latest, created, since)
             .with_sequences(self.sequences.copy())
             .with_change_log_budget(self.changes.read().budget())
+            .with_change_stream_churn(self.changes.read().churn())
     }
 
     pub fn mark_dropped(&self) {

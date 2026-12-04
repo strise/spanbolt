@@ -75,6 +75,9 @@ pub struct ChangeLog {
     floor: Timestamp,
     /// When each change stream (by lower-case name) was created, if after `floor`.
     streams: HashMap<String, Timestamp>,
+    /// How long a change stream partition lasts before it splits, merges or moves, as the
+    /// emulator's churning does; `None`: partitions never end.
+    churn: Option<Duration>,
 }
 
 impl ChangeLog {
@@ -88,7 +91,17 @@ impl ChangeLog {
             next_txn: 1,
             floor: Timestamp::from_nanos(0),
             streams: HashMap::new(),
+            churn: None,
         }
+    }
+
+    /// How long a partition lasts before it churns, if partitions churn.
+    pub fn churn(&self) -> Option<Duration> {
+        self.churn
+    }
+
+    pub(crate) fn set_churn(&mut self, every: Option<Duration>) {
+        self.churn = every.filter(|d| !d.is_zero());
     }
 
     pub fn budget(&self) -> usize {

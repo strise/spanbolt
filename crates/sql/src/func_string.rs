@@ -1741,16 +1741,20 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
                 .map(st)
                 .ok_or_else(|| crate::types::unimplemented("NORMALIZE mode"))
         }),
-        "string" if matches!(sig.args.first(), Some(Type::Timestamp)) => strict(|a| {
-            let Value::Timestamp(t) = &a[0] else {
-                return Ok(Value::Null);
-            };
-            let zone = match a.get(1) {
-                Some(z) => Zone::parse(s(z))?,
-                None => Zone::default(),
-            };
-            Ok(st(zone.format_ts(*t)))
-        }),
+        "string" if matches!(sig.args.first(), Some(Type::Timestamp)) => {
+            // Without a zone argument, the database's time zone.
+            let db = Zone::parse(sig.time_zone).unwrap_or_default();
+            strict(move |a| {
+                let Value::Timestamp(t) = &a[0] else {
+                    return Ok(Value::Null);
+                };
+                let zone = match a.get(1) {
+                    Some(z) => Zone::parse(s(z))?,
+                    None => db,
+                };
+                Ok(st(zone.format_ts(*t)))
+            })
+        }
         "error" => f(|_, a| match a.first() {
             Some(Value::String(m)) => Err(out_of_range(m.to_string())),
             _ => Err(out_of_range("ERROR function called with NULL value")),

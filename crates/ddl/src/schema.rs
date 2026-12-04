@@ -809,6 +809,17 @@ pub enum ObjectKind {
 }
 
 impl Schema {
+    /// The `default_time_zone` option (stored as SQL literal text), unquoted; None when unset.
+    pub fn default_time_zone(&self) -> Option<&str> {
+        self.options
+            .iter()
+            .find(|(k, _)| k == "default_time_zone")
+            .and_then(|(_, v)| {
+                let v = v.strip_prefix(['\'', '"'])?;
+                v.strip_suffix(['\'', '"'])
+            })
+    }
+
     /// The table or queue `name` (case-insensitive).
     pub fn table(&self, name: &str) -> Option<&Table> {
         self.tables.get(&name.to_ascii_lowercase())

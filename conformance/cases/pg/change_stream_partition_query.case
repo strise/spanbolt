@@ -1,0 +1,21 @@
+# PartitionQuery over a change stream read function on a PostgreSQL database (#278).
+tags: change_streams
+dialect: postgresql
+schema:
+  CREATE TABLE t (
+    k bigint NOT NULL PRIMARY KEY,
+    v varchar
+  );
+  CREATE CHANGE STREAM cs FOR ALL
+
+case read_function
+partition_query:
+  SELECT * FROM spanner.read_json_cs($1, $2, NULL, 1000, NULL)
+params:
+  @p1 TIMESTAMP = "$now-1s"
+  @p2 TIMESTAMP = "$now+10s"
+expect:
+  counts: [1]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Queries with more than one non-Local Distributed Union or Distributed Apply are currently considered not partitionable. Please check the conditions for a query to be root-partitionable.

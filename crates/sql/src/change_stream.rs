@@ -1,4 +1,5 @@
-//! Reading a change stream: `SELECT ChangeRecord FROM READ_<stream>(...)` (#278).
+//! Reading a change stream: `SELECT ChangeRecord FROM READ_<stream>(...)`, or on a PostgreSQL
+//! database `SELECT * FROM spanner.read_json_<stream>(...)` (#278).
 //!
 //! A change stream's read function can only be the whole query, a projection of its one column
 //! over the call ([`plan`]); its arguments must be literals or parameters. It runs outside the
@@ -14,6 +15,9 @@
 //! incarnation (when its change log started), the partition's index and start, and the stream's
 //! name. Data goes to one partition (the second in production, the first in the emulator); the
 //! other only heartbeats.
+//!
+//! Both dialects build the same [`Record`]s; GoogleSQL returns each as a `ChangeRecord` STRUCT
+//! array, PostgreSQL as a jsonb object with the same fields ([`Format`]).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -21,6 +25,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use base64::Engine as _;
+use chrono_tz::Tz;
 use googlesql_sys::proto::any_resolved_expr_proto::Node as E;
 use googlesql_sys::proto::any_resolved_scan_proto::Node as S;
 use googlesql_sys::proto::{ResolvedQueryStmtProto, ResolvedTvfScanProto};
@@ -41,6 +46,9 @@ const PREFIX: &str = "READ_";
 const OUTPUT_COLUMN: &str = "ChangeRecord";
 /// How far ahead of now a read may start (the emulator's `kChangeStreamsMaxStartTimestampDelay`).
 const MAX_START_DELAY: Duration = Duration::from_secs(10 * 60);
+/// The longest retention period a change stream can have: production refuses a start before now
+/// minus this before it looks at the stream.
+const MAX_RETENTION: Duration = Duration::from_secs(30 * 24 * 3600);
 const MIN_HEARTBEAT_MS: i64 = 100;
 const MAX_HEARTBEAT_MS: i64 = 300_000;
 /// A partition query reads in windows of this much real time.
@@ -72,15 +80,22 @@ pub enum Arg {
     Param(usize),
 }
 
-/// The change stream `tvf` reads in `schema`, if it is a GoogleSQL change stream read function.
-fn stream_of<'s>(schema: &'s Schema, tvf: &str) -> Option<&'s str> {
-    if schema.dialect == Dialect::PostgreSql {
-        return None;
+/// The read function's prefix in `dialect`: `READ_`, or PostgreSQL's `read_json_` (in schema
+/// `spanner`).
+fn prefix(dialect: Dialect) -> &'static str {
+    match dialect {
+        Dialect::PostgreSql => "read_json_",
+        _ => PREFIX,
     }
+}
+
+/// The change stream `tvf` reads in `schema`, if it is a change stream read function.
+fn stream_of<'s>(schema: &'s Schema, tvf: &str) -> Option<&'s str> {
+    let prefix = prefix(schema.dialect);
     let name = tvf
-        .get(..PREFIX.len())
-        .filter(|p| p.eq_ignore_ascii_case(PREFIX))
-        .map(|_| &tvf[PREFIX.len()..])?;
+        .get(..prefix.len())
+        .filter(|p| p.eq_ignore_ascii_case(prefix))
+        .map(|_| &tvf[prefix.len()..])?;
     schema
         .opaque
         .iter()
@@ -88,13 +103,21 @@ fn stream_of<'s>(schema: &'s Schema, tvf: &str) -> Option<&'s str> {
         .map(|o| o.name.as_str())
 }
 
-/// The error for a read function used other than as `SELECT ChangeRecord FROM READ_cs(...)`.
-pub fn combined_error(tvf: &str) -> Error {
+/// The error for a read function used other than as `SELECT ChangeRecord FROM READ_cs(...)`
+/// (PostgreSQL: `SELECT * FROM spanner.read_json_cs(...)`; production calls it a function there).
+pub fn combined_error(tvf: &str, dialect: Dialect, compat: bool) -> Error {
+    let (what, usage) = match dialect {
+        Dialect::PostgreSql => (
+            if compat { "TVF" } else { "function" },
+            format!("select * from \"spanner\".\"{tvf}\"(<args>)"),
+        ),
+        _ => ("TVF", format!("SELECT {OUTPUT_COLUMN} FROM {tvf}(<args>)")),
+    };
     Error::new(
         Code::Unimplemented,
         format!(
-            "Change stream TVF must not be combined with any other SQL statements. Change stream \
-             records should be read using `SELECT {OUTPUT_COLUMN} FROM {tvf}(<args>)`."
+            "Change stream {what} must not be combined with any other SQL statements. Change \
+             stream records should be read using `{usage}`."
         ),
     )
 }
@@ -103,7 +126,11 @@ pub fn combined_error(tvf: &str) -> Error {
 pub fn check_nested(cat: &SqlCatalog, t: &ResolvedTvfScanProto) -> Result<()> {
     let name = t.tvf.as_ref().and_then(|f| f.name.as_deref()).unwrap_or("");
     match stream_of(&cat.schema, name) {
-        Some(_) => Err(combined_error(name)),
+        Some(_) => Err(combined_error(
+            name,
+            cat.schema.dialect,
+            cat.emulator_compat,
+        )),
         None => Ok(()),
     }
 }
@@ -134,12 +161,16 @@ pub fn plan(
         return Ok(None);
     };
     // Production lets the column be renamed (`SELECT ChangeRecord AS r`); the emulator doesn't.
+    // (PostgreSQL's `SELECT *` names it after the function.)
+    let dialect = planner.cat.schema.dialect;
     let shape_ok = q.output_column_list.len() == 1
         && project.expr_list.is_empty()
         && tvf.alias.as_deref().unwrap_or("").is_empty()
-        && (!compat || q.output_column_list[0].name.as_deref() == Some(OUTPUT_COLUMN));
+        && (!compat
+            || dialect == Dialect::PostgreSql
+            || q.output_column_list[0].name.as_deref() == Some(OUTPUT_COLUMN));
     if !shape_ok {
-        return Err(combined_error(&name));
+        return Err(combined_error(&name, dialect, compat));
     }
     Ok(Some(ChangeStreamRead {
         stream,
@@ -301,9 +332,25 @@ fn argument_error(tvf: &str, i: usize) -> Error {
     ))
 }
 
-/// A timestamp as the emulator prints it, and as Cloud Spanner does in most messages.
-fn rfc3339(t: Timestamp) -> String {
-    t.format_offset()
+/// A timestamp as the emulator prints it (`+00:00`), or as Cloud Spanner does in most messages
+/// and in PostgreSQL's records: at the offset of `tz`, America/Los_Angeles whatever the
+/// database's `default_time_zone` (`2026-12-04T02:30:06.22847-08:00`;
+/// `sql/change_stream_read_messages.case`).
+fn rfc3339(t: Timestamp, tz: Option<Tz>) -> String {
+    let Some(tz) = tz else {
+        return t.format_offset();
+    };
+    let offset = crate::time::offset_secs(t, tz);
+    let local = Timestamp {
+        secs: t.secs + i64::from(offset),
+        nanos: t.nanos,
+    };
+    let mut out = local.format_offset();
+    out.truncate(out.len() - "+00:00".len());
+    let a = offset.abs();
+    let sign = if offset < 0 { '-' } else { '+' };
+    out.push_str(&format!("{sign}{:02}:{:02}", a / 3600, (a % 3600) / 60));
+    out
 }
 
 /// A timestamp as Cloud Spanner's too-old message prints it: `2026-12-04 10:41:02.018435+00`.
@@ -339,6 +386,10 @@ fn check_values(
     now: Timestamp,
 ) -> Result<(Timestamp, Option<Timestamp>, Duration)> {
     let compat = call.compat;
+    // Production prints its messages' timestamps in America/Los_Angeles, even when the database
+    // has another default time zone.
+    let tz = (!compat).then_some(crate::time::DEFAULT_TZ);
+    let ts = |t: Timestamp| rfc3339(t, tz);
     let heartbeat_null = || Error::invalid_argument("heartbeat_milliseconds must not be null.");
     // Production checks the heartbeat is set before the timestamps.
     if !compat && a.heartbeat.is_none() {
@@ -347,6 +398,24 @@ fn check_values(
     let start = a
         .start
         .ok_or_else(|| Error::invalid_argument("start_timestamp must not be null."))?;
+    let latest = add(now, MAX_START_DELAY);
+    // Production first checks the start lies within the longest retention period of now, and
+    // says so in the future message's words either way.
+    let window = sub(now, MAX_RETENTION);
+    if !compat && (start < window || start > latest) {
+        return Err(Error::new(
+            Code::OutOfRange,
+            format!(
+                "Specified start_timestamp is too far in the {}. Please specify a \
+                 start_timestamp within the earliest read timestamp: {}, and the current maximum \
+                 start timestamp: {}. Received start_timestamp: {}.",
+                if start < window { "past" } else { "future" },
+                ts(window),
+                ts(latest),
+                ts(start)
+            ),
+        ));
+    }
     let (earliest, pruned) = {
         let log = call.db.changes().read();
         let mut earliest = sub(now, stream.retention())
@@ -366,8 +435,8 @@ fn check_values(
                     "Specified start_timestamp is too far in the past. Please specify a \
                      start_timestamp within the earliest read timestamp: {}. Received \
                      start_timestamp: {}.",
-                    rfc3339(earliest),
-                    rfc3339(start)
+                    ts(earliest),
+                    ts(start)
                 )
             } else {
                 format!(
@@ -380,7 +449,6 @@ fn check_values(
             },
         ));
     }
-    let latest = add(now, MAX_START_DELAY);
     if start > latest {
         return Err(Error::new(
             Code::OutOfRange,
@@ -388,9 +456,9 @@ fn check_values(
                 "Specified start_timestamp is too far in the future. Please specify a \
                  start_timestamp within the earliest read timestamp: {}, and the current maximum \
                  start timestamp: {}. Received start_timestamp: {}.",
-                rfc3339(earliest),
-                rfc3339(latest),
-                rfc3339(start)
+                ts(earliest),
+                ts(latest),
+                ts(start)
             ),
         ));
     }
@@ -400,8 +468,8 @@ fn check_values(
         return Err(Error::invalid_argument(format!(
             "If end_timestamp is specified, start_timestamp must be <= end_timestamp. Received \
              start_timestamp: {}, end_timestamp: {}.",
-            rfc3339(start),
-            rfc3339(end)
+            ts(start),
+            ts(end)
         )));
     }
     let hb = a.heartbeat.ok_or_else(heartbeat_null)?;
@@ -600,6 +668,7 @@ pub fn run(
     if call.plan {
         return Ok(Some(crate::engine::stats(None)));
     }
+    let format = Format::of(call.schema, compat);
     let Some(token) = token else {
         // The initial query: the stream's partitions, each in its own record.
         for i in 0..PARTITIONS {
@@ -609,11 +678,12 @@ pub fn run(
                 index: i,
                 start: partition_start,
             };
-            let seq = u32::from(i) + u32::from(!compat);
-            let record_start = if compat { start } else { partition_start };
-            sink.row(vec![
-                child_partitions(record_start, seq, &tok.encode()).to_proto(),
-            ])?;
+            let record = Record::ChildPartitions {
+                start: if compat { start } else { partition_start },
+                seq: u32::from(i) + u32::from(!compat),
+                token: tok.encode(),
+            };
+            sink.row(vec![record.render(format)])?;
         }
         return Ok(None);
     };
@@ -621,22 +691,45 @@ pub fn run(
     // Production puts the data in the second partition, the emulator in the first.
     let data = token.index == u8::from(!compat);
     let from = start.max(token.start);
-    stream_partition(call, &stream.name, from, end, heartbeat, data, now, sink)?;
+    let read = Partition {
+        stream: &stream.name,
+        from,
+        end,
+        heartbeat,
+        data,
+        format,
+    };
+    stream_partition(call, &read, now, sink)?;
     Ok(None)
 }
 
-/// Streams one partition's records from `from` to `end` (forever without one), in real time.
-#[allow(clippy::too_many_arguments)]
-fn stream_partition(
-    call: &Call,
-    stream: &str,
+/// A partition query.
+struct Partition<'a> {
+    stream: &'a str,
     from: Timestamp,
+    /// Without one, the read streams until the client goes away.
     end: Option<Timestamp>,
     heartbeat: Duration,
+    /// Whether the partition carries the stream's data, not only heartbeats.
     data: bool,
+    format: Format,
+}
+
+/// Streams one partition's records from `from` to `end` (forever without one), in real time.
+fn stream_partition(
+    call: &Call,
+    p: &Partition,
     started: Timestamp,
     sink: &mut dyn RowSink,
 ) -> Result<()> {
+    let Partition {
+        stream,
+        from,
+        end,
+        heartbeat,
+        data,
+        format,
+    } = *p;
     // Start the stream now, so a client waits on records, not on the response.
     sink.flush()?;
     let hb = heartbeat.as_nanos() as i128;
@@ -656,7 +749,7 @@ fn stream_partition(
                 let commits = call.db.changes().read().between(cur, upper);
                 for c in commits {
                     for r in renderer.records(&c) {
-                        sink.row(vec![r.to_proto()])?;
+                        sink.row(vec![r.render(format)])?;
                         rows += 1;
                     }
                 }
@@ -666,7 +759,7 @@ fn stream_partition(
                 emitted = true;
                 sink.flush()?;
             } else if upper.as_nanos() - last_emit.as_nanos() >= hb {
-                sink.row(vec![heartbeat_record(upper).to_proto()])?;
+                sink.row(vec![Record::Heartbeat(upper).render(format)])?;
                 last_emit = upper;
                 emitted = true;
                 sink.flush()?;
@@ -679,7 +772,7 @@ fn stream_partition(
         std::thread::sleep(WINDOW);
     }
     if !emitted && let Some(e) = end {
-        sink.row(vec![heartbeat_record(e).to_proto()])?;
+        sink.row(vec![Record::Heartbeat(e).render(format)])?;
     }
     Ok(())
 }
@@ -692,35 +785,238 @@ fn array(v: Vec<Value>) -> Value {
     Value::Array(v.into())
 }
 
-/// One ChangeRecord value: an array of one STRUCT with one of its three arrays set.
-fn change_record(data: Vec<Value>, heartbeat: Vec<Value>, children: Vec<Value>) -> Value {
-    array(vec![Value::Struct(
-        vec![array(data), array(heartbeat), array(children)].into(),
-    )])
+/// How a query renders its records: GoogleSQL's `ChangeRecord`, an array of one STRUCT with one of
+/// its three arrays set; or PostgreSQL's jsonb object with one key, its timestamps at the offset
+/// of `tz` (production: America/Los_Angeles, as in its messages) or of UTC (`+00:00`, the
+/// emulator).
+#[derive(Debug, Clone, Copy)]
+enum Format {
+    GoogleSql,
+    Pg(Option<Tz>),
 }
 
-fn heartbeat_record(t: Timestamp) -> Value {
-    change_record(
-        vec![],
-        vec![Value::Struct(vec![Value::Timestamp(t)].into())],
-        vec![],
-    )
+impl Format {
+    fn of(schema: &Schema, compat: bool) -> Format {
+        if schema.dialect != Dialect::PostgreSql {
+            Format::GoogleSql
+        } else if compat {
+            Format::Pg(None)
+        } else {
+            Format::Pg(Some(crate::time::DEFAULT_TZ))
+        }
+    }
+
+    /// A timestamp in a jsonb record.
+    fn timestamp(self, t: Timestamp) -> Json {
+        let tz = match self {
+            Format::Pg(tz) => tz,
+            Format::GoogleSql => None,
+        };
+        Json::String(rfc3339(t, tz))
+    }
 }
 
-fn child_partitions(start: Timestamp, seq: u32, token: &str) -> Value {
-    let child = Value::Struct(vec![s(token), array(vec![])].into());
-    change_record(
-        vec![],
-        vec![],
-        vec![Value::Struct(
+/// A JSON object with its keys in order (as Spanner prints a record's).
+fn object<'a>(fields: impl IntoIterator<Item = (&'a str, Json)>) -> Json {
+    let m: BTreeMap<String, Json> = fields
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+    Json::Object(m.into_iter().collect())
+}
+
+/// One change record, before the query's dialect renders it.
+#[derive(Debug, Clone)]
+enum Record {
+    Data(DataRecord),
+    Heartbeat(Timestamp),
+    ChildPartitions {
+        start: Timestamp,
+        seq: u32,
+        token: String,
+    },
+}
+
+#[derive(Debug, Clone)]
+struct DataRecord {
+    commit: Timestamp,
+    seq: usize,
+    txn: String,
+    last: bool,
+    table: String,
+    /// Name, type (`{"code":"INT64"}`), whether it is a key column, and ordinal position.
+    column_types: Vec<(String, Json, bool, i64)>,
+    /// Each mod's keys, new values and old values.
+    mods: Vec<[Json; 3]>,
+    mod_type: &'static str,
+    records: usize,
+}
+
+fn seq(n: usize) -> String {
+    format!("{n:08}")
+}
+
+impl Record {
+    fn render(&self, f: Format) -> prost_types::Value {
+        match f {
+            Format::GoogleSql => self.value().to_proto(),
+            Format::Pg(_) => {
+                let (kind, record) = self.json(f);
+                Value::PgJsonb(object([(kind, record)]).to_string().into()).to_proto()
+            }
+        }
+    }
+
+    /// The GoogleSQL `ChangeRecord` value.
+    fn value(&self) -> Value {
+        let one = |v: Value| vec![v];
+        let (data, heartbeat, children) = match self {
+            Record::Data(d) => (one(d.value()), vec![], vec![]),
+            Record::Heartbeat(t) => (
+                vec![],
+                one(Value::Struct(vec![Value::Timestamp(*t)].into())),
+                vec![],
+            ),
+            Record::ChildPartitions {
+                start,
+                seq: n,
+                token,
+            } => {
+                let child = Value::Struct(vec![s(token), array(vec![])].into());
+                let record = vec![
+                    Value::Timestamp(*start),
+                    s(&seq(*n as usize)),
+                    array(vec![child]),
+                ];
+                (vec![], vec![], one(Value::Struct(record.into())))
+            }
+        };
+        array(vec![Value::Struct(
+            vec![array(data), array(heartbeat), array(children)].into(),
+        )])
+    }
+
+    /// The PostgreSQL record: its kind and its fields.
+    fn json(&self, f: Format) -> (&'static str, Json) {
+        match self {
+            Record::Data(d) => ("data_change_record", d.json(f)),
+            Record::Heartbeat(t) => ("heartbeat_record", object([("timestamp", f.timestamp(*t))])),
+            Record::ChildPartitions {
+                start,
+                seq: n,
+                token,
+            } => (
+                "child_partitions_record",
+                object([
+                    ("start_timestamp", f.timestamp(*start)),
+                    ("record_sequence", Json::String(seq(*n as usize))),
+                    (
+                        "child_partitions",
+                        Json::Array(vec![object([
+                            ("token", Json::String(token.clone())),
+                            ("parent_partition_tokens", Json::Array(vec![])),
+                        ])]),
+                    ),
+                ]),
+            ),
+        }
+    }
+}
+
+impl DataRecord {
+    fn value(&self) -> Value {
+        let column_types = self
+            .column_types
+            .iter()
+            .map(|(name, ty, key, ordinal)| {
+                Value::Struct(
+                    vec![
+                        s(name),
+                        Value::Json(ty.to_string().into()),
+                        Value::Bool(*key),
+                        Value::Int64(*ordinal),
+                    ]
+                    .into(),
+                )
+            })
+            .collect();
+        let mods = self
+            .mods
+            .iter()
+            .map(|m| {
+                Value::Struct(
+                    m.iter()
+                        .map(|j| Value::Json(j.to_string().into()))
+                        .collect(),
+                )
+            })
+            .collect();
+        Value::Struct(
             vec![
-                Value::Timestamp(start),
-                s(&format!("{seq:08}")),
-                array(vec![child]),
+                Value::Timestamp(self.commit),
+                s(&seq(self.seq)),
+                s(&self.txn),
+                Value::Bool(self.last),
+                s(&self.table),
+                array(column_types),
+                array(mods),
+                s(self.mod_type),
+                s("OLD_AND_NEW_VALUES"),
+                Value::Int64(self.records as i64),
+                Value::Int64(1),
+                s(""),
+                Value::Bool(false),
             ]
             .into(),
-        )],
-    )
+        )
+    }
+
+    fn json(&self, f: Format) -> Json {
+        let column_types = self
+            .column_types
+            .iter()
+            .map(|(name, ty, key, ordinal)| {
+                object([
+                    ("name", Json::String(name.clone())),
+                    ("type", ty.clone()),
+                    ("is_primary_key", Json::Bool(*key)),
+                    ("ordinal_position", Json::from(*ordinal)),
+                ])
+            })
+            .collect();
+        let mods = self
+            .mods
+            .iter()
+            .map(|[keys, new, old]| {
+                object([
+                    ("keys", keys.clone()),
+                    ("new_values", new.clone()),
+                    ("old_values", old.clone()),
+                ])
+            })
+            .collect();
+        object([
+            ("commit_timestamp", f.timestamp(self.commit)),
+            ("record_sequence", Json::String(seq(self.seq))),
+            ("server_transaction_id", Json::String(self.txn.clone())),
+            (
+                "is_last_record_in_transaction_in_partition",
+                Json::Bool(self.last),
+            ),
+            ("table_name", Json::String(self.table.clone())),
+            ("column_types", Json::Array(column_types)),
+            ("mods", Json::Array(mods)),
+            ("mod_type", Json::String(self.mod_type.into())),
+            (
+                "value_capture_type",
+                Json::String("OLD_AND_NEW_VALUES".into()),
+            ),
+            ("number_of_records_in_transaction", Json::from(self.records)),
+            ("number_of_partitions_in_transaction", Json::from(1)),
+            ("transaction_tag", Json::String(String::new())),
+            ("is_system_transaction", Json::Bool(false)),
+        ])
+    }
 }
 
 /// A value as JSON, the way its wire form reads (INT64 as a string, BYTES as base64).
@@ -811,8 +1107,8 @@ impl Renderer {
         }
     }
 
-    /// The data change records of `c` for the stream, as ChangeRecord values.
-    fn records(&mut self, c: &CommitChanges) -> Vec<Value> {
+    /// The data change records of `c` for the stream.
+    fn records(&mut self, c: &CommitChanges) -> Vec<Record> {
         let Some(cs) = self.definition(&c.schema) else {
             return Vec::new();
         };
@@ -847,53 +1143,29 @@ impl Renderer {
                     .iter()
                     .map(|&col| {
                         let cm = &tm.columns[col];
-                        Value::Struct(
-                            vec![
-                                s(&cm.name),
-                                Value::Json(
-                                    type_json(&crate::types::spanner_type(&cm.ty))
-                                        .to_string()
-                                        .into(),
-                                ),
-                                Value::Bool(tm.pk.contains(&col)),
-                                Value::Int64(col as i64 + 1),
-                            ]
-                            .into(),
+                        (
+                            cm.name.clone(),
+                            type_json(&crate::types::spanner_type(&cm.ty)),
+                            tm.pk.contains(&col),
+                            col as i64 + 1,
                         )
                     })
                     .collect();
                 let mods = g
                     .iter()
-                    .map(|m| {
-                        Value::Struct(
-                            vec![
-                                Value::Json(m.keys.to_string().into()),
-                                Value::Json(m.new.to_string().into()),
-                                Value::Json(m.old.to_string().into()),
-                            ]
-                            .into(),
-                        )
-                    })
+                    .map(|m| [m.keys.clone(), m.new.clone(), m.old.clone()])
                     .collect();
-                let record = Value::Struct(
-                    vec![
-                        Value::Timestamp(c.ts),
-                        s(&format!("{i:08}")),
-                        s(&txn),
-                        Value::Bool(i + 1 == n),
-                        s(&tm.name),
-                        array(column_types),
-                        array(mods),
-                        s(g[0].mod_type),
-                        s("OLD_AND_NEW_VALUES"),
-                        Value::Int64(n as i64),
-                        Value::Int64(1),
-                        s(""),
-                        Value::Bool(false),
-                    ]
-                    .into(),
-                );
-                change_record(vec![record], vec![], vec![])
+                Record::Data(DataRecord {
+                    commit: c.ts,
+                    seq: i,
+                    txn: txn.clone(),
+                    last: i + 1 == n,
+                    table: tm.name.clone(),
+                    column_types,
+                    mods,
+                    mod_type: g[0].mod_type,
+                    records: n,
+                })
             })
             .collect()
     }
@@ -1038,8 +1310,27 @@ mod tests {
     fn messages() {
         let ts = Timestamp::from_micros(1_796_380_862_018_435);
         assert_eq!(pg_style(ts), "2026-12-04 10:41:02.018435+00");
+        // Production's messages and PostgreSQL records: the database's time zone.
+        let la = Some(crate::time::DEFAULT_TZ);
+        let commit = Timestamp::from_micros(1_796_380_206_594_575);
+        assert_eq!(rfc3339(commit, la), "2026-12-04T02:30:06.594575-08:00");
+        assert_eq!(rfc3339(commit, None), "2026-12-04T10:30:06.594575+00:00");
+        let start = Timestamp::from_micros(1_796_380_206_228_470);
+        assert_eq!(rfc3339(start, la), "2026-12-04T02:30:06.22847-08:00");
+        let summer = Timestamp::from_micros(1_783_000_000_000_000);
+        assert!(rfc3339(summer, la).ends_with("-07:00"));
         assert_eq!(
-            combined_error("READ_cs").message,
+            combined_error("read_json_cs", Dialect::PostgreSql, false).message,
+            "Change stream function must not be combined with any other SQL statements. Change \
+             stream records should be read using `select * from \"spanner\".\"read_json_cs\"(<args>)`."
+        );
+        assert!(
+            combined_error("read_json_cs", Dialect::PostgreSql, true)
+                .message
+                .starts_with("Change stream TVF must not")
+        );
+        assert_eq!(
+            combined_error("READ_cs", Dialect::GoogleSql, false).message,
             "Change stream TVF must not be combined with any other SQL statements. Change stream \
              records should be read using `SELECT ChangeRecord FROM READ_cs(<args>)`."
         );

@@ -600,8 +600,18 @@ pub(crate) fn layout_rows(cat: &SqlCatalog, table: &str) -> Result<Vec<Row>> {
                 };
                 let (sch, tname) = split(&t.name);
                 let iname = split(&si.name).1;
+                let filtered = si
+                    .filter
+                    .as_deref()
+                    .and_then(|f| spanbolt_ddl::null_filter_columns(f).ok())
+                    .unwrap_or_default();
+                // Recorded for PostgreSQL databases: columns the WHERE clause null-filters are
+                // NOT NULL in the index.
+                let in_filter = |n: &str| pg && filtered.iter().any(|f| f.eq_ignore_ascii_case(n));
                 // Token columns, then PARTITION BY and ORDER BY columns, numbered in that order.
+                // A PARTITION BY column is plain ASC in a PostgreSQL database too.
                 let asc = SortOrder::Asc;
+                let partitions = si.columns.len()..si.columns.len() + si.partition_by.len();
                 let keyed = si
                     .columns
                     .iter()
@@ -617,21 +627,23 @@ pub(crate) fn layout_rows(cat: &SqlCatalog, table: &str) -> Result<Vec<Row>> {
                     let mut r = index_col_row(
                         [sch, tname, iname, "SEARCH", &c.name],
                         Some((pos + 1, order.unwrap_or(&asc))),
-                        !c.not_null,
+                        !c.not_null && !in_filter(&c.name),
                         &column_type(&c.ty, compat),
-                        pg,
+                        pg && !partitions.contains(&pos),
                     );
                     if order.is_none() {
                         r[7] = Value::Null;
                     }
                     out.push(r);
                 }
+                // The emulator lists a PostgreSQL search index's stored columns as INDEX ones.
+                let stored_kind = if pg && compat { "INDEX" } else { "SEARCH" };
                 for st in &si.storing {
                     let Some(c) = t.column(st) else { continue };
                     out.push(index_col_row(
-                        [sch, tname, iname, "SEARCH", &c.name],
+                        [sch, tname, iname, stored_kind, &c.name],
                         None,
-                        !c.not_null,
+                        !c.not_null && !in_filter(&c.name),
                         &column_type(&c.ty, compat),
                         pg,
                     ));

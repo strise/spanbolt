@@ -1,0 +1,87 @@
+# The last digits of PostgreSQL's trigonometric functions on double precision (#287).
+dialect: postgresql
+
+case acos_asin_tan
+query:
+  SELECT acos(0.5::float8) AS a, asin(0.5::float8) AS b, tan(1::float8) AS c
+expect:
+  columns: a FLOAT64, b FLOAT64, c FLOAT64
+  [1.0471975511965979,0.5235987755982989,1.5574077246549023]
+expect@spanner:
+  same
+
+case acos_values
+query:
+  SELECT acos(0.1::float8), acos(0.3::float8), acos(-0.7::float8), acos(0.9::float8), acos(0.99::float8)
+expect:
+  columns: acos FLOAT64, acos FLOAT64, acos FLOAT64, acos FLOAT64, acos FLOAT64
+  [1.4706289056333368,1.2661036727794992,2.3461938234056494,0.45102681179626236,0.1415394733244273]
+expect@spanner:
+  same
+
+case asin_values
+query:
+  SELECT asin(0.1::float8), asin(0.3::float8), asin(-0.7::float8), asin(0.9::float8), asin(0.99::float8)
+expect:
+  columns: asin FLOAT64, asin FLOAT64, asin FLOAT64, asin FLOAT64, asin FLOAT64
+  [0.1001674211615598,0.3046926540153975,-0.775397496610753,1.1197695149986342,1.4292568534704693]
+expect@spanner:
+  same
+
+case tan_values
+query:
+  SELECT tan(0.5::float8), tan(2::float8), tan(-3::float8), tan(10::float8), tan(100::float8)
+expect:
+  columns: tan FLOAT64, tan FLOAT64, tan FLOAT64, tan FLOAT64, tan FLOAT64
+  [0.5463024898437905,-2.185039863261519,0.1425465430742778,0.6483608274590866,-0.5872139151569291]
+expect@spanner:
+  same
+
+case sin_cos_atan_values
+query:
+  SELECT sin(1::float8), cos(1::float8), sin(2::float8), cos(2::float8), atan(0.5::float8), atan2(1::float8, 3::float8)
+expect:
+  columns: sin FLOAT64, cos FLOAT64, sin FLOAT64, cos FLOAT64, atan FLOAT64, atan2 FLOAT64
+  [0.8414709848078965,0.5403023058681398,0.9092974268256817,-0.4161468365471424,0.4636476090008061,0.3217505543966422]
+expect@spanner:
+  same
+
+case integer_arguments
+query:
+  SELECT acos(0), asin(1), tan(1), cos(0)
+expect:
+  columns: acos FLOAT64, asin FLOAT64, tan FLOAT64, cos FLOAT64
+  [1.5707963267948966,1.5707963267948966,1.5574077246549023,1.0]
+expect@spanner:
+  same
+
+# Inputs on which glibc 2.41 misses the correctly rounded answer by an ulp (sql/trig_digits.case).
+case rounding_sin_cos
+query:
+  SELECT sin(2.510142739170048::float8), sin(939807.8368005245::float8), cos(-1.3957696603051168::float8), cos(11.163806631626022::float8)
+expect:
+  columns: sin FLOAT64, sin FLOAT64, cos FLOAT64, cos FLOAT64
+  [0.59031570900242,0.3843273826581298,0.17413439673187414,0.16743991089423282]
+expect@spanner:
+  columns: sin FLOAT64, sin FLOAT64, cos FLOAT64, cos FLOAT64
+  [0.5903157090024201,0.38432738265812977,0.1741343967318741,0.1674399108942328]
+
+case rounding_tan_atan
+query:
+  SELECT tan(0.10326857789018451::float8), tan(3638564350729.3267::float8), atan(1.6322270589517132::float8), atan2(-8.149711440517793e-7::float8, 5.270105409026438e-6::float8)
+expect:
+  columns: tan FLOAT64, tan FLOAT64, atan FLOAT64, atan2 FLOAT64
+  [0.10363724974806905,0.1589368025389477,1.0211200735725328,-0.15342510577500035]
+expect@spanner:
+  columns: tan FLOAT64, tan FLOAT64, atan FLOAT64, atan2 FLOAT64
+  [0.10363724974806904,0.15893680253894768,1.0211200735725325,-0.15342510577500038]
+
+case rounding_asin_acos
+query:
+  SELECT asin(0.3671665760888392::float8), asin(-0.9997962276175019::float8), acos(0.9260823373207812::float8), acos(0.9990957243437208::float8)
+expect:
+  columns: asin FLOAT64, asin FLOAT64, acos FLOAT64, acos FLOAT64
+  [0.3759609983292521,-1.5506082459844353,0.3869022806908181,0.04253027098188846]
+expect@spanner:
+  columns: asin FLOAT64, asin FLOAT64, acos FLOAT64, acos FLOAT64
+  [0.37596099832925217,-1.550608245984435,0.38690228069081806,0.04253027098188847]

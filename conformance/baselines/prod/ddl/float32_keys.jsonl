@@ -1,4 +1,4 @@
-{"name":"ddl/float32_keys/alter_column_type_to_float32_in_key","status":"fail","detail":"line 104:\n  message:\n    - Cannot change type of column G.B from FLOAT64 to FLOAT32.\n    + Cannot change type of column `B` from `FLOAT64` to `FLOAT32`"}
+{"name":"ddl/float32_keys/alter_column_type_to_float32_in_key","status":"pass"}
 {"name":"ddl/float32_keys/alter_key_column_type_to_float32","status":"pass"}
 {"name":"ddl/float32_keys/index_float64_ok","status":"pass"}
 {"name":"ddl/float32_keys/index_key","status":"pass"}

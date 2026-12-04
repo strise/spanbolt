@@ -10,9 +10,10 @@ use googlesql_sys::ddl::ddl_statement::Statement as Pb;
 use googlesql_sys::pg;
 use prost::Message;
 use spanbolt_ddl::{
-    AlterIndex, AlterTable, CheckConstraint, Column, ColumnType, CsTarget, Dialect, ForeignKey,
-    Generated, Index, Interleave, KeyPart, ObjectKind, OnDelete, RowDeletionPolicy, Schema,
-    Sequence, SortOrder, Statement, Table, View, quote_path, quote_string, string_literal_value,
+    AlterIndex, AlterTable, CheckConstraint, Column, ColumnType, CsTarget, DEFAULT_LOCALITY_GROUP,
+    Dialect, ForeignKey, Generated, Index, Interleave, KeyPart, LocalityGroup, ObjectKind,
+    OnDelete, RowDeletionPolicy, Schema, Sequence, SortOrder, Statement, Table, View, quote_path,
+    quote_string, string_literal_value,
 };
 use spanbolt_storage::{Code, Error, Result};
 
@@ -67,6 +68,7 @@ pub fn statement(schema: &Schema, sql: &str, emulator_compat: bool) -> Result<St
     if production {
         check_database_options(&stmt)?;
     }
+    check_identity_options(&stmt, production)?;
     // spanner_pg makes a view that doesn't ask for `security_invoker` an invoker's view, as the
     // emulator keeps it; Cloud Spanner keeps it without.
     if production
@@ -133,6 +135,48 @@ fn check_database_options(stmt: &Statement) -> Result<()> {
     Ok(())
 }
 
+/// The counter and skip range an `ALTER COLUMN` leaves an identity column with.
+fn check_identity_options(stmt: &Statement, production: bool) -> Result<()> {
+    let Statement::AlterTable {
+        action: AlterTable::AlterColumn { column },
+        ..
+    } = stmt
+    else {
+        return Ok(());
+    };
+    let Some(Generated::Identity { options }) = &column.generated else {
+        return Ok(());
+    };
+    let id = identity_definition(options.as_deref());
+    let fail = |option: &str, value: i64, rule: &str| {
+        Err(Error::failed_precondition(if production {
+            format!(
+                "Identity Column {} has invalid {option} option: {value}. {rule}.",
+                column.name
+            )
+        } else {
+            rule.to_string()
+        }))
+    };
+    if let Some(n) = id.start_with_counter.filter(|n| *n < 1) {
+        return fail(
+            "start_with_counter",
+            n,
+            "`start_with_counter` has to be a positive INT64 number",
+        );
+    }
+    if let (Some(min), Some(max)) = (id.skip_range_min, id.skip_range_max)
+        && min > max
+    {
+        return fail(
+            "skip_range_min",
+            min,
+            "`skip_range_min` has to be lesser than or equal to `skip_range_max`",
+        );
+    }
+    Ok(())
+}
+
 /// Cloud Spanner reports as INVALID_ARGUMENT what the emulator's translator reports as
 /// FAILED_PRECONDITION.
 fn production_code(e: Error, production: bool) -> Error {
@@ -185,7 +229,7 @@ fn map_statement(schema: &Schema, s: Pb, production: bool) -> Result<Statement> 
         Pb::AlterTable(a) => Statement::AlterTable {
             table: a.table_name().to_string(),
             if_exists: exists(a.existence_modifier, E::IfExists),
-            action: alter_table(schema, &a)?,
+            action: alter_table(schema, &a, production)?,
         },
         Pb::CreateIndex(i) => Statement::CreateIndex {
             if_not_exists: exists(i.existence_modifier, E::IfNotExists),
@@ -203,6 +247,10 @@ fn map_statement(schema: &Schema, s: Pb, production: bool) -> Result<Statement> 
                     AlterIndex::AddStoredColumn(c.column_name().to_string())
                 }
                 Some(AlterType::DropStoredColumn(c)) => AlterIndex::DropStoredColumn(c),
+                Some(AlterType::SetOptions(o)) => match locality_group_option(&o.options)? {
+                    Some(g) => AlterIndex::SetLocalityGroup(g),
+                    None => return Err(unimplemented("ALTER INDEX ... SET options")),
+                },
                 _ => {
                     return Err(unimplemented(
                         "ALTER INDEX ... SET on a PostgreSQL database",
@@ -320,6 +368,48 @@ fn map_statement(schema: &Schema, s: Pb, production: bool) -> Result<Statement> 
             "DROP CHANGE STREAM {}",
             quote_path(d.change_stream_name())
         ))?,
+        Pb::CreateLocalityGroup(c) => Statement::CreateLocalityGroup {
+            group: LocalityGroup {
+                name: c.locality_group_name().to_string(),
+                options: locality_group_options(&c.set_options)?,
+            },
+            if_not_exists: exists(c.existence_modifier, E::IfNotExists),
+        },
+        Pb::AlterLocalityGroup(a) => Statement::AlterLocalityGroup {
+            name: a.locality_group_name().to_string(),
+            options: locality_group_options(
+                a.set_options.as_ref().map_or(&[][..], |o| &o.options[..]),
+            )?,
+            if_exists: exists(a.existence_modifier, E::IfExists),
+        },
+        Pb::DropLocalityGroup(d) => Statement::DropLocalityGroup {
+            name: d.locality_group_name().to_string(),
+            if_exists: exists(d.existence_modifier, E::IfExists),
+        },
+        Pb::SetColumnOptions(s) => {
+            let [path] = &s.column_path[..] else {
+                return Err(unimplemented("SET options on several columns"));
+            };
+            let mut allow_commit_timestamp = None;
+            for o in &s.options {
+                match o.option_name() {
+                    "locality_group" => {}
+                    "commit_timestamp" => {
+                        allow_commit_timestamp = Some(!o.null_value() && o.bool_value());
+                    }
+                    other => return Err(unimplemented(format!("The column option {other}"))),
+                }
+            }
+            Statement::AlterTable {
+                table: path.table_name().to_string(),
+                if_exists: false,
+                action: AlterTable::SetColumnOptions {
+                    name: path.column_name().to_string(),
+                    allow_commit_timestamp,
+                    locality_group: locality_group_option(&s.options)?,
+                },
+            }
+        }
         Pb::CreateDatabase(_) => {
             return Err(Error::failed_precondition(
                 "CREATE DATABASE is not a schema change.",
@@ -335,6 +425,101 @@ fn googlesql_ddl(sql: &str) -> Result<Statement> {
         Error::internal(format!(
             "cannot parse the GoogleSQL form of a PostgreSQL statement ({e}): {sql}"
         ))
+    })
+}
+
+/// The `locality_group` among a table's, column's or index's options: `Some(None)` for NULL.
+fn locality_group_option(opts: &[pb::SetOption]) -> Result<Option<Option<String>>> {
+    let Some(o) = opts.iter().find(|o| o.option_name() == "locality_group") else {
+        return Ok(None);
+    };
+    if o.null_value() {
+        return Ok(Some(None));
+    }
+    match &o.string_value {
+        Some(s) => Ok(Some(Some(s.clone()))),
+        None => Err(Error::invalid_argument(
+            "Option locality_group can only take string_value.",
+        )),
+    }
+}
+
+/// A locality group's options as the schema model keeps them (`storage`,
+/// `ssd_to_hdd_spill_timespan`), from spanner_pg's (`inflash`, `age_based_spill_policy`).
+fn locality_group_options(opts: &[pb::SetOption]) -> Result<Vec<(String, String)>> {
+    opts.iter()
+        .map(|o| {
+            let null = o.null_value();
+            Ok(match o.option_name() {
+                "inflash" => (
+                    "storage".to_string(),
+                    match (null, o.bool_value) {
+                        (false, Some(true)) => "'ssd'".to_string(),
+                        (false, Some(false)) => "'hdd'".to_string(),
+                        _ => "NULL".to_string(),
+                    },
+                ),
+                "age_based_spill_policy" => (
+                    "ssd_to_hdd_spill_timespan".to_string(),
+                    match o.string_list_value.first().filter(|_| !null) {
+                        Some(p) => quote_string(p.strip_prefix("disk:").unwrap_or(p)),
+                        None => "NULL".to_string(),
+                    },
+                ),
+                other => {
+                    return Err(unimplemented(format!("The locality group option {other}")));
+                }
+            })
+        })
+        .collect()
+}
+
+/// The inverse of [`locality_group_options`], leaving NULLs out.
+fn dump_locality_group_options(opts: &[(String, String)]) -> Vec<pb::SetOption> {
+    let mut out = Vec::new();
+    for (k, v) in opts {
+        let Some(value) = string_literal_value(v) else {
+            continue;
+        };
+        let mut o = pb::SetOption::default();
+        if k.eq_ignore_ascii_case("storage") {
+            o.option_name = Some("inflash".into());
+            o.bool_value = Some(value == "ssd");
+        } else if k.eq_ignore_ascii_case("ssd_to_hdd_spill_timespan") {
+            o.option_name = Some("age_based_spill_policy".into());
+            o.string_list_value = vec![format!("disk:{value}")];
+        } else {
+            continue;
+        }
+        out.push(o);
+    }
+    out
+}
+
+/// The `locality_group` option of a table, column or index.
+fn locality_group_set_option(group: &Option<String>) -> Option<pb::SetOption> {
+    group.as_ref().map(|g| set_option_str("locality_group", g))
+}
+
+/// A locality group as `CREATE LOCALITY GROUP`, or, for `default` (which always exists),
+/// `ALTER LOCALITY GROUP`. With `options: false`, as the emulator prints it: its name alone.
+fn dump_locality_group(g: &LocalityGroup, options: bool) -> Pb {
+    let set = if options {
+        dump_locality_group_options(&g.options)
+    } else {
+        Vec::new()
+    };
+    if options && g.name.eq_ignore_ascii_case(DEFAULT_LOCALITY_GROUP) {
+        return Pb::AlterLocalityGroup(pb::AlterLocalityGroup {
+            locality_group_name: Some(g.name.clone()),
+            set_options: Some(pb::alter_locality_group::SetOptions { options: set }),
+            existence_modifier: None,
+        });
+    }
+    Pb::CreateLocalityGroup(pb::CreateLocalityGroup {
+        locality_group_name: Some(g.name.clone()),
+        set_options: set,
+        existence_modifier: None,
     })
 }
 
@@ -500,7 +685,9 @@ fn identity_options(id: &pb::column_definition::IdentityColumnDefinition) -> Opt
 }
 
 /// The inverse of [`identity_options`].
-fn identity_definition(options: Option<&str>) -> pb::column_definition::IdentityColumnDefinition {
+pub(crate) fn identity_definition(
+    options: Option<&str>,
+) -> pb::column_definition::IdentityColumnDefinition {
     let mut id = pb::column_definition::IdentityColumnDefinition::default();
     let Some(o) = options else {
         return id;
@@ -544,7 +731,7 @@ fn column(c: &pb::ColumnDefinition) -> Result<Column> {
             .any(|o| o.option_name() == "commit_timestamp" && o.bool_value()),
         hidden: c.hidden(),
         vector_length: c.vector_length.map(|n| n as u64),
-        locality_group: None,
+        locality_group: locality_group_option(&c.set_options)?.flatten(),
         origin: None,
     };
     if let Some(id) = &c.identity_column {
@@ -649,7 +836,7 @@ fn table(t: &pb::CreateTable) -> Result<Table> {
             .map(row_deletion_policy)
             .transpose()?,
         synonym: t.synonym.clone().filter(|s| !s.is_empty()),
-        locality_group: None,
+        locality_group: locality_group_option(&t.set_options)?.flatten(),
     })
 }
 
@@ -668,24 +855,26 @@ fn index(i: &pb::CreateIndex) -> Result<Index> {
         null_filtered: i.null_filtered(),
         interleave_in: i.interleave_in_table.clone().filter(|s| !s.is_empty()),
         filter: (!nulls.is_empty()).then(|| spanbolt_ddl::null_filter_sql(&nulls)),
-        locality_group: None,
+        locality_group: locality_group_option(&i.set_options)?.flatten(),
     })
 }
 
-fn alter_table(schema: &Schema, a: &pb::AlterTable) -> Result<AlterTable> {
+fn alter_table(schema: &Schema, a: &pb::AlterTable, production: bool) -> Result<AlterTable> {
     use pb::alter_table::AlterType;
     use pb::alter_table::alter_column::AlterColumnOp;
     let existing = |name: &str| -> Result<Column> {
-        schema
-            .table_exact(a.table_name())
-            .and_then(|t| t.column_exact(name))
-            .cloned()
-            .ok_or_else(|| {
-                Error::new(
-                    Code::NotFound,
-                    format!("Column not found in table {}: {name}", a.table_name()),
-                )
-            })
+        let Some(t) = schema.table_exact(a.table_name()) else {
+            return Err(Error::new(
+                Code::NotFound,
+                format!("Table not found: {}", a.table_name()),
+            ));
+        };
+        t.column_exact(name).cloned().ok_or_else(|| {
+            Error::new(
+                Code::NotFound,
+                format!("Column not found in table {}: {name}", a.table_name()),
+            )
+        })
     };
     let Some(action) = &a.alter_type else {
         return Err(Error::internal("ALTER TABLE without an action"));
@@ -734,7 +923,33 @@ fn alter_table(schema: &Schema, a: &pb::AlterTable) -> Result<AlterTable> {
                         AlterTable::AlterColumn { column: col }
                     }
                     AlterColumnOp::AlterIdentity => {
-                        return Err(unimplemented("ALTER COLUMN ... identity options"));
+                        let mut col = existing(name)?;
+                        let Some(Generated::Identity { options }) = &col.generated else {
+                            return Err(Error::invalid_argument(if production {
+                                format!(
+                                    "Cannot alter the identity property on column `{}.{name}` that is not an identity column.",
+                                    a.table_name()
+                                )
+                            } else {
+                                format!(
+                                    "Column is not an identity column in table {}: {name}",
+                                    a.table_name()
+                                )
+                            }));
+                        };
+                        let mut id = identity_definition(options.as_deref());
+                        let new = def.identity_column.unwrap_or_default();
+                        if ac.identity_alter_start_with_counter() {
+                            id.start_with_counter = new.start_with_counter;
+                        }
+                        if ac.identity_alter_skip_range() {
+                            id.skip_range_min = new.skip_range_min;
+                            id.skip_range_max = new.skip_range_max;
+                        }
+                        col.generated = Some(Generated::Identity {
+                            options: identity_options(&id),
+                        });
+                        AlterTable::AlterColumn { column: col }
                     }
                     AlterColumnOp::SetOnUpdate | AlterColumnOp::DropOnUpdate => {
                         return Err(unimplemented("ON UPDATE"));
@@ -800,7 +1015,10 @@ fn alter_table(schema: &Schema, a: &pb::AlterTable) -> Result<AlterTable> {
         },
         AlterType::AddSynonym(s) => AlterTable::AddSynonym(s.synonym().to_string()),
         AlterType::DropSynonym(s) => AlterTable::DropSynonym(s.synonym().to_string()),
-        AlterType::SetOptions(_) => return Err(unimplemented("ALTER TABLE ... SET options")),
+        AlterType::SetOptions(o) => match locality_group_option(&o.options)? {
+            Some(locality_group) => AlterTable::SetOptions { locality_group },
+            None => return Err(unimplemented("ALTER TABLE ... SET options")),
+        },
     })
 }
 
@@ -1189,6 +1407,8 @@ fn dump_column(c: &Column) -> pb::ColumnDefinition {
             ..Default::default()
         });
     }
+    d.set_options
+        .extend(locality_group_set_option(&c.locality_group));
     match &c.generated {
         Some(Generated::Identity { options }) => {
             d.identity_column = Some(identity_definition(options.as_deref()));
@@ -1302,15 +1522,32 @@ fn dump_table(t: &Table, form: Form) -> pb::CreateTable {
             interval: Some(len),
         });
     }
-    // The emulator's dump leaves synonyms out.
+    // The emulator's dump leaves synonyms and locality groups out.
     if let Some(s) = t.synonym.as_ref().filter(|_| form != Form::Emulator) {
         d.synonym = Some(s.clone());
+    }
+    if form == Form::Emulator {
+        for c in &mut d.column {
+            c.set_options
+                .retain(|o| o.option_name() != "locality_group");
+        }
+    } else {
+        d.set_options
+            .extend(locality_group_set_option(&t.locality_group));
     }
     d
 }
 
-fn dump_index(i: &Index) -> pb::CreateIndex {
+fn dump_index(i: &Index, form: Form) -> pb::CreateIndex {
+    let set_options = if form == Form::Emulator {
+        Vec::new()
+    } else {
+        locality_group_set_option(&i.locality_group)
+            .into_iter()
+            .collect()
+    };
     pb::CreateIndex {
+        set_options,
         index_name: Some(i.name.clone()),
         index_base_name: Some(i.table.clone()),
         key: i
@@ -1488,6 +1725,15 @@ fn dump(schema: &Schema, form: Form) -> Vec<Pb> {
             out.push(Pb::CreateSequence(dump_sequence(s, form)));
         }
     }
+    // Tables and indexes name the locality groups a snapshot creates before them.
+    if form == Form::Snapshot {
+        out.extend(
+            schema
+                .locality_groups
+                .iter()
+                .map(|g| dump_locality_group(g, true)),
+        );
+    }
     for key in ordered(schema, ObjectKind::Table) {
         if let Some(t) = schema.tables.get(key) {
             out.push(Pb::CreateTable(dump_table(t, form)));
@@ -1495,7 +1741,7 @@ fn dump(schema: &Schema, form: Form) -> Vec<Pb> {
     }
     // The emulator walks a hash map; name order is as good as any.
     for i in schema.indexes.values() {
-        out.push(Pb::CreateIndex(dump_index(i)));
+        out.push(Pb::CreateIndex(dump_index(i, form)));
     }
     for key in ordered(schema, ObjectKind::View) {
         if let Some(v) = schema.views.get(key) {
@@ -1506,6 +1752,15 @@ fn dump(schema: &Schema, form: Form) -> Vec<Pb> {
         if let Some(cs) = dump_change_stream(&o.ddl) {
             out.push(Pb::CreateChangeStream(cs));
         }
+    }
+    // The emulator prints its locality groups last, by name alone.
+    if form == Form::Emulator {
+        out.extend(
+            schema
+                .locality_groups
+                .iter()
+                .map(|g| dump_locality_group(g, false)),
+        );
     }
     let name = schema.database_name.as_deref().unwrap_or_default();
     match form {
@@ -1600,6 +1855,9 @@ pub fn get_ddl(schema: &Schema, emulator_compat: bool, database_id: &str) -> Res
         })
         .collect();
     let mut stmts = Vec::new();
+    let mut groups: Vec<&LocalityGroup> = schema.locality_groups.iter().collect();
+    groups.sort_by(|a, b| a.name.cmp(&b.name));
+    stmts.extend(groups.into_iter().map(|g| dump_locality_group(g, true)));
     for key in schema.production_order(ObjectKind::Schema) {
         if let Some(name) = schema.schemas.get(key) {
             stmts.push(Pb::CreateSchema(pb::CreateSchema {
@@ -1668,7 +1926,10 @@ pub fn get_ddl(schema: &Schema, emulator_compat: bool, database_id: &str) -> Res
             .filter(|i| i.table.eq_ignore_ascii_case(&t.name))
             .collect();
         idx.sort_by(|a, b| a.name.cmp(&b.name));
-        stmts.extend(idx.into_iter().map(|i| Pb::CreateIndex(dump_index(i))));
+        stmts.extend(
+            idx.into_iter()
+                .map(|i| Pb::CreateIndex(dump_index(i, Form::Snapshot))),
+        );
     }
     let mut streams: Vec<_> = schema
         .opaque

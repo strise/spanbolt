@@ -997,6 +997,11 @@ pub fn print_statement(stmt: &Statement) -> String {
                 quote_path(name),
                 crate::parser::quote_ident(c)
             ),
+            AlterIndex::SetLocalityGroup(g) => format!(
+                "ALTER INDEX {} SET OPTIONS (locality_group = {})",
+                quote_path(name),
+                g.as_deref().map_or("NULL".to_string(), quote_string)
+            ),
         },
         Statement::CreateSearchIndex { index } => search_index_sql(index),
         Statement::CreateLocalityGroup {
@@ -1014,7 +1019,7 @@ pub fn print_statement(stmt: &Statement) -> String {
             }
             s
         }
-        Statement::AlterLocalityGroup { name, options } => format!(
+        Statement::AlterLocalityGroup { name, options, .. } => format!(
             "ALTER LOCALITY GROUP {} SET {}",
             crate::parser::quote_ident(name),
             options_paren(options)

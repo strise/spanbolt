@@ -1,0 +1,231 @@
+# Change stream OPTIONS (#277): partition_mode, on CREATE and ALTER CHANGE STREAM, as
+# GetDatabaseDdl and INFORMATION_SCHEMA show it.
+tags: ddl change_stream
+schema:
+  CREATE TABLE T (
+    K INT64 NOT NULL,
+    V STRING(MAX),
+  ) PRIMARY KEY (K)
+
+case create_mutable
+ddl:
+  CREATE CHANGE STREAM C FOR T OPTIONS ( partition_mode = 'MUTABLE_KEY_RANGE' )
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE T (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE CHANGE STREAM C FOR T OPTIONS ( partition_mode = 'MUTABLE_KEY_RANGE' )"
+expect@spanner:
+  statements:
+  "CREATE TABLE T (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE CHANGE STREAM C\n  FOR T OPTIONS (\n  partition_mode = 'MUTABLE_KEY_RANGE'\n)"
+query:
+  SELECT CHANGE_STREAM_NAME, OPTION_NAME, OPTION_TYPE, OPTION_VALUE FROM INFORMATION_SCHEMA.CHANGE_STREAM_OPTIONS ORDER BY 1, 2
+expect:
+  columns: CHANGE_STREAM_NAME STRING, OPTION_NAME STRING, OPTION_TYPE STRING, OPTION_VALUE STRING
+  ["C","partition_mode","STRING","MUTABLE_KEY_RANGE"]
+expect@spanner:
+  same
+
+case create_immutable
+ddl:
+  CREATE CHANGE STREAM C FOR T OPTIONS ( partition_mode = 'IMMUTABLE_KEY_RANGE' )
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE T (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE CHANGE STREAM C FOR T OPTIONS ( partition_mode = 'IMMUTABLE_KEY_RANGE' )"
+expect@spanner:
+  statements:
+  "CREATE TABLE T (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE CHANGE STREAM C\n  FOR T OPTIONS (\n  partition_mode = 'IMMUTABLE_KEY_RANGE'\n)"
+query:
+  SELECT CHANGE_STREAM_NAME, OPTION_NAME, OPTION_TYPE, OPTION_VALUE FROM INFORMATION_SCHEMA.CHANGE_STREAM_OPTIONS ORDER BY 1, 2
+expect:
+  columns: CHANGE_STREAM_NAME STRING, OPTION_NAME STRING, OPTION_TYPE STRING, OPTION_VALUE STRING
+  ["C","partition_mode","STRING","IMMUTABLE_KEY_RANGE"]
+expect@spanner:
+  same
+
+case create_with_other_options
+ddl:
+  CREATE CHANGE STREAM C FOR ALL OPTIONS ( retention_period = '36h', partition_mode = 'MUTABLE_KEY_RANGE', value_capture_type = 'NEW_ROW' )
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE T (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE CHANGE STREAM C FOR ALL OPTIONS ( retention_period = '36h', partition_mode = 'MUTABLE_KEY_RANGE', value_capture_type = 'NEW_ROW' )"
+expect@spanner:
+  statements:
+  "CREATE TABLE T (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE CHANGE STREAM C\n  FOR ALL OPTIONS (\n  value_capture_type = 'NEW_ROW',\n  retention_period = '36h',\n  partition_mode = 'MUTABLE_KEY_RANGE'\n)"
+query:
+  SELECT CHANGE_STREAM_NAME, OPTION_NAME, OPTION_TYPE, OPTION_VALUE FROM INFORMATION_SCHEMA.CHANGE_STREAM_OPTIONS ORDER BY 1, 2
+expect:
+  columns: CHANGE_STREAM_NAME STRING, OPTION_NAME STRING, OPTION_TYPE STRING, OPTION_VALUE STRING
+  ["C","partition_mode","STRING","MUTABLE_KEY_RANGE"]
+  ["C","retention_period","STRING","36h"]
+  ["C","value_capture_type","STRING","NEW_ROW"]
+expect@spanner:
+  same
+
+case create_lowercase_value
+ddl:
+  CREATE CHANGE STREAM C FOR T OPTIONS ( partition_mode = 'mutable_key_range' )
+expect:
+  error: FAILED_PRECONDITION
+  message: Invalid partition_mode: mutable_key_range. Change Streams only support partition modes in IMMUTABLE_KEY_RANGE and MUTABLE_KEY_RANGE.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: ChangeStream C has invalid partition_mode option: mutable_key_range. Invalid change stream partition_mode
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE T (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+expect@spanner:
+  same
+
+case create_bad_value
+ddl:
+  CREATE CHANGE STREAM C FOR T OPTIONS ( partition_mode = 'SOMETIMES' )
+expect:
+  error: FAILED_PRECONDITION
+  message: Invalid partition_mode: SOMETIMES. Change Streams only support partition modes in IMMUTABLE_KEY_RANGE and MUTABLE_KEY_RANGE.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: ChangeStream C has invalid partition_mode option: SOMETIMES. Invalid change stream partition_mode
+
+case create_bool_value
+ddl:
+  CREATE CHANGE STREAM C FOR T OPTIONS ( partition_mode = true )
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: CREATE CHANGE STREAM C FOR T OPTIONS ( partition_mode = true ) : Unexpected value for option: partition_mode. Supported option values are strings and NULL.
+expect@spanner:
+  same
+
+case create_null_value
+ddl:
+  CREATE CHANGE STREAM C FOR T OPTIONS ( partition_mode = NULL )
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE T (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE CHANGE STREAM C FOR T"
+expect@spanner:
+  statements:
+  "CREATE TABLE T (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE CHANGE STREAM C\n  FOR T"
+
+case alter_same_value
+ddl:
+  CREATE CHANGE STREAM C FOR T OPTIONS ( partition_mode = 'MUTABLE_KEY_RANGE' )
+ddl:
+  ALTER CHANGE STREAM C SET OPTIONS ( partition_mode = 'MUTABLE_KEY_RANGE' )
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE T (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE CHANGE STREAM C FOR T OPTIONS ( partition_mode = 'MUTABLE_KEY_RANGE' )"
+expect@spanner:
+  statements:
+  "CREATE TABLE T (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE CHANGE STREAM C\n  FOR T OPTIONS (\n  partition_mode = 'MUTABLE_KEY_RANGE'\n)"
+
+case alter_different_value
+ddl:
+  CREATE CHANGE STREAM C FOR T OPTIONS ( partition_mode = 'MUTABLE_KEY_RANGE' )
+ddl:
+  ALTER CHANGE STREAM C SET OPTIONS ( partition_mode = 'IMMUTABLE_KEY_RANGE' )
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot alter partition_mode to a different value. A Change Stream of IMMUTABLE_KEY_RANGE (by default or created with partition_mode='IMMUTABLE_KEY_RANGE') cannot be altered with partition_mode='MUTABLE_KEY_RANGE' or vice versa. Change Stream C was created with partition_mode MUTABLE_KEY_RANGE.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot alter partition_mode to a different value. A Change Stream of IMMUTABLE_KEY_RANGE (by default or created with partition_mode='IMMUTABLE_KEY_RANGE') cannot be altered with partition_mode='MUTABLE_KEY_RANGE' or vice versa. Change Stream C was created with partition_mode MUTABLE_KEY_RANGE.
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE T (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE CHANGE STREAM C FOR T OPTIONS ( partition_mode = 'MUTABLE_KEY_RANGE' )"
+expect@spanner:
+  statements:
+  "CREATE TABLE T (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE CHANGE STREAM C\n  FOR T OPTIONS (\n  partition_mode = 'MUTABLE_KEY_RANGE'\n)"
+
+case alter_add_to_stream_without
+ddl:
+  CREATE CHANGE STREAM C FOR T
+ddl:
+  ALTER CHANGE STREAM C SET OPTIONS ( partition_mode = 'IMMUTABLE_KEY_RANGE' )
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE T (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE CHANGE STREAM C FOR T OPTIONS ( partition_mode = 'IMMUTABLE_KEY_RANGE' )"
+expect@spanner:
+  statements:
+  "CREATE TABLE T (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE CHANGE STREAM C\n  FOR T OPTIONS (\n  partition_mode = 'IMMUTABLE_KEY_RANGE'\n)"
+ddl:
+  ALTER CHANGE STREAM C SET OPTIONS ( partition_mode = 'MUTABLE_KEY_RANGE' )
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot alter partition_mode to a different value. A Change Stream of IMMUTABLE_KEY_RANGE (by default or created with partition_mode='IMMUTABLE_KEY_RANGE') cannot be altered with partition_mode='MUTABLE_KEY_RANGE' or vice versa. Change Stream C was created with partition_mode IMMUTABLE_KEY_RANGE.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot alter partition_mode to a different value. A Change Stream of IMMUTABLE_KEY_RANGE (by default or created with partition_mode='IMMUTABLE_KEY_RANGE') cannot be altered with partition_mode='MUTABLE_KEY_RANGE' or vice versa. Change Stream C was created with partition_mode IMMUTABLE_KEY_RANGE.
+
+case alter_set_null
+ddl:
+  CREATE CHANGE STREAM C FOR T OPTIONS ( partition_mode = 'MUTABLE_KEY_RANGE' )
+ddl:
+  ALTER CHANGE STREAM C SET OPTIONS ( partition_mode = NULL )
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot alter partition_mode to a different value. A Change Stream of IMMUTABLE_KEY_RANGE (by default or created with partition_mode='IMMUTABLE_KEY_RANGE') cannot be altered with partition_mode='MUTABLE_KEY_RANGE' or vice versa. Change Stream C was created with partition_mode MUTABLE_KEY_RANGE.
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE T (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE CHANGE STREAM C FOR T OPTIONS ( partition_mode = NULL )"
+expect@spanner:
+  statements:
+  "CREATE TABLE T (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE CHANGE STREAM C\n  FOR T OPTIONS (\n  partition_mode = 'MUTABLE_KEY_RANGE'\n)"
+
+case alter_other_option_keeps_partition_mode
+ddl:
+  CREATE CHANGE STREAM C FOR T OPTIONS ( partition_mode = 'IMMUTABLE_KEY_RANGE' )
+ddl:
+  ALTER CHANGE STREAM C SET OPTIONS ( retention_period = '2d' )
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE T (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE CHANGE STREAM C FOR T OPTIONS ( retention_period = '2d' )"
+expect@spanner:
+  statements:
+  "CREATE TABLE T (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE CHANGE STREAM C\n  FOR T OPTIONS (\n  retention_period = '2d',\n  partition_mode = 'IMMUTABLE_KEY_RANGE'\n)"
+
+case alter_mutable_on_stream_without
+ddl:
+  CREATE CHANGE STREAM C FOR T
+ddl:
+  ALTER CHANGE STREAM C SET OPTIONS ( partition_mode = 'MUTABLE_KEY_RANGE' )
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot alter partition_mode to a different value. A Change Stream of IMMUTABLE_KEY_RANGE (by default or created with partition_mode='IMMUTABLE_KEY_RANGE') cannot be altered with partition_mode='MUTABLE_KEY_RANGE' or vice versa. Change Stream C was created with partition_mode IMMUTABLE_KEY_RANGE.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot alter partition_mode to a different value. A Change Stream of IMMUTABLE_KEY_RANGE (by default or created with partition_mode='IMMUTABLE_KEY_RANGE') cannot be altered with partition_mode='MUTABLE_KEY_RANGE' or vice versa. Change Stream C was created with partition_mode IMMUTABLE_KEY_RANGE.
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE T (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE CHANGE STREAM C FOR T"
+expect@spanner:
+  statements:
+  "CREATE TABLE T (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE CHANGE STREAM C\n  FOR T"

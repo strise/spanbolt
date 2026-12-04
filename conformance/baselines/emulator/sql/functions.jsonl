@@ -1117,8 +1117,8 @@
 {"name":"sql/functions/math_116","status":"pass"}
 {"name":"sql/functions/math_117","status":"pass"}
 {"name":"sql/functions/math_118","status":"pass"}
-{"name":"sql/functions/math_119","status":"fail","detail":"line 835:\n  rows (unordered): expected 1, got 1\n    - [1.5574077246549023]\n    + [1.557407724654902]"}
-{"name":"sql/functions/math_120","status":"fail","detail":"line 844:\n  rows (unordered): expected 1, got 1\n    - [1.0471975511965979]\n    + [1.0471975511965976]"}
+{"name":"sql/functions/math_119","status":"pass"}
+{"name":"sql/functions/math_120","status":"pass"}
 {"name":"sql/functions/math_121","status":"pass"}
 {"name":"sql/functions/math_122","status":"pass"}
 {"name":"sql/functions/math_123","status":"pass"}
@@ -1132,7 +1132,7 @@
 {"name":"sql/functions/math_131","status":"pass"}
 {"name":"sql/functions/math_132","status":"pass"}
 {"name":"sql/functions/math_133","status":"pass"}
-{"name":"sql/functions/math_134","status":"fail","detail":"line 944:\n  rows (unordered): expected 1, got 1\n    - [0.5493061443340548]\n    + [0.5493061443340549]"}
+{"name":"sql/functions/math_134","status":"fail","detail":"line 948:\n  rows (unordered): expected 1, got 1\n    - [0.5493061443340548]\n    + [0.5493061443340549]"}
 {"name":"sql/functions/math_135","status":"pass"}
 {"name":"sql/functions/math_136","status":"pass"}
 {"name":"sql/functions/math_137","status":"pass"}

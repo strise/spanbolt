@@ -279,6 +279,9 @@ ddl:
 expect:
   error: INVALID_ARGUMENT
   message: Cannot change type of column `V` from `STRING` to `BOOL`
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column A.V from STRING to BOOL.
 
 case alter_string_to_bytes
 ddl:

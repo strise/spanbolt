@@ -1,0 +1,14 @@
+{"name":"pg/ddl_alter_column_type/bigint_array_to_text_array","status":"pass"}
+{"name":"pg/ddl_alter_column_type/bigint_to_bigint_array","status":"pass"}
+{"name":"pg/ddl_alter_column_type/bigint_to_double","status":"pass"}
+{"name":"pg/ddl_alter_column_type/bigint_to_varchar","status":"pass"}
+{"name":"pg/ddl_alter_column_type/boolean_to_text","status":"pass"}
+{"name":"pg/ddl_alter_column_type/bytea_to_bigint","status":"pass"}
+{"name":"pg/ddl_alter_column_type/double_to_numeric","status":"pass"}
+{"name":"pg/ddl_alter_column_type/jsonb_to_text","status":"pass"}
+{"name":"pg/ddl_alter_column_type/named_schema","status":"pass"}
+{"name":"pg/ddl_alter_column_type/names_folded","status":"pass"}
+{"name":"pg/ddl_alter_column_type/numeric_to_double","status":"pass"}
+{"name":"pg/ddl_alter_column_type/real_to_double","status":"pass"}
+{"name":"pg/ddl_alter_column_type/timestamptz_to_date","status":"pass"}
+{"name":"pg/ddl_alter_column_type/varchar_to_bigint","status":"pass"}

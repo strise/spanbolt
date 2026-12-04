@@ -1,0 +1,202 @@
+# Refused ALTER COLUMN type changes (#312). Cloud Spanner words them
+# `Cannot change type of column <Table>.<Column> from <OLD> to <NEW>.`; the emulator
+# `` Cannot change type of column `<Column>` from `<OLD>` to `<NEW>` ``.
+tags: ddl
+schema:
+  CREATE TABLE T (
+    K INT64 NOT NULL,
+    S STRING(MAX),
+    I INT64,
+    F FLOAT64,
+    N NUMERIC,
+    Ts TIMESTAMP,
+    D DATE,
+    J JSON,
+    B BYTES(MAX),
+    Bo BOOL,
+    Ai ARRAY<INT64>,
+    Ast ARRAY<STRING(MAX)>,
+  ) PRIMARY KEY (K)
+
+case string_to_int64
+ddl:
+  ALTER TABLE T ALTER COLUMN S INT64
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column `S` from `STRING` to `INT64`
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column T.S from STRING to INT64.
+
+case int64_to_string
+ddl:
+  ALTER TABLE T ALTER COLUMN I STRING(MAX)
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column `I` from `INT64` to `STRING`
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column T.I from INT64 to STRING.
+
+case int64_to_float64
+ddl:
+  ALTER TABLE T ALTER COLUMN I FLOAT64
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column `I` from `INT64` to `FLOAT64`
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column T.I from INT64 to FLOAT64.
+
+case float64_to_numeric
+ddl:
+  ALTER TABLE T ALTER COLUMN F NUMERIC
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column `F` from `FLOAT64` to `NUMERIC`
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column T.F from FLOAT64 to NUMERIC.
+
+case numeric_to_float64
+ddl:
+  ALTER TABLE T ALTER COLUMN N FLOAT64
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column `N` from `NUMERIC` to `FLOAT64`
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column T.N from NUMERIC to FLOAT64.
+
+case timestamp_to_date
+ddl:
+  ALTER TABLE T ALTER COLUMN Ts DATE
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column `Ts` from `TIMESTAMP` to `DATE`
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column T.Ts from TIMESTAMP to DATE.
+
+case date_to_timestamp
+ddl:
+  ALTER TABLE T ALTER COLUMN D TIMESTAMP
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column `D` from `DATE` to `TIMESTAMP`
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column T.D from DATE to TIMESTAMP.
+
+case json_to_string
+ddl:
+  ALTER TABLE T ALTER COLUMN J STRING(MAX)
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column `J` from `JSON` to `STRING`
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column T.J from JSON to STRING.
+
+case bytes_to_int64
+ddl:
+  ALTER TABLE T ALTER COLUMN B INT64
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column `B` from `BYTES` to `INT64`
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column T.B from BYTES to INT64.
+
+case bool_to_string
+ddl:
+  ALTER TABLE T ALTER COLUMN Bo STRING(MAX)
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column `Bo` from `BOOL` to `STRING`
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column T.Bo from BOOL to STRING.
+
+case array_int64_to_array_string
+ddl:
+  ALTER TABLE T ALTER COLUMN Ai ARRAY<STRING(MAX)>
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column `Ai` from `ARRAY<INT64>` to `ARRAY<STRING>`
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column T.Ai from to .
+
+case int64_to_array_int64
+ddl:
+  ALTER TABLE T ALTER COLUMN I ARRAY<INT64>
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column `I` from `INT64` to `ARRAY<INT64>`
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column T.I from INT64 to ARRAY.
+
+case array_string_to_string
+ddl:
+  ALTER TABLE T ALTER COLUMN Ast STRING(MAX)
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column `Ast` from `ARRAY<STRING>` to `STRING`
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column T.Ast from ARRAY to STRING.
+
+case names_as_written
+ddl:
+  ALTER TABLE t ALTER COLUMN s INT64
+expect:
+  error: NOT_FOUND
+  message: Table not found: t
+expect@spanner:
+  same
+
+case with_not_null
+ddl:
+  ALTER TABLE T ALTER COLUMN S INT64 NOT NULL
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column `S` from `STRING` to `INT64`
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column T.S from STRING to INT64.
+
+case key_column
+ddl:
+  ALTER TABLE T ALTER COLUMN K STRING(MAX) NOT NULL
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column `K` from `INT64` to `STRING`
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column T.K from INT64 to STRING.
+
+case named_schema
+ddl:
+  CREATE SCHEMA sch
+ddl:
+  CREATE TABLE sch.U (K INT64 NOT NULL, V STRING(MAX)) PRIMARY KEY (K)
+ddl:
+  ALTER TABLE sch.U ALTER COLUMN V BOOL
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column `V` from `STRING` to `BOOL`
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column sch.U.V from STRING to BOOL.
+
+case array_string_to_array_bool
+ddl:
+  ALTER TABLE T ALTER COLUMN Ast ARRAY<BOOL>
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column `Ast` from `ARRAY<STRING>` to `ARRAY<BOOL>`
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column T.Ast from to .

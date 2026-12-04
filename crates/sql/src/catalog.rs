@@ -440,6 +440,8 @@ struct Builder<'a> {
     cache: &'a TableCache,
     features: Vec<&'static str>,
     protos: Option<Arc<crate::protos::Bundle>>,
+    /// The database's `default_time_zone` when it isn't America/Los_Angeles (the shim's default).
+    time_zone: Option<String>,
     tables: Vec<Arc<googlesql_sys::Table>>,
     /// Lowercase names of `tables`.
     names: Vec<String>,
@@ -464,7 +466,12 @@ impl Builder<'_> {
     /// The view's analysis from an earlier catalog with the same dependencies, or a fresh one.
     fn analyse_view(&self, gsql: &googlesql_sys::Catalog, sql: &str) -> Result<Arc<AnalysedView>> {
         let deps = view_deps(sql, &self.names, &self.tables);
-        if let Some(v) = self.cache.views.lock().get(sql)
+        // A view's analysis folds its timestamp literals in the database's time zone.
+        let key = match &self.time_zone {
+            Some(tz) => format!("{tz}\0{sql}"),
+            None => sql.to_string(),
+        };
+        if let Some(v) = self.cache.views.lock().get(&key)
             && same_deps(&v.deps, &deps)
         {
             return Ok(v.clone());
@@ -488,17 +495,22 @@ impl Builder<'_> {
         if views.len() >= MAX_VIEWS {
             views.clear();
         }
-        views.insert(sql.to_string(), v.clone());
+        views.insert(key, v.clone());
         Ok(v)
     }
 
     fn gsql(&self) -> Result<googlesql_sys::Catalog> {
-        googlesql_sys::Catalog::from_tables_with_protos(
+        let err = |e| Error::internal(format!("cannot build the GoogleSQL catalog: {e}"));
+        let mut cat = googlesql_sys::Catalog::from_tables_with_protos(
             self.tables.clone(),
             &self.features,
             self.protos.as_ref().map(|b| b.gsql.clone()),
         )
-        .map_err(|e| Error::internal(format!("cannot build the GoogleSQL catalog: {e}")))
+        .map_err(err)?;
+        if let Some(tz) = &self.time_zone {
+            cat.set_time_zone(tz).map_err(err)?;
+        }
+        Ok(cat)
     }
 }
 
@@ -562,6 +574,8 @@ pub fn build(
         cache,
         features,
         protos: protos.clone(),
+        time_zone: Some(crate::time::default_time_zone(&schema))
+            .filter(|tz| tz != crate::time::DEFAULT_TZ.name()),
         tables: Vec::with_capacity(storage.tables.len() + 64),
         names: Vec::with_capacity(storage.tables.len() + 64),
         relations: HashMap::new(),

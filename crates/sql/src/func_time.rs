@@ -88,11 +88,17 @@ fn text(v: &Value) -> &str {
     }
 }
 
-fn zone_arg(a: &[Value], k: usize) -> Result<Zone> {
+/// The time zone argument `k`, else `db` (the database's `default_time_zone`).
+fn zone_arg(a: &[Value], k: usize, db: Zone) -> Result<Zone> {
     match a.get(k) {
         Some(v) => Zone::parse(text(v)),
-        None => Ok(Zone::default()),
+        None => Ok(db),
     }
+}
+
+/// The database's time zone a call without a zone argument reads.
+fn db_zone(sig: &Sig) -> Zone {
+    Zone::parse(sig.time_zone).unwrap_or_default()
 }
 
 fn nanos_of(t: Timestamp) -> i128 {
@@ -322,6 +328,7 @@ fn extract_interval(iv: &spanbolt_storage::Interval, part: i64) -> Option<i64> {
 }
 
 fn extract(sig: &Sig) -> Option<ScalarFn> {
+    let db = db_zone(sig);
     match sig.args.first()? {
         Type::Interval => Some(strict(|a| match &a[0] {
             Value::Interval(iv) => extract_interval(iv, int(&a[1]))
@@ -329,9 +336,9 @@ fn extract(sig: &Sig) -> Option<ScalarFn> {
                 .ok_or_else(|| crate::types::unimplemented("EXTRACT of this part from INTERVAL")),
             _ => Ok(Value::Null),
         })),
-        Type::Timestamp => Some(strict(|a| {
+        Type::Timestamp => Some(strict(move |a| {
             let t = tsv(&a[0]);
-            let zone = zone_arg(a, 2)?;
+            let zone = zone_arg(a, 2, db)?;
             if int(&a[1]) == DATE {
                 return date_of(t, zone);
             }
@@ -397,11 +404,11 @@ fn timestamp_diff() -> ScalarFn {
     })
 }
 
-fn timestamp_trunc(a: &[Value]) -> Result<Value> {
+fn timestamp_trunc(a: &[Value], db: Zone) -> Result<Value> {
     {
         let t = tsv(&a[0]);
         let part = int(&a[1]);
-        let zone = zone_arg(a, 2)?;
+        let zone = zone_arg(a, 2, db)?;
         let n = nanos_of(t);
         let local = zone.local(t);
         let sub = |unit: i128| -> Result<Value> {
@@ -538,10 +545,11 @@ fn micros_to_ts(v: i64, scale: i64) -> Result<Value> {
 }
 
 fn constructors(sig: &Sig) -> Option<ScalarFn> {
+    let db = db_zone(sig);
     let args: Vec<&Type> = sig.args.iter().collect();
     Some(match (sig.name, args.as_slice()) {
-        ("date", [Type::Timestamp] | [Type::Timestamp, Type::String(_)]) => strict(|a| {
-            let zone = zone_arg(a, 1)?;
+        ("date", [Type::Timestamp] | [Type::Timestamp, Type::String(_)]) => strict(move |a| {
+            let zone = zone_arg(a, 1, db)?;
             date_of(tsv(&a[0]), zone)
         }),
         ("date", [Type::Int64, Type::Int64, Type::Int64]) => strict(|a| {
@@ -564,9 +572,9 @@ fn constructors(sig: &Sig) -> Option<ScalarFn> {
                 .map(Value::Date)
                 .ok_or_else(|| out_of_range(format!("Invalid date: '{s}'")))
         }),
-        ("timestamp", [Type::String(_)] | [Type::String(_), Type::String(_)]) => strict(|a| {
+        ("timestamp", [Type::String(_)] | [Type::String(_), Type::String(_)]) => strict(move |a| {
             let s = text(&a[0]);
-            let zone = zone_arg(a, 1)?;
+            let zone = zone_arg(a, 1, db)?;
             match time::parse_ts_parts(s, zone) {
                 Some((_, true)) if a.len() > 1 => {
                     Err(out_of_range(format!("Timezone is not allowed in \"{s}\"")))
@@ -578,8 +586,8 @@ fn constructors(sig: &Sig) -> Option<ScalarFn> {
                 None => Err(out_of_range(format!("Invalid timestamp: '{s}'"))),
             }
         }),
-        ("timestamp", [Type::Date] | [Type::Date, Type::String(_)]) => strict(|a| {
-            let zone = zone_arg(a, 1)?;
+        ("timestamp", [Type::Date] | [Type::Date, Type::String(_)]) => strict(move |a| {
+            let zone = zone_arg(a, 1, db)?;
             let m = naive_date(datev(&a[0]))
                 .and_hms_opt(0, 0, 0)
                 .unwrap_or_default();
@@ -594,13 +602,14 @@ fn constructors(sig: &Sig) -> Option<ScalarFn> {
 }
 
 pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
+    let db = db_zone(sig);
     Some(match sig.name {
         "current_timestamp" => f(|cx, _| Ok(Value::Timestamp(cx.now))),
-        "current_date" => f(|cx, a| {
+        "current_date" => f(move |cx, a| {
             if a.first().is_some_and(Value::is_null) {
                 return Ok(Value::Null);
             }
-            let zone = zone_arg(a, 0)?;
+            let zone = zone_arg(a, 0, db)?;
             Ok(Value::Date(from_naive_date(zone.local(cx.now).date())))
         }),
         "$extract" => extract(sig)?,
@@ -609,14 +618,14 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
         "justify_hours" => interval_fn(justify_hours),
         "justify_days" => interval_fn(justify_days),
         "justify_interval" => interval_fn(justify_interval),
-        "$extract_date" => strict(|a| {
-            let zone = zone_arg(a, 1)?;
+        "$extract_date" => strict(move |a| {
+            let zone = zone_arg(a, 1, db)?;
             date_of(tsv(&a[0]), zone)
         }),
         "timestamp_add" => timestamp_add(false),
         "timestamp_sub" => timestamp_add(true),
         "timestamp_diff" => timestamp_diff(),
-        "timestamp_trunc" => strict(timestamp_trunc),
+        "timestamp_trunc" => strict(move |a| timestamp_trunc(a, db)),
         "date_add" => date_add(false),
         "date_sub" => date_add(true),
         "date_diff" => date_diff(),
@@ -643,9 +652,9 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
                 ))
             })
         }),
-        "format_timestamp" => strict(|a| {
+        "format_timestamp" => strict(move |a| {
             let t = tsv(&a[1]);
-            let zone = zone_arg(a, 2)?;
+            let zone = zone_arg(a, 2, db)?;
             Ok(Value::String(
                 format_time(text(&a[0]), &Civil::of_ts(t, zone), false).into(),
             ))
@@ -654,8 +663,8 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
             let c = Civil::of_date(datev(&a[1]));
             Ok(Value::String(format_time(text(&a[0]), &c, true).into()))
         }),
-        "parse_timestamp" => strict(|a| {
-            let zone = zone_arg(a, 2)?;
+        "parse_timestamp" => strict(move |a| {
+            let zone = zone_arg(a, 2, db)?;
             parse_time(text(&a[0]), text(&a[1]), zone, false)
         }),
         "parse_date" => strict(|a| parse_time(text(&a[0]), text(&a[1]), Zone::Fixed(0), true)),
@@ -1380,7 +1389,7 @@ mod tests {
             Value::Int64(part),
             Value::String(zone.into()),
         ];
-        match timestamp_trunc(&a) {
+        match timestamp_trunc(&a, Zone::default()) {
             Ok(Value::Timestamp(t)) => t.to_rfc3339(),
             other => format!("{other:?}"),
         }

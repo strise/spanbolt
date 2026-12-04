@@ -1,0 +1,5 @@
+{"name":"sql/database_time_zone/default_is_los_angeles","status":"pass"}
+{"name":"sql/database_time_zone/functions","status":"pass"}
+{"name":"sql/database_time_zone/literals","status":"pass"}
+{"name":"sql/database_time_zone/runtime_casts","status":"pass"}
+{"name":"sql/database_time_zone/schema_literals","status":"pass"}

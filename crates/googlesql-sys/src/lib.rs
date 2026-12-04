@@ -113,6 +113,12 @@ unsafe extern "C" {
         is_pg: i32,
         error: *mut Buf,
     ) -> i32;
+    fn gsql_catalog_set_time_zone(
+        catalog: *mut RawCatalog,
+        name: *const c_char,
+        len: usize,
+        error: *mut Buf,
+    ) -> i32;
     fn gsql_analyze_ddl(
         catalog: *const RawCatalog,
         sql: *const c_char,
@@ -430,6 +436,28 @@ impl Catalog {
                 name.as_ptr().cast(),
                 name.len(),
                 i32::from(pg),
+                &mut err,
+            )
+        };
+        let message = String::from_utf8_lossy(&take(err)).into_owned();
+        if code == 0 {
+            Ok(())
+        } else {
+            Err(AnalyzeError { code, message })
+        }
+    }
+
+    /// Sets the time zone this catalog's analyses fold timestamp literals in (the database's
+    /// `default_time_zone`, an IANA name; America/Los_Angeles until set). Takes `&mut self`: set
+    /// before the catalog is shared.
+    pub fn set_time_zone(&mut self, name: &str) -> Result<(), AnalyzeError> {
+        let mut err = empty_buf();
+        // SAFETY: catalog pointer is live and exclusively borrowed; name valid for its length.
+        let code = unsafe {
+            gsql_catalog_set_time_zone(
+                self.raw.as_ptr(),
+                name.as_ptr().cast(),
+                name.len(),
                 &mut err,
             )
         };

@@ -1,0 +1,285 @@
+# PostgreSQL DDL: views over views and synonyms, WITH in a view (#279), and renaming a table a view
+# reads (#280).
+dialect: postgresql
+tags: ddl
+schema:
+  CREATE TABLE singers (id bigint PRIMARY KEY, name varchar(100), score bigint)
+insert singers cols=id,name,score:
+  [1, "a", 1]
+  [2, "b", 5]
+  [3, "c", 9]
+
+case view_over_view
+ddl:
+  CREATE VIEW v1 SQL SECURITY INVOKER AS SELECT id, score FROM singers WHERE score > 1
+expect:
+  ok
+expect@spanner:
+  same
+ddl:
+  CREATE VIEW v2 SQL SECURITY INVOKER AS SELECT v1.id FROM v1 WHERE v1.score < 9
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying(100),\n  score bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE VIEW v1 WITH (security_invoker) AS SELECT id, score FROM singers WHERE (score > '1'::bigint)"
+  "CREATE VIEW v2 WITH (security_invoker) AS SELECT id FROM v1 WHERE (score < '9'::bigint)"
+expect@spanner:
+  same
+query:
+  SELECT id FROM v2
+expect:
+  columns: id INT64
+  ["2"]
+expect@spanner:
+  same
+query:
+  SELECT v2.id, s.name FROM v2 JOIN singers s ON s.id = v2.id
+expect:
+  columns: id INT64, name STRING
+  ["2","b"]
+expect@spanner:
+  same
+
+case view_over_view_same_batch
+ddl:
+  CREATE VIEW v1 SQL SECURITY INVOKER AS SELECT id, name FROM singers;
+  CREATE VIEW v2 SQL SECURITY INVOKER AS SELECT v1.name FROM v1 WHERE v1.id = 2
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying(100),\n  score bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE VIEW v1 WITH (security_invoker) AS SELECT id, name FROM singers"
+  "CREATE VIEW v2 WITH (security_invoker) AS SELECT name FROM v1 WHERE (id = '2'::bigint)"
+expect@spanner:
+  same
+query:
+  SELECT name FROM v2
+expect:
+  columns: name STRING
+  ["b"]
+expect@spanner:
+  same
+
+case view_over_view_unknown_column
+ddl:
+  CREATE VIEW v1 SQL SECURITY INVOKER AS SELECT id FROM singers
+ddl:
+  CREATE VIEW v2 SQL SECURITY INVOKER AS SELECT v1.name FROM v1
+expect:
+  error: INVALID_ARGUMENT
+  message: Error analyzing the definition of view `v2`: [ERROR] column v1.name does not exist
+expect@spanner:
+  same
+
+case replace_view_under_view
+ddl:
+  CREATE VIEW v1 SQL SECURITY INVOKER AS SELECT id, name FROM singers;
+  CREATE VIEW v2 SQL SECURITY INVOKER AS SELECT v1.name FROM v1
+ddl:
+  CREATE OR REPLACE VIEW v1 SQL SECURITY INVOKER AS SELECT id FROM singers
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot alter VIEW `v1`. The new definition causes the definition of VIEW `v2` to become invalid with the following diagnostic message: Name name not found inside v1 [at 1:52]
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot replace VIEW `v1`. The new definition causes the definition of VIEW `v2` to become invalid with the following diagnostic message:\n\nError analyzing the definition of view `v2`: Name name not found inside v1 [at 1:50]
+ddl:
+  CREATE OR REPLACE VIEW v1 SQL SECURITY INVOKER AS SELECT id, upper(name) AS name FROM singers
+query:
+  SELECT name FROM v2
+expect:
+  columns: name STRING
+  ["A"]
+  ["B"]
+  ["C"]
+expect@spanner:
+  same
+
+case drop_view_under_view
+ddl:
+  CREATE VIEW v1 SQL SECURITY INVOKER AS SELECT id FROM singers;
+  CREATE VIEW v2 SQL SECURITY INVOKER AS SELECT v1.id FROM v1
+ddl:
+  DROP VIEW v1
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot drop VIEW `v1` on which there are dependent views: v2.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot drop VIEW `v1` on which there are dependent views: `v2`.
+
+case view_over_synonym
+ddl:
+  ALTER TABLE singers ADD SYNONYM syn_alias
+ddl:
+  CREATE VIEW sv SQL SECURITY INVOKER AS SELECT syn_alias.id FROM syn_alias WHERE syn_alias.score > 1
+expect:
+  ok
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error analyzing the definition of view `sv`: relation "syn_alias" does not exist
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying(100),\n  score bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE VIEW sv WITH (security_invoker) AS SELECT id FROM syn_alias WHERE (score > '1'::bigint)"
+expect@spanner:
+  statements:
+  "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying(100),\n  score bigint,\n  PRIMARY KEY(id),\n  SYNONYM(syn_alias)\n)"
+query:
+  SELECT id FROM sv
+expect:
+  columns: id INT64
+  ["2"]
+  ["3"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: relation "sv" does not exist
+
+case drop_synonym_under_view
+ddl:
+  ALTER TABLE singers ADD SYNONYM syn_alias;
+  CREATE VIEW sv SQL SECURITY INVOKER AS SELECT syn_alias.id FROM syn_alias
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error analyzing the definition of view `sv`: relation "syn_alias" does not exist
+ddl:
+  ALTER TABLE singers DROP SYNONYM syn_alias
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot alter TABLE `singers`. The new definition causes the definition of VIEW `sv` to become invalid with the following diagnostic message: Table not found: syn_alias [at 1:73]
+expect@spanner:
+  ok
+
+case view_with_cte
+ddl:
+  CREATE VIEW v10 SQL SECURITY INVOKER AS WITH x AS (SELECT id FROM singers) SELECT x.id FROM x
+expect:
+  error: INVALID_ARGUMENT
+  message: Error analyzing the definition of view `v10`: WITH clauses are unsupported in view definitions.
+expect@spanner:
+  same
+
+case view_with_nested_cte
+ddl:
+  CREATE VIEW v11 SQL SECURITY INVOKER AS SELECT s.id FROM (WITH x AS (SELECT id FROM singers) SELECT x.id FROM x) s
+expect:
+  error: INVALID_ARGUMENT
+  message: Error analyzing the definition of view `v11`: WITH expressions in subqueries are not supported
+expect@spanner:
+  same
+
+case rename_table_under_view
+ddl:
+  CREATE TABLE r1 (id bigint PRIMARY KEY, v bigint);
+  CREATE VIEW rv SQL SECURITY INVOKER AS SELECT r1.id FROM r1
+ddl:
+  ALTER TABLE r1 RENAME TO r1b
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot alter TABLE `r1b`. The new definition causes the definition of VIEW `rv` to become invalid with the following diagnostic message: Table not found: r1 [at 1:66]
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot rename r1. Tables with dependent functions/views cannot be renamed.
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying(100),\n  score bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE r1 (\n  id bigint NOT NULL,\n  v bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE VIEW rv WITH (security_invoker) AS SELECT id FROM r1"
+expect@spanner:
+  statements:
+  "CREATE TABLE r1 (\n  id bigint NOT NULL,\n  v bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying(100),\n  score bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE VIEW rv WITH (security_invoker) AS SELECT id FROM r1"
+
+case rename_other_table_with_view
+ddl:
+  CREATE TABLE r1 (id bigint PRIMARY KEY, v bigint);
+  CREATE VIEW rv SQL SECURITY INVOKER AS SELECT singers.id FROM singers
+ddl:
+  ALTER TABLE r1 RENAME TO r1b
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying(100),\n  score bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE r1b (\n  id bigint NOT NULL,\n  v bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE VIEW rv WITH (security_invoker) AS SELECT id FROM singers"
+expect@spanner:
+  statements:
+  "CREATE TABLE r1b (\n  id bigint NOT NULL,\n  v bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying(100),\n  score bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE VIEW rv WITH (security_invoker) AS SELECT id FROM singers"
+
+case rename_table_under_view_with_synonym
+ddl:
+  CREATE TABLE r1 (id bigint PRIMARY KEY, v bigint);
+  CREATE VIEW rv SQL SECURITY INVOKER AS SELECT r1.id FROM r1
+ddl:
+  ALTER TABLE r1 RENAME WITH SYNONYM TO r1b
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot rename r1. Tables with dependent functions/views cannot be renamed.
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying(100),\n  score bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE r1b (\n  id bigint NOT NULL,\n  v bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE VIEW rv WITH (security_invoker) AS SELECT id FROM r1"
+expect@spanner:
+  statements:
+  "CREATE TABLE r1 (\n  id bigint NOT NULL,\n  v bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying(100),\n  score bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE VIEW rv WITH (security_invoker) AS SELECT id FROM r1"
+
+case rename_table_under_view_on_synonym
+ddl:
+  CREATE TABLE r1 (id bigint PRIMARY KEY, v bigint);
+  ALTER TABLE r1 ADD SYNONYM r1s;
+  CREATE VIEW rv SQL SECURITY INVOKER AS SELECT r1s.id FROM r1s
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error analyzing the definition of view `rv`: relation "r1s" does not exist
+ddl:
+  ALTER TABLE r1 RENAME TO r1b
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying(100),\n  score bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE r1b (\n  id bigint NOT NULL,\n  v bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE VIEW rv WITH (security_invoker) AS SELECT id FROM r1s"
+expect@spanner:
+  statements:
+  "CREATE TABLE r1b (\n  id bigint NOT NULL,\n  v bigint,\n  PRIMARY KEY(id),\n  SYNONYM(r1s)\n)"
+  "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying(100),\n  score bigint,\n  PRIMARY KEY(id)\n)"
+
+case rename_with_synonym_existing_synonym
+ddl:
+  CREATE TABLE syn (id bigint PRIMARY KEY);
+  ALTER TABLE syn ADD SYNONYM syn_alias
+ddl:
+  ALTER TABLE syn RENAME WITH SYNONYM TO syn2
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot alter synonym syn in table syn2. The existing synonym must be dropped first.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot add a synonym syn2 for syn. A synonym already exists for this table.
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying(100),\n  score bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE syn (\n  id bigint NOT NULL,\n  PRIMARY KEY(id)\n)"
+expect@spanner:
+  statements:
+  "CREATE TABLE singers (\n  id bigint NOT NULL,\n  name character varying(100),\n  score bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE syn (\n  id bigint NOT NULL,\n  PRIMARY KEY(id),\n  SYNONYM(syn_alias)\n)"

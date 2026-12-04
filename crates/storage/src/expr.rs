@@ -59,6 +59,17 @@ pub trait ExprEvaluator: Send + Sync {
         Ok(())
     }
 
+    /// Checks the views that read the view `name` after `CREATE OR REPLACE` took `before` to
+    /// `after`, where the view's own query is already checked (a PostgreSQL database's).
+    fn check_replaced_view(
+        &self,
+        _before: &Arc<spanbolt_ddl::Schema>,
+        _after: &Arc<spanbolt_ddl::Schema>,
+        _name: &str,
+    ) -> Result<()> {
+        Ok(())
+    }
+
     /// Checks the property graph `name` of `schema` when DDL creates or replaces it, and returns
     /// the definition to keep for it: Cloud Spanner's printed form, `PROPERTIES ALL COLUMNS`
     /// written out as the columns there are now.
@@ -105,8 +116,19 @@ pub enum SchemaChange {
     DropTable(String),
     DropView(String),
     ReplaceView(String),
-    DropColumn { table: String, column: String },
-    AlterColumn { table: String, column: String },
+    DropColumn {
+        table: String,
+        column: String,
+    },
+    AlterColumn {
+        table: String,
+        column: String,
+    },
+    /// The table now named `table` no longer answers to `name`: a rename, or a dropped synonym.
+    TableNameGone {
+        table: String,
+        name: String,
+    },
 }
 
 /// Where a schema expression appears.

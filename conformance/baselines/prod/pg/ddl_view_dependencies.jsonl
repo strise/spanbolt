@@ -1,0 +1,14 @@
+{"name":"pg/ddl_view_dependencies/drop_synonym_under_view","status":"pass"}
+{"name":"pg/ddl_view_dependencies/drop_view_under_view","status":"pass"}
+{"name":"pg/ddl_view_dependencies/rename_other_table_with_view","status":"pass"}
+{"name":"pg/ddl_view_dependencies/rename_table_under_view","status":"pass"}
+{"name":"pg/ddl_view_dependencies/rename_table_under_view_on_synonym","status":"pass"}
+{"name":"pg/ddl_view_dependencies/rename_table_under_view_with_synonym","status":"pass"}
+{"name":"pg/ddl_view_dependencies/rename_with_synonym_existing_synonym","status":"pass"}
+{"name":"pg/ddl_view_dependencies/replace_view_under_view","status":"pass"}
+{"name":"pg/ddl_view_dependencies/view_over_synonym","status":"pass"}
+{"name":"pg/ddl_view_dependencies/view_over_view","status":"pass"}
+{"name":"pg/ddl_view_dependencies/view_over_view_same_batch","status":"pass"}
+{"name":"pg/ddl_view_dependencies/view_over_view_unknown_column","status":"pass"}
+{"name":"pg/ddl_view_dependencies/view_with_cte","status":"pass"}
+{"name":"pg/ddl_view_dependencies/view_with_nested_cte","status":"pass"}

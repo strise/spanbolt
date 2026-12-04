@@ -269,7 +269,10 @@ fn a_load_restores_the_log_within_retention() {
         let loaded = Database::at_version(clock, v).with_change_log(image);
         let log = loaded.changes().read();
         assert_eq!(log.since(), since);
-        log.between(since, t2).iter().map(|c| c.ts).collect::<Vec<_>>()
+        log.between(since, t2)
+            .iter()
+            .map(|c| c.ts)
+            .collect::<Vec<_>>()
     };
     let day = 86_400_000_000_000i128;
     assert_eq!(load_at(t2), [t1, t2]);

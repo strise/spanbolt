@@ -1,0 +1,794 @@
+# Error paths of casts to and from jsonb, text, numeric, float, timestamp and date, and of to_char
+# (#266, follow-up to #230): literals, which PostgreSQL's analyzer may fold, and values read from a
+# table, which are cast while the query runs.
+dialect: postgresql
+schema:
+  CREATE TABLE ce_vals (
+    id bigint NOT NULL,
+    txt character varying,
+    f double precision,
+    r real,
+    n numeric,
+    j jsonb,
+    PRIMARY KEY (id)
+  )
+insert ce_vals cols=id,txt,f,r,n,j:
+  [1, "abc", "NaN", "NaN", "NaN", "{\"a\": 1}"]
+  [2, "", "Infinity", "Infinity", "1e20", "[1]"]
+  [3, "9223372036854775808", 1e300, 3e38, "123.456", "\"s\""]
+  [4, " 12 ", -0.5, -0.5, "-0.5", "true"]
+  [5, "1.5", 2.5, 2.5, "99999999999999999999999", "1e30"]
+  [6, "{\"a\":", null, null, null, "null"]
+  [7, "2021-02-30", null, null, null, "12.7"]
+  [8, "10000-01-01", null, null, null, "1e400"]
+  [9, "1e400", null, null, null, "-9223372036854775809"]
+  [10, "[1, 2,]", null, null, null, "1e40"]
+
+# text to jsonb
+
+case text_to_jsonb_literal
+query:
+  SELECT '{"a":'::jsonb
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid input syntax for type json Detail: The input string ended unexpectedly. Context Message: JSON data, line 1: {"a":
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid input syntax for type json\nDetail: The input string ended unexpectedly.\nContext Message: JSON data, line 1: {\"a\":
+
+case text_to_jsonb_column
+query:
+  SELECT txt::jsonb FROM ce_vals WHERE id = 6
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing user input JSON : [json.exception.parse_error.101] parse error at line 1, column 6: syntax error while parsing value - unexpected end of input; expected '[', '{', or a literal
+expect@spanner:
+  same
+
+case text_to_jsonb_trailing_comma
+query:
+  SELECT txt::jsonb FROM ce_vals WHERE id = 10
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing user input JSON : [json.exception.parse_error.101] parse error at line 1, column 7: syntax error while parsing value - unexpected ']'; expected '[', '{', or a literal
+expect@spanner:
+  same
+
+case text_to_jsonb_empty
+query:
+  SELECT txt::jsonb FROM ce_vals WHERE id = 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing user input JSON : [json.exception.parse_error.101] parse error at line 1, column 1: attempting to parse an empty input; check that your input string or stream contains the expected JSON
+expect@spanner:
+  same
+
+case text_to_jsonb_nul
+query:
+  SELECT '"a\u0000b"'::jsonb
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] unsupported Unicode escape sequence Detail: \u0000 cannot be converted to text. Context Message: JSON data, line 1: "a\u0000...
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: [ERROR] unsupported Unicode escape sequence\nDetail: \\u0000 cannot be converted to text.\nContext Message: JSON data, line 1: \"a\\u0000...
+
+case text_to_jsonb_number_too_large
+query:
+  SELECT (repeat('9', 5000))::jsonb
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing user input JSON : [json.exception.out_of_range.406] number overflow parsing '999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999...
+expect@spanner:
+  same
+
+case text_to_jsonb_deep
+query:
+  SELECT (repeat('[', 1001) || repeat(']', 1001))::jsonb
+expect:
+  columns: jsonb PG_JSONB
+  ["[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]"]
+expect@spanner:
+  same
+
+# jsonb to other types
+
+case jsonb_to_bigint_object
+query:
+  SELECT j::bigint FROM ce_vals WHERE id = 1
+expect:
+  error: INVALID_ARGUMENT
+  message: cannot cast jsonb object to type bigint
+expect@spanner:
+  same
+
+case jsonb_to_bigint_string
+query:
+  SELECT j::bigint FROM ce_vals WHERE id = 3
+expect:
+  error: INVALID_ARGUMENT
+  message: cannot cast jsonb string to type bigint
+expect@spanner:
+  same
+
+case jsonb_to_bigint_bool
+query:
+  SELECT j::bigint FROM ce_vals WHERE id = 4
+expect:
+  error: INVALID_ARGUMENT
+  message: cannot cast jsonb boolean to type bigint
+expect@spanner:
+  same
+
+case jsonb_to_bigint_null
+query:
+  SELECT j::bigint FROM ce_vals WHERE id = 6
+expect:
+  error: INVALID_ARGUMENT
+  message: cannot cast jsonb null to type bigint
+expect@spanner:
+  same
+
+case jsonb_to_bigint_overflow
+query:
+  SELECT j::bigint FROM ce_vals WHERE id = 5
+expect:
+  error: OUT_OF_RANGE
+  message: bigint out of range
+expect@spanner:
+  same
+
+case jsonb_to_bigint_negative_overflow
+query:
+  SELECT j::bigint FROM ce_vals WHERE id = 9
+expect:
+  error: OUT_OF_RANGE
+  message: bigint out of range
+expect@spanner:
+  same
+
+case jsonb_to_bigint_rounds
+query:
+  SELECT j::bigint FROM ce_vals WHERE id = 7
+expect:
+  columns: j INT64
+  ["13"]
+expect@spanner:
+  same
+
+case jsonb_to_numeric_array
+query:
+  SELECT j::numeric FROM ce_vals WHERE id = 2
+expect:
+  error: INVALID_ARGUMENT
+  message: No cast found from PG.JSONB to PG.NUMERIC
+expect@spanner:
+  same
+
+case jsonb_to_numeric_overflow
+query:
+  SELECT j::numeric FROM ce_vals WHERE id = 8
+expect:
+  error: INVALID_ARGUMENT
+  message: No cast found from PG.JSONB to PG.NUMERIC
+expect@spanner:
+  same
+
+case jsonb_to_double_overflow
+query:
+  SELECT j::float8 FROM ce_vals WHERE id = 8
+expect:
+  error: OUT_OF_RANGE
+  message: "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000" is out of range for type double precision
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000" is out of range for type double precision
+
+case jsonb_to_real_overflow
+query:
+  SELECT j::real FROM ce_vals WHERE id = 10
+expect:
+  error: OUT_OF_RANGE
+  message: "10000000000000000000000000000000000000000" is out of range for type real
+expect@spanner:
+  same
+
+case jsonb_to_double_string
+query:
+  SELECT j::float8 FROM ce_vals WHERE id = 3
+expect:
+  error: INVALID_ARGUMENT
+  message: cannot cast jsonb string to type double precision
+expect@spanner:
+  same
+
+case jsonb_to_boolean_number
+query:
+  SELECT j::boolean FROM ce_vals WHERE id = 7
+expect:
+  error: INVALID_ARGUMENT
+  message: cannot cast jsonb numeric to type boolean
+expect@spanner:
+  same
+
+case jsonb_to_boolean_null
+query:
+  SELECT j::boolean FROM ce_vals WHERE id = 6
+expect:
+  error: INVALID_ARGUMENT
+  message: cannot cast jsonb null to type boolean
+expect@spanner:
+  same
+
+case jsonb_to_text
+query:
+  SELECT j::text FROM ce_vals WHERE id IN (3, 6) ORDER BY id
+expect:
+  columns: j STRING
+  ["\"s\""]
+  ["null"]
+expect@spanner:
+  same
+
+# text to bigint
+
+case text_to_bigint_literal
+query:
+  SELECT 'abc'::bigint
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid input syntax for type bigint: "abc"
+expect@spanner:
+  same
+
+case text_to_bigint_column
+query:
+  SELECT txt::bigint FROM ce_vals WHERE id = 1
+expect:
+  error: OUT_OF_RANGE
+  message: Bad int64 value: abc
+expect@spanner:
+  same
+
+case text_to_bigint_empty
+query:
+  SELECT txt::bigint FROM ce_vals WHERE id = 2
+expect:
+  error: OUT_OF_RANGE
+  message: Bad int64 value:
+expect@spanner:
+  same
+
+case text_to_bigint_overflow
+query:
+  SELECT txt::bigint FROM ce_vals WHERE id = 3
+expect:
+  error: OUT_OF_RANGE
+  message: Bad int64 value: 9223372036854775808
+expect@spanner:
+  same
+
+case text_to_bigint_spaces
+query:
+  SELECT txt::bigint FROM ce_vals WHERE id = 4
+expect:
+  columns: txt INT64
+  ["12"]
+expect@spanner:
+  same
+
+case text_to_bigint_fraction
+query:
+  SELECT txt::bigint FROM ce_vals WHERE id = 5
+expect:
+  error: OUT_OF_RANGE
+  message: Bad int64 value: 1.5
+expect@spanner:
+  same
+
+case text_to_integer_overflow
+query:
+  SELECT '99999999999'::integer
+expect:
+  columns: int8 INT64
+  ["99999999999"]
+expect@spanner:
+  same
+
+# text to float
+
+case text_to_double_literal
+query:
+  SELECT 'abc'::float8
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid input syntax for type double precision: "abc"
+expect@spanner:
+  same
+
+case text_to_double_column
+query:
+  SELECT txt::float8 FROM ce_vals WHERE id = 1
+expect:
+  error: OUT_OF_RANGE
+  message: Bad double value: abc
+expect@spanner:
+  same
+
+case text_to_double_overflow
+query:
+  SELECT txt::float8 FROM ce_vals WHERE id = 9
+expect:
+  columns: txt FLOAT64
+  ["Infinity"]
+expect@spanner:
+  same
+
+case text_to_real_overflow
+query:
+  SELECT txt::real FROM ce_vals WHERE id = 9
+expect:
+  columns: txt FLOAT32
+  ["Infinity"]
+expect@spanner:
+  same
+
+case text_to_real_literal
+query:
+  SELECT '1e40'::real
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] "1e40" is out of range for type real
+expect@spanner:
+  same
+
+# text to numeric
+
+case text_to_numeric_column
+query:
+  SELECT txt::numeric FROM ce_vals WHERE id = 1
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid input syntax for type numeric: "abc"
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: invalidCharacter a found in abc
+
+case text_to_numeric_empty
+query:
+  SELECT txt::numeric FROM ce_vals WHERE id = 2
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid input syntax for type numeric: ""
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: NUMERIC string is empty
+
+case text_to_numeric_overflow
+query:
+  SELECT txt::numeric FROM ce_vals WHERE id = 9
+expect:
+  columns: txt PG_NUMERIC
+  ["10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"]
+expect@spanner:
+  same
+
+case text_to_numeric_typmod
+query:
+  SELECT txt::numeric(3, 1) FROM ce_vals WHERE id = 3
+expect:
+  error: OUT_OF_RANGE
+  message: [ERROR] numeric field overflow Detail: A field with precision 3, scale 1 must round to an absolute value less than 10^2.
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: A field with precision 3, scale 1 must round to an absolute value less than 10^2
+
+# text to boolean, bytea
+
+case text_to_boolean_literal
+query:
+  SELECT 'maybe'::boolean
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid input syntax for type boolean: "maybe"
+expect@spanner:
+  same
+
+case text_to_boolean_column
+query:
+  SELECT txt::boolean FROM ce_vals WHERE id = 1
+expect:
+  error: OUT_OF_RANGE
+  message: Bad bool value: abc
+expect@spanner:
+  same
+
+case text_to_bytea_bad_hex
+query:
+  SELECT '\xZZ'::bytea
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid hexadecimal digit: "Z"
+expect@spanner:
+  same
+
+# text to date and timestamptz
+
+case text_to_date_literal
+query:
+  SELECT 'abc'::date
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid input syntax for type date: "abc"
+expect@spanner:
+  same
+
+case text_to_date_column
+query:
+  SELECT txt::date FROM ce_vals WHERE id = 1
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid input syntax for type date: "abc"
+expect@spanner:
+  same
+
+case text_to_date_invalid_day
+query:
+  SELECT txt::date FROM ce_vals WHERE id = 7
+expect:
+  error: INVALID_ARGUMENT
+  message: Date is out of supported range
+expect@spanner:
+  same
+
+case text_to_date_out_of_range
+query:
+  SELECT txt::date FROM ce_vals WHERE id = 8
+expect:
+  error: INVALID_ARGUMENT
+  message: Date is out of supported range
+expect@spanner:
+  same
+
+case text_to_date_infinity
+query:
+  SELECT 'infinity'::date
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] infinity and -infinity are not supported
+expect@spanner:
+  same
+
+case text_to_timestamptz_literal
+query:
+  SELECT 'abc'::timestamptz
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid input syntax for type timestamp with time zone: "abc"
+expect@spanner:
+  same
+
+case text_to_timestamptz_column
+query:
+  SELECT txt::timestamptz FROM ce_vals WHERE id = 1
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid input syntax for type timestamp with time zone: "abc"
+expect@spanner:
+  same
+
+case text_to_timestamptz_invalid_day
+query:
+  SELECT txt::timestamptz FROM ce_vals WHERE id = 7
+expect:
+  error: INVALID_ARGUMENT
+  message: Timestamp is out of supported range
+expect@spanner:
+  same
+
+case text_to_timestamptz_out_of_range
+query:
+  SELECT txt::timestamptz FROM ce_vals WHERE id = 8
+expect:
+  error: INVALID_ARGUMENT
+  message: Timestamp is out of supported range
+expect@spanner:
+  same
+
+case text_to_timestamptz_infinity
+query:
+  SELECT 'infinity'::timestamptz
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] infinity and -infinity are not supported
+expect@spanner:
+  same
+
+case text_to_interval
+query:
+  SELECT 'abc'::interval
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid input syntax for type interval: "abc"
+expect@spanner:
+  same
+
+# numeric to other types
+
+case numeric_to_bigint_nan
+query:
+  SELECT n::bigint FROM ce_vals WHERE id = 1
+expect:
+  error: OUT_OF_RANGE
+  message: [ERROR] cannot convert NaN to bigint
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Cannot cast from NaN
+
+case numeric_to_bigint_overflow
+query:
+  SELECT n::bigint FROM ce_vals WHERE id = 5
+expect:
+  error: OUT_OF_RANGE
+  message: [ERROR] bigint out of range
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Cannot cast to INT64 from 99999999999999999999999
+
+case numeric_to_double_overflow
+query:
+  SELECT ('1' || repeat('0', 400))::numeric::float8
+expect:
+  error: OUT_OF_RANGE
+  message: Cannot cast to double from 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+expect@spanner:
+  same
+
+case numeric_to_real_overflow
+query:
+  SELECT n::real * 1e30::real FROM ce_vals WHERE id = 2
+expect:
+  error: OUT_OF_RANGE
+  message: float overflow: 1e+20 * 1e+30
+expect@spanner:
+  same
+
+case numeric_typmod_overflow
+query:
+  SELECT n::numeric(5, 2) FROM ce_vals WHERE id = 2
+expect:
+  error: OUT_OF_RANGE
+  message: [ERROR] numeric field overflow Detail: A field with precision 5, scale 2 must round to an absolute value less than 10^3.
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: A field with precision 5, scale 2 must round to an absolute value less than 10^3
+
+# float to other types
+
+case double_to_bigint_nan
+query:
+  SELECT f::bigint FROM ce_vals WHERE id = 1
+expect:
+  error: OUT_OF_RANGE
+  message: Illegal conversion of non-finite floating point number to an integer: nan
+expect@spanner:
+  same
+
+case double_to_bigint_infinity
+query:
+  SELECT f::bigint FROM ce_vals WHERE id = 2
+expect:
+  error: OUT_OF_RANGE
+  message: Illegal conversion of non-finite floating point number to an integer: inf
+expect@spanner:
+  same
+
+case double_to_bigint_overflow
+query:
+  SELECT f::bigint FROM ce_vals WHERE id = 3
+expect:
+  error: OUT_OF_RANGE
+  message: int64 out of range: 1e+300
+expect@spanner:
+  same
+
+case double_to_bigint_rounds
+query:
+  SELECT f::bigint FROM ce_vals WHERE id IN (4, 5) ORDER BY id
+expect:
+  columns: f INT64
+  ["-1"]
+  ["3"]
+expect@spanner:
+  same
+
+case double_to_numeric_infinity
+query:
+  SELECT f::numeric FROM ce_vals WHERE id = 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot cast infinity to PG.NUMERIC
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Cannot cast infinity to PG.NUMERIC
+
+case double_to_numeric_nan
+query:
+  SELECT f::numeric FROM ce_vals WHERE id = 1
+expect:
+  columns: f PG_NUMERIC
+  ["NaN"]
+expect@spanner:
+  same
+
+case double_to_real_overflow
+query:
+  SELECT f::real FROM ce_vals WHERE id = 3
+expect:
+  error: OUT_OF_RANGE
+  message: float out of range: 1e+300
+expect@spanner:
+  same
+
+case real_to_bigint_nan
+query:
+  SELECT r::bigint FROM ce_vals WHERE id = 1
+expect:
+  error: OUT_OF_RANGE
+  message: Illegal conversion of non-finite floating point number to an integer: nan
+expect@spanner:
+  same
+
+case real_to_bigint_overflow
+query:
+  SELECT r::bigint FROM ce_vals WHERE id = 3
+expect:
+  error: OUT_OF_RANGE
+  message: int64 out of range: 3e+38
+expect@spanner:
+  same
+
+case double_to_text
+query:
+  SELECT f::text FROM ce_vals WHERE id IN (1, 2, 3) ORDER BY id
+expect:
+  columns: f STRING
+  ["nan"]
+  ["inf"]
+  ["1e+300"]
+expect@spanner:
+  same
+
+# to_char
+
+case to_char_two_decimal_points
+query:
+  SELECT to_char(n, '9.9.9') FROM ce_vals WHERE id = 3
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] multiple decimal points
+expect@spanner:
+  same
+
+case to_char_v_and_decimal_point
+query:
+  SELECT to_char(f, '9V9.9') FROM ce_vals WHERE id = 4
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] cannot use "V" and decimal point together
+expect@spanner:
+  same
+
+case to_char_s_twice
+query:
+  SELECT to_char(1, 'S9S')
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] cannot use "S" twice
+expect@spanner:
+  same
+
+case to_char_pr_and_s
+query:
+  SELECT to_char(n, 'S999PR') FROM ce_vals WHERE id = 4
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] cannot use "PR" and "S"/"PL"/"MI"/"SG" together
+expect@spanner:
+  same
+
+case to_char_eeee_not_last
+query:
+  SELECT to_char(n, '9EEEE9') FROM ce_vals WHERE id = 3
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] "EEEE" must be the last pattern used
+expect@spanner:
+  same
+
+case to_char_eeee_with_other
+query:
+  SELECT to_char(f, '9.9EEEEPR') FROM ce_vals WHERE id = 4
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] "EEEE" must be the last pattern used
+expect@spanner:
+  same
+
+case to_char_bigint_v_decimal
+query:
+  SELECT to_char(12::bigint, '99V9.9')
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] cannot use "V" and decimal point together
+expect@spanner:
+  same
+
+case to_char_timestamp_bad_format
+query:
+  SELECT to_char('2021-01-01'::timestamptz, 'FMFMFM')
+expect:
+  columns: to_char STRING
+  ["FM"]
+expect@spanner:
+  same
+
+case to_char_null_format
+query:
+  SELECT to_char(n, NULL) FROM ce_vals WHERE id = 3
+expect:
+  columns: to_char STRING
+  [null]
+expect@spanner:
+  same
+
+case to_char_nan_and_infinity
+query:
+  SELECT to_char(f, '999.9'), to_char(n, '999.9') FROM ce_vals WHERE id IN (1, 2) ORDER BY id
+expect:
+  columns: to_char STRING, to_char STRING
+  [" NaN"," NaN"]
+  [" ###.#"," ###.#"]
+expect@spanner:
+  same
+
+# text to jsonb: number limits (the emulator parses numbers into a long double, then allows 4932
+# digits before the point)
+
+case text_to_jsonb_exponent
+query:
+  SELECT txt::jsonb FROM ce_vals WHERE id = 9
+expect:
+  columns: txt PG_JSONB
+  ["10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"]
+expect@spanner:
+  same
+
+case text_to_jsonb_whole_digits
+query:
+  SELECT ('1' || repeat('0', 4932))::jsonb
+expect:
+  error: INVALID_ARGUMENT
+  message: Invalid NUMERIC value: whole component of NUMERIC 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000...
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: whole component of NUMERIC 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000...
+
+case text_to_jsonb_exponent_whole_digits
+query:
+  SELECT ('1.1e' || '4932')::jsonb
+expect:
+  error: INVALID_ARGUMENT
+  message: Invalid NUMERIC value: whole component of NUMERIC 1.1e4932 too large
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: whole component of NUMERIC 1.1e4932 too large
+
+case text_to_jsonb_exponent_overflow
+query:
+  SELECT ('2e' || '4932')::jsonb
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing user input JSON : [json.exception.out_of_range.406] number overflow parsing '2e4932'
+expect@spanner:
+  same

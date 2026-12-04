@@ -553,29 +553,54 @@ fn evaluator(sig: &Sig) -> Option<ScalarFn> {
             .iter()
             .map(crate::literal::to_proto)
             .collect::<Result<Vec<_>>>()?;
-        let out = function.call(args).map_err(|mut e| {
-            if !compat {
-                e.message = production_message(&name, &e.message);
+        let out = match function.call(args) {
+            Ok(out) => out,
+            Err(e) if compat => return Err(shim_error(e)),
+            Err(e) => {
+                let e = shim_error(e);
+                return match production_outcome(&name, e.code, &e.message) {
+                    Production::Error(code, message) => Err(Error::new(code, message)),
+                    Production::Null => Ok(Value::Null),
+                };
             }
-            shim_error(e)
-        })?;
+        };
         crate::literal::value(Some(&out), &ret)
     }))
 }
 
-/// Cloud Spanner's wording of a PostgreSQL error where it differs from the emulator's: numeric
-/// arithmetic reports its own errors, and a multi-line ereport (with a detail or hint) comes back
-/// C-escaped.
-fn production_message(name: &str, message: &str) -> String {
+/// What Cloud Spanner answers where the emulator's evaluator fails.
+#[derive(Debug, PartialEq)]
+enum Production {
+    Error(Code, String),
+    Null,
+}
+
+/// Cloud Spanner's answer for a call the emulator's evaluator `name` fails with `code` and
+/// `message`, recorded against production (`conformance/cases/pg/jsonb_errors.case`,
+/// `numeric_*`, `to_timestamp*`). Every production difference of an evaluator error is here:
+/// - numeric arithmetic reports Spanner's own errors, without PostgreSQL's `[ERROR]` prefix;
+/// - jsonb_build_object says JSON, not JSONB, of a NULL key;
+/// - jsonb_object_keys of an array or scalar is OUT_OF_RANGE, not INVALID_ARGUMENT;
+/// - `jsonb -> n` with `n` beyond int32 is NULL, like any index past the end, not an error;
+/// - a multi-line ereport (with a detail or hint) comes back C-escaped.
+fn production_outcome(name: &str, code: Code, message: &str) -> Production {
     let arithmetic = matches!(
         name,
         "$add" | "$subtract" | "$multiply" | "$divide" | "$unary_minus" | "mod"
     );
+    let error = |code, m: &str| Production::Error(code, m.to_string());
     match message {
-        "[ERROR] division by zero" if name == "mod" => "Attempting to mod by 0.".to_string(),
-        "[ERROR] division by zero" if arithmetic => "Attempting to divide by 0.".to_string(),
-        m if arithmetic && m.starts_with("[ERROR] ") => m["[ERROR] ".len()..].to_string(),
-        m => crate::pg_query::prod_multiline(m),
+        "[ERROR] division by zero" if name == "mod" => error(code, "Attempting to mod by 0."),
+        "[ERROR] division by zero" if arithmetic => error(code, "Attempting to divide by 0."),
+        m if arithmetic && m.starts_with("[ERROR] ") => error(code, &m["[ERROR] ".len()..]),
+        "JSONB key must not be null" if name == "pg.jsonb_build_object" => {
+            error(code, "JSON key must not be null")
+        }
+        m if m.starts_with("cannot call jsonb_object_keys on ") => error(Code::OutOfRange, m),
+        m if name == "$subscript" && m.starts_with("element overflow, it must be within ") => {
+            Production::Null
+        }
+        m => error(code, &crate::pg_query::prod_multiline(m)),
     }
 }
 
@@ -790,8 +815,14 @@ fn jsonb(s: &str) -> Result<String> {
         pg_jsonb::ParseError::NulCharacter => Error::invalid_argument(
             "unsupported Unicode escape sequence \n DETAIL: \\u0000 cannot be converted to text.",
         ),
-        pg_jsonb::ParseError::NumberTooLarge => Error::invalid_argument(format!(
-            "Error parsing user input JSON : number out of range: {s}"
+        pg_jsonb::ParseError::NumberOverflow(n) => {
+            Error::invalid_argument(spanner_message(format!(
+                "Error parsing user input JSON : [json.exception.out_of_range.406] number \
+                 overflow parsing '{n}'"
+            )))
+        }
+        pg_jsonb::ParseError::NumberTooLarge(n) => Error::invalid_argument(spanner_message(
+            format!("Invalid NUMERIC value: whole component of NUMERIC {n} too large"),
         )),
         pg_jsonb::ParseError::Syntax => Error::invalid_argument(format!(
             "Error parsing user input JSON : {}",
@@ -799,6 +830,19 @@ fn jsonb(s: &str) -> Result<String> {
                 .unwrap_or_else(|| format!("syntax error while parsing value: {s}"))
         )),
     })
+}
+
+/// Spanner cuts an error message longer than 1024 bytes to its first 1021 and `...`.
+fn spanner_message(mut m: String) -> String {
+    if m.len() > 1024 {
+        let mut end = 1021;
+        while !m.is_char_boundary(end) {
+            end -= 1;
+        }
+        m.truncate(end);
+        m.push_str("...");
+    }
+    m
 }
 
 /// `GetPgJsonbCastErrorMessage`.
@@ -846,17 +890,41 @@ fn jsonb_to_float(j: &str, max_len: usize, ty: &str) -> Result<f64> {
     };
     match x {
         Ok(x) if x.is_finite() => Ok(x),
-        _ => {
-            let (shown, more) = if input.len() > 1000 {
-                (&input[..1000], "...")
-            } else {
-                (input, "")
-            };
-            Err(Error::new(
-                Code::OutOfRange,
-                format!("\"{shown}{more}\" is out of range for type {ty}"),
-            ))
+        _ => Err(float_out_of_range(input, ty)),
+    }
+}
+
+fn float_out_of_range(input: &str, ty: &str) -> Error {
+    let (shown, more) = if input.len() > 1000 {
+        (&input[..1000], "...")
+    } else {
+        (input, "")
+    };
+    Error::new(
+        Code::OutOfRange,
+        format!("\"{shown}{more}\" is out of range for type {ty}"),
+    )
+}
+
+/// Cloud Spanner's error for a CAST of `v` to `to` that failed with the emulator's `e`, recorded
+/// against production (`conformance/cases/pg/cast_errors.case`): a jsonb number beyond the float
+/// type is quoted whole, where the emulator quotes the characters it parsed, and a jsonb number
+/// with too many digits before the point is OUT_OF_RANGE, not INVALID_ARGUMENT.
+pub fn production_cast_error(e: Error, v: &Value, to: &Type) -> Error {
+    match (v, to) {
+        (Value::String(_), Type::PgJsonb)
+            if e.message
+                .starts_with("Invalid NUMERIC value: whole component of NUMERIC ") =>
+        {
+            Error::new(Code::OutOfRange, e.message)
         }
+        (Value::PgJsonb(j), Type::Float64) if e.code == Code::OutOfRange => {
+            float_out_of_range(j, "double precision")
+        }
+        (Value::PgJsonb(j), Type::Float32) if e.code == Code::OutOfRange => {
+            float_out_of_range(j, "real")
+        }
+        _ => e,
     }
 }
 
@@ -1031,7 +1099,45 @@ mod tests {
 
 #[cfg(test)]
 mod production_tests {
-    use super::{production_message, quote_identifier};
+    use super::{Code, Production, production_outcome, quote_identifier};
+
+    fn production_message(name: &str, message: &str) -> String {
+        match production_outcome(name, Code::InvalidArgument, message) {
+            Production::Error(_, m) => m,
+            Production::Null => panic!("{name}: {message} is NULL in production"),
+        }
+    }
+
+    #[test]
+    fn production_jsonb_outcomes() {
+        assert_eq!(
+            production_outcome(
+                "pg.jsonb_build_object",
+                Code::InvalidArgument,
+                "JSONB key must not be null"
+            ),
+            Production::Error(Code::InvalidArgument, "JSON key must not be null".into())
+        );
+        assert_eq!(
+            production_outcome(
+                "pg.jsonb_object_keys",
+                Code::InvalidArgument,
+                "cannot call jsonb_object_keys on an array"
+            ),
+            Production::Error(
+                Code::OutOfRange,
+                "cannot call jsonb_object_keys on an array".into()
+            )
+        );
+        assert_eq!(
+            production_outcome(
+                "$subscript",
+                Code::InvalidArgument,
+                "element overflow, it must be within -2147483648 and 2147483647"
+            ),
+            Production::Null
+        );
+    }
 
     #[test]
     fn production_wording() {

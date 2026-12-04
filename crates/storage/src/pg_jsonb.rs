@@ -23,9 +23,14 @@ pub enum ParseError {
     Syntax,
     /// `\u0000` in a string or key.
     NulCharacter,
-    /// A number with more than [`MAX_WHOLE_DIGITS`] digits before the point.
-    NumberTooLarge,
+    /// A number beyond `long double`, which nlohmann parses numbers into: its text.
+    NumberOverflow(String),
+    /// A number with more than [`MAX_WHOLE_DIGITS`] digits before the point: its text.
+    NumberTooLarge(String),
 }
+
+/// The leading digits of `LDBL_MAX` (x86's 80-bit `long double`, 4933 whole digits).
+const LDBL_MAX_DIGITS: &str = "118973149535723176502";
 
 /// The normalised text of a jsonb document.
 pub fn normalize(s: &str) -> Result<String, ParseError> {
@@ -446,11 +451,19 @@ impl Parser<'_> {
                 return Ok(Node::Number(v.to_string()));
             }
         }
-        let n = PgNumeric::parse(text).map_err(|_| ParseError::NumberTooLarge)?;
+        let n = PgNumeric::parse(text).map_err(|_| ParseError::NumberOverflow(text.to_string()))?;
         let s = n.as_str();
         let whole = s.trim_start_matches('-').split('.').next().unwrap_or("");
+        let past_ldbl = |w: &str| {
+            w.len() > MAX_WHOLE_DIGITS + 1
+                || (w.len() == MAX_WHOLE_DIGITS + 1
+                    && w[..LDBL_MAX_DIGITS.len()] > *LDBL_MAX_DIGITS)
+        };
+        if past_ldbl(whole) {
+            return Err(ParseError::NumberOverflow(text.to_string()));
+        }
         if whole.len() > MAX_WHOLE_DIGITS {
-            return Err(ParseError::NumberTooLarge);
+            return Err(ParseError::NumberTooLarge(text.to_string()));
         }
         Ok(Node::Number(s.to_string()))
     }
@@ -620,7 +633,18 @@ mod tests {
         assert_eq!(normalize(r#""a\u0000""#), Err(ParseError::NulCharacter));
         assert_eq!(
             normalize(&format!("1{}.5", "0".repeat(MAX_WHOLE_DIGITS))),
-            Err(ParseError::NumberTooLarge)
+            Err(ParseError::NumberTooLarge(format!(
+                "1{}.5",
+                "0".repeat(MAX_WHOLE_DIGITS)
+            )))
+        );
+        assert_eq!(
+            normalize("2e4932"),
+            Err(ParseError::NumberOverflow("2e4932".into()))
+        );
+        assert_eq!(
+            normalize("1.1e4932"),
+            Err(ParseError::NumberTooLarge("1.1e4932".into()))
         );
         assert!(normalize(&format!("1{}.5", "0".repeat(MAX_WHOLE_DIGITS - 1))).is_ok());
     }

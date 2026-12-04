@@ -577,6 +577,20 @@ fn is_const(e: &AnyResolvedExprProto, ids: &[i64]) -> bool {
     }
 }
 
+/// A call whose value differs between evaluations, so never evaluated twice.
+fn volatile(e: &AnyResolvedExprProto) -> bool {
+    match e.node.as_ref() {
+        Some(E::ResolvedParameterNode(p)) => is_sequence_call(p),
+        Some(E::ResolvedCastNode(c)) => c.expr.as_deref().is_some_and(volatile),
+        Some(E::ResolvedGetStructFieldNode(g)) => g.expr.as_deref().is_some_and(volatile),
+        Some(E::ResolvedFunctionCallBaseNode(_)) => call_base(e).is_none_or(|b| {
+            matches!(fn_name(b), "rand" | "generate_uuid" | "new_uuid")
+                || b.argument_list.iter().any(volatile)
+        }),
+        _ => false,
+    }
+}
+
 /// True when every column `e` references is in `ids` (and `e` is a simple expression).
 fn refs_only(e: &AnyResolvedExprProto, ids: &[i64]) -> bool {
     match e.node.as_ref() {
@@ -1248,7 +1262,7 @@ impl<'c> Planner<'c> {
                 })
             }
             S::ResolvedJoinScanNode(j) => self.join(j, outer, sc.conj),
-            S::ResolvedArrayScanNode(a) => self.array_scan(a, outer),
+            S::ResolvedArrayScanNode(a) => self.array_scan(a, outer, sc.conj),
             S::ResolvedTvfscanNode(t) => self.tvf_scan(t, outer),
             S::ResolvedAggregateScanBaseNode(a) => match a.node.as_ref() {
                 Some(AggNode::ResolvedAggregateScanNode(x)) => {
@@ -2306,7 +2320,16 @@ impl<'c> Planner<'c> {
         }
     }
 
-    fn array_scan(&mut self, a: &ResolvedArrayScanProto, outer: &Scope) -> Result<Planned> {
+    /// `pushed`: conjuncts of filters above. Those over the input's columns alone narrow its key
+    /// ranges and filter its rows before the array expression runs, as GoogleSQL's reference
+    /// engine does: an expression that fails on some rows (`jsonb_object_keys` of an array) fails
+    /// only if a row that passes the filter reaches it.
+    fn array_scan(
+        &mut self,
+        a: &ResolvedArrayScanProto,
+        outer: &Scope,
+        pushed: Vec<&AnyResolvedExprProto>,
+    ) -> Result<Planned> {
         if let Some(b) = &a.parent {
             self.hint_rules.check(Node::ArrayScan, &b.hint_list)?;
         }
@@ -2314,7 +2337,31 @@ impl<'c> Planner<'c> {
             return Err(unimplemented("UNNEST of more than one array"));
         }
         let input = match a.input_scan.as_deref() {
-            Some(i) => Some(self.scan(i, outer)?),
+            Some(i) => {
+                let ids = scan_columns(i);
+                let to_input: Vec<&AnyResolvedExprProto> = pushed
+                    .into_iter()
+                    .filter(|c| refs_only(c, &ids) && !volatile(c))
+                    .collect();
+                let mut p = self.scan_with(
+                    i,
+                    outer,
+                    ScanCtx {
+                        conj: to_input.clone(),
+                    },
+                )?;
+                for c in to_input {
+                    let pred = self.expr(
+                        c,
+                        &Scope {
+                            cols: &p.layout,
+                            up: Some(outer),
+                        },
+                    )?;
+                    p.op = Box::new(Filter { input: p.op, pred });
+                }
+                Some(p)
+            }
             None => None,
         };
         let in_layout: Vec<i64> = input.as_ref().map(|p| p.layout.clone()).unwrap_or_default();
@@ -2694,12 +2741,16 @@ impl<'c> Planner<'c> {
                         r => r,
                     }));
                 }
+                let production = !self.opts.emulator_compat;
                 // Validate the cast pair at plan time where possible.
                 Arc::new(move |cx: &Cx, env: &Env| {
                     let v = x(cx, env)?;
                     match crate::cast::cast(&v, &from, &to) {
                         Ok(r) => Ok(r),
                         Err(e) if safe && e.code != Code::Unimplemented => Ok(Value::Null),
+                        Err(e) if production => {
+                            Err(crate::func_pg::production_cast_error(e, &v, &to))
+                        }
                         Err(e) => Err(e),
                     }
                 })

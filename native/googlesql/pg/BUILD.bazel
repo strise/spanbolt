@@ -1,1 +1,1 @@
-exports_files(["requirements.txt", "net_zstd.BUILD"])
+exports_files(["requirements.txt", "net_zstd.BUILD", "fmgr_builtins.txt"])

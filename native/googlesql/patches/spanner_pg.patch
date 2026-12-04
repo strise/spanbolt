@@ -93,6 +93,27 @@ diff -ruN -x _ a/third_party/spanner_pg/bootstrap_catalog/BUILD b/third_party/sp
  
          mv /tmp/bootstrap_catalog_info.h $(location bootstrap_catalog_info.h)
          mv /tmp/bootstrap_catalog_info.c $(location bootstrap_catalog_info.c)
+diff -ruN -x _ a/third_party/spanner_pg/bootstrap_catalog/gen_catalog_info.pl b/third_party/spanner_pg/bootstrap_catalog/gen_catalog_info.pl
+--- a/third_party/spanner_pg/bootstrap_catalog/gen_catalog_info.pl
++++ b/third_party/spanner_pg/bootstrap_catalog/gen_catalog_info.pl
+@@ -420,6 +420,7 @@
+ my $textprotofile = $output_path . 'bootstrap_catalog_textproto.h';
+ open my $textproto, '>', $textprotofile . $tmpext
+   or die "can't open $textprotofile$tmpext: $!";
++open my $textproto_unused, '>', File::Spec->devnull() or die "can't open the null device: $!";
+ 
+ # var for unused code
+ my $bki;
+@@ -470,6 +471,9 @@
+ # produce output, one catalog at a time
+ foreach my $catname (@catnames)
+ {
++	# spanbolt: bootstrap_catalog.cc reads only pg_proc's textproto. The others would be
++	# constructed at startup and never read, so they go to /dev/null.
++	my $textproto = $catname eq 'pg_proc' ? $textproto : $textproto_unused;
+ 	# Header forward declarations,
+ 	# enabling us to access compiled data for this catalog
+  	my $catalog = $catalogs{$catname};
 diff -ruN -x _ a/third_party/spanner_pg/catalog/BUILD b/third_party/spanner_pg/catalog/BUILD
 --- a/third_party/spanner_pg/catalog/BUILD
 +++ b/third_party/spanner_pg/catalog/BUILD
@@ -554,6 +575,66 @@ diff -ruN -x _ a/third_party/spanner_pg/src/backend/catalog/BUILD b/third_party/
      """,
      tools = [
          "genbki.pl",
+diff -ruN -x _ a/third_party/spanner_pg/src/backend/utils/BUILD b/third_party/spanner_pg/src/backend/utils/BUILD
+--- a/third_party/spanner_pg/src/backend/utils/BUILD
++++ b/third_party/spanner_pg/src/backend/utils/BUILD
+@@ -104,6 +104,8 @@
+         "//third_party/spanner_pg/src/backend/catalog:perl_utils",
+         "//third_party/spanner_pg/src/include:fmgr_datfiles",
+         "//third_party/spanner_pg/src/include:fmgr_dependencies",
++        # spanbolt: the builtins the shim keeps (pg/fmgr_builtins.py).
++        "@@//pg:fmgr_builtins.txt",
+     ],
+     outs = [
+         "fmgroids.h",
+@@ -117,6 +119,7 @@
+         perl \
+             -I $$(dirname $${PERL_LIBS[0]}) \
+             $(location Gen_fmgrtab.pl) \
++            --keep $(location @@//pg:fmgr_builtins.txt) \
+             -I $$(dirname $$(dirname $${FMGR_DATFILES[0]})) \
+             -o $$(dirname $(location fmgroids.h)) \
+             $${FMGR_DATFILES[@]}
+diff -ruN -x _ a/third_party/spanner_pg/src/backend/utils/Gen_fmgrtab.pl b/third_party/spanner_pg/src/backend/utils/Gen_fmgrtab.pl
+--- a/third_party/spanner_pg/src/backend/utils/Gen_fmgrtab.pl
++++ b/third_party/spanner_pg/src/backend/utils/Gen_fmgrtab.pl
+@@ -26,10 +26,25 @@
+ my $output_path = '';
+ my $include_path;
+ 
++# spanbolt: --keep FILE puts only the OIDs in FILE's first column in fmgr_builtins.
++my $keep_path;
++
+ GetOptions(
+ 	'output:s' => \$output_path,
+-	'include-path:s' => \$include_path) || usage();
++	'include-path:s' => \$include_path,
++	'keep:s' => \$keep_path) || usage();
+ 
++my %keep;
++if ($keep_path)
++{
++	open my $kfh, '<', $keep_path or die "can't open $keep_path: $!";
++	while (<$kfh>)
++	{
++		$keep{$1} = 1 if /^(\d+)\s/;
++	}
++	close $kfh;
++}
++
+ # Make sure output_path ends in a slash.
+ if ($output_path ne '' && substr($output_path, -1) ne '/')
+ {
+@@ -238,6 +253,9 @@
+ 	next if $s->{lang} ne 'internal';
+ 	# We do not need entries for aggregate functions
+ 	next if $s->{kind} eq 'a';
++	# spanbolt: the other builtins stay declared in fmgrprotos.h and fmgroids.h, but
++	# nothing references them, so the linker drops them and the backend code only they reach.
++	next if $keep_path && !$keep{ $s->{oid} };
+ 
+ 	print $tfh ",\n" if ($fmgr_count > 0);
+ 	print $tfh
 diff -ruN -x _ a/third_party/spanner_pg/src/include/pg_config.h b/third_party/spanner_pg/src/include/pg_config.h
 --- a/third_party/spanner_pg/src/include/pg_config.h
 +++ b/third_party/spanner_pg/src/include/pg_config.h

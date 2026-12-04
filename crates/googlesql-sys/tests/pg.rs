@@ -361,3 +361,68 @@ fn functions_evaluate_concurrently() {
         t.join().unwrap();
     }
 }
+
+/// The shim's fmgr table keeps only the builtins spanner_pg can reach
+/// (`native/googlesql/pg/fmgr_builtins.txt`); the rest of PostgreSQL's backend is linked out. A
+/// query naming one of the builtins it cut is the translator's UNIMPLEMENTED, as on Cloud Spanner,
+/// not a crash or an internal error. (`shim/pg_test.cc` calls cut builtins by OID.)
+#[test]
+fn builtins_linked_out_are_a_clean_error() {
+    let catalog = catalog();
+    for (sql, want) in [
+        (
+            "SELECT txid_current()",
+            "Postgres function txid_current() is not supported",
+        ),
+        (
+            "SELECT to_tsvector('a b')",
+            "Postgres function to_tsvector(text) is not supported",
+        ),
+        (
+            "SELECT pg_current_wal_lsn()",
+            "Postgres function pg_current_wal_lsn() is not supported",
+        ),
+        (
+            "SELECT pg_advisory_lock(1)",
+            "Postgres function pg_advisory_lock(bigint) is not supported",
+        ),
+        (
+            "SELECT pg_notify('c', 'p')",
+            "Postgres function pg_notify(text, text) is not supported",
+        ),
+        (
+            "SELECT pg_stat_get_numscans(1)",
+            "Postgres function pg_stat_get_numscans(oid) is not supported",
+        ),
+        (
+            "SELECT pg_get_viewdef(1)",
+            "Postgres function pg_get_viewdef(oid) is not supported",
+        ),
+        (
+            "SELECT ARRAY[1, 2] = ARRAY[1, 2]",
+            "Postgres function array_eq(bigint[], bigint[]) is not supported",
+        ),
+        (
+            "SELECT pg_relation_size('users')",
+            "The Postgres Type is not supported: regclass",
+        ),
+        (
+            "SELECT 'a'::tsvector",
+            "The Postgres Type is not supported: tsvector",
+        ),
+        (
+            "SELECT '(1,2)'::point",
+            "The Postgres Type is not supported: point",
+        ),
+    ] {
+        let err = catalog
+            .analyze_pg(sql, "")
+            .err()
+            .unwrap_or_else(|| panic!("{sql} analysed"));
+        assert_eq!(err.code, 12, "{sql}: {err}");
+        assert!(err.message.contains(want), "{sql}: {err}");
+    }
+    catalog
+        .analyze_pg("SELECT length('abc')", "")
+        .expect("a kept builtin");
+}

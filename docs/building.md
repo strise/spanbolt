@@ -144,7 +144,9 @@ bump them together when googlesql moves:
    `MapSpangresQueryErrorToSpannerError`.
 4. If googlesql changed, check whether `patches/googlesql_pg.patch` still applies and is still
    needed.
-5. `bazelisk test //:pg_test`, then bump `SHIM_VERSION` and build the archives as above. The archive's
+5. Regenerate `pg/fmgr_builtins.txt` (`python3 pg/fmgr_builtins.py` after a build; `PG.md`, "What
+   the shim links") and rebuild if it changed.
+6. `bazelisk test //:pg_test`, then bump `SHIM_VERSION` and build the archives as above. The archive's
    `MANIFEST` records `SPANNER_EMULATOR_VERSION`. Update the emulator version in
    `THIRD_PARTY_NOTICES.md`.
 

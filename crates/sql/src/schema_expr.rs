@@ -603,7 +603,8 @@ impl ExprEvaluator for SchemaExprs {
                 // Evaluating the literal checks it: a bad one fails as GoogleSQL's literal
                 // coercion does.
                 let nulls = vec![Value::Null; table.columns.len()];
-                let now = spanbolt_storage::Timestamp::system_now();
+                // A literal doesn't read the time.
+                let now = spanbolt_storage::Timestamp::from_micros(0);
                 let seq = spanbolt_storage::sequence::SeqCx::new(&self.state.schema, None);
                 return match self.eval(expr, table, &nulls, ty, now, &seq) {
                     Ok(_) => Ok(()),

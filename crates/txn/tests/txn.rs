@@ -297,8 +297,9 @@ fn mvcc_snapshots_and_stale_reads() {
     let t3 = commit(&ReadWriteTxn::new(db.clone()), &[put(&db, 1, "v3")])
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(t3 > future);
-    // Reads more than the version retention period (1h) in the past are rejected.
-    let stale = db.snapshot(TimestampBound::ExactStaleness(Duration::from_secs(3600)));
+    // Reads more than the version retention period (1h) in the past are rejected. Staleness
+    // counts back from the commit clock, which the read above pinned 10s ahead.
+    let stale = db.snapshot(TimestampBound::ExactStaleness(Duration::from_secs(3620)));
     assert!(matches!(stale, Err(e) if e.code == spanbolt_storage::Code::FailedPrecondition));
 }
 
@@ -413,7 +414,8 @@ fn injected_aborts_and_frozen_clock() {
     let b = commit(&ReadWriteTxn::new(db.clone()), &[put(&db, 2, "y")])
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(a.secs >= 2_000_000_000 && b > a);
-    assert_eq!(b.as_micros() - a.as_micros(), 1);
+    // Each commit takes one microsecond for the DEFAULTs its mutations fill in, then its own.
+    assert_eq!(b.as_micros() - a.as_micros(), 2);
 }
 
 #[test]
@@ -649,10 +651,10 @@ fn schema_change_abort_names_the_change() {
     let muts = [put(&db, 1, "x")];
     let ddl = "ALTER DATABASE db SET OPTIONS (version_retention_period = '2h')";
     let ts = db
-        .update_state(|s| {
+        .update_state(|s, now| {
             let mut sch = (*s.schema).clone();
             sch.version += 1;
-            Ok((s.with_schema(sch)?, ddl.to_string()))
+            Ok((s.with_schema_at(sch, now)?, ddl.to_string()))
         })
         .unwrap_or_else(|e| panic!("{e}"));
     let err = a.commit(&a.catalog(), &muts).err();
@@ -798,7 +800,8 @@ fn strong_read_timestamp_is_now_not_the_last_commit() {
     let stale = db
         .read_only(TimestampBound::ExactStaleness(Duration::from_secs(1)))
         .unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(stale.read_ts.as_micros(), later.as_micros() - 1_000_000);
+    // Staleness counts back from the commit clock, which that commit moved past the frozen time.
+    assert_eq!(stale.read_ts.as_micros(), next.as_micros() - 1_000_000);
 }
 
 #[test]

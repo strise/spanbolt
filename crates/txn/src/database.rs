@@ -159,6 +159,9 @@ pub struct CommitInput<'a> {
     /// How many leading `mutations` re-apply the transaction's DML, which counted towards the
     /// mutation limit statement by statement.
     pub dml_ops: usize,
+    /// The statement time each of those DML ops takes for its DEFAULTs (`Clock::statement_ts`);
+    /// ops past its end take the commit's.
+    pub dml_now: &'a [Timestamp],
     /// The sequence values the DML drew for DEFAULTs and identity columns when it ran, in order:
     /// re-applying it stores the same ones.
     pub drawn: &'a [i64],
@@ -331,7 +334,7 @@ impl Database {
     /// on independently.
     pub fn clone_database(&self) -> Database {
         let latest = self.latest();
-        let created = empty_at(&latest, self.clock.now().max(latest.ts));
+        let created = empty_at(&latest, self.clock.read_ts().max(latest.ts));
         // The clone's change log starts on the commit clock: its later commits are after it (#330).
         let since = self.clock.read_ts().max(created.ts);
         Database::with_created(self.clock.clone(), latest, created, since)
@@ -359,7 +362,8 @@ impl Database {
             TimestampBound::MinReadTimestamp(_) => Ok(self.latest()),
             TimestampBound::ReadTimestamp(ts) => self.version_at(ts),
             TimestampBound::ExactStaleness(d) => {
-                let now = self.clock.now();
+                // Staleness counts back from the commit clock's now, as a strong read's (#330).
+                let now = self.clock.read_ts();
                 let ts = Timestamp::from_nanos(now.as_nanos() - d.as_nanos() as i128);
                 self.version_at(ts)
             }
@@ -388,7 +392,7 @@ impl Database {
             }
             TimestampBound::ReadTimestamp(ts) => ts,
             TimestampBound::ExactStaleness(d) => {
-                Timestamp::from_nanos(self.clock.now().as_nanos() - d.as_nanos() as i128)
+                Timestamp::from_nanos(self.clock.read_ts().as_nanos() - d.as_nanos() as i128)
             }
         };
         let expired = match self.check_retention(read_ts) {
@@ -515,19 +519,24 @@ impl Database {
             Some(read_ts) => Some(check_reads(&log, read_ts, input.reads)?),
             None => None,
         };
+        // DEFAULTs the mutations leave out take a time on the commit clock just before the commit
+        // timestamp (#330).
+        let now = self.clock.statement_ts();
         let ts = self.clock.next_commit_ts();
         let replay = Arc::new(std::sync::Mutex::new(input.drawn.iter().copied().collect()));
         let mut w = Writer::new(&latest.state, ts)
-            .with_now(self.clock.now())
+            .with_now(now)
             .with_draws(Draws::Replay(self.sequences.clone(), replay))
             .with_change_notes();
         let (dml, rest) = input
             .mutations
             .split_at(input.dml_ops.min(input.mutations.len()));
         w.set_notes_dml(true);
-        for m in dml {
+        for (i, m) in dml.iter().enumerate() {
+            w.set_now(input.dml_now.get(i).copied().unwrap_or(now));
             w.apply(m)?;
         }
+        w.set_now(now);
         w.set_notes_dml(false);
         w.set_draws(Some(self.draws()));
         let before_rest = w.mutation_count();
@@ -643,10 +652,10 @@ impl Database {
         let mut log = self.commit.lock();
         let latest = self.latest();
         let schema = f(&latest.state)?;
-        let state =
-            latest
-                .state
-                .with_schema_drawing(schema, self.clock.now(), Some(&self.draws()))?;
+        let now = self.clock.statement_ts();
+        let state = latest
+            .state
+            .with_schema_drawing(schema, now, Some(&self.draws()))?;
         self.follow_schema(&latest.state, &state);
         let ts = self.clock.next_commit_ts();
         self.follow_streams(&latest.state, &state, ts);
@@ -657,14 +666,16 @@ impl Database {
     /// Replaces the whole state (schema and migrated data) with what `f` derives from the latest
     /// one, under the same rules as `update_schema`. `f` also returns the DDL it applied, which
     /// the transactions this change aborts are told about. Backfills in `f` draw sequence values
-    /// from [`Database::draws`].
+    /// from [`Database::draws`]; `f` gets the time DEFAULT (CURRENT_TIMESTAMP()) fills in, on the
+    /// commit clock between the last commit and this change's (#330).
     pub fn update_state(
         &self,
-        f: impl FnOnce(&DbState) -> Result<(DbState, String)>,
+        f: impl FnOnce(&DbState, Timestamp) -> Result<(DbState, String)>,
     ) -> Result<Timestamp> {
         let mut log = self.commit.lock();
         let latest = self.latest();
-        let (mut state, ddl) = f(&latest.state)?;
+        let now = self.clock.statement_ts();
+        let (mut state, ddl) = f(&latest.state, now)?;
         self.follow_schema(&latest.state, &state);
         let ts = self.clock.next_commit_ts();
         self.follow_streams(&latest.state, &state, ts);

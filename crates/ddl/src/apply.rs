@@ -1169,6 +1169,13 @@ impl Schema {
             )));
         }
         self.validate_interleave(&t)?;
+        if let Some(il) = t
+            .interleave
+            .as_ref()
+            .filter(|il| il.in_parent && il.on_delete == OnDelete::NoAction)
+        {
+            self.no_action_under_ttl(&t.name, &il.parent)?;
+        }
         let mut names: Vec<String> = Vec::new();
         for i in 0..t.foreign_keys.len() {
             if t.foreign_keys[i].generated_name {

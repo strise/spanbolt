@@ -1,4 +1,5 @@
 {"name":"ddl/set_interleave/change_parent","status":"pass"}
+{"name":"ddl/set_interleave/create_under_row_deletion_policy","status":"pass"}
 {"name":"ddl/set_interleave/in_parent_to_in","status":"pass"}
 {"name":"ddl/set_interleave/in_parent_to_in_keeps_rows","status":"pass"}
 {"name":"ddl/set_interleave/in_to_in_noop","status":"pass"}

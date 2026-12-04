@@ -370,3 +370,12 @@ expect:
   message: Cannot create or alter table cr with ON DELETE NO ACTION because there is a row deletion policy on ancestor table pr.
 expect@spanner:
   same
+
+case create_under_row_deletion_policy
+ddl:
+  CREATE TABLE cr2 (id INT64 NOT NULL, cid INT64 NOT NULL) PRIMARY KEY (id, cid), INTERLEAVE IN PARENT pr
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot create or alter table cr2 with ON DELETE NO ACTION because there is a row deletion policy on ancestor table pr.
+expect@spanner:
+  same

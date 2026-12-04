@@ -357,12 +357,29 @@ expect@spanner:
 
 case row_deletion_policy_on_parent
 ddl:
-  ALTER TABLE cr SET INTERLEAVE IN PARENT pr
-expect:
-  error: INVALID_ARGUMENT
-  message: Cannot create or alter table cr with ON DELETE NO ACTION because there is a row deletion policy on ancestor table pr.
-ddl:
   ALTER TABLE cr SET INTERLEAVE IN PARENT pr ON DELETE NO ACTION
 expect:
   error: INVALID_ARGUMENT
   message: Cannot create or alter table cr with ON DELETE NO ACTION because there is a row deletion policy on ancestor table pr.
+expect@spanner:
+  same
+
+# Without ON DELETE, Cloud Spanner's schema change stays at 99% (still running after 35
+# minutes, twice), where the GoogleSQL form and an explicit ON DELETE NO ACTION are refused.
+# spanbolt refuses it in both modes, as the emulator does.
+case row_deletion_policy_on_parent_implicit
+skip@spanner: Cloud Spanner's operation never finishes (stays at 99%)
+ddl:
+  ALTER TABLE cr SET INTERLEAVE IN PARENT pr
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot create or alter table cr with ON DELETE NO ACTION because there is a row deletion policy on ancestor table pr.
+
+case create_under_row_deletion_policy
+ddl:
+  CREATE TABLE cr2 (id bigint, cid bigint, PRIMARY KEY (id, cid)) INTERLEAVE IN PARENT pr
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot create or alter table cr2 with ON DELETE NO ACTION because there is a row deletion policy on ancestor table pr.
+expect@spanner:
+  same

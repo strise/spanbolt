@@ -7,6 +7,7 @@ use spanbolt_storage::{Error, Numeric, Result, Value};
 
 use crate::cast::numeric_string;
 use crate::func::{NUMERIC_MAX, ScalarFn, Sig, numeric_checked, numeric_div, numeric_mul, strict};
+use crate::func_trig;
 use crate::types::Type;
 use crate::value_ops::{order_cmp, out_of_range};
 
@@ -550,13 +551,28 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
                 x[0].ln() / x[1].ln()
             }
         }),
-        "cos" if all_float(sig) => float_fn("cos", false, |x| x[0].cos()),
-        "sin" if all_float(sig) => float_fn("sin", false, |x| x[0].sin()),
-        "tan" if all_float(sig) => float_fn("tan", false, |x| x[0].tan()),
-        "acos" if all_float(sig) => float_fn("acos", false, |x| x[0].acos()),
-        "asin" if all_float(sig) => float_fn("asin", false, |x| x[0].asin()),
-        "atan" if all_float(sig) => float_fn("atan", false, |x| x[0].atan()),
-        "atan2" if all_float(sig) => float_fn("atan2", false, |x| x[0].atan2(x[1])),
+        // Cloud Spanner rounds these correctly; the emulator answers with glibc's libm, an ulp
+        // off on a few inputs in a thousand (`sql/trig_digits.case`), which only a glibc build has.
+        "cos" | "sin" | "tan" | "acos" | "asin" | "atan" | "atan2" if all_float(sig) => {
+            let glibc = sig.emulator_compat && cfg!(all(target_os = "linux", target_env = "gnu"));
+            let (name, f): (&'static str, fn(&[f64]) -> f64) = match (sig.name, glibc) {
+                ("cos", false) => ("cos", |x| func_trig::cos(x[0])),
+                ("sin", false) => ("sin", |x| func_trig::sin(x[0])),
+                ("tan", false) => ("tan", |x| func_trig::tan(x[0])),
+                ("acos", false) => ("acos", |x| func_trig::acos(x[0])),
+                ("asin", false) => ("asin", |x| func_trig::asin(x[0])),
+                ("atan", false) => ("atan", |x| func_trig::atan(x[0])),
+                ("atan2", false) => ("atan2", |x| func_trig::atan2(x[0], x[1])),
+                ("cos", _) => ("cos", |x| x[0].cos()),
+                ("sin", _) => ("sin", |x| x[0].sin()),
+                ("tan", _) => ("tan", |x| x[0].tan()),
+                ("acos", _) => ("acos", |x| x[0].acos()),
+                ("asin", _) => ("asin", |x| x[0].asin()),
+                ("atan", _) => ("atan", |x| x[0].atan()),
+                _ => ("atan2", |x| x[0].atan2(x[1])),
+            };
+            float_fn(name, false, f)
+        }
         "cosh" if all_float(sig) => float_fn("cosh", true, |x| x[0].cosh()),
         "sinh" if all_float(sig) => float_fn("sinh", true, |x| x[0].sinh()),
         "tanh" if all_float(sig) => float_fn("tanh", false, |x| x[0].tanh()),

@@ -1085,6 +1085,31 @@ async fn sessions_go_with_their_database_and_instance() {
     assert_session_not_found(get_session(&env, &in_instance).await, &in_instance);
 }
 
+/// CreateDatabase applies `extra_statements` under the server's rules (#350): production takes
+/// `optimizer_version`, which the emulator doesn't know.
+#[tokio::test]
+async fn create_database_extra_statements_follow_the_server_mode() {
+    for compat in [false, true] {
+        let env = json_env(compat).await;
+        let res = env
+            .admin()
+            .create_database(da::CreateDatabaseRequest {
+                parent: "projects/p/instances/inst".into(),
+                create_statement: "CREATE DATABASE opts".into(),
+                extra_statements: vec![
+                    "ALTER DATABASE opts SET OPTIONS (optimizer_version = 6)".into(),
+                ],
+                ..Default::default()
+            })
+            .await;
+        match (compat, res) {
+            (false, Ok(_)) => {}
+            (true, Err(e)) => assert_eq!(e.code(), Code::InvalidArgument, "{e}"),
+            (compat, res) => panic!("emulator_compat={compat}: {res:?}"),
+        }
+    }
+}
+
 /// A database with `enable_drop_protection` on blocks DropDatabase and DeleteInstance on its
 /// instance with FAILED_PRECONDITION, as Cloud Spanner does, until UpdateDatabase turns it off.
 #[tokio::test]

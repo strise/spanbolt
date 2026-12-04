@@ -15,9 +15,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use spanbolt_ddl::Schema;
+pub use spanbolt_storage::RowChange;
+use spanbolt_storage::snapshot::{ChangeLogImage, CommitImage};
 use spanbolt_storage::{
-    Catalog, ChangeTracking, DbState, Key, Row, RowNote, RowNotes, TableId, Target, Timestamp,
-    Value,
+    Catalog, ChangeTracking, DbState, Key, Row, RowNotes, TableId, Target, Timestamp, Value,
 };
 
 /// The default byte budget of one database's change log.
@@ -34,16 +35,24 @@ pub struct TxnMarks {
     pub ttl: bool,
 }
 
-/// One row a commit changed.
-#[derive(Debug, Clone)]
-pub struct RowChange {
-    pub table: TableId,
-    pub key: Key,
-    /// The row as last committed before this commit; `None` if it didn't exist.
-    pub old: Option<Row>,
-    /// The row this commit left; `None` if it deleted it.
-    pub new: Option<Row>,
-    pub note: RowNote,
+impl TxnMarks {
+    /// As saved in snapshots.
+    pub fn bits(self) -> u8 {
+        let TxnMarks {
+            exclude_from_change_streams,
+            partitioned_dml,
+            ttl,
+        } = self;
+        exclude_from_change_streams as u8 | (partitioned_dml as u8) << 1 | (ttl as u8) << 2
+    }
+
+    pub fn from_bits(b: u8) -> TxnMarks {
+        TxnMarks {
+            exclude_from_change_streams: b & 1 != 0,
+            partitioned_dml: b & 2 != 0,
+            ttl: b & 4 != 0,
+        }
+    }
 }
 
 /// The changes of one commit.
@@ -210,6 +219,66 @@ impl ChangeLog {
             bytes,
         }));
         self.bytes += bytes;
+        self.prune_budget();
+    }
+
+    /// The log's commits up to `upto`, for a snapshot.
+    pub fn image(&self, upto: Timestamp) -> ChangeLogImage {
+        let mut streams: Vec<(String, Timestamp)> =
+            self.streams.iter().map(|(n, t)| (n.clone(), *t)).collect();
+        streams.sort();
+        ChangeLogImage {
+            since: self.floor,
+            next_txn: self.next_txn,
+            pruned: self.pruned,
+            streams,
+            commits: self
+                .entries
+                .iter()
+                .take_while(|c| c.ts <= upto)
+                .map(|c| CommitImage {
+                    ts: c.ts,
+                    txn: c.txn,
+                    schema: c.schema.clone(),
+                    catalog: c.catalog.clone(),
+                    rows: c.rows.clone(),
+                    marks: c.marks.bits(),
+                })
+                .collect(),
+        }
+    }
+
+    /// Replaces the log with a snapshot's, then drops what is past `retention` of `now` (`None`:
+    /// no change stream remains) and over the budget.
+    pub(crate) fn restore(
+        &mut self,
+        image: ChangeLogImage,
+        now: Timestamp,
+        retention: Option<Duration>,
+    ) {
+        self.floor = image.since;
+        self.next_txn = image.next_txn;
+        self.pruned = image.pruned;
+        self.streams = image.streams.into_iter().collect();
+        self.entries.clear();
+        self.bytes = 0;
+        for c in image.commits {
+            let bytes = c.rows.iter().map(row_change_bytes).sum::<usize>() + 128;
+            self.bytes += bytes;
+            self.entries.push_back(Arc::new(CommitChanges {
+                ts: c.ts,
+                txn: c.txn,
+                schema: c.schema,
+                catalog: c.catalog,
+                rows: c.rows,
+                marks: TxnMarks::from_bits(c.marks),
+                bytes,
+            }));
+        }
+        match retention {
+            Some(r) => self.prune_retention(now, r),
+            None => self.clear(),
+        }
         self.prune_budget();
     }
 

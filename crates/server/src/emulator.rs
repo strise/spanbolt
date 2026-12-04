@@ -744,12 +744,13 @@ impl Emulator {
                         .read()
                         .values()
                         .map(|d| {
-                            let v = d.db.latest();
+                            let (v, changes) = d.db.image();
                             DatabaseImage {
                                 name: d.name.clone(),
                                 commit_ts: v.ts,
                                 state: v.state.clone(),
                                 sequences: d.db.sequences().entries(),
+                                changes: Some(changes),
                             }
                         })
                         .collect(),
@@ -775,8 +776,12 @@ impl Emulator {
                     ts: d.commit_ts,
                     state: Arc::new(state),
                 });
-                let db = Database::at_version(self.clock.clone(), version)
-                    .with_sequences(Sequences::from_entries(d.sequences))
+                let mut db = Database::at_version(self.clock.clone(), version)
+                    .with_sequences(Sequences::from_entries(d.sequences));
+                if let Some(changes) = d.changes {
+                    db = db.with_change_log(changes);
+                }
+                let db = db
                     .with_change_log_budget(self.change_log_bytes)
                     .with_change_stream_churn(self.change_stream_churn);
                 dbs.insert(

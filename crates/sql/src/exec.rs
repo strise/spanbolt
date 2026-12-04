@@ -9,6 +9,7 @@ use spanbolt_storage::{DbState, Result, Span, Target, Timestamp, Value};
 use spanbolt_txn::ReadWriteTxn;
 
 use crate::catalog::SqlCatalog;
+use crate::query_plan::PlanBuilder;
 
 pub type Row = Vec<Value>;
 pub type RowIter<'a> = Box<dyn Iterator<Item = Result<Row>> + 'a>;
@@ -57,6 +58,8 @@ pub struct Cx<'a> {
     /// Sequences: what `GET_NEXT_SEQUENCE_VALUE` draws from and `GET_INTERNAL_SEQUENCE_STATE`
     /// reads.
     pub seq: spanbolt_storage::sequence::SeqCx<'a>,
+    /// QueryMode PROFILE: rows and time per operator.
+    pub profile: Option<&'a crate::query_plan::Profile>,
 }
 
 pub enum Memo {
@@ -83,6 +86,12 @@ pub trait Op: Send + Sync {
     fn open<'a>(&'a self, cx: &'a Cx<'a>, env: &'a Env<'a>) -> Result<RowIter<'a>>;
     /// One-line description for plan tests and debugging.
     fn describe(&self, out: &mut String, depth: usize);
+    /// Adds the operator's plan nodes (QueryMode PLAN and PROFILE); returns its root's index.
+    fn explain(&self, b: &mut PlanBuilder) -> usize;
+    /// [`Op::open`], counted when the statement is profiled. Operators open their inputs with it.
+    fn run<'a>(&'a self, cx: &'a Cx<'a>, env: &'a Env<'a>) -> Result<RowIter<'a>> {
+        crate::query_plan::run(self, cx, env)
+    }
 }
 
 pub type BoxOp = Box<dyn Op>;

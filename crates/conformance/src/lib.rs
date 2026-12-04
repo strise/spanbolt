@@ -5,6 +5,7 @@ pub mod case;
 pub mod change_stream;
 pub mod deep;
 pub mod observe;
+pub mod plan;
 pub mod protos;
 pub mod record;
 pub mod report;

@@ -36,6 +36,7 @@ pub enum Verb {
     ListDatabaseOperations,
     ListOperations,
     ListDatabaseRoles,
+    UpdateDatabase,
     DropDatabase,
     CompareTs,
     ChangeStream,
@@ -80,6 +81,9 @@ pub struct Step {
     pub insert_at: usize,
     /// `ddl protos` / `ddl protos=NAME`: the `proto_descriptors` sent with the statements.
     pub descriptors: Option<Arc<Vec<u8>>>,
+    /// `between:` after a `change_stream resume` step: the mutations committed while a read is
+    /// cut, one group in `batch_write`'s form.
+    pub between: Vec<String>,
 }
 
 /// A recorded real-Spanner outcome.
@@ -462,6 +466,18 @@ pub fn parse(text: &str, rel: &str, file: usize) -> Result<Vec<Case>, String> {
             step.insert_at = b.end;
             continue;
         }
+        if b.header == "between:" {
+            let step = steps
+                .last_mut()
+                .filter(|s| s.verb == Verb::ChangeStream && s.has_flag("resume"))
+                .ok_or_else(|| {
+                    at("between: needs a `change_stream resume` step before it".into())
+                })?;
+            mutation_groups(&b.body).map_err(at)?;
+            step.between = b.body.clone();
+            step.insert_at = b.end;
+            continue;
+        }
         if b.header == "expect:" {
             if in_prelude {
                 return Err(at("expect: in the prelude".into()));
@@ -560,6 +576,7 @@ fn parse_step(b: &Block) -> Result<Step, String> {
         "list_database_operations" => Verb::ListDatabaseOperations,
         "list_operations" => Verb::ListOperations,
         "list_database_roles" => Verb::ListDatabaseRoles,
+        "update_database" => Verb::UpdateDatabase,
         "drop_database" => Verb::DropDatabase,
         "compare_ts" => Verb::CompareTs,
         "change_stream" => Verb::ChangeStream,
@@ -607,6 +624,7 @@ fn parse_step(b: &Block) -> Result<Step, String> {
             | Verb::ListDatabaseOperations
             | Verb::ListOperations
             | Verb::ListDatabaseRoles
+            | Verb::UpdateDatabase
             | Verb::DropDatabase
             | Verb::CompareTs
     );
@@ -628,6 +646,9 @@ fn parse_step(b: &Block) -> Result<Step, String> {
     }
     if verb == Verb::DeleteSession && opts.contains_key("session") == opts.contains_key("name") {
         return Err(format!("`{verb_text}` needs session= or name="));
+    }
+    if verb == Verb::UpdateDatabase && !opts.contains_key("drop_protection") {
+        return Err(format!("`{verb_text}` needs drop_protection="));
     }
     if verb == Verb::GetOperation && !opts.contains_key("op") {
         return Err(format!("`{verb_text}` needs op="));
@@ -652,6 +673,7 @@ fn parse_step(b: &Block) -> Result<Step, String> {
         expect_spanner_span: None,
         insert_at: b.end,
         descriptors: None,
+        between: Vec::new(),
     })
 }
 
@@ -789,6 +811,10 @@ fn parse_expect(body: &[String]) -> Result<Observation, String> {
             obs.columns = Some(v.trim().to_string());
         } else if let Some(v) = line.strip_prefix("undeclared:") {
             obs.undeclared = Some(v.trim().to_string());
+        } else if let Some(v) = line.strip_prefix("plan:") {
+            obs.plan = Some(v.trim().to_string());
+        } else if let Some(v) = line.strip_prefix("stats:") {
+            obs.stats = Some(v.trim().to_string());
         } else if let Some(v) = line.strip_prefix("counts:") {
             let c: Vec<i64> = serde_json::from_str(v.trim()).map_err(|e| format!("counts: {e}"))?;
             obs.counts = Some(c);
@@ -1033,6 +1059,22 @@ query:
             Some("spanner rejects this")
         );
         assert_eq!(cases[1].skip_for(Oracle::Emulator), None);
+    }
+
+    #[test]
+    fn between_attaches_to_a_resumed_change_stream_only() {
+        let text = "\
+case a
+change_stream resume:
+  SELECT ChangeRecord FROM READ_cs(@s, NULL, @t, 100)
+between:
+  insert T cols=k
+  [2]
+";
+        let cases = parse(text, "sql/cs", 0).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(cases[0].steps[0].between, ["insert T cols=k", "[2]"]);
+        let unresumed = text.replace(" resume:", ":");
+        assert!(parse(&unresumed, "sql/cs", 0).is_err());
     }
 
     #[test]

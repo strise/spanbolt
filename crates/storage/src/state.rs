@@ -165,8 +165,9 @@ impl DbState {
     }
 
     /// Runs a row-dependent DDL check (`Schema::data_checks`) against this state's rows. Run it
-    /// on the state migrated to the schema that includes the statement.
-    pub fn run_data_check(&self, check: &DataCheck) -> Result<()> {
+    /// on the state migrated to the schema that includes the statement, with `now` the schema
+    /// change's `CURRENT_TIMESTAMP()`.
+    pub fn run_data_check(&self, check: &DataCheck, now: Timestamp) -> Result<()> {
         let rows = |table: &str| self.catalog.table_id(table).map(|t| (t, &self.tables[t]));
         match check {
             DataCheck::TableEmpty { table, message } => match rows(table) {
@@ -228,7 +229,7 @@ impl DbState {
                 }
                 Ok(())
             }
-            // Enforced by the index backfill in `with_schema`.
+            // Enforced by the index backfill in `with_schema_at`.
             DataCheck::UniqueIndex { .. } => Ok(()),
             DataCheck::ForeignKey { table, name } => {
                 let Some(fk) = self
@@ -264,14 +265,7 @@ impl DbState {
                 };
                 let seq = crate::sequence::SeqCx::new(&self.schema, None);
                 for r in m.values() {
-                    if ev.eval(
-                        &ck.expr,
-                        tm,
-                        r,
-                        &ColumnType::Bool,
-                        Timestamp::system_now(),
-                        &seq,
-                    )? == Value::Bool(false)
+                    if ev.eval(&ck.expr, tm, r, &ColumnType::Bool, now, &seq)? == Value::Bool(false)
                     {
                         if self.prod_messages {
                             return Err(Error::failed_precondition(format!(
@@ -455,12 +449,8 @@ impl DbState {
     }
 
     /// Moves the data to a new schema: columns are matched by name, indexes are reused when their
-    /// definition is unchanged and backfilled otherwise.
-    pub fn with_schema(&self, schema: Schema) -> Result<DbState> {
-        self.with_schema_at(schema, Timestamp::system_now())
-    }
-
-    /// `with_schema`, with `now` as `CURRENT_TIMESTAMP()` for the DEFAULT values it backfills.
+    /// definition is unchanged and backfilled otherwise. `now` is `CURRENT_TIMESTAMP()` for the
+    /// DEFAULT values it backfills: the commit clock's, never the wall clock's (#330).
     pub fn with_schema_at(&self, schema: Schema, now: Timestamp) -> Result<DbState> {
         self.with_schema_drawing(schema, now, None)
     }
@@ -1242,6 +1232,11 @@ impl Writer {
     pub fn with_now(mut self, now: Timestamp) -> Writer {
         self.now = now.min(self.max_ts);
         self
+    }
+
+    /// Like [`Writer::with_now`], for the writes applied from here on.
+    pub fn set_now(&mut self, now: Timestamp) {
+        self.now = now.min(self.max_ts);
     }
 
     /// The writes come from DML rather than mutations.

@@ -1044,25 +1044,11 @@ fn alter_table(schema: &Schema, a: &pb::AlterTable, production: bool) -> Result<
             },
             explicit: true,
         },
-        AlterType::SetInterleaveClause(s) => {
-            let il = interleave(
-                s.interleave_clause
-                    .as_ref()
-                    .ok_or_else(|| Error::internal("SET INTERLEAVE without a clause"))?,
-            );
-            let current = schema
-                .table_exact(a.table_name())
-                .and_then(|t| t.interleave.as_ref());
-            match current {
-                Some(c) if c.parent == il.parent && c.in_parent == il.in_parent => {
-                    AlterTable::SetOnDelete {
-                        on_delete: il.on_delete,
-                        explicit: il.on_delete_explicit,
-                    }
-                }
-                _ => return Err(unimplemented("Changing the interleaving of a table")),
-            }
-        }
+        AlterType::SetInterleaveClause(s) => AlterTable::SetInterleave(interleave(
+            s.interleave_clause
+                .as_ref()
+                .ok_or_else(|| Error::internal("SET INTERLEAVE without a clause"))?,
+        )),
         AlterType::AddRowDeletionPolicy(r) => {
             AlterTable::AddRowDeletionPolicy(row_deletion_policy(r)?)
         }

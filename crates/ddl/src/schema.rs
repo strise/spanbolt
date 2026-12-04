@@ -450,12 +450,14 @@ pub enum AlterTable {
     DropConstraint {
         name: String,
     },
-    /// `SET ON DELETE`, or PostgreSQL's `SET INTERLEAVE IN PARENT` on the same parent, where
-    /// the action may be left out (`explicit: false`, NO ACTION).
+    /// `SET ON DELETE`.
     SetOnDelete {
         on_delete: OnDelete,
         explicit: bool,
     },
+    /// `SET INTERLEAVE IN [PARENT] parent [ON DELETE ...]`: change between INTERLEAVE IN and
+    /// INTERLEAVE IN PARENT, or the ON DELETE action, under the same parent.
+    SetInterleave(Interleave),
     AddRowDeletionPolicy(RowDeletionPolicy),
     ReplaceRowDeletionPolicy(RowDeletionPolicy),
     DropRowDeletionPolicy,

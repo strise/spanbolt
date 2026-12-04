@@ -834,6 +834,77 @@ fn interleave_in_rejects_on_delete() {
 }
 
 #[test]
+fn set_interleave() {
+    let mut s = applied(&[
+        "CREATE TABLE D (id INT64 NOT NULL, c INT64 NOT NULL) PRIMARY KEY (id, c), INTERLEAVE IN P",
+    ])
+    .unwrap();
+    for (sql, printed) in [
+        (
+            "ALTER TABLE D SET INTERLEAVE IN PARENT P",
+            "ALTER TABLE D SET INTERLEAVE IN PARENT P",
+        ),
+        (
+            "alter table D set interleave in parent P on delete no action",
+            "ALTER TABLE D SET INTERLEAVE IN PARENT P ON DELETE NO ACTION",
+        ),
+        (
+            "ALTER TABLE D SET INTERLEAVE IN P",
+            "ALTER TABLE D SET INTERLEAVE IN P",
+        ),
+    ] {
+        assert_eq!(print_statement(&parse_statement(sql).unwrap()), printed);
+    }
+    // INTERLEAVE IN -> IN PARENT checks the rows have parents.
+    let st = parse_statement("ALTER TABLE D SET INTERLEAVE IN PARENT P").unwrap();
+    assert_eq!(
+        s.data_checks(&st),
+        vec![DataCheck::ParentRows { table: "D".into() }]
+    );
+    let cascade =
+        parse_statement("ALTER TABLE D SET INTERLEAVE IN PARENT P ON DELETE CASCADE").unwrap();
+    assert_eq!(
+        kind(&s.apply(&cascade).unwrap_err()),
+        (
+            "Unimpl",
+            "Altering the table D from INTERLEAVE IN to INTERLEAVE IN PARENT ON DELETE CASCADE is not supported. Please migrate the table to INTERLEAVE IN PARENT ON DELETE NO ACTION first, then migrate it to ON DELETE CASCADE."
+        )
+    );
+    s.apply(&st).unwrap();
+    s.apply(&parse_statement("ALTER TABLE D SET ON DELETE CASCADE").unwrap())
+        .unwrap();
+    let il = s.table("D").unwrap().interleave.clone().unwrap();
+    assert!(il.in_parent && il.on_delete_explicit);
+    // Only between INTERLEAVE IN and IN PARENT of the same parent.
+    for (sql, msg) in [
+        (
+            "ALTER TABLE P SET INTERLEAVE IN PARENT P",
+            "Cannot change interleaving behavior of table P.",
+        ),
+        (
+            "ALTER TABLE D SET INTERLEAVE IN PARENT C",
+            "Cannot change the interleaving table of table D.",
+        ),
+    ] {
+        let st = parse_statement(sql).unwrap();
+        assert_eq!(kind(&s.apply(&st).unwrap_err()), ("Pre", msg));
+        assert_eq!(
+            kind(&s.clone().apply_emulator_compat(&st).unwrap_err()),
+            ("Inv", msg)
+        );
+    }
+    assert_eq!(
+        kind(
+            &s.apply(
+                &parse_statement("ALTER TABLE D SET INTERLEAVE IN P ON DELETE CASCADE").unwrap()
+            )
+            .unwrap_err()
+        ),
+        ("Inv", "Cannot SET ON DELETE on an INTERLEAVE IN table D.")
+    );
+}
+
+#[test]
 fn locality_groups_print_and_reload() {
     let mut s = Schema::default();
     for sql in [

@@ -22,7 +22,7 @@ use tonic::transport::{Channel, ClientTlsConfig};
 use tonic::{Code, Request, Status};
 
 use crate::case::{Case, Dialect, Step, Verb, WriteKind, split_statements};
-use crate::observe::Observation;
+use crate::observe::{DB_ID, Observation};
 use crate::value;
 
 const PROJECT: &str = "projects/conformance";
@@ -30,9 +30,6 @@ const INSTANCE: &str = "projects/conformance/instances/conformance";
 const SPANNER_ENDPOINT: &str = "https://spanner.googleapis.com";
 /// Spanner database ids are at most 30 characters; `spanbolt-oracle-YYYYMMDD-` takes 25.
 const ORACLE_PREFIX: &str = "spanbolt-oracle-";
-/// Stands for the case database's id in `ddl:` bodies (e.g. `ALTER DATABASE <dbid> SET OPTIONS`)
-/// and in their error messages.
-const DB_ID: &str = "<dbid>";
 
 type Chan = InterceptedService<Channel, Auth>;
 
@@ -950,11 +947,14 @@ impl<'a> Ctx<'a> {
         })
     }
 
+    /// Runs a step. `<dbid>` stands for the case database's id in `ddl:` bodies (e.g.
+    /// `ALTER DATABASE <dbid> SET OPTIONS`) and in everything a step observes.
     async fn run(&mut self, step: &Step) -> Result<Observation, String> {
-        Ok(match self.run_inner(step).await? {
+        let obs = match self.run_inner(step).await? {
             Ok(o) => o,
             Err(s) => Observation::from_status(&s),
-        })
+        };
+        Ok(obs.mask_db_id(self.db_id()))
     }
 
     async fn run_inner(&mut self, step: &Step) -> Result<Result<Observation, Status>, String> {
@@ -1139,13 +1139,10 @@ impl<'a> Ctx<'a> {
                         Err(s)
                     }
                 };
-                Ok(res
-                    .map(|()| Observation::default())
-                    .map_err(|s| Status::new(s.code(), s.message().replace(&id, DB_ID))))
+                Ok(res.map(|()| Observation::default()))
             }
             Verb::GetDdl => {
-                // `ALTER DATABASE <id> SET OPTIONS (...)` names the case database.
-                let id = self.db_id().to_string();
+                // `ALTER DATABASE <id> SET OPTIONS (...)` names the case database; `run` masks it.
                 Ok(self
                     .t
                     .db_admin()
@@ -1154,13 +1151,7 @@ impl<'a> Ctx<'a> {
                     })
                     .await
                     .map(|r| Observation {
-                        statements: Some(
-                            r.into_inner()
-                                .statements
-                                .into_iter()
-                                .map(|s| s.replace(&id, DB_ID))
-                                .collect(),
-                        ),
+                        statements: Some(r.into_inner().statements),
                         ..Default::default()
                     }))
             }

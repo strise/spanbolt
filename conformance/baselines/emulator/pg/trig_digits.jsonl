@@ -1,0 +1,9 @@
+{"name":"pg/trig_digits/acos_asin_tan","status":"pass"}
+{"name":"pg/trig_digits/acos_values","status":"pass"}
+{"name":"pg/trig_digits/asin_values","status":"pass"}
+{"name":"pg/trig_digits/integer_arguments","status":"pass"}
+{"name":"pg/trig_digits/rounding_asin_acos","status":"fail","detail":"line 80:\n  rows (unordered): expected 1, got 1\n    - [0.3759609983292521,-1.5506082459844353,0.3869022806908181,0.04253027098188846]\n    + [0.37596099832925217,-1.550608245984435,0.38690228069081806,0.04253027098188847]"}
+{"name":"pg/trig_digits/rounding_sin_cos","status":"fail","detail":"line 60:\n  rows (unordered): expected 1, got 1\n    - [0.59031570900242,0.3843273826581298,0.17413439673187414,0.16743991089423282]\n    + [0.5903157090024201,0.38432738265812977,0.1741343967318741,0.1674399108942328]"}
+{"name":"pg/trig_digits/rounding_tan_atan","status":"fail","detail":"line 70:\n  rows (unordered): expected 1, got 1\n    - [0.10363724974806905,0.1589368025389477,1.0211200735725328,-0.15342510577500035]\n    + [0.10363724974806904,0.15893680253894768,1.0211200735725325,-0.15342510577500038]"}
+{"name":"pg/trig_digits/sin_cos_atan_values","status":"pass"}
+{"name":"pg/trig_digits/tan_values","status":"pass"}

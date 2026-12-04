@@ -556,6 +556,7 @@ mod tests {
             ResumeToken {
                 rows: 42,
                 read_ts: None,
+                cursor: None,
             },
             ResumeToken {
                 rows: 7,
@@ -563,9 +564,15 @@ mod tests {
                     secs: 1_700_000_000,
                     nanos: 5,
                 }),
+                cursor: None,
+            },
+            ResumeToken {
+                rows: 0,
+                read_ts: None,
+                cursor: Some(vec![1, 2, 3]),
             },
         ] {
-            assert_eq!(ResumeToken::decode(&t.encode()).unwrap(), Some(t));
+            assert_eq!(ResumeToken::decode(&t.encode()).unwrap(), Some(t.clone()));
         }
         assert_eq!(ResumeToken::decode(b"").unwrap(), None);
         assert!(ResumeToken::decode(b"garbage").is_err());
@@ -627,7 +634,7 @@ mod tests {
             tokens += 1;
             let t = ResumeToken::decode(&p.resume_token).unwrap();
             let got = reassemble(&parts[..=n], 2);
-            assert_eq!(got.len() as u64, t.unwrap().rows);
+            assert_eq!(got.len() as u64, t.as_ref().unwrap().rows);
             let resumed = run(&rows, MIN_SPLIT, t);
             let mut all = got;
             all.extend(reassemble(&resumed, 2));

@@ -213,6 +213,7 @@ fn oids_survive_a_snapshot() {
             commit_ts: Default::default(),
             state: state.clone(),
             sequences: Vec::new(),
+            changes: None,
         }],
         ..Default::default()
     };

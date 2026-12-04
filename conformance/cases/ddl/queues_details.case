@@ -1,0 +1,208 @@
+# Queue details spanbolt first answered by guess (#285): option values, name spelling, dependent
+# objects, multi-part keys, NULLs and COLUMN_OPTIONS. Production limits the queues per instance,
+# so each case keeps to a few.
+schema:
+  CREATE TABLE P (K INT64 NOT NULL) PRIMARY KEY (K);
+  CREATE QUEUE Q (Id INT64, Payload BYTES(MAX) NOT NULL) PRIMARY KEY (Id)
+
+case per_placement_tvf_values
+ddl:
+  ALTER QUEUE Q SET OPTIONS (per_placement_tvf = false)
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Queue Q has invalid per_placement_tvf option. per_placement_tvf is not supported yet.
+ddl:
+  ALTER QUEUE Q SET OPTIONS (per_placement_tvf = NULL)
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE P (\n  K INT64 NOT NULL,\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+expect@spanner:
+  same
+
+case pubsub_topic
+ddl:
+  ALTER QUEUE Q SET OPTIONS (pubsub_topic = 'projects/p/topics/t')
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: 
+
+case name_spelling
+ddl:
+  ALTER QUEUE q SET OPTIONS (disable_send = true)
+expect:
+  error: NOT_FOUND
+  message: Queue not found: q
+expect@spanner:
+  same
+ddl:
+  DROP QUEUE q
+expect:
+  error: NOT_FOUND
+  message: Queue not found: q
+expect@spanner:
+  same
+ddl:
+  DROP QUEUE IF EXISTS q
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE P (\n  K INT64 NOT NULL,\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+expect@spanner:
+  same
+
+case interleaved_queues_list
+ddl:
+  CREATE QUEUE Q1 (K INT64 NOT NULL, Id INT64, Payload BYTES(MAX) NOT NULL) PRIMARY KEY (K, Id), INTERLEAVE IN PARENT P;
+  CREATE QUEUE Q2 (K INT64 NOT NULL, Id INT64, Payload BYTES(MAX) NOT NULL) PRIMARY KEY (K, Id), INTERLEAVE IN PARENT P
+ddl:
+  DROP TABLE P
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot drop table P with interleaved queues: Q1,Q2.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot drop table P with interleaved queues: Q1, Q2.
+
+case drop_with_view
+ddl:
+  CREATE VIEW V SQL SECURITY INVOKER AS SELECT Q.Id FROM Q
+ddl:
+  DROP QUEUE Q
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot drop table `Q` on which there are dependent views: V.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot drop QUEUE `Q` on which there are dependent views: `V`.
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE P (\n  K INT64 NOT NULL,\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE TABLE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n  DeliverTime TIMESTAMP NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE VIEW V SQL SECURITY INVOKER AS SELECT Q.Id FROM Q"
+expect@spanner:
+  statements:
+  "CREATE TABLE P (\n  K INT64 NOT NULL,\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE VIEW V SQL SECURITY INVOKER AS SELECT Q.Id FROM Q"
+
+case hidden_column
+ddl:
+  CREATE QUEUE Q2 (Id INT64 HIDDEN, Payload BYTES(MAX) NOT NULL) PRIMARY KEY (Id)
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE P (\n  K INT64 NOT NULL,\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE QUEUE Q2 (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+expect@spanner:
+  statements:
+  "CREATE TABLE P (\n  K INT64 NOT NULL,\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE QUEUE Q2 (\n  Id INT64 HIDDEN,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+query:
+  SELECT * FROM Q2
+expect:
+  columns: Id INT64, Payload BYTES, DeliverTime TIMESTAMP
+expect@spanner:
+  columns: Payload BYTES, DeliverTime TIMESTAMP
+
+case ack_multi_part_key
+ddl:
+  CREATE QUEUE Q2 (A INT64, B STRING(MAX), Payload BYTES(MAX) NOT NULL) PRIMARY KEY (A, B)
+ack Q2:
+  [1, "x"]
+expect:
+  error: NOT_FOUND
+  message: Message not found: Q2{Int64(1), String("x")}
+expect@spanner:
+  error: NOT_FOUND
+  message: Message not found: Q2(1,x)
+
+case dml_nulls
+dml:
+  INSERT INTO Q (Id, Payload) VALUES (1, NULL)
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot specify a null value for column: Q.Payload in table: Q
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Payload must not be NULL in table Q.
+dml:
+  INSERT INTO Q (Id, Payload) VALUES (NULL, b'a')
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT Id FROM Q
+expect:
+  columns: Id INT64
+  [null]
+expect@spanner:
+  same
+send Q:
+  [[null], "YQ=="]
+expect:
+  error: ALREADY_EXISTS
+  message: Table Q: Row {Int64(NULL)} already exists.
+expect@spanner:
+  error: ALREADY_EXISTS
+  message: Row [<null>] in table Q already exists
+dml:
+  INSERT INTO Q (Id, Payload) VALUES (NULL, b'a')
+expect:
+  error: ALREADY_EXISTS
+  message: Failed to insert row with primary key ({pk#Id:NULL}) due to previously existing row
+expect@spanner:
+  error: ALREADY_EXISTS
+  message: Row [<null>] in table Q already exists
+query:
+  SELECT Id FROM Q
+expect:
+  columns: Id INT64
+  [null]
+expect@spanner:
+  same
+
+case column_options
+ddl:
+  CREATE QUEUE Q2 (Id TIMESTAMP OPTIONS (allow_commit_timestamp = true), Payload BYTES(MAX) NOT NULL) PRIMARY KEY (Id)
+query:
+  SELECT TABLE_NAME, COLUMN_NAME, OPTION_NAME, OPTION_VALUE FROM INFORMATION_SCHEMA.COLUMN_OPTIONS WHERE TABLE_SCHEMA = '' ORDER BY 1, 2, 3
+expect:
+  columns: TABLE_NAME STRING, COLUMN_NAME STRING, OPTION_NAME STRING, OPTION_VALUE STRING
+  ["Q2","Id","allow_commit_timestamp","TRUE"]
+expect@spanner:
+  columns: TABLE_NAME STRING, COLUMN_NAME STRING, OPTION_NAME STRING, OPTION_VALUE STRING
+  ["P","K","locality_group","default"]
+
+case deliver_time_clock
+# A deliver_time that has passed by the time the transaction commits.
+begin txn=t
+send Q txn=t deliver_time=now+2s:
+  [[1], "YQ=="]
+send Q txn=t:
+  [[2], "YQ=="]
+query wait=4s:
+  SELECT 1
+expect:
+  columns: INT64
+  ["1"]
+expect@spanner:
+  same
+commit txn=t save=c
+query:
+  SELECT Id, DeliverTime = @c, DeliverTime < @c FROM Q ORDER BY Id
+params:
+  @c TIMESTAMP = "$c"
+expect:
+  columns: Id INT64, BOOL, BOOL
+  ["1",false,true]
+  ["2",false,true]
+expect@spanner:
+  same

@@ -1,0 +1,7 @@
+{"name":"ddl/placements/alter","status":"pass"}
+{"name":"ddl/placements/create","status":"pass"}
+{"name":"ddl/placements/drop_missing","status":"pass"}
+{"name":"ddl/placements/emulator_drop_and_leader","status":"pass"}
+{"name":"ddl/placements/instance_partition","status":"pass"}
+{"name":"ddl/placements/name_clash","status":"pass"}
+{"name":"ddl/placements/option_errors","status":"pass"}

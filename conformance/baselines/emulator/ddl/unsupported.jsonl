@@ -1,8 +1,8 @@
 {"name":"ddl/unsupported/alter_proto_bundle","status":"pass"}
 {"name":"ddl/unsupported/create_function","status":"unimplemented","detail":"line 71: UNIMPLEMENTED: CREATE FUNCTION is not supported by spanbolt yet."}
-{"name":"ddl/unsupported/create_placement","status":"unimplemented","detail":"line 43: UNIMPLEMENTED: CREATE PLACEMENT is not supported by spanbolt yet."}
+{"name":"ddl/unsupported/create_placement","status":"pass"}
 {"name":"ddl/unsupported/create_proto_bundle","status":"pass"}
-{"name":"ddl/unsupported/create_queue","status":"unimplemented","detail":"line 32: UNIMPLEMENTED: CREATE QUEUE is not supported by spanbolt yet."}
+{"name":"ddl/unsupported/create_queue","status":"pass"}
 {"name":"ddl/unsupported/create_vector_index","status":"unimplemented","detail":"line 87: UNIMPLEMENTED: CREATE VECTOR INDEX is not supported by spanbolt yet."}
 {"name":"ddl/unsupported/drop_vector_index","status":"unimplemented","detail":"line 100: UNIMPLEMENTED: DROP VECTOR INDEX is not supported by spanbolt yet."}
 {"name":"ddl/unsupported/expression_index","status":"pass"}

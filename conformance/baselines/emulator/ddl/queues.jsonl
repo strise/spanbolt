@@ -1,0 +1,22 @@
+{"name":"ddl/queues/batch_failure","status":"pass"}
+{"name":"ddl/queues/commit_timestamp_key","status":"pass"}
+{"name":"ddl/queues/dml","status":"pass"}
+{"name":"ddl/queues/dml_deliver_time","status":"pass"}
+{"name":"ddl/queues/if_not_exists_and_drop","status":"pass"}
+{"name":"ddl/queues/information_schema","status":"pass"}
+{"name":"ddl/queues/interleave","status":"pass"}
+{"name":"ddl/queues/interleave_data","status":"pass"}
+{"name":"ddl/queues/mutations","status":"pass"}
+{"name":"ddl/queues/name_clashes","status":"pass"}
+{"name":"ddl/queues/not_a_table","status":"pass"}
+{"name":"ddl/queues/options","status":"pass"}
+{"name":"ddl/queues/order","status":"pass"}
+{"name":"ddl/queues/payload_errors","status":"pass"}
+{"name":"ddl/queues/payload_types","status":"pass"}
+{"name":"ddl/queues/query_and_read","status":"pass"}
+{"name":"ddl/queues/receive","status":"fail","detail":"line 918:\n  status: expected OK, got INVALID_ARGUMENT\n  columns:\n    - Id INT64, Payload BYTES\n    + (none)\n  rows (unordered): expected 1, got 0\n    - [\"1\",\"YQ==\"]\nline 926:\n  message:\n    - Queue TVF must not be combined with any other SQL statements. Queue records should be read using `SELECT ... FROM RECEIVE_Q(<args>)`.\n    + Table-valued function not found: RECEIVE_Q [at 1:45]"}
+{"name":"ddl/queues/send_ack","status":"pass"}
+{"name":"ddl/queues/send_deliver_time","status":"pass"}
+{"name":"ddl/queues/send_errors","status":"pass"}
+{"name":"ddl/queues/syntax","status":"pass"}
+{"name":"ddl/queues/ttl","status":"pass"}

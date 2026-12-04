@@ -469,6 +469,21 @@ fn options_inline(opts: &[(String, String)]) -> String {
         .join(", ")
 }
 
+/// The order production's GetDatabaseDdl lists database options in
+/// (`conformance/cases/ddl/database_options_ddl.case`). Where `optimizer_statistics_package`,
+/// `default_leader` and `read_lease_regions` go isn't recorded (a fresh database has no
+/// statistics package, and the oracle instance has one region).
+const DATABASE_OPTION_ORDER: &[&str] = &[
+    "optimizer_version",
+    "optimizer_statistics_package",
+    "enable_key_visualizer",
+    "version_retention_period",
+    "default_sequence_kind",
+    "default_time_zone",
+    "default_leader",
+    "read_lease_regions",
+];
+
 const SEQUENCE_OPTION_ORDER: &[&str] = &[
     "sequence_kind",
     "skip_range_min",
@@ -540,7 +555,11 @@ impl Schema {
 
     fn ddl_with_access(&self, production: bool) -> Vec<String> {
         let mut out = Vec::new();
-        self.database_options_ddl(&mut out);
+        if production {
+            self.database_options_ddl_production(&mut out);
+        } else {
+            self.database_options_ddl_snapshot(&mut out);
+        }
         out.extend(
             self.opaque_ordered("ROLE", production)
                 .map(|o| o.ddl.clone()),
@@ -569,19 +588,66 @@ impl Schema {
             i.locality_group = None;
         }
         let mut out = Vec::new();
-        s.database_options_ddl(&mut out);
+        s.database_options_ddl_emulator(&mut out);
         s.objects_ddl(&mut out, false, false);
         out.extend(s.locality_groups.iter().map(locality_group_sql_emulator));
         out
     }
 
-    fn database_options_ddl(&self, out: &mut Vec<String>) {
-        if !self.options.is_empty() {
-            let name = self.database_name.as_deref().unwrap_or("db");
+    fn database_name_sql(&self) -> String {
+        crate::parser::quote_ident(self.database_name.as_deref().unwrap_or("db"))
+    }
+
+    /// Production's `ALTER DATABASE`: every option set, one per line, in production's order
+    /// ([`DATABASE_OPTION_ORDER`]).
+    fn database_options_ddl_production(&self, out: &mut Vec<String>) {
+        if self.options.is_empty() {
+            return;
+        }
+        let mut opts: Vec<&(String, String)> = self.options.iter().collect();
+        opts.sort_by_key(|(k, _)| {
+            DATABASE_OPTION_ORDER
+                .iter()
+                .position(|o| o.eq_ignore_ascii_case(k))
+                .unwrap_or(usize::MAX)
+        });
+        let body: Vec<String> = opts.iter().map(|(k, v)| format!("  {k} = {v}")).collect();
+        out.push(format!(
+            "ALTER DATABASE {} SET OPTIONS (\n{}\n)",
+            self.database_name_sql(),
+            body.join(",\n")
+        ));
+    }
+
+    /// The emulator's `ALTER DATABASE`: only the options the last `ALTER DATABASE` named, one
+    /// statement each, a reset one as `''`.
+    fn database_options_ddl_emulator(&self, out: &mut Vec<String>) {
+        let name = self.database_name_sql();
+        for (k, v) in &self.last_options {
+            let v = if v.eq_ignore_ascii_case("NULL") {
+                "''"
+            } else {
+                v
+            };
+            out.push(format!("ALTER DATABASE {name} SET OPTIONS ({k} = {v})"));
+        }
+    }
+
+    /// For snapshots: every option set, then the last `ALTER DATABASE` again when it named
+    /// fewer, so that loading restores both.
+    fn database_options_ddl_snapshot(&self, out: &mut Vec<String>) {
+        if self.options.is_empty() {
+            return;
+        }
+        let name = self.database_name_sql();
+        out.push(format!(
+            "ALTER DATABASE {name} SET OPTIONS ({})",
+            options_inline(&self.options)
+        ));
+        if !self.last_options.is_empty() && self.last_options != self.options {
             out.push(format!(
-                "ALTER DATABASE {} SET OPTIONS ({})",
-                crate::parser::quote_ident(name),
-                options_inline(&self.options)
+                "ALTER DATABASE {name} SET OPTIONS ({})",
+                options_inline(&self.last_options)
             ));
         }
     }

@@ -1,0 +1,88 @@
+# Data Boost (`data_boost_enabled`) only applies to the partitions of a PartitionQuery or
+# PartitionRead: a request without a partition token is refused (#288).
+tags: api
+schema:
+  CREATE TABLE T (K INT64 NOT NULL, V STRING(MAX)) PRIMARY KEY (K)
+
+case execute_sql_without_partition_token
+query data_boost:
+  SELECT K, V FROM T
+expect:
+  error: INVALID_ARGUMENT
+  message: Data Boost is only valid for partitioned queries or reads, and requires a partition token.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: DataBoost used for non-partitioned query.
+
+case execute_streaming_sql_without_partition_token
+query stream data_boost:
+  SELECT K, V FROM T
+expect:
+  error: INVALID_ARGUMENT
+  message: Data Boost is only valid for partitioned queries or reads, and requires a partition token.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: DataBoost used for non-partitioned query.
+
+case read_without_partition_token
+read T cols=K,V data_boost:
+  all
+expect:
+  error: INVALID_ARGUMENT
+  message: Data Boost is only valid for partitioned queries or reads, and requires a partition token.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: DataBoost used for non-partitioned query.
+
+case streaming_read_without_partition_token
+read T cols=K,V stream data_boost:
+  all
+expect:
+  error: INVALID_ARGUMENT
+  message: Data Boost is only valid for partitioned queries or reads, and requires a partition token.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: DataBoost used for non-partitioned query.
+
+case execute_sql_in_read_only_transaction
+begin txn=r ro
+query txn=r data_boost:
+  SELECT K, V FROM T
+expect:
+  error: INVALID_ARGUMENT
+  message: Data Boost is only valid for partitioned queries or reads, and requires a partition token.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: DataBoost used for non-partitioned query.
+
+case read_in_read_write_transaction
+begin txn=w
+read T cols=K,V txn=w data_boost:
+  all
+expect:
+  error: INVALID_ARGUMENT
+  message: Data Boost is only valid for partitioned queries or reads, and requires a partition token.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: DataBoost used for non-partitioned query.
+
+case execute_sql_without_data_boost
+query:
+  SELECT K, V FROM T
+expect:
+  columns: K INT64, V STRING
+expect@spanner:
+  same
+
+case postgresql_execute_sql_without_partition_token
+dialect: postgresql
+schema:
+  CREATE TABLE t (k bigint NOT NULL, v varchar, PRIMARY KEY (k))
+query data_boost:
+  SELECT k, v FROM t
+expect:
+  error: INVALID_ARGUMENT
+  message: Data Boost is only valid for partitioned queries or reads, and requires a partition token.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: DataBoost used for non-partitioned query.

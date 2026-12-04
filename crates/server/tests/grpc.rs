@@ -1085,6 +1085,65 @@ async fn sessions_go_with_their_database_and_instance() {
     assert_session_not_found(get_session(&env, &in_instance).await, &in_instance);
 }
 
+/// A database with `enable_drop_protection` on blocks DropDatabase and DeleteInstance on its
+/// instance with FAILED_PRECONDITION, as Cloud Spanner does, until UpdateDatabase turns it off.
+#[tokio::test]
+async fn drop_protection_blocks_drop_database_and_delete_instance() {
+    let env = setup().await;
+    let set = |protect: bool| {
+        let mut admin = env.admin();
+        async move {
+            admin
+                .update_database(da::UpdateDatabaseRequest {
+                    database: Some(da::Database {
+                        name: DB.into(),
+                        enable_drop_protection: protect,
+                        ..Default::default()
+                    }),
+                    update_mask: Some(prost_types::FieldMask {
+                        paths: vec!["enable_drop_protection".into()],
+                    }),
+                })
+                .await
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+    };
+    set(true).await;
+    let db = env
+        .admin()
+        .get_database(da::GetDatabaseRequest { name: DB.into() })
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .into_inner();
+    assert!(db.enable_drop_protection);
+    let err = env
+        .admin()
+        .drop_database(da::DropDatabaseRequest {
+            database: DB.into(),
+        })
+        .await
+        .expect_err("a protected database can't be dropped");
+    assert_eq!(err.code(), Code::FailedPrecondition, "{err}");
+    let mut instances = InstanceAdminClient::new(env.channel.clone());
+    let delete = ia::DeleteInstanceRequest {
+        name: "projects/p/instances/inst".into(),
+    };
+    let err = instances
+        .delete_instance(delete.clone())
+        .await
+        .expect_err("an instance with a protected database can't be deleted");
+    assert_eq!(err.code(), Code::FailedPrecondition, "{err}");
+    assert_eq!(
+        err.message(),
+        "Cannot delete instance projects/p/instances/inst because it contains databases with drop protection enabled. Please disable drop protection for all databases in the instance before deleting it."
+    );
+    set(false).await;
+    instances
+        .delete_instance(delete)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+}
+
 async fn create_multiplexed(env: &Env, db: &str) -> String {
     env.spanner()
         .create_session(pb::CreateSessionRequest {

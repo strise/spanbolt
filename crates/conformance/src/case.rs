@@ -36,6 +36,7 @@ pub enum Verb {
     ListDatabaseOperations,
     ListOperations,
     ListDatabaseRoles,
+    UpdateDatabase,
     DropDatabase,
     CompareTs,
     ChangeStream,
@@ -575,6 +576,7 @@ fn parse_step(b: &Block) -> Result<Step, String> {
         "list_database_operations" => Verb::ListDatabaseOperations,
         "list_operations" => Verb::ListOperations,
         "list_database_roles" => Verb::ListDatabaseRoles,
+        "update_database" => Verb::UpdateDatabase,
         "drop_database" => Verb::DropDatabase,
         "compare_ts" => Verb::CompareTs,
         "change_stream" => Verb::ChangeStream,
@@ -622,6 +624,7 @@ fn parse_step(b: &Block) -> Result<Step, String> {
             | Verb::ListDatabaseOperations
             | Verb::ListOperations
             | Verb::ListDatabaseRoles
+            | Verb::UpdateDatabase
             | Verb::DropDatabase
             | Verb::CompareTs
     );
@@ -643,6 +646,9 @@ fn parse_step(b: &Block) -> Result<Step, String> {
     }
     if verb == Verb::DeleteSession && opts.contains_key("session") == opts.contains_key("name") {
         return Err(format!("`{verb_text}` needs session= or name="));
+    }
+    if verb == Verb::UpdateDatabase && !opts.contains_key("drop_protection") {
+        return Err(format!("`{verb_text}` needs drop_protection="));
     }
     if verb == Verb::GetOperation && !opts.contains_key("op") {
         return Err(format!("`{verb_text}` needs op="));

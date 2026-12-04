@@ -1,0 +1,144 @@
+# numeric, jsonb and their arrays together (#229): every mutation kind, DML with parameters in a
+# read-write transaction, reads by key and through an index that stores them, and the DDL the
+# emulator rejects for these types.
+dialect: postgresql
+schema:
+  CREATE TABLE vals (
+    id bigint NOT NULL,
+    n numeric,
+    j jsonb,
+    na numeric[],
+    ja jsonb[],
+    PRIMARY KEY (id)
+  )
+
+case all_types_mutation_kinds
+insert vals cols=id,n,j,na,ja:
+  [1, "1.1", "{\"a\":1}", ["1", null], ["{}"]]
+  [3, "3", "3", null, null]
+update vals cols=id,n,j:
+  [1, "2.20", "{\"b\":2, \"a\":1}"]
+insert_or_update vals cols=id,n,ja:
+  [1, "NaN", [null, "[3,  2]"]]
+  [2, "-1", ["\"s\""]]
+replace vals cols=id,j:
+  [2, "[]"]
+delete vals:
+  [3]
+read vals cols=id,n,j,na,ja:
+  all
+expect:
+  columns: id INT64, n PG_NUMERIC, j PG_JSONB, na ARRAY<PG_NUMERIC>, ja ARRAY<PG_JSONB>
+  ["1","NaN","{\"a\": 1, \"b\": 2}",["1",null],[null,"[3, 2]"]]
+  ["2",null,"[]",null,null]
+expect@spanner:
+  same
+read vals cols=id,n,j:
+  [2]
+  [1]
+  [3]
+expect:
+  columns: id INT64, n PG_NUMERIC, j PG_JSONB
+  ["1","NaN","{\"a\": 1, \"b\": 2}"]
+  ["2",null,"[]"]
+expect@spanner:
+  same
+query:
+  SELECT id, n, j, na, ja FROM vals WHERE id = $1
+params:
+  @p1 INT64 = 1
+expect:
+  columns: id INT64, n PG_NUMERIC, j PG_JSONB, na ARRAY<PG_NUMERIC>, ja ARRAY<PG_JSONB>
+  ["1","NaN","{\"a\": 1, \"b\": 2}",["1",null],[null,"[3, 2]"]]
+expect@spanner:
+  same
+
+case all_types_dml_in_transaction
+begin txn=t
+dml txn=t:
+  INSERT INTO vals (id, n, j, na, ja) VALUES ($1, $2, $3, $4, $5)
+params:
+  @p1 INT64 = 1
+  @p2 PG_NUMERIC = "0.10"
+  @p3 PG_JSONB = "{\"n\": 0.10, \"m\": [true, null]}"
+  @p4 ARRAY<PG_NUMERIC> = ["NaN", null, "-3"]
+  @p5 ARRAY<PG_JSONB> = ["1", null]
+expect:
+  count: 1
+expect@spanner:
+  same
+query txn=t:
+  SELECT id, n, j, na, ja FROM vals WHERE id = $1
+params:
+  @p1 INT64 = 1
+expect:
+  columns: id INT64, n PG_NUMERIC, j PG_JSONB, na ARRAY<PG_NUMERIC>, ja ARRAY<PG_JSONB>
+  ["1","0.10","{\"m\": [true, null], \"n\": 0.10}",["NaN",null,"-3"],["1",null]]
+expect@spanner:
+  same
+dml txn=t:
+  UPDATE vals SET n = NULL, j = NULL, na = NULL, ja = NULL WHERE id = 1 RETURNING n, j, na, ja
+expect:
+  count: 1
+  columns: n PG_NUMERIC, j PG_JSONB, na ARRAY<PG_NUMERIC>, ja ARRAY<PG_JSONB>
+  [null,null,null,null]
+expect@spanner:
+  same
+commit txn=t
+read vals cols=id,n,j,na,ja:
+  [1]
+expect:
+  columns: id INT64, n PG_NUMERIC, j PG_JSONB, na ARRAY<PG_NUMERIC>, ja ARRAY<PG_JSONB>
+  ["1",null,null,null,null]
+expect@spanner:
+  same
+
+case storing_index_read
+ddl:
+  CREATE INDEX vals_by_id_desc ON vals (id DESC) INCLUDE (n, j)
+insert vals cols=id,n,j:
+  [1, "0.5", "{\"q\": [true], \"p\": 1}"]
+  [2, "NaN", null]
+  [3, null, "\"x\""]
+read vals cols=id,n,j index=vals_by_id_desc:
+  all
+expect:
+  columns: id INT64, n PG_NUMERIC, j PG_JSONB
+  ["3",null,"\"x\""]
+  ["2","NaN",null]
+  ["1","0.5","{\"p\": 1, \"q\": [true]}"]
+expect@spanner:
+  same
+read vals cols=id,n,j index=vals_by_id_desc:
+  [2]
+expect:
+  columns: id INT64, n PG_NUMERIC, j PG_JSONB
+  ["2","NaN",null]
+expect@spanner:
+  same
+
+case type_ddl_errors
+ddl:
+  CREATE TABLE o (id bigint NOT NULL PRIMARY KEY, o oid)
+expect:
+  error: FAILED_PRECONDITION
+  message: Type <oid> is not supported.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Type <oid> is not supported.
+ddl:
+  CREATE TABLE oa (id bigint NOT NULL PRIMARY KEY, o oid[])
+expect:
+  error: FAILED_PRECONDITION
+  message: Type <oid> is not supported.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Type <oid> is not supported.
+ddl:
+  CREATE TABLE t2 (id bigint NOT NULL PRIMARY KEY, n numeric(10,2))
+expect:
+  error: FAILED_PRECONDITION
+  message: Type modifier is not supported for type <numeric>.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Type modifier is not supported for type <numeric>.

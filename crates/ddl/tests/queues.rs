@@ -642,15 +642,18 @@ fn placements() {
         }
     }
 
-    // The emulator takes a placement named like a table, then refuses every later statement.
+    // The emulator takes a placement named like a table, then refuses every later batch when
+    // it starts.
     let mut s = schema(&[], true);
+    s.check_placement_clashes().unwrap();
     apply(
         &mut s,
         "CREATE PLACEMENT A OPTIONS (instance_partition = 'default')",
         true,
     )
     .unwrap();
-    let e = apply(&mut s, "CREATE TABLE T2 (K INT64) PRIMARY KEY (K)", true).unwrap_err();
+    apply(&mut s, "CREATE TABLE T2 (K INT64) PRIMARY KEY (K)", true).unwrap();
+    let e = s.check_placement_clashes().unwrap_err();
     assert_eq!(
         kind(&e),
         ("FAILED_PRECONDITION", "Duplicate name in schema: A.".into())

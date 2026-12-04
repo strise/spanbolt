@@ -1,0 +1,468 @@
+# spanner.ml_predict_row(model_endpoint, args) (#287) with no model behind the endpoint: the
+# arguments' validation and what a call to an endpoint that doesn't exist gives.
+dialect: postgresql
+schema:
+  CREATE TABLE t (k bigint PRIMARY KEY)
+
+case unknown_endpoint
+query:
+  SELECT spanner.ml_predict_row('projects/p/locations/us-central1/endpoints/e', '{"instances": [{"x": 1}]}'::jsonb)
+expect:
+  columns: ml_predict_row PG_JSONB
+  ["{\"predictions\": [{\"Outcome\": false}]}"]
+expect@spanner:
+  error: PERMISSION_DENIED
+  message: Access to Vertex AI endpoint projects/p/locations/us-central1/endpoints/e was denied. Please see Vertex AI error log for details.
+
+case full_endpoint_url
+query:
+  SELECT spanner.ml_predict_row('https://us-central1-aiplatform.googleapis.com/v1/projects/p/locations/us-central1/endpoints/e', '{"instances": [{"x": 1}]}'::jsonb)
+expect:
+  columns: ml_predict_row PG_JSONB
+  ["{\"predictions\": [{\"Outcome\": false}]}"]
+expect@spanner:
+  error: PERMISSION_DENIED
+  message: Access to Vertex AI endpoint projects/p/locations/us-central1/endpoints/e was denied. Please see Vertex AI error log for details.
+
+case not_an_endpoint
+query:
+  SELECT spanner.ml_predict_row('nope', '{"instances": [{"x": 1}]}'::jsonb)
+expect:
+  columns: ml_predict_row PG_JSONB
+  ["{\"predictions\": [{\"Outcome\": false}]}"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The model_endpoint argument passed to ML_PREDICT_ROW function contains an invalid endpoint specification: `nope`
+
+case empty_endpoint
+query:
+  SELECT spanner.ml_predict_row('', '{"instances": [{"x": 1}]}'::jsonb)
+expect:
+  error: INVALID_ARGUMENT
+  message: The model_endpoint argument passed to ML_PREDICT_ROW function must specify either 'endpoint' or 'endpoints'
+expect@spanner:
+  same
+
+case null_endpoint
+query:
+  SELECT spanner.ml_predict_row(NULL::text, '{"instances": [{"x": 1}]}'::jsonb)
+expect:
+  error: INVALID_ARGUMENT
+  message: The `model_endpoint` argument to ML_PREDICT_ROW cannot be NULL
+expect@spanner:
+  same
+
+case null_args
+query:
+  SELECT spanner.ml_predict_row('projects/p/locations/us-central1/endpoints/e', NULL::jsonb)
+expect:
+  error: INVALID_ARGUMENT
+  message: The `args` argument to ML_PREDICT_ROW cannot be NULL
+expect@spanner:
+  same
+
+case args_without_instances
+query:
+  SELECT spanner.ml_predict_row('projects/p/locations/us-central1/endpoints/e', '{}'::jsonb)
+expect:
+  error: INVALID_ARGUMENT
+  message: The args argument passed to ML_PREDICT_ROW function must contain 'instances'
+expect@spanner:
+  same
+
+case args_not_object
+query:
+  SELECT spanner.ml_predict_row('projects/p/locations/us-central1/endpoints/e', '[1]'::jsonb)
+expect:
+  error: INVALID_ARGUMENT
+  message: The `args` argument to ML_PREDICT_ROW function must be a JSON object
+expect@spanner:
+  same
+
+case args_unknown_key
+query:
+  SELECT spanner.ml_predict_row('projects/p/locations/us-central1/endpoints/e', '{"nope": 1}'::jsonb)
+expect:
+  error: INVALID_ARGUMENT
+  message: The `args` argument to ML_PREDICT_ROW function does not support key: `nope`
+expect@spanner:
+  same
+
+case args_instances_not_array
+query:
+  SELECT spanner.ml_predict_row('projects/p/locations/us-central1/endpoints/e', '{"instances": 1}'::jsonb)
+expect:
+  error: INVALID_ARGUMENT
+  message: The `args` argument to ML_PREDICT_ROW function expects key `instances` to contain value of type `array of objects`
+expect@spanner:
+  same
+
+case args_empty_instances
+query:
+  SELECT spanner.ml_predict_row('projects/p/locations/us-central1/endpoints/e', '{"instances": []}'::jsonb)
+expect:
+  error: INVALID_ARGUMENT
+  message: The args argument passed to ML_PREDICT_ROW function must contain 'instances'
+expect@spanner:
+  same
+
+case jsonb_endpoint
+query:
+  SELECT spanner.ml_predict_row('{"endpoint": "projects/p/locations/us-central1/endpoints/e"}'::jsonb, '{"instances": [{"x": 1}]}'::jsonb)
+expect:
+  columns: ml_predict_row PG_JSONB
+  ["{\"predictions\": [{\"Outcome\": false}]}"]
+expect@spanner:
+  error: PERMISSION_DENIED
+  message: Access to Vertex AI endpoint projects/p/locations/us-central1/endpoints/e was denied. Please see Vertex AI error log for details.
+
+case jsonb_endpoint_not_object
+query:
+  SELECT spanner.ml_predict_row('"e"'::jsonb, '{"instances": [{"x": 1}]}'::jsonb)
+expect:
+  error: INVALID_ARGUMENT
+  message: The `model_endpoint` argument to ML_PREDICT_ROW function must be a JSON object
+expect@spanner:
+  same
+
+case jsonb_endpoint_empty
+query:
+  SELECT spanner.ml_predict_row('{}'::jsonb, '{"instances": [{"x": 1}]}'::jsonb)
+expect:
+  error: INVALID_ARGUMENT
+  message: The model_endpoint argument passed to ML_PREDICT_ROW function must specify either 'endpoint' or 'endpoints'
+expect@spanner:
+  same
+
+case jsonb_endpoint_unknown_key
+query:
+  SELECT spanner.ml_predict_row('{"nope": "e"}'::jsonb, '{"instances": [{"x": 1}]}'::jsonb)
+expect:
+  error: INVALID_ARGUMENT
+  message: The `model_endpoint` argument to ML_PREDICT_ROW function does not support key: `nope`
+expect@spanner:
+  same
+
+case jsonb_endpoint_not_string
+query:
+  SELECT spanner.ml_predict_row('{"endpoint": 1}'::jsonb, '{"instances": [{"x": 1}]}'::jsonb)
+expect:
+  error: INVALID_ARGUMENT
+  message: The `model_endpoint` argument to ML_PREDICT_ROW function expects key `endpoint` to contain value of type `string`
+expect@spanner:
+  same
+
+case jsonb_endpoints_ambiguous
+query:
+  SELECT spanner.ml_predict_row('{"endpoint": "a", "endpoints": ["b"]}'::jsonb, '{"instances": [{"x": 1}]}'::jsonb)
+expect:
+  error: INVALID_ARGUMENT
+  message: The model_endpoint argument passed to ML_PREDICT_ROW function cannot specify both 'endpoint' and 'endpoints'
+expect@spanner:
+  same
+
+case jsonb_batch_size_out_of_range
+query:
+  SELECT spanner.ml_predict_row('{"endpoint": "a", "default_batch_size": 0}'::jsonb, '{"instances": [{"x": 1}]}'::jsonb)
+expect:
+  error: INVALID_ARGUMENT
+  message: The model_endpoint argument passed to ML_PREDICT_ROW function contains 'default_batch_size' with value of `0 outside` of allowed range [1, 250]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The model_endpoint argument passed to ML_PREDICT_ROW function contains 'default_batch_size' with value of `0 outside` of allowed range [1, 10]
+
+case no_rows
+query:
+  SELECT spanner.ml_predict_row('projects/p/locations/us-central1/endpoints/e', '{"instances": [{"x": 1}]}'::jsonb) FROM t
+expect:
+  columns: ml_predict_row PG_JSONB
+expect@spanner:
+  same
+
+case endpoint_resource_name_url
+query:
+  SELECT spanner.ml_predict_row('//aiplatform.googleapis.com/projects/p/locations/us-central1/endpoints/e', '{"instances": [{"x": 1}]}'::jsonb)
+expect:
+  columns: ml_predict_row PG_JSONB
+  ["{\"predictions\": [{\"Outcome\": false}]}"]
+expect@spanner:
+  error: PERMISSION_DENIED
+  message: Access to Vertex AI endpoint projects/p/locations/us-central1/endpoints/e was denied. Please see Vertex AI error log for details.
+
+case publisher_model
+query:
+  SELECT spanner.ml_predict_row('projects/p/locations/us-central1/publishers/google/models/gemini-pro', '{"instances": [{"x": 1}]}'::jsonb)
+expect:
+  columns: ml_predict_row PG_JSONB
+  ["{\"predictions\": [{\"Outcome\": false}]}"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid input passed to endpoint 'projects/p/locations/us-central1/publishers/google/models/gemini-pro'. Expected a single string field named 'prompt'
+
+case publisher_model_url
+query:
+  SELECT spanner.ml_predict_row('https://us-central1-aiplatform.googleapis.com/v1/projects/p/locations/us-central1/publishers/google/models/gemini-pro', '{"instances": [{"x": 1}]}'::jsonb)
+expect:
+  columns: ml_predict_row PG_JSONB
+  ["{\"predictions\": [{\"Outcome\": false}]}"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid input passed to endpoint 'projects/p/locations/us-central1/publishers/google/models/gemini-pro'. Expected a single string field named 'prompt'
+
+case empty_endpoint_id
+query:
+  SELECT spanner.ml_predict_row('projects/p/locations/us-central1/endpoints/', '{"instances": [{"x": 1}]}'::jsonb)
+expect:
+  columns: ml_predict_row PG_JSONB
+  ["{\"predictions\": [{\"Outcome\": false}]}"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The model_endpoint argument passed to ML_PREDICT_ROW function contains an invalid endpoint specification: `projects/p/locations/us-central1/endpoints/`
+
+case no_location
+query:
+  SELECT spanner.ml_predict_row('projects/p/endpoints/e', '{"instances": [{"x": 1}]}'::jsonb)
+expect:
+  columns: ml_predict_row PG_JSONB
+  ["{\"predictions\": [{\"Outcome\": false}]}"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The model_endpoint argument passed to ML_PREDICT_ROW function contains an invalid endpoint specification: `projects/p/endpoints/e`
+
+case http_url
+query:
+  SELECT spanner.ml_predict_row('http://us-central1-aiplatform.googleapis.com/v1/projects/p/locations/us-central1/endpoints/e', '{"instances": [{"x": 1}]}'::jsonb)
+expect:
+  columns: ml_predict_row PG_JSONB
+  ["{\"predictions\": [{\"Outcome\": false}]}"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The model_endpoint argument passed to ML_PREDICT_ROW function contains an invalid endpoint specification: `http://us-central1-aiplatform.googleapis.com/v1/projects/p/locations/us-central1/endpoints/e`
+
+case other_host_url
+query:
+  SELECT spanner.ml_predict_row('https://example.com/v1/projects/p/locations/us-central1/endpoints/e', '{"instances": [{"x": 1}]}'::jsonb)
+expect:
+  columns: ml_predict_row PG_JSONB
+  ["{\"predictions\": [{\"Outcome\": false}]}"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The model_endpoint argument passed to ML_PREDICT_ROW function contains an invalid endpoint specification: `https://example.com/v1/projects/p/locations/us-central1/endpoints/e`
+
+case url_location_mismatch
+query:
+  SELECT spanner.ml_predict_row('https://europe-west1-aiplatform.googleapis.com/v1/projects/p/locations/us-central1/endpoints/e', '{"instances": [{"x": 1}]}'::jsonb)
+expect:
+  columns: ml_predict_row PG_JSONB
+  ["{\"predictions\": [{\"Outcome\": false}]}"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The model_endpoint argument passed to ML_PREDICT_ROW function contains an invalid endpoint specification: `https://europe-west1-aiplatform.googleapis.com/v1/projects/p/locations/us-central1/endpoints/e`
+
+case trailing_segment
+query:
+  SELECT spanner.ml_predict_row('projects/p/locations/us-central1/endpoints/e/extra', '{"instances": [{"x": 1}]}'::jsonb)
+expect:
+  columns: ml_predict_row PG_JSONB
+  ["{\"predictions\": [{\"Outcome\": false}]}"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The model_endpoint argument passed to ML_PREDICT_ROW function contains an invalid endpoint specification: `projects/p/locations/us-central1/endpoints/e/extra`
+
+case predict_suffix
+query:
+  SELECT spanner.ml_predict_row('projects/p/locations/us-central1/endpoints/e:predict', '{"instances": [{"x": 1}]}'::jsonb)
+expect:
+  columns: ml_predict_row PG_JSONB
+  ["{\"predictions\": [{\"Outcome\": false}]}"]
+expect@spanner:
+  error: PERMISSION_DENIED
+  message: Access to Vertex AI endpoint projects/p/locations/us-central1/endpoints/e was denied. Please see Vertex AI error log for details.
+
+case leading_space
+query:
+  SELECT spanner.ml_predict_row(' projects/p/locations/us-central1/endpoints/e', '{"instances": [{"x": 1}]}'::jsonb)
+expect:
+  columns: ml_predict_row PG_JSONB
+  ["{\"predictions\": [{\"Outcome\": false}]}"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The model_endpoint argument passed to ML_PREDICT_ROW function contains an invalid endpoint specification: ` projects/p/locations/us-central1/endpoints/e`
+
+case uppercase_collection
+query:
+  SELECT spanner.ml_predict_row('PROJECTS/p/locations/us-central1/endpoints/e', '{"instances": [{"x": 1}]}'::jsonb)
+expect:
+  columns: ml_predict_row PG_JSONB
+  ["{\"predictions\": [{\"Outcome\": false}]}"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The model_endpoint argument passed to ML_PREDICT_ROW function contains an invalid endpoint specification: `PROJECTS/p/locations/us-central1/endpoints/e`
+
+case numeric_ids
+query:
+  SELECT spanner.ml_predict_row('projects/123/locations/us-central1/endpoints/456', '{"instances": [{"x": 1}]}'::jsonb)
+expect:
+  columns: ml_predict_row PG_JSONB
+  ["{\"predictions\": [{\"Outcome\": false}]}"]
+expect@spanner:
+  error: PERMISSION_DENIED
+  message: Access to Vertex AI endpoint projects/123/locations/us-central1/endpoints/456 was denied. Please see Vertex AI error log for details.
+
+case jsonb_endpoints
+query:
+  SELECT spanner.ml_predict_row('{"endpoints": ["projects/p/locations/us-central1/endpoints/e", "projects/p/locations/us-central1/endpoints/f"]}'::jsonb, '{"instances": [{"x": 1}]}'::jsonb)
+expect:
+  columns: ml_predict_row PG_JSONB
+  ["{\"predictions\": [{\"Outcome\": false}]}"]
+expect@spanner:
+  error: PERMISSION_DENIED
+  message: Access to Vertex AI endpoint projects/p/locations/us-central1/endpoints/f was denied. Please see Vertex AI error log for details.
+
+case jsonb_endpoints_invalid
+query:
+  SELECT spanner.ml_predict_row('{"endpoints": ["nope"]}'::jsonb, '{"instances": [{"x": 1}]}'::jsonb)
+expect:
+  columns: ml_predict_row PG_JSONB
+  ["{\"predictions\": [{\"Outcome\": false}]}"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The model_endpoint argument passed to ML_PREDICT_ROW function contains an invalid endpoint specification: `nope`
+
+case jsonb_endpoints_second_invalid
+query:
+  SELECT spanner.ml_predict_row('{"endpoints": ["projects/p/locations/us-central1/endpoints/e", "nope"]}'::jsonb, '{"instances": [{"x": 1}]}'::jsonb)
+expect:
+  columns: ml_predict_row PG_JSONB
+  ["{\"predictions\": [{\"Outcome\": false}]}"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The model_endpoint argument passed to ML_PREDICT_ROW function contains an invalid endpoint specification: `nope`
+
+case jsonb_endpoints_empty
+query:
+  SELECT spanner.ml_predict_row('{"endpoints": []}'::jsonb, '{"instances": [{"x": 1}]}'::jsonb)
+expect:
+  error: INVALID_ARGUMENT
+  message: The model_endpoint argument passed to ML_PREDICT_ROW function must specify either 'endpoint' or 'endpoints'
+expect@spanner:
+  same
+
+case jsonb_endpoint_key_case
+query:
+  SELECT spanner.ml_predict_row('{"Endpoint": "nope"}'::jsonb, '{"instances": [{"x": 1}]}'::jsonb)
+expect:
+  columns: ml_predict_row PG_JSONB
+  ["{\"predictions\": [{\"Outcome\": false}]}"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The model_endpoint argument passed to ML_PREDICT_ROW function contains an invalid endpoint specification: `nope`
+
+case jsonb_batch_size_ten
+query:
+  SELECT spanner.ml_predict_row('{"endpoint": "projects/p/locations/us-central1/endpoints/e", "default_batch_size": 10}'::jsonb, '{"instances": [{"x": 1}]}'::jsonb)
+expect:
+  columns: ml_predict_row PG_JSONB
+  ["{\"predictions\": [{\"Outcome\": false}]}"]
+expect@spanner:
+  error: PERMISSION_DENIED
+  message: Access to Vertex AI endpoint projects/p/locations/us-central1/endpoints/e was denied. Please see Vertex AI error log for details.
+
+case jsonb_batch_size_eleven
+query:
+  SELECT spanner.ml_predict_row('{"endpoint": "projects/p/locations/us-central1/endpoints/e", "default_batch_size": 11}'::jsonb, '{"instances": [{"x": 1}]}'::jsonb)
+expect:
+  columns: ml_predict_row PG_JSONB
+  ["{\"predictions\": [{\"Outcome\": false}]}"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The model_endpoint argument passed to ML_PREDICT_ROW function contains 'default_batch_size' with value of `11 outside` of allowed range [1, 10]
+
+case jsonb_batch_size_not_integer
+query:
+  SELECT spanner.ml_predict_row('{"endpoint": "projects/p/locations/us-central1/endpoints/e", "default_batch_size": "2"}'::jsonb, '{"instances": [{"x": 1}]}'::jsonb)
+expect:
+  error: INVALID_ARGUMENT
+  message: The `model_endpoint` argument to ML_PREDICT_ROW function expects key `default_batch_size` to contain value of type `integer`
+expect@spanner:
+  same
+
+case invalid_endpoint_and_args
+query:
+  SELECT spanner.ml_predict_row('nope', '{}'::jsonb)
+expect:
+  error: INVALID_ARGUMENT
+  message: The args argument passed to ML_PREDICT_ROW function must contain 'instances'
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The model_endpoint argument passed to ML_PREDICT_ROW function contains an invalid endpoint specification: `nope`
+
+case invalid_endpoint_null_args
+query:
+  SELECT spanner.ml_predict_row('nope', NULL::jsonb)
+expect:
+  error: INVALID_ARGUMENT
+  message: The `args` argument to ML_PREDICT_ROW cannot be NULL
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The model_endpoint argument passed to ML_PREDICT_ROW function contains an invalid endpoint specification: `nope`
+
+case args_with_parameters
+query:
+  SELECT spanner.ml_predict_row('projects/p/locations/us-central1/endpoints/e', '{"instances": [{"x": 1}], "parameters": {"t": 0.5}}'::jsonb)
+expect:
+  columns: ml_predict_row PG_JSONB
+  ["{\"predictions\": [{\"Outcome\": false}]}"]
+expect@spanner:
+  error: PERMISSION_DENIED
+  message: Access to Vertex AI endpoint projects/p/locations/us-central1/endpoints/e was denied. Please see Vertex AI error log for details.
+
+case several_instances
+query:
+  SELECT spanner.ml_predict_row('projects/p/locations/us-central1/endpoints/e', '{"instances": [{"x": 1}, {"x": 2}, {"y": "a"}, {"z": true}, {"w": null}, {"v": [1.5, 2]}, 3, "s"]}'::jsonb)
+expect:
+  columns: ml_predict_row PG_JSONB
+  ["{\"predictions\": [{\"Outcome\": false}, {\"Outcome\": true}, {\"Outcome\": false}, {\"Outcome\": false}, {\"Outcome\": true}, {\"Outcome\": false}, {\"Outcome\": false}, {\"Outcome\": false}]}"]
+expect@spanner:
+  error: PERMISSION_DENIED
+  message: Access to Vertex AI endpoint projects/p/locations/us-central1/endpoints/e was denied. Please see Vertex AI error log for details.
+
+case instances_key_case
+query:
+  SELECT spanner.ml_predict_row('projects/p/locations/us-central1/endpoints/e', '{"Instances": [{"x": 1}]}'::jsonb)
+expect:
+  columns: ml_predict_row PG_JSONB
+  ["{\"predictions\": [{\"Outcome\": false}]}"]
+expect@spanner:
+  error: PERMISSION_DENIED
+  message: Access to Vertex AI endpoint projects/p/locations/us-central1/endpoints/e was denied. Please see Vertex AI error log for details.
+
+case publisher_model_prompt
+query:
+  SELECT spanner.ml_predict_row('projects/p/locations/us-central1/publishers/google/models/gemini-pro', '{"instances": [{"prompt": "hi"}]}'::jsonb)
+expect:
+  columns: ml_predict_row PG_JSONB
+  ["{\"predictions\": [{\"Outcome\": true}]}"]
+expect@spanner:
+  error: PERMISSION_DENIED
+  message: Access to Vertex AI endpoint projects/p/locations/us-central1/publishers/google/models/gemini-pro was denied. Please see Vertex AI error log for details.
+
+case publisher_model_prompt_extra_field
+query:
+  SELECT spanner.ml_predict_row('projects/p/locations/us-central1/publishers/google/models/gemini-pro', '{"instances": [{"prompt": "hi", "x": 1}]}'::jsonb)
+expect:
+  columns: ml_predict_row PG_JSONB
+  ["{\"predictions\": [{\"Outcome\": false}]}"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid input passed to endpoint 'projects/p/locations/us-central1/publishers/google/models/gemini-pro'. Expected a single string field named 'prompt'
+
+case publisher_model_prompt_not_string
+query:
+  SELECT spanner.ml_predict_row('projects/p/locations/us-central1/publishers/google/models/gemini-pro', '{"instances": [{"prompt": 1}]}'::jsonb)
+expect:
+  columns: ml_predict_row PG_JSONB
+  ["{\"predictions\": [{\"Outcome\": false}]}"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid input passed to endpoint 'projects/p/locations/us-central1/publishers/google/models/gemini-pro'. Expected a single string field named 'prompt'

@@ -262,7 +262,7 @@ fn rejects_like_the_emulator() {
         (
             "ALTER TABLE P ALTER COLUMN s INT64",
             Inv,
-            "Cannot change type of column `s` from `STRING` to `INT64`",
+            "Cannot change type of column P.s from STRING to INT64.",
         ),
         (
             "ALTER TABLE P ALTER COLUMN id INT64",
@@ -530,15 +530,6 @@ fn drop_stored_null_filter_column() {
 #[test]
 fn unsupported_ddl_is_unimplemented() {
     for (sql, what) in [
-        (
-            "CREATE QUEUE Q (Id INT64, Payload BYTES(MAX) NOT NULL) PRIMARY KEY (Id)",
-            "CREATE QUEUE",
-        ),
-        ("DROP QUEUE Q", "DROP QUEUE"),
-        (
-            "CREATE PLACEMENT p OPTIONS (instance_partition = 'p1')",
-            "CREATE PLACEMENT",
-        ),
         (
             "CREATE FUNCTION F(x INT64) RETURNS INT64 AS (x + 1)",
             "CREATE FUNCTION",

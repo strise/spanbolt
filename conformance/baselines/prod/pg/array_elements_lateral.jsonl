@@ -6,7 +6,7 @@
 {"name":"pg/array_elements_lateral/in_subquery_filter","status":"pass"}
 {"name":"pg/array_elements_lateral/multiple_rows","status":"pass"}
 {"name":"pg/array_elements_lateral/nested_path","status":"pass"}
-{"name":"pg/array_elements_lateral/nested_path_operator","status":"unimplemented","detail":"line 45: UNIMPLEMENTED: Function PG.JSONB_EXTRACT_PATH is not supported by spanbolt yet."}
+{"name":"pg/array_elements_lateral/nested_path_operator","status":"pass"}
 {"name":"pg/array_elements_lateral/object_element","status":"pass"}
 {"name":"pg/array_elements_lateral/on_condition","status":"pass"}
 {"name":"pg/array_elements_lateral/outer_and_lateral","status":"pass"}
@@ -16,4 +16,4 @@
 {"name":"pg/array_elements_lateral/two_columns","status":"pass"}
 {"name":"pg/array_elements_lateral/where_element_equals","status":"pass"}
 {"name":"pg/array_elements_lateral/where_on_element","status":"pass"}
-{"name":"pg/array_elements_lateral/with_ordinality","status":"fail","detail":"line 195:\n  status: expected OK, got INTERNAL\n  columns:\n    - id INT64, e PG_JSONB, n INT64\n    + (none)\n  rows (ordered): expected 4, got 0\n    - [\"60\",\"7\",\"1\"]\n    - [\"60\",\"\\\"x\\\"\",\"2\"]\n    - [\"60\",\"null\",\"3\"]\n    - [\"60\",\"[1, 2]\",\"4\"]"}
+{"name":"pg/array_elements_lateral/with_ordinality","status":"pass"}

@@ -252,3 +252,52 @@ fn production_escapes_a_message_that_spans_lines() {
         "{emu:?}"
     );
 }
+
+#[test]
+fn search_over_an_indexed_tokenlist_uses_the_search_index() {
+    spanbolt_storage::expr::set_expr_evaluator(Some(Arc::new(
+        spanbolt_sql::SchemaExprs::new().expect("exprs"),
+    )));
+    spanbolt_storage::pg::set_pg_ddl(Some(Arc::new(spanbolt_sql::pg_ddl::PgDdl)));
+    let mut schema = Schema {
+        dialect: Dialect::PostgreSql,
+        ..Schema::default()
+    };
+    for ddl in [
+        "CREATE TABLE docs (id bigint NOT NULL, body text, \
+         body_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(body)) \
+         VIRTUAL HIDDEN, PRIMARY KEY (id))",
+        "CREATE SEARCH INDEX docs_search ON docs(body_tokens)",
+    ] {
+        let st = spanbolt_sql::pg_ddl::statement(&schema, ddl, false).expect("ddl translates");
+        schema.apply(&st).expect("ddl applies");
+    }
+    let db = Arc::new(Database::new(
+        Arc::new(Clock::default()),
+        DbState::new(schema).expect("state"),
+    ));
+    let txn = ReadWriteTxn::new(db.clone());
+    let cat = txn.catalog();
+    let lv = |values| prost_types::ListValue { values };
+    let m = Mutation::write(
+        &cat,
+        WriteKind::Insert,
+        "docs",
+        &["id".to_string(), "body".to_string()],
+        &[
+            lv(vec![s("1"), s("acme beta")]),
+            lv(vec![s("2"), s("gamma")]),
+            lv(vec![s("3"), s("Acme gamma")]),
+        ],
+    )
+    .expect("mutation");
+    txn.commit(&cat, &[m]).expect("commit");
+    let e = Engine::default();
+    let req = request(
+        "SELECT id FROM docs WHERE spanner.search(body_tokens, $1) ORDER BY id",
+        &[("p1", pb::TypeCode::String, "acme")],
+    );
+    let p = plan(&e, &db, &req);
+    assert!(p.contains("search index"), "{p}");
+    assert_eq!(run(&e, &db, &req), ["1", "3"]);
+}

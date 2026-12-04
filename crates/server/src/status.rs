@@ -15,6 +15,7 @@ pub fn to_status(e: Error) -> Status {
         Code::DeadlineExceeded => tonic::Code::DeadlineExceeded,
         Code::ResourceExhausted => tonic::Code::ResourceExhausted,
         Code::Unavailable => tonic::Code::Unavailable,
+        Code::PermissionDenied => tonic::Code::PermissionDenied,
     };
     if e.constraint {
         let detail = prost_types::Any {

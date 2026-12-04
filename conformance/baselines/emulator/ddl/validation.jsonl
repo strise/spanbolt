@@ -3,7 +3,7 @@
 {"name":"ddl/validation/add_not_null_default","status":"pass"}
 {"name":"ddl/validation/add_not_null_no_default","status":"pass"}
 {"name":"ddl/validation/alter_index_drop_stored_filter_column","status":"pass"}
-{"name":"ddl/validation/alter_index_drop_stored_filter_column_data","status":"fail","detail":"line 495:\n  rows (ordered): expected 1, got 2\n      [\"1\",\"10\",\"1000\"]\n    + [\"2\",\"20\",\"2000\"]\nline 513:\n  rows (ordered): expected 2, got 3\n      [\"1\",\"10\",\"1000\"]\n    - [\"3\",\"30\",\"3000\"]\n    + [\"2\",\"20\",\"2000\"]\n    + [\"3\",\"30\",\"3000\"]"}
+{"name":"ddl/validation/alter_index_drop_stored_filter_column_data","status":"fail","detail":"line 498:\n  rows (ordered): expected 1, got 2\n      [\"1\",\"10\",\"1000\"]\n    + [\"2\",\"20\",\"2000\"]\nline 516:\n  rows (ordered): expected 2, got 3\n      [\"1\",\"10\",\"1000\"]\n    - [\"3\",\"30\",\"3000\"]\n    + [\"2\",\"20\",\"2000\"]\n    + [\"3\",\"30\",\"3000\"]"}
 {"name":"ddl/validation/alter_index_drop_stored_filter_column_two_filters","status":"pass"}
 {"name":"ddl/validation/alter_index_drop_stored_non_filter_column","status":"pass"}
 {"name":"ddl/validation/alter_missing_column","status":"pass"}

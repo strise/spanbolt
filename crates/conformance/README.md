@@ -170,6 +170,8 @@ Steps take `key=value` options in the header. `txn=NAME` runs the step in a tran
 | `batch [txn=]:` | statements, `;` at line end | `ExecuteBatchDml`; expects `counts:` and optionally `error:`. |
 | `insert\|update\|insert_or_update\|replace TABLE cols=A,B [txn=] [save=TS]:` | one JSON array per row | Mutations. |
 | `delete TABLE [txn=] [save=TS]:` | key set lines | Delete mutation. |
+| `send QUEUE [deliver_time=RFC3339\|now±D] [txn=] [save=TS]:` | one `[[key parts], payload]` per line | Queue `Send` mutations (payload as JSON, BYTES in base64). `now+2s` is the harness clock when the step runs, plus 2 s. |
+| `ack QUEUE [ignore_not_found] [txn=] [save=TS]:` | one key per line | Queue `Ack` mutations. |
 | `read TABLE cols=A,B [index=I] [limit=N] [txn=] [bound=]:` | key set lines | Read API. Rows always compared in order. |
 | `change_stream [token=P] [any_record_order]:` | SQL reading a change stream | Runs the SQL (`ExecuteStreamingSql`, single-use strong) with the parameter `P` (default `t`; `p3` for PostgreSQL's `$3`) NULL, then once per child partition token it returns, following children up to 64 partitions. Expects `columns: change_records` and one row per record, by shape: the initial query's child partitions records (`["child_partitions", record_sequence, children, [parents per child]]`), then every data change record by commit (`["data", "tN", "xN", record_sequence, is_last, table, mod_type, value_capture_type, records, partitions, tag, is_system, column_types, mods]`, commits and transactions numbered in order). Heartbeats and the child partitions records partitions end with are left out: the emulator splits partitions on a timer. `any_record_order` compares a transaction's data change records without regard to order against the emulator's expectations (by table, mod type and keys, with `record_sequence` and `is_last` masked): the emulator orders tables by hash. |
 | `begin [txn=NAME] [ro] [bound=]` | – | `BeginTransaction` (read-write unless `ro`). |
@@ -247,7 +249,8 @@ Comparison rules:
   baseline details.
   `record` keeps hand-written placeholders and `message: ignore` / `message~:` rules.
 - Messages are compared after normalisation: the emulator's `goo.gle/debugonly` markers and the
-  statement echo after `[at L:C]` are removed, and whitespace is collapsed. A step can set
+  statement echo after `[at L:C]` are removed, and whitespace is collapsed. An instance path
+  (`projects/p/instances/i`) matches any other, since a recording names the oracle's instance. A step can set
   `message: ignore`, or `message~: <regex>` for messages that carry volatile values.
 - A step without `expect:` must succeed (setup).
 

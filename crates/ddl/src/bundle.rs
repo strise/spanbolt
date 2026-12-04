@@ -280,7 +280,9 @@ impl Schema {
     ) -> R<Option<Statement>> {
         let names_proto = |c: &Column| proto_name(&c.ty).is_some();
         let mut out = match stmt {
-            Statement::CreateTable { table, .. } if table.columns.iter().any(names_proto) => {
+            Statement::CreateTable { table, .. } | Statement::CreateQueue { table, .. }
+                if table.columns.iter().any(names_proto) =>
+            {
                 stmt.clone()
             }
             Statement::AlterTable {
@@ -290,7 +292,7 @@ impl Schema {
             _ => return Ok(None),
         };
         match &mut out {
-            Statement::CreateTable { table, .. } => {
+            Statement::CreateTable { table, .. } | Statement::CreateQueue { table, .. } => {
                 for c in &mut table.columns {
                     self.resolve_proto_type(c, compat)?;
                 }

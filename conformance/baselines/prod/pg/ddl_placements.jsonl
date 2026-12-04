@@ -1,0 +1,5 @@
+{"name":"pg/ddl_placements/alter_and_drop","status":"pass"}
+{"name":"pg/ddl_placements/create","status":"pass"}
+{"name":"pg/ddl_placements/emulator_drop_and_leader","status":"skipped","detail":"Cloud Spanner's DROP PLACEMENT doesn't finish, and the recording instance's regional configuration refuses default_leader."}
+{"name":"pg/ddl_placements/instance_partition","status":"pass"}
+{"name":"pg/ddl_placements/option_errors","status":"pass"}

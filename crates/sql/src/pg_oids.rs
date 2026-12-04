@@ -154,12 +154,19 @@ pub(crate) fn finish_batch(schema: &mut Schema) {
 }
 
 /// A column's number in the given mode: its position in the emulator, Cloud Spanner's counter
-/// otherwise.
+/// otherwise. A queue's DeliverTime is its first column in both, then come the declared ones:
+/// from 2 in the emulator, from 9 in Cloud Spanner (which numbers hidden columns in between).
 pub(crate) fn column_number(schema: &Schema, emulator: bool, t: &Table, col: &str) -> Option<i64> {
     let pos = t
         .columns
         .iter()
         .position(|c| c.name.eq_ignore_ascii_case(col))?;
+    if t.deliver_time().is_some() {
+        if t.is_deliver_time(&t.columns[pos]) {
+            return Some(1);
+        }
+        return Some(pos as i64 + if emulator { 2 } else { 9 });
+    }
     let counted = (!emulator)
         .then(|| schema.pg_oids.columns.get(&lower(&t.name)))
         .flatten()
@@ -393,14 +400,17 @@ fn slots(schema: &Schema, emulator: bool) -> Vec<String> {
     out
 }
 
+/// The tables in creation order. Queues take no oids (in the emulator; Cloud Spanner's
+/// pg_catalog doesn't show them either), so they aren't here.
 fn tables_in_creation_order(schema: &Schema) -> Vec<&Table> {
     let mut out: Vec<&Table> = schema
         .creation_order
         .iter()
         .filter(|(k, _)| *k == spanbolt_ddl::ObjectKind::Table)
         .filter_map(|(_, n)| schema.table(n))
+        .filter(|t| !t.is_queue())
         .collect();
-    for t in schema.tables.values() {
+    for t in schema.tables.values().filter(|t| !t.is_queue()) {
         if !out.iter().any(|o| o.name == t.name) {
             out.push(t);
         }

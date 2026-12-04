@@ -874,6 +874,13 @@ pub enum Mutation {
         table: TableId,
         keys: KeySet,
     },
+    /// A queue message's Ack: deletes the row at `key`, which must exist unless
+    /// `ignore_not_found`. (A Send is an insert into the queue.)
+    Ack {
+        table: TableId,
+        key: Vec<Value>,
+        ignore_not_found: bool,
+    },
 }
 
 /// Cloud Spanner's error for an ENUM value its enum doesn't define. The emulator aborts on one.
@@ -904,7 +911,7 @@ impl Mutation {
         columns: &[String],
         values: &[prost_types::ListValue],
     ) -> Result<Mutation> {
-        let t = catalog.lookup_table(table)?;
+        let t = lookup_writable(catalog, table)?;
         let tm = catalog.table(t);
         let mut cols = Vec::with_capacity(columns.len());
         for name in columns {
@@ -974,16 +981,36 @@ impl Mutation {
 
     pub fn delete(catalog: &Catalog, table: &str, keys: KeySet) -> Result<Mutation> {
         Ok(Mutation::Delete {
-            table: catalog.lookup_table(table)?,
+            table: lookup_writable(catalog, table)?,
             keys,
         })
     }
 
     pub fn table(&self) -> TableId {
         match self {
-            Mutation::Write { table, .. } | Mutation::Delete { table, .. } => *table,
+            Mutation::Write { table, .. }
+            | Mutation::Delete { table, .. }
+            | Mutation::Ack { table, .. } => *table,
         }
     }
+}
+
+/// The table a write or delete mutation names. Both Spanners refuse a queue there as they would
+/// a missing table: only Send and Ack write to one.
+pub fn lookup_writable(catalog: &Catalog, table: &str) -> Result<TableId> {
+    let t = catalog.lookup_table(table)?;
+    if catalog.table(t).queue {
+        return Err(Error::not_found(format!("Table not found: {table}")));
+    }
+    Ok(t)
+}
+
+/// The queue a Send or Ack names; a table or a missing name is `Queue not found`.
+pub fn lookup_queue(catalog: &Catalog, queue: &str) -> Result<TableId> {
+    catalog
+        .table_id(queue)
+        .filter(|&t| catalog.table(t).queue)
+        .ok_or_else(|| Error::not_found(format!("Queue not found: {queue}")))
 }
 
 /// Decodes a wire point key, which must have one part per key column. `prod_messages` words a
@@ -1438,6 +1465,35 @@ impl Writer {
                     self.delete_row(*table, &k)?;
                 }
                 Ok(())
+            }
+            Mutation::Ack {
+                table,
+                key,
+                ignore_not_found,
+            } => {
+                let catalog = self.state.catalog.clone();
+                let tm = catalog.table(*table);
+                let k: Key = Arc::from(crate::key::encode_key(key, &tm.pk_order)?);
+                self.mutations += 1;
+                if self.state.tables[*table].get(&*k).is_some() {
+                    return self.delete_row(*table, &k);
+                }
+                if *ignore_not_found {
+                    return Ok(());
+                }
+                // The emulator prints the key as its debug string, Cloud Spanner in parentheses
+                // with its parts separated by bare commas.
+                let printed = if self.state.prod_messages {
+                    prod_check_key(key, ",")
+                } else {
+                    let types: Vec<&ColumnType> =
+                        tm.pk.iter().map(|&c| &tm.columns[c].ty).collect();
+                    key_debug(key, &types)
+                };
+                Err(Error::constraint(
+                    Code::NotFound,
+                    format!("Message not found: {}{printed}", tm.name),
+                ))
             }
         }
     }
@@ -2146,6 +2202,15 @@ fn check_no_nulls_prod(tm: &TableMeta, columns: &[usize], values: &[Value]) -> R
 }
 
 fn null_in_not_null_prod(tm: &TableMeta, column: &str) -> Error {
+    // A queue's DeliverTime set to NULL fails Cloud Spanner's request validation.
+    if tm.queue
+        && tm
+            .columns
+            .last()
+            .is_some_and(|c| c.name.eq_ignore_ascii_case(column))
+    {
+        return Error::invalid_argument("Request contains an invalid argument.");
+    }
     Error::constraint(
         Code::FailedPrecondition,
         format!("{column} must not be NULL in table {}.", tm.name),

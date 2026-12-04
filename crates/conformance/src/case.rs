@@ -16,6 +16,10 @@ pub enum Verb {
     Batch,
     Write(WriteKind),
     Delete,
+    /// `send QUEUE:` one `[[key parts], payload]` per line, each a `Mutation.send`.
+    Send,
+    /// `ack QUEUE [ignore_not_found]:` one key per line, each a `Mutation.ack`.
+    Ack,
     Read,
     Begin,
     Commit,
@@ -536,6 +540,8 @@ fn parse_step(b: &Block) -> Result<Step, String> {
         "insert_or_update" => Verb::Write(WriteKind::InsertOrUpdate),
         "replace" => Verb::Write(WriteKind::Replace),
         "delete" => Verb::Delete,
+        "send" => Verb::Send,
+        "ack" => Verb::Ack,
         "read" => Verb::Read,
         "begin" => Verb::Begin,
         "commit" => Verb::Commit,
@@ -557,7 +563,10 @@ fn parse_step(b: &Block) -> Result<Step, String> {
         "change_stream" => Verb::ChangeStream,
         other => return Err(format!("unknown directive `{other}`")),
     };
-    let needs_table = matches!(verb, Verb::Write(_) | Verb::Delete | Verb::Read);
+    let needs_table = matches!(
+        verb,
+        Verb::Write(_) | Verb::Delete | Verb::Read | Verb::Send | Verb::Ack
+    );
     let table = if needs_table {
         Some(
             tokens

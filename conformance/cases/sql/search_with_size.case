@@ -1,0 +1,279 @@
+# How Cloud Spanner counts WITH queries toward the size at which it refuses search functions
+# without an optimizer version (#362): "SEARCH is only supported in queries with query optimizer
+# version 6 or above." at 7. Each pair is one under and one at the boundary.
+tags: sql search
+schema:
+  CREATE TABLE Docs (
+    Owner STRING(MAX) NOT NULL,
+    id STRING(MAX) NOT NULL,
+    Name STRING(MAX),
+    Name_Tokens TOKENLIST AS (TOKENIZE_FULLTEXT(Name)) HIDDEN,
+  ) PRIMARY KEY (Owner, id);
+  CREATE SEARCH INDEX DocsIdx ON Docs(Name_Tokens);
+  CREATE TABLE Links (
+    Owner STRING(MAX) NOT NULL,
+    DocId STRING(MAX) NOT NULL,
+    Target STRING(MAX) NOT NULL,
+  ) PRIMARY KEY (Owner, DocId, Target);
+  CREATE TABLE News (
+    id STRING(MAX) NOT NULL,
+  ) PRIMARY KEY (id)
+insert Docs cols=Owner,id,Name:
+  ["o", "d1", "acme corp"]
+  ["o", "d2", "other"]
+insert Links cols=Owner,DocId,Target:
+  ["o", "d1", "z"]
+insert News cols=id:
+  ["d1"]
+
+case unused_with_query
+query:
+  WITH w AS (SELECT Owner, DocId FROM Links)
+  SELECT t.id FROM Docs t
+  WHERE SEARCH(t.Name_Tokens, 'acme')
+      AND NOT EXISTS (SELECT 1 FROM Links AS l0 WHERE l0.Owner = t.Owner AND l0.DocId = t.id AND l0.Target != 'x0')
+      AND NOT EXISTS (SELECT 1 FROM Links AS l1 WHERE l1.Owner = t.Owner AND l1.DocId = t.id AND l1.Target != 'x1')
+      AND NOT EXISTS (SELECT 1 FROM Links AS l2 WHERE l2.Owner = t.Owner AND l2.DocId = t.id AND l2.Target != 'x2')
+      AND NOT EXISTS (SELECT 1 FROM Links AS l3 WHERE l3.Owner = t.Owner AND l3.DocId = t.id AND l3.Target != 'x3')
+expect:
+  columns: id STRING
+expect@spanner:
+  same
+query:
+  WITH w AS (SELECT Owner, DocId FROM Links)
+  SELECT t.id FROM Docs t
+  WHERE SEARCH(t.Name_Tokens, 'acme')
+      AND NOT EXISTS (SELECT 1 FROM Links AS l0 WHERE l0.Owner = t.Owner AND l0.DocId = t.id AND l0.Target != 'x0')
+      AND NOT EXISTS (SELECT 1 FROM Links AS l1 WHERE l1.Owner = t.Owner AND l1.DocId = t.id AND l1.Target != 'x1')
+      AND NOT EXISTS (SELECT 1 FROM Links AS l2 WHERE l2.Owner = t.Owner AND l2.DocId = t.id AND l2.Target != 'x2')
+      AND NOT EXISTS (SELECT 1 FROM Links AS l3 WHERE l3.Owner = t.Owner AND l3.DocId = t.id AND l3.Target != 'x3')
+      AND NOT EXISTS (SELECT 1 FROM Links AS l4 WHERE l4.Owner = t.Owner AND l4.DocId = t.id AND l4.Target != 'x4')
+expect:
+  columns: id STRING
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SEARCH is only supported in queries with query optimizer version 6 or above.
+
+case with_query_joined
+query:
+  WITH w AS (SELECT Owner, DocId FROM Links)
+  SELECT t.id FROM Docs t
+    JOIN w ON w.Owner = t.Owner AND w.DocId = t.id
+    JOIN Links AS l0 ON l0.Owner = t.Owner AND l0.DocId = t.id
+    JOIN Links AS l1 ON l1.Owner = t.Owner AND l1.DocId = t.id
+    JOIN Links AS l2 ON l2.Owner = t.Owner AND l2.DocId = t.id
+  WHERE SEARCH(t.Name_Tokens, 'acme')
+expect:
+  columns: id STRING
+  ["d1"]
+expect@spanner:
+  same
+query:
+  WITH w AS (SELECT Owner, DocId FROM Links)
+  SELECT t.id FROM Docs t
+    JOIN w ON w.Owner = t.Owner AND w.DocId = t.id
+    JOIN Links AS l0 ON l0.Owner = t.Owner AND l0.DocId = t.id
+    JOIN Links AS l1 ON l1.Owner = t.Owner AND l1.DocId = t.id
+    JOIN Links AS l2 ON l2.Owner = t.Owner AND l2.DocId = t.id
+    JOIN Links AS l3 ON l3.Owner = t.Owner AND l3.DocId = t.id
+  WHERE SEARCH(t.Name_Tokens, 'acme')
+expect:
+  columns: id STRING
+  ["d1"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SEARCH is only supported in queries with query optimizer version 6 or above.
+
+case with_query_in_subqueries
+query:
+  WITH w AS (SELECT Owner, DocId FROM Links)
+  SELECT t.id FROM Docs t
+  WHERE SEARCH(t.Name_Tokens, 'acme')
+      AND NOT EXISTS (SELECT 1 FROM w WHERE w.Owner = t.Owner AND w.DocId = 'q')
+      AND t.id IN (SELECT DocId FROM w)
+      AND NOT EXISTS (SELECT 1 FROM Links AS l0 WHERE l0.Owner = t.Owner AND l0.DocId = t.id AND l0.Target != 'x0')
+      AND NOT EXISTS (SELECT 1 FROM Links AS l1 WHERE l1.Owner = t.Owner AND l1.DocId = t.id AND l1.Target != 'x1')
+      AND NOT EXISTS (SELECT 1 FROM Links AS l2 WHERE l2.Owner = t.Owner AND l2.DocId = t.id AND l2.Target != 'x2')
+      AND NOT EXISTS (SELECT 1 FROM Links AS l3 WHERE l3.Owner = t.Owner AND l3.DocId = t.id AND l3.Target != 'x3')
+expect:
+  columns: id STRING
+expect@spanner:
+  same
+query:
+  WITH w AS (SELECT Owner, DocId FROM Links)
+  SELECT t.id FROM Docs t
+  WHERE SEARCH(t.Name_Tokens, 'acme')
+      AND NOT EXISTS (SELECT 1 FROM w WHERE w.Owner = t.Owner AND w.DocId = 'q')
+      AND t.id IN (SELECT DocId FROM w)
+      AND NOT EXISTS (SELECT 1 FROM Links AS l0 WHERE l0.Owner = t.Owner AND l0.DocId = t.id AND l0.Target != 'x0')
+      AND NOT EXISTS (SELECT 1 FROM Links AS l1 WHERE l1.Owner = t.Owner AND l1.DocId = t.id AND l1.Target != 'x1')
+      AND NOT EXISTS (SELECT 1 FROM Links AS l2 WHERE l2.Owner = t.Owner AND l2.DocId = t.id AND l2.Target != 'x2')
+      AND NOT EXISTS (SELECT 1 FROM Links AS l3 WHERE l3.Owner = t.Owner AND l3.DocId = t.id AND l3.Target != 'x3')
+      AND NOT EXISTS (SELECT 1 FROM Links AS l4 WHERE l4.Owner = t.Owner AND l4.DocId = t.id AND l4.Target != 'x4')
+expect:
+  columns: id STRING
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SEARCH is only supported in queries with query optimizer version 6 or above.
+
+case with_query_union
+query:
+  WITH w AS (SELECT DocId FROM Links WHERE Target = 'a' UNION ALL SELECT id FROM News)
+  SELECT t.id FROM Docs t
+    JOIN w ON w.DocId = t.id
+    JOIN Links AS l0 ON l0.Owner = t.Owner AND l0.DocId = t.id
+    JOIN Links AS l1 ON l1.Owner = t.Owner AND l1.DocId = t.id
+    JOIN Links AS l2 ON l2.Owner = t.Owner AND l2.DocId = t.id
+  WHERE SEARCH(t.Name_Tokens, 'acme')
+expect:
+  columns: id STRING
+  ["d1"]
+expect@spanner:
+  same
+query:
+  WITH w AS (SELECT DocId FROM Links WHERE Target = 'a' UNION ALL SELECT id FROM News)
+  SELECT t.id FROM Docs t
+    JOIN w ON w.DocId = t.id
+    JOIN Links AS l0 ON l0.Owner = t.Owner AND l0.DocId = t.id
+    JOIN Links AS l1 ON l1.Owner = t.Owner AND l1.DocId = t.id
+    JOIN Links AS l2 ON l2.Owner = t.Owner AND l2.DocId = t.id
+    JOIN Links AS l3 ON l3.Owner = t.Owner AND l3.DocId = t.id
+  WHERE SEARCH(t.Name_Tokens, 'acme')
+expect:
+  columns: id STRING
+  ["d1"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SEARCH is only supported in queries with query optimizer version 6 or above.
+
+case with_query_two_tables
+query:
+  WITH w AS (SELECT a.DocId FROM Links a JOIN News b ON a.DocId = b.id)
+  SELECT t.id FROM Docs t
+    JOIN w ON w.DocId = t.id
+    JOIN Links AS l0 ON l0.Owner = t.Owner AND l0.DocId = t.id
+    JOIN Links AS l1 ON l1.Owner = t.Owner AND l1.DocId = t.id
+  WHERE SEARCH(t.Name_Tokens, 'acme')
+expect:
+  columns: id STRING
+  ["d1"]
+expect@spanner:
+  same
+query:
+  WITH w AS (SELECT a.DocId FROM Links a JOIN News b ON a.DocId = b.id)
+  SELECT t.id FROM Docs t
+    JOIN w ON w.DocId = t.id
+    JOIN Links AS l0 ON l0.Owner = t.Owner AND l0.DocId = t.id
+    JOIN Links AS l1 ON l1.Owner = t.Owner AND l1.DocId = t.id
+    JOIN Links AS l2 ON l2.Owner = t.Owner AND l2.DocId = t.id
+  WHERE SEARCH(t.Name_Tokens, 'acme')
+expect:
+  columns: id STRING
+  ["d1"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SEARCH is only supported in queries with query optimizer version 6 or above.
+
+case with_queries_chained
+query:
+  WITH v AS (SELECT Owner, DocId FROM Links), w AS (SELECT Owner, DocId FROM v)
+  SELECT t.id FROM Docs t
+    JOIN w ON w.Owner = t.Owner AND w.DocId = t.id
+    JOIN Links AS l0 ON l0.Owner = t.Owner AND l0.DocId = t.id
+    JOIN Links AS l1 ON l1.Owner = t.Owner AND l1.DocId = t.id
+  WHERE SEARCH(t.Name_Tokens, 'acme')
+expect:
+  columns: id STRING
+  ["d1"]
+expect@spanner:
+  same
+query:
+  WITH v AS (SELECT Owner, DocId FROM Links), w AS (SELECT Owner, DocId FROM v)
+  SELECT t.id FROM Docs t
+    JOIN w ON w.Owner = t.Owner AND w.DocId = t.id
+    JOIN Links AS l0 ON l0.Owner = t.Owner AND l0.DocId = t.id
+    JOIN Links AS l1 ON l1.Owner = t.Owner AND l1.DocId = t.id
+    JOIN Links AS l2 ON l2.Owner = t.Owner AND l2.DocId = t.id
+  WHERE SEARCH(t.Name_Tokens, 'acme')
+expect:
+  columns: id STRING
+  ["d1"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SEARCH is only supported in queries with query optimizer version 6 or above.
+
+case with_query_joined_twice
+query:
+  WITH w AS (SELECT a.id AS DocId FROM News a JOIN News b ON a.id = b.id)
+  SELECT t.id FROM Docs t
+    JOIN w ON w.DocId = t.id
+    JOIN w AS w2 ON w2.DocId = t.id
+  WHERE SEARCH(t.Name_Tokens, 'acme')
+      AND NOT EXISTS (SELECT 1 FROM Links AS l0 WHERE l0.Owner = t.Owner AND l0.DocId = t.id AND l0.Target != 'x0')
+      AND NOT EXISTS (SELECT 1 FROM Links AS l1 WHERE l1.Owner = t.Owner AND l1.DocId = t.id AND l1.Target != 'x1')
+      AND NOT EXISTS (SELECT 1 FROM Links AS l2 WHERE l2.Owner = t.Owner AND l2.DocId = t.id AND l2.Target != 'x2')
+expect:
+  columns: id STRING
+expect@spanner:
+  same
+query:
+  WITH w AS (SELECT a.id AS DocId FROM News a JOIN News b ON a.id = b.id)
+  SELECT t.id FROM Docs t
+    JOIN w ON w.DocId = t.id
+    JOIN w AS w2 ON w2.DocId = t.id
+  WHERE SEARCH(t.Name_Tokens, 'acme')
+      AND NOT EXISTS (SELECT 1 FROM Links AS l0 WHERE l0.Owner = t.Owner AND l0.DocId = t.id AND l0.Target != 'x0')
+      AND NOT EXISTS (SELECT 1 FROM Links AS l1 WHERE l1.Owner = t.Owner AND l1.DocId = t.id AND l1.Target != 'x1')
+      AND NOT EXISTS (SELECT 1 FROM Links AS l2 WHERE l2.Owner = t.Owner AND l2.DocId = t.id AND l2.Target != 'x2')
+      AND NOT EXISTS (SELECT 1 FROM Links AS l3 WHERE l3.Owner = t.Owner AND l3.DocId = t.id AND l3.Target != 'x3')
+expect:
+  columns: id STRING
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SEARCH is only supported in queries with query optimizer version 6 or above.
+
+case search_in_with_query
+query:
+  WITH s AS (SELECT Owner, id FROM Docs t WHERE SEARCH(t.Name_Tokens, 'acme'))
+  SELECT t.id FROM s AS t
+    JOIN Links AS l0 ON l0.Owner = t.Owner AND l0.DocId = t.id
+    JOIN Links AS l1 ON l1.Owner = t.Owner AND l1.DocId = t.id
+    JOIN Links AS l2 ON l2.Owner = t.Owner AND l2.DocId = t.id
+    JOIN Links AS l3 ON l3.Owner = t.Owner AND l3.DocId = t.id
+expect:
+  columns: id STRING
+  ["d1"]
+expect@spanner:
+  same
+query:
+  WITH s AS (SELECT Owner, id FROM Docs t WHERE SEARCH(t.Name_Tokens, 'acme'))
+  SELECT t.id FROM s AS t
+    JOIN Links AS l0 ON l0.Owner = t.Owner AND l0.DocId = t.id
+    JOIN Links AS l1 ON l1.Owner = t.Owner AND l1.DocId = t.id
+    JOIN Links AS l2 ON l2.Owner = t.Owner AND l2.DocId = t.id
+    JOIN Links AS l3 ON l3.Owner = t.Owner AND l3.DocId = t.id
+    JOIN Links AS l4 ON l4.Owner = t.Owner AND l4.DocId = t.id
+expect:
+  columns: id STRING
+  ["d1"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SEARCH is only supported in queries with query optimizer version 6 or above.
+
+case hinted
+query:
+  @{OPTIMIZER_VERSION=7}
+  WITH w AS (SELECT Owner, DocId FROM Links)
+  SELECT t.id FROM Docs t
+    JOIN w ON w.Owner = t.Owner AND w.DocId = t.id
+    JOIN Links AS l0 ON l0.Owner = t.Owner AND l0.DocId = t.id
+    JOIN Links AS l1 ON l1.Owner = t.Owner AND l1.DocId = t.id
+    JOIN Links AS l2 ON l2.Owner = t.Owner AND l2.DocId = t.id
+    JOIN Links AS l3 ON l3.Owner = t.Owner AND l3.DocId = t.id
+  WHERE SEARCH(t.Name_Tokens, 'acme')
+expect:
+  error: INVALID_ARGUMENT
+  message: Unsupported hint: OPTIMIZER_VERSION.
+expect@spanner:
+  columns: id STRING
+  ["d1"]

@@ -115,8 +115,9 @@ fn every_kind_of_scan_counts() {
     run(&e, &db, &joined(5)).expect("5 joins");
 }
 
+/// The WITH query shapes recorded in `sql/search_with_size.case`, measured on Cloud Spanner.
 #[test]
-fn with_queries_are_not_counted() {
+fn with_queries_count_their_reads_and_references() {
     let (e, db) = setup();
     let refs = |n: usize, subqueries: usize| {
         let joins: String = (0..n)
@@ -127,11 +128,40 @@ fn with_queries_are_not_counted() {
             not_exists(subqueries)
         )
     };
-    // Cloud Spanner accepted a CTE referenced twice beside a base table and 4 subqueries.
-    run(&e, &db, &refs(2, 4)).expect("CTE scans left out");
-    run(&e, &db, &refs(8, 0)).expect("CTE references left out");
-    // Scans outside the WITH queries still count.
-    assert_refused(run(&e, &db, &refs(1, 6)), "SCORE");
+    // The WITH query (one table, however often joined), its references and the rest.
+    run(&e, &db, &refs(1, 3)).expect("6");
+    assert_refused(run(&e, &db, &refs(1, 4)), "SCORE");
+    // Cloud Spanner accepts a second reference here; spanbolt counts each WITH query once (and
+    // so accepts 8 references, which Cloud Spanner refuses).
+    run(&e, &db, &refs(2, 3)).expect("a second reference");
+    assert_refused(run(&e, &db, &refs(2, 4)), "SCORE");
+
+    let search = |with: &str, from: &str, subqueries: usize| {
+        format!(
+            "WITH {with} SELECT d.Id FROM Docs AS d{from} WHERE SEARCH(d.T, 'acme'){}",
+            not_exists(subqueries)
+        )
+    };
+    // An unused WITH query counts its reads.
+    let unused = "w AS (SELECT Id FROM Other)";
+    run(&e, &db, &search(unused, "", 4)).expect("6");
+    assert_refused(run(&e, &db, &search(unused, "", 5)), "SEARCH");
+    // References in expression subqueries count nothing.
+    let in_exists =
+        " AND NOT EXISTS (SELECT 1 FROM w WHERE w.Id = d.Id) AND d.Id IN (SELECT Id FROM w)";
+    run(&e, &db, &(search(unused, "", 4) + in_exists)).expect("6");
+    // A set operation counts its branches less one.
+    let union = "w AS (SELECT Id FROM Other UNION ALL SELECT Id FROM Docs)";
+    let join = " JOIN w ON w.Id = d.Id";
+    run(&e, &db, &search(union, join, 3)).expect("6");
+    assert_refused(run(&e, &db, &search(union, join, 4)), "SEARCH");
+    // Two tables in a join count 2; WITH queries reading each other count their references.
+    let two = "w AS (SELECT o.Id FROM Other AS o JOIN Docs AS p ON p.Id = o.Id)";
+    run(&e, &db, &search(two, join, 2)).expect("6");
+    assert_refused(run(&e, &db, &search(two, join, 3)), "SEARCH");
+    let chain = "v AS (SELECT Id FROM Other), w AS (SELECT Id FROM v)";
+    run(&e, &db, &search(chain, join, 2)).expect("6");
+    assert_refused(run(&e, &db, &search(chain, join, 3)), "SEARCH");
 }
 
 #[test]

@@ -348,12 +348,21 @@ fn prod_word_end(s: &[u8], i: usize, j: usize) -> usize {
     {
         return j + 1;
     }
-    if word.iter().all(u8::is_ascii_digit) && s.get(j) == Some(&b'.') && digit(j + 1) {
-        let mut k = j + 1;
-        while digit(k) {
-            k += 1;
+    if word.iter().all(u8::is_ascii_digit) {
+        // `10,000` (also before letters: `10,000km`), then `.5`.
+        let mut k = j;
+        while s.get(k) == Some(&b',') && (k + 1..k + 4).all(digit) && !digit(k + 4) {
+            k += 4;
         }
-        return k;
+        if s.get(k) == Some(&b'.') && digit(k + 1) {
+            k += 1;
+            while digit(k) {
+                k += 1;
+            }
+        }
+        if k > j {
+            return k;
+        }
     }
     if word.len() == 1 && word[0].is_ascii_alphabetic() {
         for suffix in [&b"++"[..], b"#"] {
@@ -805,6 +814,15 @@ impl Parser<'_> {
             K::Term | K::Number => {
                 let t = self.bump();
                 let raw = &self.s[t.start..t.end];
+                // A prod term holds a `,` only between thousands (`10,000`), which the tokenizer
+                // drops.
+                let unseparated: Vec<u8>;
+                let raw = if !self.emulator && raw.contains(&b',') {
+                    unseparated = raw.iter().copied().filter(|&b| b != b',').collect();
+                    &unseparated[..]
+                } else {
+                    raw
+                };
                 Ok(Node::Term(if self.emulator || raw.is_ascii() {
                     raw.to_ascii_lowercase()
                 } else {

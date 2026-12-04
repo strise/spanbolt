@@ -240,9 +240,19 @@ pub struct Planner<'c> {
     pub reads: Vec<crate::prepared::ScanRead>,
     /// The statement reads an INFORMATION_SCHEMA table.
     pub reads_info_schema: bool,
-    /// Table scans planned so far outside WITH queries, the size Cloud Spanner's search check
-    /// counts. A view counts the scans of its query, not itself.
+    /// The size Cloud Spanner's search check counts (`optimizer_version_needed`), with
+    /// `with_refs`: table scans and each WITH query's `with_query_cost`. A view counts the scans
+    /// of its query, not itself.
     relation_scans: usize,
+    /// The WITH queries read in a FROM clause outside expression subqueries and outside WITH
+    /// queries; each counts once toward the search check. Cloud Spanner counts a reference in
+    /// an expression subquery (`NOT EXISTS (SELECT 1 FROM w ...)`) not at all, and a second
+    /// reference to the same WITH query sometimes not either, so counting it once never refuses
+    /// what Cloud Spanner accepts.
+    with_refs: std::collections::HashSet<String>,
+    /// How many expression subqueries (`EXISTS`, `IN`, scalar, `ARRAY`) the scan being planned
+    /// is in.
+    expr_subquery_depth: usize,
     /// The statement sets the `optimizer_version` hint.
     optimizer_version_hint: bool,
     /// A table scan has `FOR UPDATE`.
@@ -953,6 +963,68 @@ pub fn hint_bool(hints: &[ResolvedOptionProto], qualifier: &str, name: &str) -> 
         .is_some_and(|v| matches!(v, Value::Bool(true)))
 }
 
+/// What a WITH query adds to the size Cloud Spanner's search check counts, measured with query
+/// plans on Cloud Spanner (`sql/search_with_size.case`): each table or WITH query a join tree
+/// reads counts once however often it is joined (`a JOIN a` is 1, `a JOIN b` is 2), the branches
+/// of a set operation count their sum less one, and expression subqueries count nothing. Where
+/// this differs from Cloud Spanner it counts less (`a JOIN a JOIN b` is 3 there), so spanbolt
+/// accepts rather than refuses.
+fn with_query_cost(s: &AnyResolvedScanProto) -> usize {
+    fn walk(s: &AnyResolvedScanProto, reads: &mut std::collections::HashSet<String>) -> usize {
+        let input =
+            |x: Option<&AnyResolvedScanProto>, reads: &mut _| x.map_or(0, |x| walk(x, reads));
+        match s.node.as_ref() {
+            Some(S::ResolvedTableScanNode(t)) => {
+                let name = t
+                    .table
+                    .as_ref()
+                    .and_then(|t| t.full_name.as_deref().or(t.name.as_deref()));
+                reads.insert(format!("table {}", name.unwrap_or("").to_ascii_lowercase()));
+                0
+            }
+            Some(S::ResolvedWithRefScanNode(r)) => {
+                let name = r.with_query_name.as_deref().unwrap_or("");
+                reads.insert(format!("with {}", name.to_ascii_lowercase()));
+                0
+            }
+            Some(S::ResolvedJoinScanNode(j)) => {
+                input(j.left_scan.as_deref(), reads) + input(j.right_scan.as_deref(), reads)
+            }
+            Some(S::ResolvedFilterScanNode(x)) => input(x.input_scan.as_deref(), reads),
+            Some(S::ResolvedProjectScanNode(x)) => input(x.input_scan.as_deref(), reads),
+            Some(S::ResolvedOrderByScanNode(x)) => input(x.input_scan.as_deref(), reads),
+            Some(S::ResolvedLimitOffsetScanNode(x)) => input(x.input_scan.as_deref(), reads),
+            Some(S::ResolvedSampleScanNode(x)) => input(x.input_scan.as_deref(), reads),
+            Some(S::ResolvedAggregateScanBaseNode(a)) => match a.node.as_ref() {
+                Some(AggNode::ResolvedAggregateScanNode(x)) => input(
+                    x.parent.as_ref().and_then(|b| b.input_scan.as_deref()),
+                    reads,
+                ),
+                _ => 0,
+            },
+            Some(S::ResolvedSetOperationScanNode(so)) => so
+                .input_item_list
+                .iter()
+                .filter_map(|i| i.scan.as_ref())
+                .map(|s| with_query_cost(s))
+                .sum::<usize>()
+                .saturating_sub(1),
+            Some(S::ResolvedWithScanNode(w)) => {
+                w.with_entry_list
+                    .iter()
+                    .filter_map(|e| e.with_subquery.as_ref())
+                    .map(with_query_cost)
+                    .sum::<usize>()
+                    + input(w.query.as_deref(), reads)
+            }
+            _ => 0,
+        }
+    }
+    let mut reads = std::collections::HashSet::new();
+    let nested = walk(s, &mut reads);
+    reads.len() + nested
+}
+
 fn scan_base(s: &AnyResolvedScanProto) -> Option<&ResolvedScanProto> {
     match s.node.as_ref()? {
         S::ResolvedTableScanNode(x) => x.parent.as_ref(),
@@ -1033,6 +1105,8 @@ impl<'c> Planner<'c> {
             reads: Vec::new(),
             reads_info_schema: false,
             relation_scans: 0,
+            with_refs: Default::default(),
+            expr_subquery_depth: 0,
             optimizer_version_hint: false,
             for_update: false,
             draws_sequence: false,
@@ -1060,7 +1134,10 @@ impl<'c> Planner<'c> {
     /// Cloud Spanner refuses search functions in a statement of 7 or more table scans unless the statement or the request names an optimizer version, whatever the
     /// database default is. The error to raise when the request does not name one either.
     pub fn optimizer_version_needed(&self) -> Option<Error> {
-        if self.opts.emulator_compat || self.optimizer_version_hint || self.relation_scans < 7 {
+        if self.opts.emulator_compat
+            || self.optimizer_version_hint
+            || self.relation_scans + self.with_refs.len() < 7
+        {
             return None;
         }
         let functions = &self.search_rules.functions;
@@ -1378,9 +1455,10 @@ impl<'c> Planner<'c> {
                     return Err(unimplemented("WITH RECURSIVE"));
                 }
                 let mut entries = Vec::new();
-                // How Cloud Spanner counts WITH queries toward the search size limit is unsettled,
-                // so their scans are left out: undercounting only accepts more.
+                // A WITH query counts `with_query_cost` toward the search size limit, not the
+                // scans planned for it.
                 let relation_scans = self.relation_scans;
+                let with_refs = self.with_refs.clone();
                 for e in &w.with_entry_list {
                     let sub = e
                         .with_subquery
@@ -1396,7 +1474,13 @@ impl<'c> Planner<'c> {
                         }) as BoxOp,
                     ));
                 }
-                self.relation_scans = relation_scans;
+                self.with_refs = with_refs;
+                self.relation_scans = relation_scans
+                    + w.with_entry_list
+                        .iter()
+                        .filter_map(|e| e.with_subquery.as_ref())
+                        .map(with_query_cost)
+                        .sum::<usize>();
                 let body = w
                     .query
                     .as_deref()
@@ -1410,12 +1494,18 @@ impl<'c> Planner<'c> {
                     layout: b.layout,
                 })
             }
-            S::ResolvedWithRefScanNode(r) => Ok(Planned {
-                op: Box::new(WithRef {
-                    name: r.with_query_name.clone().unwrap_or_default(),
-                }),
-                layout: scan_columns(s),
-            }),
+            S::ResolvedWithRefScanNode(r) => {
+                if self.expr_subquery_depth == 0 {
+                    let name = r.with_query_name.as_deref().unwrap_or("");
+                    self.with_refs.insert(name.to_ascii_lowercase());
+                }
+                Ok(Planned {
+                    op: Box::new(WithRef {
+                        name: r.with_query_name.clone().unwrap_or_default(),
+                    }),
+                    layout: scan_columns(s),
+                })
+            }
             S::ResolvedSampleScanNode(x) => self.sample_scan(x, outer),
             S::ResolvedAnalyticScanNode(a) => Err(analytic_scan_error(a)),
             S::ResolvedGraphTableScanNode(g) => self.graph_table(g, outer),
@@ -3541,7 +3631,10 @@ impl<'c> Planner<'c> {
             .as_deref()
             .ok_or_else(|| Error::internal("subquery without scan"))?;
         let correlated = !s.parameter_list.is_empty();
-        let p = self.scan(sub, scope)?;
+        self.expr_subquery_depth += 1;
+        let p = self.scan(sub, scope);
+        self.expr_subquery_depth -= 1;
+        let p = p?;
         let out_col = scan_columns(sub).first().copied();
         let pos = match out_col {
             Some(id) => p.layout.iter().position(|&l| l == id).unwrap_or(0),

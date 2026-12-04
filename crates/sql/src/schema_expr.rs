@@ -360,6 +360,15 @@ impl ExprEvaluator for SchemaExprs {
         self.engine.validate_view(schema, name, replaced)
     }
 
+    fn check_replaced_view(
+        &self,
+        before: &Arc<spanbolt_ddl::Schema>,
+        after: &Arc<spanbolt_ddl::Schema>,
+        name: &str,
+    ) -> Result<()> {
+        self.engine.check_dependent_views(before, after, name)
+    }
+
     fn validate_property_graph(
         &self,
         schema: &Arc<spanbolt_ddl::Schema>,

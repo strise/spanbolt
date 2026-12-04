@@ -298,6 +298,7 @@ pub fn run(
         with: RefCell::new(Vec::new()),
         memo: RefCell::new(HashMap::new()),
         seq: spanbolt_storage::sequence::SeqCx::new(&call.state.schema, Some(&draws)),
+        profile: None,
     };
     let values = q
         .args
@@ -367,6 +368,7 @@ pub fn run(
                 with: RefCell::new(Vec::new()),
                 memo: RefCell::new(HashMap::new()),
                 seq: spanbolt_storage::sequence::SeqCx::new(&state.schema, Some(&draws)),
+                profile: None,
             };
             emit(&cx, rows, sink)?;
             sink.flush()?;
@@ -480,6 +482,9 @@ fn parse_duration(s: &str) -> Option<Duration> {
 struct Once(QueueCall);
 
 impl crate::exec::Op for Once {
+    fn explain(&self, b: &mut crate::query_plan::PlanBuilder) -> usize {
+        b.node("Queue Receive", Some(crate::query_plan::key(self)), &[])
+    }
     fn open<'a>(&'a self, cx: &'a Cx<'a>, env: &'a Env<'a>) -> Result<crate::exec::RowIter<'a>> {
         let values = self
             .0

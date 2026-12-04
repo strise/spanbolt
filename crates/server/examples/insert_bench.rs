@@ -176,6 +176,7 @@ fn phases(db: &Database, ids: &mut Uuids, explicit: bool) -> Result<Phases, BoxE
         catalog: &state.catalog,
         mutations: &muts,
         dml_ops: 0,
+        dml_now: &[],
         drawn: &[],
         marks: Default::default(),
     })?;

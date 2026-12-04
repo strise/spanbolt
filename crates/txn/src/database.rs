@@ -1,6 +1,6 @@
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 use std::time::Duration;
 
 use arc_swap::ArcSwap;
@@ -8,7 +8,7 @@ use parking_lot::{Mutex, RwLock};
 use spanbolt_ddl::Schema;
 use spanbolt_storage::sequence::{Draws, Sequences};
 use spanbolt_storage::{
-    Catalog, DbState, Error, Key, Mutation, Result, Span, Target, Timestamp, Writer,
+    Catalog, DbState, Error, Key, KeySet, Mutation, Result, Span, Target, Timestamp, Value, Writer,
 };
 
 use crate::changes::{ChangeLog, DEFAULT_CHANGE_LOG_BYTES};
@@ -160,6 +160,9 @@ pub struct CommitInput<'a> {
     /// How many leading `mutations` re-apply the transaction's DML, which counted towards the
     /// mutation limit statement by statement.
     pub dml_ops: usize,
+    /// The statement time each of those DML ops takes for its DEFAULTs (`Clock::statement_ts`);
+    /// ops past its end take the commit's.
+    pub dml_now: &'a [Timestamp],
     /// The sequence values the DML drew for DEFAULTs and identity columns when it ran, in order:
     /// re-applying it stores the same ones.
     pub drawn: &'a [i64],
@@ -193,6 +196,9 @@ pub struct Database {
     changes: RwLock<ChangeLog>,
     /// Leases on queue messages (`RECEIVE_<queue>`).
     queue_leases: Mutex<QueueLeases>,
+    /// When row deletion policies last ran (microseconds on the commit clock): the database's
+    /// creation, clone or load until they first do.
+    ttl_ran: AtomicI64,
 }
 
 impl std::fmt::Debug for Database {
@@ -279,6 +285,7 @@ impl Database {
             sequences: Arc::new(Sequences::new()),
             changes: RwLock::new(changes),
             queue_leases: Mutex::new(QueueLeases::default()),
+            ttl_ran: AtomicI64::new(changes_since.as_micros()),
         }
     }
 
@@ -336,7 +343,7 @@ impl Database {
     /// on independently.
     pub fn clone_database(&self) -> Database {
         let latest = self.latest();
-        let created = empty_at(&latest, self.clock.now().max(latest.ts));
+        let created = empty_at(&latest, self.clock.read_ts().max(latest.ts));
         // The clone's change log starts on the commit clock: its later commits are after it (#330).
         let since = self.clock.read_ts().max(created.ts);
         Database::with_created(self.clock.clone(), latest, created, since)
@@ -364,7 +371,8 @@ impl Database {
             TimestampBound::MinReadTimestamp(_) => Ok(self.latest()),
             TimestampBound::ReadTimestamp(ts) => self.version_at(ts),
             TimestampBound::ExactStaleness(d) => {
-                let now = self.clock.now();
+                // Staleness counts back from the commit clock's now, as a strong read's (#330).
+                let now = self.clock.read_ts();
                 let ts = Timestamp::from_nanos(now.as_nanos() - d.as_nanos() as i128);
                 self.version_at(ts)
             }
@@ -393,7 +401,7 @@ impl Database {
             }
             TimestampBound::ReadTimestamp(ts) => ts,
             TimestampBound::ExactStaleness(d) => {
-                Timestamp::from_nanos(self.clock.now().as_nanos() - d.as_nanos() as i128)
+                Timestamp::from_nanos(self.clock.read_ts().as_nanos() - d.as_nanos() as i128)
             }
         };
         let expired = match self.check_retention(read_ts) {
@@ -520,19 +528,24 @@ impl Database {
             Some(read_ts) => Some(check_reads(&log, read_ts, input.reads)?),
             None => None,
         };
+        // DEFAULTs the mutations leave out take a time on the commit clock just before the commit
+        // timestamp (#330).
+        let now = self.clock.statement_ts();
         let ts = self.clock.next_commit_ts();
         let replay = Arc::new(std::sync::Mutex::new(input.drawn.iter().copied().collect()));
         let mut w = Writer::new(&latest.state, ts)
-            .with_now(self.clock.now())
+            .with_now(now)
             .with_draws(Draws::Replay(self.sequences.clone(), replay))
             .with_change_notes();
         let (dml, rest) = input
             .mutations
             .split_at(input.dml_ops.min(input.mutations.len()));
         w.set_notes_dml(true);
-        for m in dml {
+        for (i, m) in dml.iter().enumerate() {
+            w.set_now(input.dml_now.get(i).copied().unwrap_or(now));
             w.apply(m)?;
         }
+        w.set_now(now);
         w.set_notes_dml(false);
         w.set_draws(Some(self.draws()));
         let before_rest = w.mutation_count();
@@ -574,16 +587,84 @@ impl Database {
         Ok(CommitOutcome { ts, mutation_count })
     }
 
+    /// Whether row deletion policies are due at `now`: `interval` has passed since they last ran,
+    /// or since the database was created, cloned or loaded. Marks them run when they are, so of
+    /// callers racing on the same `now` only one gets `true`.
+    pub fn row_deletion_due(&self, now: Timestamp, interval: Duration) -> bool {
+        let now = now.as_micros();
+        let interval = i64::try_from(interval.as_micros()).unwrap_or(i64::MAX);
+        let last = self.ttl_ran.load(Ordering::Acquire);
+        now.saturating_sub(last) >= interval
+            && self
+                .ttl_ran
+                .compare_exchange(last, now, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+    }
+
+    /// Runs the row deletion policies (TTL): deletes every row whose policy column is older than
+    /// the policy's days before now, in one transaction at the next commit timestamp, with
+    /// interleaved children and index entries going as with any delete. The change log marks the
+    /// transaction ([`crate::TxnMarks::ttl`]). Rows whose column is NULL never expire.
+    /// Returns how many rows the policies matched (cascaded children not counted); with none, no
+    /// commit happens.
+    ///
+    /// "Now" is the commit clock: the latest time a write may hold before its commit timestamp
+    /// (#330), so a test that freezes the clock with `SetClock` decides exactly what expires.
+    pub fn delete_expired(&self) -> Result<usize> {
+        let mut log = self.commit.lock();
+        if self.is_dropped() {
+            return Err(Error::not_found("Database not found"));
+        }
+        let latest = self.latest();
+        let now = self.clock.write_horizon();
+        self.ttl_ran.fetch_max(now.as_micros(), Ordering::AcqRel);
+        let mutations = expired_rows(&latest.state, now);
+        let matched: usize = mutations
+            .iter()
+            .map(|m| match m {
+                Mutation::Delete { keys, .. } => keys.keys.len(),
+                _ => 0,
+            })
+            .sum();
+        if matched == 0 {
+            return Ok(0);
+        }
+        let ts = self.clock.next_commit_ts();
+        let mut w = Writer::new(&latest.state, ts).with_change_notes();
+        for m in &mutations {
+            w.apply(m)?;
+        }
+        let notes = w.take_change_notes();
+        let (state, written) = w.finish()?;
+        if let (Some(tracking), Some(notes)) = (&latest.state.catalog.change_tracking, notes) {
+            let marks = crate::TxnMarks {
+                ttl: true,
+                ..Default::default()
+            };
+            self.changes.write().record(
+                ts,
+                &latest.state,
+                &state,
+                &written,
+                notes,
+                tracking,
+                marks,
+            );
+        }
+        self.publish(&mut log, ts, state, WriteLog::Keys(Arc::from(written)));
+        Ok(matched)
+    }
+
     /// Replaces the schema, migrating data. Waits for in-flight commits; aborts open
     /// read-write transactions that started earlier when they commit.
     pub fn update_schema(&self, f: impl FnOnce(&DbState) -> Result<Schema>) -> Result<Timestamp> {
         let mut log = self.commit.lock();
         let latest = self.latest();
         let schema = f(&latest.state)?;
-        let state =
-            latest
-                .state
-                .with_schema_drawing(schema, self.clock.now(), Some(&self.draws()))?;
+        let now = self.clock.statement_ts();
+        let state = latest
+            .state
+            .with_schema_drawing(schema, now, Some(&self.draws()))?;
         self.follow_schema(&latest.state, &state);
         let ts = self.clock.next_commit_ts();
         self.follow_streams(&latest.state, &state, ts);
@@ -594,14 +675,16 @@ impl Database {
     /// Replaces the whole state (schema and migrated data) with what `f` derives from the latest
     /// one, under the same rules as `update_schema`. `f` also returns the DDL it applied, which
     /// the transactions this change aborts are told about. Backfills in `f` draw sequence values
-    /// from [`Database::draws`].
+    /// from [`Database::draws`]; `f` gets the time DEFAULT (CURRENT_TIMESTAMP()) fills in, on the
+    /// commit clock between the last commit and this change's (#330).
     pub fn update_state(
         &self,
-        f: impl FnOnce(&DbState) -> Result<(DbState, String)>,
+        f: impl FnOnce(&DbState, Timestamp) -> Result<(DbState, String)>,
     ) -> Result<Timestamp> {
         let mut log = self.commit.lock();
         let latest = self.latest();
-        let (mut state, ddl) = f(&latest.state)?;
+        let now = self.clock.statement_ts();
+        let (mut state, ddl) = f(&latest.state, now)?;
         self.follow_schema(&latest.state, &state);
         let ts = self.clock.next_commit_ts();
         self.follow_streams(&latest.state, &state, ts);
@@ -653,6 +736,41 @@ impl Database {
             log.truncated = true;
         }
     }
+}
+
+/// A delete per table with a row deletion policy, of the rows it expires at `now`: those whose
+/// policy column is before `now` minus the policy's days.
+fn expired_rows(state: &DbState, now: Timestamp) -> Vec<Mutation> {
+    let mut out = Vec::new();
+    for t in state.schema.tables.values() {
+        let Some(policy) = &t.row_deletion_policy else {
+            continue;
+        };
+        let Some(id) = state.catalog.table_id(&t.name) else {
+            continue;
+        };
+        let tm = state.catalog.table(id);
+        let Some(col) = tm.column(&policy.column) else {
+            continue;
+        };
+        let age = i128::from(policy.days).saturating_mul(86_400_000_000_000);
+        let horizon = now.as_nanos().saturating_sub(age);
+        let keys: Vec<Vec<Value>> = state.tables[id]
+            .values()
+            .filter(|row| matches!(&row[col], Value::Timestamp(ts) if ts.as_nanos() < horizon))
+            .map(|row| tm.pk.iter().map(|&c| row[c].clone()).collect())
+            .collect();
+        if !keys.is_empty() {
+            out.push(Mutation::Delete {
+                table: id,
+                keys: KeySet {
+                    keys,
+                    ..KeySet::default()
+                },
+            });
+        }
+    }
+    out
 }
 
 /// Aborts when a commit since `read_ts` wrote a key in `reads` (or changed the schema, or fell

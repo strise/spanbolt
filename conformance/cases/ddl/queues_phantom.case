@@ -1,0 +1,349 @@
+# #328: the emulator's GetDatabaseDdl lists each queue a view reads a second time, as a phantom
+# CREATE TABLE right before the first view that reads it (its printer writes out a view's
+# dependencies not printed yet, and doesn't count queues as printed). Nothing else changes:
+# queries, the Read API, INFORMATION_SCHEMA, writes and later DDL see the queue as before. Cloud
+# Spanner lists no phantom. A view reading several queues lists them in hash order in the
+# emulator, so each view here reads one.
+schema:
+  CREATE TABLE P (K INT64 NOT NULL) PRIMARY KEY (K);
+  CREATE QUEUE Q (Id INT64, Payload BYTES(MAX) NOT NULL) PRIMARY KEY (Id)
+
+case in_schema
+schema:
+  CREATE TABLE P (K INT64 NOT NULL) PRIMARY KEY (K);
+  CREATE QUEUE Q (Id INT64, Payload BYTES(MAX) NOT NULL) PRIMARY KEY (Id);
+  CREATE VIEW V SQL SECURITY INVOKER AS SELECT Q.Id FROM Q
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE P (\n  K INT64 NOT NULL,\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE TABLE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n  DeliverTime TIMESTAMP NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE VIEW V SQL SECURITY INVOKER AS SELECT Q.Id FROM Q"
+expect@spanner:
+  statements:
+  "CREATE TABLE P (\n  K INT64 NOT NULL,\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE VIEW V SQL SECURITY INVOKER AS SELECT Q.Id FROM Q"
+
+case queries
+send Q:
+  [[1], "YQ=="]
+ddl:
+  CREATE VIEW V SQL SECURITY INVOKER AS SELECT Q.Id FROM Q
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE P (\n  K INT64 NOT NULL,\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE TABLE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n  DeliverTime TIMESTAMP NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE VIEW V SQL SECURITY INVOKER AS SELECT Q.Id FROM Q"
+expect@spanner:
+  statements:
+  "CREATE TABLE P (\n  K INT64 NOT NULL,\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE VIEW V SQL SECURITY INVOKER AS SELECT Q.Id FROM Q"
+query:
+  SELECT Id, Payload FROM Q
+expect:
+  columns: Id INT64, Payload BYTES
+  ["1","YQ=="]
+expect@spanner:
+  same
+query:
+  SELECT Id FROM V
+expect:
+  columns: Id INT64
+  ["1"]
+expect@spanner:
+  same
+read Q cols=Id,Payload:
+  all
+expect:
+  columns: Id INT64, Payload BYTES
+  ["1","YQ=="]
+expect@spanner:
+  same
+query:
+  SELECT TABLE_NAME, TABLE_TYPE, PARENT_TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = ''
+expect:
+  columns: TABLE_NAME STRING, TABLE_TYPE STRING, PARENT_TABLE_NAME STRING
+  ["P","BASE TABLE",null]
+  ["Q","QUEUE",null]
+  ["V","VIEW",null]
+expect@spanner:
+  same
+query:
+  SELECT TABLE_NAME, COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = '' ORDER BY TABLE_NAME, ORDINAL_POSITION
+expect:
+  columns: TABLE_NAME STRING, COLUMN_NAME STRING
+  ["P","K"]
+  ["Q","Id"]
+  ["Q","Payload"]
+  ["Q","DeliverTime"]
+  ["V","Id"]
+expect@spanner:
+  same
+
+case writes
+ddl:
+  CREATE VIEW V SQL SECURITY INVOKER AS SELECT Q.Id FROM Q
+send Q:
+  [[1], "YQ=="]
+insert Q cols=Id,Payload,DeliverTime:
+  [2, "Yg==", "2020-01-01T00:00:00Z"]
+expect:
+  error: NOT_FOUND
+  message: Table not found: Q
+expect@spanner:
+  same
+dml:
+  INSERT INTO Q (Id, Payload) VALUES (3, b'c')
+expect:
+  count: 1
+expect@spanner:
+  same
+dml:
+  UPDATE Q SET Payload = b'x' WHERE Id = 1
+expect:
+  error: INVALID_ARGUMENT
+  message: UPDATE is not supported on Queue Q
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: DML not supported for queues.
+ack Q:
+  [1]
+query:
+  SELECT Id, Payload FROM Q
+expect:
+  columns: Id INT64, Payload BYTES
+  ["3","Yw=="]
+expect@spanner:
+  same
+
+case table_ddl
+ddl:
+  CREATE VIEW V SQL SECURITY INVOKER AS SELECT Q.Id FROM Q
+ddl:
+  DROP QUEUE Q
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot drop table `Q` on which there are dependent views: V.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot drop QUEUE `Q` on which there are dependent views: `V`.
+ddl:
+  ALTER TABLE Q ADD COLUMN X INT64
+expect:
+  error: NOT_FOUND
+  message: Table not found: Q
+expect@spanner:
+  same
+ddl:
+  CREATE INDEX QI ON Q(Payload)
+expect:
+  error: NOT_FOUND
+  message: Table not found: Q
+expect@spanner:
+  same
+ddl:
+  ALTER QUEUE Q SET OPTIONS (disable_send = true)
+ddl:
+  CREATE TABLE Q (K INT64) PRIMARY KEY (K)
+expect:
+  error: FAILED_PRECONDITION
+  message: Duplicate name in schema: Q.
+expect@spanner:
+  same
+ddl:
+  DROP TABLE Q
+expect:
+  error: NOT_FOUND
+  message: Table not found: Q
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE P (\n  K INT64 NOT NULL,\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id), OPTIONS ( disable_send = true )"
+  "CREATE TABLE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n  DeliverTime TIMESTAMP NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE VIEW V SQL SECURITY INVOKER AS SELECT Q.Id FROM Q"
+expect@spanner:
+  statements:
+  "CREATE TABLE P (\n  K INT64 NOT NULL,\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id), OPTIONS (\n  disable_send = true\n)"
+  "CREATE VIEW V SQL SECURITY INVOKER AS SELECT Q.Id FROM Q"
+ddl:
+  DROP VIEW V
+ddl:
+  DROP TABLE Q
+expect:
+  error: NOT_FOUND
+  message: Table not found: Q
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE P (\n  K INT64 NOT NULL,\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id), OPTIONS ( disable_send = true )"
+expect@spanner:
+  statements:
+  "CREATE TABLE P (\n  K INT64 NOT NULL,\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id), OPTIONS (\n  disable_send = true\n)"
+
+case drop_and_recreate
+ddl:
+  CREATE VIEW V SQL SECURITY INVOKER AS SELECT Q.Id FROM Q
+ddl:
+  DROP VIEW V
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE P (\n  K INT64 NOT NULL,\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+expect@spanner:
+  same
+ddl:
+  DROP QUEUE Q
+ddl:
+  CREATE QUEUE Q (Id INT64, Payload BYTES(MAX) NOT NULL) PRIMARY KEY (Id);
+  CREATE VIEW V SQL SECURITY INVOKER AS SELECT Q.Id FROM Q
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE P (\n  K INT64 NOT NULL,\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE TABLE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n  DeliverTime TIMESTAMP NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE VIEW V SQL SECURITY INVOKER AS SELECT Q.Id FROM Q"
+expect@spanner:
+  statements:
+  "CREATE TABLE P (\n  K INT64 NOT NULL,\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE VIEW V SQL SECURITY INVOKER AS SELECT Q.Id FROM Q"
+
+case two_views
+ddl:
+  CREATE VIEW V1 SQL SECURITY INVOKER AS SELECT Q.Id FROM Q;
+  CREATE VIEW V2 SQL SECURITY INVOKER AS SELECT Q.Payload FROM Q
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE P (\n  K INT64 NOT NULL,\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE TABLE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n  DeliverTime TIMESTAMP NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE VIEW V1 SQL SECURITY INVOKER AS SELECT Q.Id FROM Q"
+  "CREATE VIEW V2 SQL SECURITY INVOKER AS SELECT Q.Payload FROM Q"
+expect@spanner:
+  statements:
+  "CREATE TABLE P (\n  K INT64 NOT NULL,\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE VIEW V1 SQL SECURITY INVOKER AS SELECT Q.Id FROM Q"
+  "CREATE VIEW V2 SQL SECURITY INVOKER AS SELECT Q.Payload FROM Q"
+ddl:
+  DROP VIEW V1
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE P (\n  K INT64 NOT NULL,\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE TABLE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n  DeliverTime TIMESTAMP NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE VIEW V2 SQL SECURITY INVOKER AS SELECT Q.Payload FROM Q"
+expect@spanner:
+  statements:
+  "CREATE TABLE P (\n  K INT64 NOT NULL,\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE VIEW V2 SQL SECURITY INVOKER AS SELECT Q.Payload FROM Q"
+ddl:
+  DROP VIEW V2
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE P (\n  K INT64 NOT NULL,\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+expect@spanner:
+  same
+
+case replace_view
+ddl:
+  CREATE VIEW V SQL SECURITY INVOKER AS SELECT Q.Id FROM Q
+ddl:
+  CREATE OR REPLACE VIEW V SQL SECURITY INVOKER AS SELECT P.K FROM P
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE P (\n  K INT64 NOT NULL,\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE VIEW V SQL SECURITY INVOKER AS SELECT P.K FROM P"
+expect@spanner:
+  same
+ddl:
+  CREATE OR REPLACE VIEW V SQL SECURITY DEFINER AS SELECT P.K FROM P WHERE P.K IN (SELECT Q.Id FROM Q)
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE P (\n  K INT64 NOT NULL,\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE TABLE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n  DeliverTime TIMESTAMP NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE VIEW V SQL SECURITY DEFINER AS SELECT P.K FROM P WHERE P.K IN (SELECT Q.Id FROM Q)"
+expect@spanner:
+  statements:
+  "CREATE TABLE P (\n  K INT64 NOT NULL,\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE VIEW V SQL SECURITY DEFINER AS SELECT P.K FROM P WHERE P.K IN (SELECT Q.Id FROM Q)"
+
+case views_between
+ddl:
+  CREATE QUEUE Q2 (K INT64 NOT NULL, Id INT64 HIDDEN, Payload STRING(MAX) NOT NULL) PRIMARY KEY (K, Id), INTERLEAVE IN PARENT P, OPTIONS (disable_send = true);
+  CREATE CHANGE STREAM CS FOR P;
+  CREATE VIEW V1 SQL SECURITY INVOKER AS SELECT Q2.K FROM Q2;
+  CREATE VIEW V0 SQL SECURITY INVOKER AS SELECT P.K FROM P;
+  CREATE VIEW V2 SQL SECURITY INVOKER AS SELECT Q.Id FROM Q;
+  CREATE VIEW W SQL SECURITY INVOKER AS SELECT V2.Id FROM V2
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE P (\n  K INT64 NOT NULL,\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE QUEUE Q2 (\n  K INT64 NOT NULL,\n  Id INT64,\n  Payload STRING(MAX) NOT NULL,\n) PRIMARY KEY(K, Id),\n  INTERLEAVE IN PARENT P ON DELETE NO ACTION, OPTIONS ( disable_send = true )"
+  "CREATE CHANGE STREAM CS FOR P"
+  "CREATE TABLE Q2 (\n  K INT64 NOT NULL,\n  Id INT64,\n  Payload STRING(MAX) NOT NULL,\n  DeliverTime TIMESTAMP NOT NULL,\n) PRIMARY KEY(K, Id),\n  INTERLEAVE IN PARENT P ON DELETE NO ACTION"
+  "CREATE VIEW V1 SQL SECURITY INVOKER AS SELECT Q2.K FROM Q2"
+  "CREATE VIEW V0 SQL SECURITY INVOKER AS SELECT P.K FROM P"
+  "CREATE TABLE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n  DeliverTime TIMESTAMP NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE VIEW V2 SQL SECURITY INVOKER AS SELECT Q.Id FROM Q"
+  "CREATE VIEW W SQL SECURITY INVOKER AS SELECT V2.Id FROM V2"
+expect@spanner:
+  statements:
+  "CREATE TABLE P (\n  K INT64 NOT NULL,\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q2 (\n  K INT64 NOT NULL,\n  Id INT64 HIDDEN,\n  Payload STRING(MAX) NOT NULL,\n) PRIMARY KEY(K, Id),\n  INTERLEAVE IN PARENT P ON DELETE NO ACTION, OPTIONS (\n  disable_send = true\n)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE CHANGE STREAM CS\n  FOR P"
+  "CREATE VIEW V0 SQL SECURITY INVOKER AS SELECT P.K FROM P"
+  "CREATE VIEW V1 SQL SECURITY INVOKER AS SELECT Q2.K FROM Q2"
+  "CREATE VIEW V2 SQL SECURITY INVOKER AS SELECT Q.Id FROM Q"
+  "CREATE VIEW W SQL SECURITY INVOKER AS SELECT V2.Id FROM V2"
+
+case view_on_view
+ddl:
+  CREATE QUEUE Q2 (Id INT64, Payload BYTES(MAX) NOT NULL) PRIMARY KEY (Id);
+  CREATE VIEW V SQL SECURITY INVOKER AS SELECT Q.Id FROM Q;
+  CREATE VIEW W SQL SECURITY INVOKER AS SELECT V.Id, Q2.Id AS I2 FROM V, Q2
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE P (\n  K INT64 NOT NULL,\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE QUEUE Q2 (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE TABLE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n  DeliverTime TIMESTAMP NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE VIEW V SQL SECURITY INVOKER AS SELECT Q.Id FROM Q"
+  "CREATE TABLE Q2 (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n  DeliverTime TIMESTAMP NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE VIEW W SQL SECURITY INVOKER AS SELECT V.Id, Q2.Id AS I2 FROM V, Q2"
+expect@spanner:
+  statements:
+  "CREATE TABLE P (\n  K INT64 NOT NULL,\n) PRIMARY KEY(K)"
+  "CREATE QUEUE Q (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE QUEUE Q2 (\n  Id INT64,\n  Payload BYTES(MAX) NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE VIEW V SQL SECURITY INVOKER AS SELECT Q.Id FROM Q"
+  "CREATE VIEW W SQL SECURITY INVOKER AS SELECT V.Id, Q2.Id AS I2 FROM V, Q2"

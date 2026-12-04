@@ -1,0 +1,21 @@
+# The last digits of ATANH (#320). Both oracles follow glibc, whose atanh(0.5) is an ulp below the
+# correctly rounded value. The inputs cover both of its formulas (below and above 0.5), the
+# tiny-argument shortcut and values near 1.
+
+case below_one_half
+query:
+  SELECT ATANH(0.25), ATANH(-0.3), ATANH(0.41), ATANH(0.1), ATANH(1e-5), ATANH(3e-9)
+expect:
+  columns: FLOAT64, FLOAT64, FLOAT64, FLOAT64, FLOAT64, FLOAT64
+  [0.25541281188299536,-0.30951960420311175,0.43561122323622437,0.10033534773107558,0.000010000000000333335,3e-9]
+expect@spanner:
+  same
+
+case one_half_and_above
+query:
+  SELECT ATANH(0.5), ATANH(0.75), ATANH(-0.9), ATANH(0.999999), ATANH(0.9999999999)
+expect:
+  columns: FLOAT64, FLOAT64, FLOAT64, FLOAT64, FLOAT64
+  [0.5493061443340548,0.9729550745276566,-1.4722194895832204,7.254328619247669,11.859499013855018]
+expect@spanner:
+  same

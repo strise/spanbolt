@@ -1,0 +1,41 @@
+# UpdateDatabase `enable_drop_protection` (#289). The emulator doesn't implement UpdateDatabase,
+# so Cloud Spanner is the oracle for what a protected database refuses.
+tags: api
+schema:
+  CREATE TABLE T (K INT64 NOT NULL) PRIMARY KEY (K)
+
+case drop_protected_database
+update_database drop_protection=true
+expect:
+  error: UNIMPLEMENTED
+  message: 
+expect@spanner:
+  ok
+drop_database
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot drop database projects/strise-stage/instances/spanbolt-oracle-288/databases/<dbid> because the `enable_drop_protection` setting is currently enabled for it. Please disable the setting and try again.
+
+case drop_after_protection_removed
+update_database drop_protection=true
+expect:
+  error: UNIMPLEMENTED
+  message: 
+expect@spanner:
+  ok
+update_database drop_protection=false
+expect:
+  error: UNIMPLEMENTED
+  message: 
+expect@spanner:
+  ok
+drop_database
+
+case drop_unprotected_database
+update_database drop_protection=false
+expect:
+  error: UNIMPLEMENTED
+  message: 
+expect@spanner:
+  ok
+drop_database

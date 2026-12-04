@@ -3569,7 +3569,7 @@ impl<'c> Planner<'c> {
             SubqueryType::Scalar | SubqueryType::Array | SubqueryType::Exists => {
                 let compat = self.opts.emulator_compat;
                 let compute = move |cx: &Cx, env: &Env| -> Result<Value> {
-                    let mut it = op.open(cx, env)?;
+                    let mut it = op.run(cx, env)?;
                     match kind {
                         SubqueryType::Exists => Ok(Value::Bool(it.next().transpose()?.is_some())),
                         SubqueryType::Array => {
@@ -3619,7 +3619,7 @@ impl<'c> Planner<'c> {
                     let mut keys = std::collections::HashSet::new();
                     let mut has_null = false;
                     let mut empty = true;
-                    for r in op.open(cx, env)? {
+                    for r in op.run(cx, env)? {
                         empty = false;
                         let v = r?.get(pos).cloned().unwrap_or(Value::Null);
                         if v.is_null() {

@@ -106,6 +106,13 @@ unsafe extern "C" {
         len: usize,
         error: *mut Buf,
     ) -> i32;
+    fn gsql_catalog_add_change_stream(
+        catalog: *mut RawCatalog,
+        name: *const c_char,
+        name_len: usize,
+        is_pg: i32,
+        error: *mut Buf,
+    ) -> i32;
     fn gsql_analyze_ddl(
         catalog: *const RawCatalog,
         sql: *const c_char,
@@ -400,6 +407,29 @@ impl Catalog {
                 self.raw.as_ptr(),
                 json.as_ptr().cast(),
                 json.len(),
+                &mut err,
+            )
+        };
+        let message = String::from_utf8_lossy(&take(err)).into_owned();
+        if code == 0 {
+            Ok(())
+        } else {
+            Err(AnalyzeError { code, message })
+        }
+    }
+
+    /// Adds a change stream's read function, `READ_<stream>` (GoogleSQL) or `read_json_<stream>`
+    /// (PostgreSQL, `pg`), as the emulator declares it (`googlesql_shim.h`). Takes `&mut self`:
+    /// functions are added before the catalog is shared.
+    pub fn add_change_stream(&mut self, name: &str, pg: bool) -> Result<(), AnalyzeError> {
+        let mut err = empty_buf();
+        // SAFETY: catalog pointer is live and exclusively borrowed; name valid for its length.
+        let code = unsafe {
+            gsql_catalog_add_change_stream(
+                self.raw.as_ptr(),
+                name.as_ptr().cast(),
+                name.len(),
+                i32::from(pg),
                 &mut err,
             )
         };

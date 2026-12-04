@@ -646,6 +646,13 @@ pub fn build(
             graphs.insert(def.name.to_ascii_lowercase(), Arc::new(def));
         }
     }
+    // Change streams' read functions, READ_<stream> or (PostgreSQL) read_json_<stream>.
+    let pg = schema.dialect == spanbolt_ddl::Dialect::PostgreSql;
+    for cs in schema.change_streams() {
+        let prefix = if pg { "read_json_" } else { "READ_" };
+        gsql.add_change_stream(&format!("{prefix}{}", cs.name), pg)
+            .map_err(|e| Error::internal(format!("change stream {}: {}", cs.name, e.message)))?;
+    }
     Ok(SqlCatalog {
         gsql,
         schema,

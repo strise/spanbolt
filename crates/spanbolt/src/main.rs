@@ -47,6 +47,11 @@ struct ServeArgs {
     /// index, SCORE without SEARCH, its SNIPPET JSON).
     #[arg(long)]
     emulator_compat: bool,
+    /// Memory for each database's change stream records, in MB (estimated). Records are kept for
+    /// their stream's retention period; past this budget the oldest go first, with a warning,
+    /// and reads that start before them fail as too old.
+    #[arg(long, env = "SPANBOLT_CHANGE_STREAM_MEMORY_MB", default_value_t = 256)]
+    change_stream_memory_mb: usize,
     /// Databases to create at startup, as `projects/P/instances/I/databases/D` (repeat the flag or
     /// separate with commas), each with an empty schema and its instance if missing. Ones that
     /// already exist, from `--snapshot`, are kept.
@@ -141,6 +146,7 @@ async fn termination() {
 async fn serve(args: ServeArgs, started: Instant) -> std::process::ExitCode {
     let mut emu = Emulator::new(spanbolt_server::sql::default_engine(args.emulator_compat));
     emu.emulator_compat = args.emulator_compat;
+    emu.change_log_bytes = args.change_stream_memory_mb.saturating_mul(1 << 20);
     let emu = Arc::new(emu);
     if let Some(path) = &args.snapshot {
         let loading = Instant::now();

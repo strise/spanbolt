@@ -38,6 +38,7 @@ pub enum Verb {
     ListDatabaseRoles,
     DropDatabase,
     CompareTs,
+    ChangeStream,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -559,6 +560,7 @@ fn parse_step(b: &Block) -> Result<Step, String> {
         "list_database_roles" => Verb::ListDatabaseRoles,
         "drop_database" => Verb::DropDatabase,
         "compare_ts" => Verb::CompareTs,
+        "change_stream" => Verb::ChangeStream,
         other => return Err(format!("unknown directive `{other}`")),
     };
     let needs_table = matches!(

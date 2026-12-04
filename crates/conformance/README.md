@@ -164,13 +164,14 @@ Steps take `key=value` options in the header. `txn=NAME` runs the step in a tran
 
 | Step | Body | Notes |
 |---|---|---|
-| `query [ordered\|unordered] [plan\|undeclared] [txn=] [bound=] [session=S]:` | SQL | Rows compared in order only if the SQL has a top-level `ORDER BY` (override with `ordered`/`unordered`). `session=S` runs it in a session saved by `create_session`. `plan` sends `QueryMode.PLAN`; `plan` and `undeclared` record the result's `undeclared_parameters` as `undeclared:`. |
+| `query [ordered\|unordered] [plan\|undeclared] [stream] [txn=] [bound=] [session=S]:` | SQL | Rows compared in order only if the SQL has a top-level `ORDER BY` (override with `ordered`/`unordered`). `stream` sends `ExecuteStreamingSql` instead of `ExecuteSql`. `session=S` runs it in a session saved by `create_session`. `plan` sends `QueryMode.PLAN`; `plan` and `undeclared` record the result's `undeclared_parameters` as `undeclared:`. |
 | `dml [plan\|undeclared] [txn=]:` | SQL | Expects `count:` and, with `THEN RETURN`, rows. `plan`/`undeclared` as for `query`. |
 | `pdml:` | SQL | Partitioned DML; expects `count:` (lower bound). |
 | `batch [txn=]:` | statements, `;` at line end | `ExecuteBatchDml`; expects `counts:` and optionally `error:`. |
 | `insert\|update\|insert_or_update\|replace TABLE cols=A,B [txn=] [save=TS]:` | one JSON array per row | Mutations. |
 | `delete TABLE [txn=] [save=TS]:` | key set lines | Delete mutation. |
 | `read TABLE cols=A,B [index=I] [limit=N] [txn=] [bound=]:` | key set lines | Read API. Rows always compared in order. |
+| `change_stream [token=P] [any_record_order]:` | SQL reading a change stream | Runs the SQL (`ExecuteStreamingSql`, single-use strong) with the parameter `P` (default `t`; `p3` for PostgreSQL's `$3`) NULL, then once per child partition token it returns, following children up to 64 partitions. Expects `columns: change_records` and one row per record, by shape: the initial query's child partitions records (`["child_partitions", record_sequence, children, [parents per child]]`), then every data change record by commit (`["data", "tN", "xN", record_sequence, is_last, table, mod_type, value_capture_type, records, partitions, tag, is_system, column_types, mods]`, commits and transactions numbered in order). Heartbeats and the child partitions records partitions end with are left out: the emulator splits partitions on a timer. `any_record_order` compares a transaction's data change records without regard to order against the emulator's expectations (by table, mod type and keys, with `record_sequence` and `is_last` masked): the emulator orders tables by hash. |
 | `begin [txn=NAME] [ro] [bound=]` | – | `BeginTransaction` (read-write unless `ro`). |
 | `commit [txn=NAME] [save=TS]` | – | Commits buffered mutations. |
 | `rollback [txn=NAME]` | – | |
@@ -193,6 +194,8 @@ asks for `return_read_timestamp` and stores the read timestamp. `wait=D` on `beg
 sleeps before the request; `bound=` accepts `strong`,
 `read_timestamp:TS`, `min_read_timestamp:TS`, `exact_staleness:10s`, `max_staleness:10s`
 (durations: `ms`, `s`, `m`, `h`).
+A `TIMESTAMP` parameter may name a saved timestamp, `"$TS"`, optionally offset, `"$TS+1s"`, or
+the time the step runs, `"$now-1h"`.
 
 **Key set lines:** `all`; a key as a JSON array `[1, "a"]`; or a range
 `range [1] .. [5]` (closed..closed), `[1] ..< [5]` (closed..open), `[1] <.. [5]` (open..closed),

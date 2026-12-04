@@ -1,0 +1,3 @@
+{"name":"api/drop_protection/drop_after_protection_removed","status":"pass"}
+{"name":"api/drop_protection/drop_protected_database","status":"pass"}
+{"name":"api/drop_protection/drop_unprotected_database","status":"pass"}

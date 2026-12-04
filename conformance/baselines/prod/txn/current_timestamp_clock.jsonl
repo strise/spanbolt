@@ -1,0 +1,8 @@
+{"name":"txn/current_timestamp_clock/ddl_default_backfill_between_commits","status":"pass"}
+{"name":"txn/current_timestamp_clock/dml_default_in_txn_after_commit","status":"pass"}
+{"name":"txn/current_timestamp_clock/dml_default_is_statement_time","status":"pass"}
+{"name":"txn/current_timestamp_clock/dml_default_two_statements","status":"pass"}
+{"name":"txn/current_timestamp_clock/mutation_default_before_commit","status":"pass"}
+{"name":"txn/current_timestamp_clock/ro_txn_current_timestamp_is_read_timestamp","status":"pass"}
+{"name":"txn/current_timestamp_clock/stale_ro_txn_current_timestamp","status":"pass"}
+{"name":"txn/current_timestamp_clock/strong_query_current_timestamp_after_commit","status":"pass"}

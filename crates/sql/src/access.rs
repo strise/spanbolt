@@ -224,6 +224,70 @@ impl TableScan {
 }
 
 impl Op for TableScan {
+    fn explain(&self, b: &mut crate::query_plan::PlanBuilder) -> usize {
+        let k = crate::query_plan::key(self);
+        let cat = b.catalog;
+        let tm = cat.table(self.table);
+        let columns: Vec<String> = self
+            .columns
+            .iter()
+            .map(|&c| tm.columns.get(c).map_or(String::new(), |m| m.name.clone()))
+            .collect();
+        let columns: Vec<&str> = columns.iter().map(String::as_str).collect();
+        let seek = match &self.access {
+            Access::Key { parts, .. } => Some(parts.len().to_string()),
+            Access::Full | Access::Search { .. } => None,
+        };
+        let (target, index) = match &self.source {
+            Source::Table => (self.name.clone(), false),
+            Source::Index { index, .. } => (cat.index(*index).name.clone(), true),
+        };
+        let union = b.node(
+            "Distributed Union",
+            Some(k),
+            &[
+                ("distribution_table", &target),
+                ("split_ranges_aligned", "false"),
+            ],
+        );
+        // Key access seeks: a Filter Scan over the Scan, as Spanner shows a seek.
+        let scan_under = |b: &mut crate::query_plan::PlanBuilder,
+                          parent: usize,
+                          target: &str,
+                          index: bool,
+                          cols: &[&str]| {
+            let top = match &seek {
+                Some(n) => {
+                    let f = b.node("Filter Scan", None, &[("seekable_key_size", n)]);
+                    b.link(parent, f, "", "");
+                    f
+                }
+                None => parent,
+            };
+            let s = b.scan(target, index, seek.is_none(), Some(k), cols);
+            b.link(top, s, "", "");
+        };
+        match &self.source {
+            Source::Index { covered: None, .. } => {
+                // A back-join: index entries, then the base table rows by key.
+                let apply = b.node("Cross Apply", None, &[]);
+                b.link(union, apply, "", "");
+                let input = b.scan(&target, true, seek.is_none(), Some(k), &[]);
+                b.link(apply, input, "Input", "");
+                let map = b.node(
+                    "Filter Scan",
+                    None,
+                    &[("seekable_key_size", &tm.pk.len().to_string())],
+                );
+                b.link(apply, map, "Map", "");
+                let name = self.name.clone();
+                let s = b.scan(&name, false, false, None, &columns);
+                b.link(map, s, "", "");
+            }
+            _ => scan_under(b, union, &target, index, &columns),
+        }
+        union
+    }
     fn open<'a>(&'a self, cx: &'a Cx<'a>, env: &'a Env<'a>) -> Result<RowIter<'a>> {
         let target = self.target();
         if let (

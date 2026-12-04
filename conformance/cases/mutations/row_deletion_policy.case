@@ -1,0 +1,115 @@
+# Row deletion policies (TTL, #333). Cloud Spanner deletes expired rows in the background,
+# typically within 72 hours, so a case can only see that they are still there right after the
+# write, and that reads, index reads, children and DML treat them as ordinary rows until then.
+# spanbolt sweeps each database once an hour from its creation (--row-deletion-interval) and on
+# Control.RunRowDeletionPolicies; the emulator never does. What production's change streams
+# record for a TTL delete is in crates/sql/tests/change_stream.rs.
+tags: ttl
+schema:
+  CREATE TABLE Events (Id INT64 NOT NULL, Ts TIMESTAMP, Note STRING(MAX)) PRIMARY KEY (Id), ROW DELETION POLICY (OLDER_THAN(Ts, INTERVAL 1 DAY));
+  CREATE TABLE Children (Id INT64 NOT NULL, C INT64 NOT NULL) PRIMARY KEY (Id, C), INTERLEAVE IN PARENT Events ON DELETE CASCADE;
+  CREATE INDEX EventsByNote ON Events(Note)
+
+case expired_rows_stay_until_swept
+insert Events cols=Id,Ts,Note:
+  [1, "2020-01-01T00:00:00Z", "a"]
+  [2, null, "b"]
+  [3, "2999-01-01T00:00:00Z", "c"]
+insert Children cols=Id,C:
+  [1, 1]
+query:
+  SELECT Id, Ts FROM Events ORDER BY Id
+expect:
+  columns: Id INT64, Ts TIMESTAMP
+  ["1","2020-01-01T00:00:00Z"]
+  ["2",null]
+  ["3","2999-01-01T00:00:00Z"]
+expect@spanner:
+  same
+query:
+  SELECT Id FROM Events@{FORCE_INDEX=EventsByNote} WHERE Note = 'a'
+expect:
+  columns: Id INT64
+  ["1"]
+expect@spanner:
+  same
+read Children cols=Id,C:
+  all
+expect:
+  columns: Id INT64, C INT64
+  ["1","1"]
+expect@spanner:
+  same
+query:
+  SELECT COUNT(*) FROM Events WHERE Ts < TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 1 DAY)
+expect:
+  columns: INT64
+  ["1"]
+expect@spanner:
+  same
+
+case expired_rows_take_dml
+insert Events cols=Id,Ts,Note:
+  [1, "2020-01-01T00:00:00Z", "a"]
+  [2, "2020-01-01T00:00:00Z", "b"]
+insert Children cols=Id,C:
+  [1, 1]
+dml:
+  UPDATE Events SET Note = 'x' WHERE Id = 1
+expect:
+  count: 1
+expect@spanner:
+  same
+dml:
+  DELETE FROM Events WHERE Id = 1
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT Id, Note FROM Events ORDER BY Id
+expect:
+  columns: Id INT64, Note STRING
+  ["2","b"]
+expect@spanner:
+  same
+read Children cols=Id,C:
+  all
+expect:
+  columns: Id INT64, C INT64
+expect@spanner:
+  same
+
+case pg_expired_rows_stay_until_swept
+dialect: postgresql
+schema:
+  CREATE TABLE events (id bigint NOT NULL PRIMARY KEY, ts timestamptz, note varchar) TTL INTERVAL '1 day' ON ts;
+  CREATE TABLE children (id bigint NOT NULL, c bigint NOT NULL, PRIMARY KEY (id, c)) INTERLEAVE IN PARENT events ON DELETE CASCADE;
+  CREATE INDEX events_by_note ON events(note)
+insert events cols=id,ts,note:
+  [1, "2020-01-01T00:00:00Z", "a"]
+  [2, null, "b"]
+insert children cols=id,c:
+  [1, 1]
+query:
+  SELECT id, ts FROM events ORDER BY id
+expect:
+  columns: id INT64, ts TIMESTAMP
+  ["1","2020-01-01T00:00:00Z"]
+  ["2",null]
+expect@spanner:
+  same
+query:
+  SELECT id FROM events /*@ FORCE_INDEX = events_by_note */ WHERE note = 'a'
+expect:
+  columns: id INT64
+  ["1"]
+expect@spanner:
+  same
+read children cols=id,c:
+  all
+expect:
+  columns: id INT64, c INT64
+  ["1","1"]
+expect@spanner:
+  same

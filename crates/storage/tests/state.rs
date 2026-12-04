@@ -606,7 +606,9 @@ fn schema_migration_keeps_rows_and_backfills_indexes() {
         "singersbycountry".into(),
         index("SingersByCountry", "Singers", vec![asc("Country")], &[]),
     );
-    let st2 = st.with_schema(sch).unwrap_or_else(|e| panic!("{e}"));
+    let st2 = st
+        .with_schema_at(sch, Timestamp::from_micros(0))
+        .unwrap_or_else(|e| panic!("{e}"));
     let singers = st2.catalog.table_id("Singers").unwrap_or(0);
     assert_eq!(st2.rows(singers).len(), 3);
     let first = st2

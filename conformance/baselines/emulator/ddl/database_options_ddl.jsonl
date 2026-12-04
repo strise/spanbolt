@@ -1,0 +1,5 @@
+{"name":"ddl/database_options_ddl/one_option","status":"pass"}
+{"name":"ddl/database_options_ddl/option_reset_to_null","status":"pass"}
+{"name":"ddl/database_options_ddl/options_set_apart","status":"pass"}
+{"name":"ddl/database_options_ddl/options_set_together","status":"pass"}
+{"name":"ddl/database_options_ddl/production_only_options","status":"skipped","detail":"the emulator doesn't know optimizer_version or enable_key_visualizer"}

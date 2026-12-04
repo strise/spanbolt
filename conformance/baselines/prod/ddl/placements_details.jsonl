@@ -1,0 +1,3 @@
+{"name":"ddl/placements_details/default_leader_option","status":"skipped","detail":"unverified on Cloud Spanner: the recording instance's regional configuration refuses default_leader, so production's PLACEMENT_OPTIONS row for the default placement is a guess."}
+{"name":"ddl/placements_details/name_clash_next_batch","status":"pass"}
+{"name":"ddl/placements_details/name_clash_same_batch","status":"pass"}

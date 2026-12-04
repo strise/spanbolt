@@ -10,10 +10,11 @@ use googlesql_sys::ddl::ddl_statement::Statement as Pb;
 use googlesql_sys::pg;
 use prost::Message;
 use spanbolt_ddl::{
-    AlterIndex, AlterTable, CheckConstraint, Column, ColumnType, CsTarget, DEFAULT_LOCALITY_GROUP,
-    Dialect, ForeignKey, Generated, Index, IndexExpression, Interleave, KeyPart, LocalityGroup,
-    ObjectKind, OnDelete, RowDeletionPolicy, Schema, SearchIndex, Sequence, SortOrder, Statement,
-    Table, View, quote_path, quote_string, string_literal_value,
+    AlterIndex, AlterQueue, AlterTable, CheckConstraint, Column, ColumnType, CsTarget,
+    DEFAULT_LOCALITY_GROUP, Dialect, ForeignKey, Generated, Index, IndexExpression, Interleave,
+    KeyPart, LocalityGroup, ObjectKind, OnDelete, Placement, QUEUE_OPTION_ORDER, RowDeletionPolicy,
+    Schema, SearchIndex, Sequence, SortOrder, Statement, Table, View, quote_path, quote_string,
+    string_literal_value,
 };
 use spanbolt_storage::{Code, Error, Result};
 
@@ -421,6 +422,65 @@ fn map_statement(schema: &Schema, s: Pb, production: bool) -> Result<Statement> 
                 },
             }
         }
+        Pb::CreateQueue(q) => Statement::CreateQueue {
+            if_not_exists: exists(q.existence_modifier, E::IfNotExists),
+            table: queue(&q, production)?,
+        },
+        Pb::AlterQueue(a) => {
+            use pb::alter_queue::AlterType;
+            let action = match &a.alter_type {
+                Some(AlterType::SetOptions(o)) => {
+                    AlterQueue::SetOptions(o.options.iter().map(option).collect())
+                }
+                Some(AlterType::SetOnDelete(d)) => AlterQueue::SetOnDelete {
+                    on_delete: if d.action() == pb::interleave_clause::Action::Cascade {
+                        OnDelete::Cascade
+                    } else {
+                        OnDelete::NoAction
+                    },
+                    explicit: true,
+                },
+                Some(AlterType::SetInterleaveClause(c)) => {
+                    AlterQueue::SetInterleave(interleave(c.interleave_clause.as_ref().ok_or_else(
+                        || Error::internal("ALTER QUEUE SET INTERLEAVE without a clause"),
+                    )?))
+                }
+                Some(AlterType::AddRowDeletionPolicy(r)) => {
+                    AlterQueue::AddRowDeletionPolicy(row_deletion_policy(r)?)
+                }
+                Some(AlterType::AlterRowDeletionPolicy(r)) => {
+                    AlterQueue::ReplaceRowDeletionPolicy(row_deletion_policy(r)?)
+                }
+                Some(AlterType::DropRowDeletionPolicy(_)) => AlterQueue::DropRowDeletionPolicy,
+                None => return Err(Error::internal("ALTER QUEUE without an action")),
+            };
+            Statement::AlterQueue {
+                name: a.queue_name().to_string(),
+                action,
+            }
+        }
+        Pb::DropQueue(d) => Statement::DropQueue {
+            name: d.queue_name().to_string(),
+            if_exists: exists(d.existence_modifier, E::IfExists),
+        },
+        // spanner_pg checks the option names and values; the schema model keeps them as SQL
+        // literal text, NULLs included.
+        Pb::CreatePlacement(c) => Statement::CreatePlacement {
+            placement: Placement {
+                name: c.placement_name().to_string(),
+                options: c.set_options.iter().map(option).collect(),
+            },
+            if_not_exists: exists(c.existence_modifier, E::IfNotExists),
+        },
+        Pb::AlterPlacement(a) => Statement::AlterPlacement {
+            name: a.placement_name().to_string(),
+            options: a.set_options.iter().map(option).collect(),
+            if_exists: exists(a.existence_modifier, E::IfExists),
+        },
+        Pb::DropPlacement(d) => Statement::DropPlacement {
+            name: d.placement_name().to_string(),
+            if_exists: exists(d.existence_modifier, E::IfExists),
+        },
         Pb::CreateDatabase(_) => {
             return Err(Error::failed_precondition(
                 "CREATE DATABASE is not a schema change.",
@@ -883,6 +943,32 @@ fn table(t: &pb::CreateTable, production: bool) -> Result<Table> {
             .transpose()?,
         synonym: t.synonym.clone().filter(|s| !s.is_empty()),
         locality_group: locality_group_option(&t.set_options)?.flatten(),
+        queue: None,
+    })
+}
+
+/// A `CREATE QUEUE` as the schema model keeps it: a table marked with its options (applying it
+/// adds the `deliver_time` column).
+fn queue(q: &pb::CreateQueue, production: bool) -> Result<Table> {
+    Ok(Table {
+        name: q.queue_name().to_string(),
+        columns: q
+            .column
+            .iter()
+            .map(|c| column(c, production))
+            .collect::<Result<_>>()?,
+        primary_key: q.primary_key.iter().map(key_part).collect::<Result<_>>()?,
+        interleave: q.interleave_clause.as_ref().map(interleave),
+        foreign_keys: Vec::new(),
+        checks: Vec::new(),
+        row_deletion_policy: q
+            .row_deletion_policy
+            .as_ref()
+            .map(row_deletion_policy)
+            .transpose()?,
+        synonym: None,
+        locality_group: None,
+        queue: Some(q.set_options.iter().map(option).collect()),
     })
 }
 
@@ -1699,26 +1785,7 @@ fn dump_table(t: &Table, form: Form) -> pb::CreateTable {
         }
         d.primary_key.push(p);
     }
-    if let Some(il) = &t.interleave {
-        let mut c = pb::InterleaveClause {
-            table_name: Some(il.parent.clone()),
-            ..Default::default()
-        };
-        if il.in_parent {
-            c.set_type(pb::interleave_clause::Type::InParent);
-            // The emulator always prints the action; a snapshot keeps whether it was spelt out.
-            if form == Form::Emulator || il.on_delete_explicit || il.on_delete == OnDelete::Cascade
-            {
-                c.set_on_delete(match il.on_delete {
-                    OnDelete::Cascade => pb::interleave_clause::Action::Cascade,
-                    OnDelete::NoAction => pb::interleave_clause::Action::NoAction,
-                });
-            }
-        } else {
-            c.set_type(pb::interleave_clause::Type::In);
-        }
-        d.interleave_clause = Some(c);
-    }
+    d.interleave_clause = t.interleave.as_ref().map(|il| dump_interleave(il, form));
     let checks: Vec<&CheckConstraint> = if form == Form::Emulator {
         let unnamed = t.checks.iter().filter(|c| c.generated_name);
         unnamed
@@ -1728,17 +1795,7 @@ fn dump_table(t: &Table, form: Form) -> pb::CreateTable {
         t.checks.iter().collect()
     };
     d.check_constraint = checks.into_iter().map(dump_check).collect();
-    if let Some(r) = &t.row_deletion_policy {
-        let len = pb::DdlTimeLengthProto {
-            count: Some(r.days as i64),
-            unit: Some(pb::ddl_time_length_proto::Unit::Days as i32),
-        };
-        d.row_deletion_policy = Some(pb::RowDeletionPolicy {
-            column_name: Some(r.column.clone()),
-            older_than: Some(len),
-            interval: Some(len),
-        });
-    }
+    d.row_deletion_policy = t.row_deletion_policy.as_ref().map(dump_row_deletion_policy);
     // The emulator's dump leaves synonyms and locality groups out.
     if let Some(s) = t.synonym.as_ref().filter(|_| form != Form::Emulator) {
         d.synonym = Some(s.clone());
@@ -1748,6 +1805,109 @@ fn dump_table(t: &Table, form: Form) -> pb::CreateTable {
             .extend(locality_group_set_option(&t.locality_group));
     }
     d
+}
+
+fn dump_interleave(il: &Interleave, form: Form) -> pb::InterleaveClause {
+    let mut c = pb::InterleaveClause {
+        table_name: Some(il.parent.clone()),
+        ..Default::default()
+    };
+    if il.in_parent {
+        c.set_type(pb::interleave_clause::Type::InParent);
+        // The emulator always prints the action; a snapshot keeps whether it was spelt out.
+        if form == Form::Emulator || il.on_delete_explicit || il.on_delete == OnDelete::Cascade {
+            c.set_on_delete(match il.on_delete {
+                OnDelete::Cascade => pb::interleave_clause::Action::Cascade,
+                OnDelete::NoAction => pb::interleave_clause::Action::NoAction,
+            });
+        }
+    } else {
+        c.set_type(pb::interleave_clause::Type::In);
+    }
+    c
+}
+
+fn dump_row_deletion_policy(r: &RowDeletionPolicy) -> pb::RowDeletionPolicy {
+    let len = pb::DdlTimeLengthProto {
+        count: Some(r.days as i64),
+        unit: Some(pb::ddl_time_length_proto::Unit::Days as i32),
+    };
+    pb::RowDeletionPolicy {
+        column_name: Some(r.column.clone()),
+        older_than: Some(len),
+        interval: Some(len),
+    }
+}
+
+/// A queue without its `deliver_time` column, as the emulator's `Schema::Dump` writes it (its
+/// interleave always IN PARENT with the action, the options in the order set) or as a snapshot
+/// keeps it.
+fn dump_queue(t: &Table, form: Form) -> pb::CreateQueue {
+    let primary_key = t
+        .primary_key
+        .iter()
+        .map(|k| {
+            let mut p = pb::KeyPartClause {
+                key_name: Some(k.column.clone()),
+                ..Default::default()
+            };
+            if form == Form::Snapshot {
+                p.set_order(dump_order(&k.order));
+            } else if k.order.is_desc() {
+                p.set_order(pb::key_part_clause::Order::Desc);
+            }
+            p
+        })
+        .collect();
+    let mut interleave = t.interleave.clone();
+    if form == Form::Emulator
+        && let Some(il) = &mut interleave
+    {
+        il.in_parent = true;
+    }
+    pb::CreateQueue {
+        queue_name: Some(t.name.clone()),
+        column: t
+            .ddl_columns()
+            .iter()
+            .map(|c| dump_column(c, form))
+            .collect(),
+        primary_key,
+        interleave_clause: interleave.as_ref().map(|il| dump_interleave(il, form)),
+        set_options: t
+            .queue
+            .iter()
+            .flatten()
+            .map(|(k, v)| set_option(k, v))
+            .collect(),
+        row_deletion_policy: t.row_deletion_policy.as_ref().map(dump_row_deletion_policy),
+        existence_modifier: None,
+    }
+}
+
+/// A queue as Cloud Spanner's GetDatabaseDdl prints it: no key order, the interleave's action
+/// only when spelt out or CASCADE, the options in a fixed order.
+fn production_queue(t: &Table) -> pb::CreateQueue {
+    let mut q = dump_queue(t, Form::Snapshot);
+    for k in &mut q.primary_key {
+        k.order = None;
+    }
+    q.set_options.retain(|o| !o.null_value());
+    q.set_options.sort_by_key(|o| {
+        QUEUE_OPTION_ORDER
+            .iter()
+            .position(|n| n.eq_ignore_ascii_case(o.option_name()))
+            .unwrap_or(usize::MAX)
+    });
+    q
+}
+
+fn dump_placement(p: &Placement) -> pb::CreatePlacement {
+    pb::CreatePlacement {
+        placement_name: Some(p.name.clone()),
+        existence_modifier: None,
+        set_options: p.options.iter().map(|(k, v)| set_option(k, v)).collect(),
+    }
 }
 
 /// With `table` (Cloud Spanner's form), a key part on the hidden column of an expression key
@@ -2073,9 +2233,19 @@ fn dump(schema: &Schema, form: Form) -> Vec<Pb> {
                 .map(|g| dump_locality_group(g, true)),
         );
     }
+    // The emulator dumps its queues after the tables; a snapshot keeps the creation order.
     for key in ordered(schema, ObjectKind::Table) {
-        if let Some(t) = schema.tables.get(key) {
-            out.push(Pb::CreateTable(dump_table(t, form)));
+        match schema.tables.get(key) {
+            Some(t) if !t.is_queue() => out.push(Pb::CreateTable(dump_table(t, form))),
+            Some(t) if form == Form::Snapshot => out.push(Pb::CreateQueue(dump_queue(t, form))),
+            _ => {}
+        }
+    }
+    if form == Form::Emulator {
+        for key in ordered(schema, ObjectKind::Table) {
+            if let Some(t) = schema.tables.get(key).filter(|t| t.is_queue()) {
+                out.push(Pb::CreateQueue(dump_queue(t, form)));
+            }
         }
     }
     // The emulator walks a hash map; name order is as good as any. It prints a search index as
@@ -2105,15 +2275,6 @@ fn dump(schema: &Schema, form: Form) -> Vec<Pb> {
             out.push(Pb::CreateChangeStream(cs));
         }
     }
-    // The emulator prints its locality groups last, by name alone.
-    if form == Form::Emulator {
-        out.extend(
-            schema
-                .locality_groups
-                .iter()
-                .map(|g| dump_locality_group(g, false)),
-        );
-    }
     let name = schema.database_name.as_deref().unwrap_or_default();
     match form {
         Form::Emulator if !schema.last_options.is_empty() => {
@@ -2142,6 +2303,25 @@ fn dump(schema: &Schema, form: Form) -> Vec<Pb> {
             }
         }
         _ => {}
+    }
+    // The emulator prints its locality groups last (after its ALTER DATABASE), by name alone.
+    if form == Form::Emulator {
+        out.extend(
+            schema
+                .locality_groups
+                .iter()
+                .map(|g| dump_locality_group(g, false)),
+        );
+    }
+    // The emulator's dump leaves placements out. A snapshot keeps them last: under the
+    // emulator's rules one whose name another object took fails every later statement.
+    if form == Form::Snapshot {
+        out.extend(
+            schema
+                .placements
+                .iter()
+                .map(|p| Pb::CreatePlacement(dump_placement(p))),
+        );
     }
     out
 }
@@ -2207,6 +2387,16 @@ pub fn get_ddl(schema: &Schema, emulator_compat: bool, database_id: &str) -> Res
         })
         .collect();
     let mut stmts = Vec::new();
+    // Placements by name, `instance_partition` first, then locality groups, before the schemas.
+    let mut placements: Vec<&Placement> = schema.placements.iter().collect();
+    placements.sort_by(|a, b| a.name.cmp(&b.name));
+    stmts.extend(placements.into_iter().map(|p| {
+        let mut d = dump_placement(p);
+        d.set_options.retain(|o| !o.null_value());
+        d.set_options
+            .sort_by_key(|o| o.option_name() != "instance_partition");
+        Pb::CreatePlacement(d)
+    }));
     let mut groups: Vec<&LocalityGroup> = schema.locality_groups.iter().collect();
     groups.sort_by(|a, b| a.name.cmp(&b.name));
     stmts.extend(groups.into_iter().map(|g| dump_locality_group(g, true)));
@@ -2235,6 +2425,10 @@ pub fn get_ddl(schema: &Schema, emulator_compat: bool, database_id: &str) -> Res
     let mut deferred: std::collections::HashMap<String, Vec<Waiting>> =
         std::collections::HashMap::new();
     for t in schema.production_table_order() {
+        if t.is_queue() {
+            stmts.push(Pb::CreateQueue(production_queue(t)));
+            continue;
+        }
         let mut table = dump_table(t, Form::Snapshot);
         // The hidden columns of expression index keys don't print.
         table.column.retain(|c| {
@@ -2365,9 +2559,19 @@ pub fn decode_schema(bytes: &[u8]) -> Result<Schema> {
         // Production's rules: they accept whatever either mode stored.
         let mut stmt = map_statement(&schema, s, true)?;
         translate_expressions(&schema, &mut stmt, false)?;
-        schema
-            .apply_emulator_compat(&stmt)
-            .map_err(|e| Error::failed_precondition(format!("Snapshot schema: {e}")))?;
+        let applied = match &stmt {
+            // As it was: the emulator's rules check neither the partition nor other names.
+            Statement::CreatePlacement { placement, .. } => {
+                schema.placements.push(placement.clone());
+                Ok(())
+            }
+            // Cloud Spanner takes queues the emulator refuses (a jsonb payload, INTERLEAVE IN).
+            Statement::CreateQueue { .. } => schema
+                .apply_emulator_compat(&stmt)
+                .or_else(|_| schema.apply(&stmt)),
+            _ => schema.apply_emulator_compat(&stmt),
+        };
+        applied.map_err(|e| Error::failed_precondition(format!("Snapshot schema: {e}")))?;
         crate::pg_oids::assign(&mut schema, &stmt);
         crate::pg_oids::finish_batch(&mut schema);
     }
@@ -2666,5 +2870,154 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(e.code, Code::FailedPrecondition);
+    }
+
+    const QUEUES: [&str; 6] = [
+        "CREATE TABLE a (k bigint PRIMARY KEY, v text)",
+        "CREATE QUEUE q (id bigint PRIMARY KEY, payload bytea NOT NULL)",
+        "CREATE QUEUE q2 (ts timestamptz NOT NULL, payload text NOT NULL, PRIMARY KEY (ts)) TTL INTERVAL '3 days' ON ts WITH (receive_mode = 'PULL', disable_send = false, disable_delivery = true)",
+        "ALTER QUEUE q2 SET OPTIONS (disable_delivery = false, disable_send = true)",
+        "CREATE QUEUE q3 (k bigint, id bigint, payload bytea NOT NULL, PRIMARY KEY (k, id)) INTERLEAVE IN PARENT a",
+        "CREATE QUEUE q4 (k bigint, id bigint, payload bytea NOT NULL, PRIMARY KEY (k, id)) INTERLEAVE IN PARENT a ON DELETE CASCADE",
+    ];
+
+    #[test]
+    fn queues_print_as_each_mode_does() {
+        let q2 = |options: &str| {
+            format!(
+                "CREATE QUEUE q2 (\n  ts timestamp with time zone NOT NULL,\n  payload character varying NOT NULL,\n  PRIMARY KEY(ts)\n) TTL INTERVAL '3 DAYS' ON ts WITH (\n{options}\n)"
+            )
+        };
+        let a =
+            "CREATE TABLE a (\n  k bigint NOT NULL,\n  v character varying,\n  PRIMARY KEY(k)\n)";
+        let q = "CREATE QUEUE q (\n  id bigint NOT NULL,\n  payload bytea NOT NULL,\n  PRIMARY KEY(id)\n)";
+        let q3 = "CREATE QUEUE q3 (\n  k bigint NOT NULL,\n  id bigint NOT NULL,\n  payload bytea NOT NULL,\n  PRIMARY KEY(k, id)\n) INTERLEAVE IN PARENT a";
+        let q4 = "CREATE QUEUE q4 (\n  k bigint NOT NULL,\n  id bigint NOT NULL,\n  payload bytea NOT NULL,\n  PRIMARY KEY(k, id)\n) INTERLEAVE IN PARENT a ON DELETE CASCADE";
+        // Production: tables by name, each followed by its interleaved queues, then the other
+        // queues; options in a fixed order; a defaulted ON DELETE left out.
+        let s = pg_schema(&QUEUES, false);
+        assert_eq!(
+            get_ddl(&s, false, "db").unwrap(),
+            [
+                a.to_string(),
+                q3.to_string(),
+                q4.to_string(),
+                q.to_string(),
+                q2("  disable_send = true,\n  disable_delivery = false,\n  receive_mode = 'PULL'"),
+            ]
+        );
+        // The emulator: tables, then queues in creation order, options in the order set.
+        let s = pg_schema(&QUEUES, true);
+        assert_eq!(
+            get_ddl(&s, true, "db").unwrap(),
+            [
+                a.to_string(),
+                q.to_string(),
+                q2("  receive_mode = 'PULL',\n  disable_send = true,\n  disable_delivery = false"),
+                format!("{q3} ON DELETE NO ACTION"),
+                q4.to_string(),
+            ]
+        );
+        // DDL doesn't see the deliver_time column applying adds.
+        let t = s.queue("q").unwrap();
+        assert_eq!(t.columns.last().unwrap().name, "deliver_time");
+        assert_eq!(t.ddl_columns().len(), 2);
+    }
+
+    #[test]
+    fn a_jsonb_payload_is_json_only_to_production() {
+        let sql = "CREATE QUEUE q (id bigint PRIMARY KEY, payload jsonb NOT NULL)";
+        pg_schema(&[sql], false);
+        let mut s = pg_schema(&[], true);
+        let e = apply(&mut s, sql, true).unwrap_err();
+        assert_eq!(
+            e.message,
+            "Queue q Payload column must be type BYTES, PROTO, STRING, or JSON."
+        );
+    }
+
+    #[test]
+    fn placements_print_only_in_production() {
+        let stmts = [
+            "CREATE TABLE a (k bigint PRIMARY KEY)",
+            "CREATE PLACEMENT pz WITH (instance_partition = 'default')",
+            "CREATE PLACEMENT pa WITH (instance_partition = 'default')",
+        ];
+        let a = "CREATE TABLE a (\n  k bigint NOT NULL,\n  PRIMARY KEY(k)\n)";
+        assert_eq!(
+            get_ddl(&pg_schema(&stmts, false), false, "db").unwrap(),
+            [
+                "CREATE PLACEMENT pa\nWITH (instance_partition = 'default')",
+                "CREATE PLACEMENT pz\nWITH (instance_partition = 'default')",
+                a,
+            ]
+        );
+        assert_eq!(get_ddl(&pg_schema(&stmts, true), true, "db").unwrap(), [a]);
+    }
+
+    #[test]
+    fn placement_statements_per_mode() {
+        let base = ["CREATE PLACEMENT p WITH (instance_partition = 'default')"];
+        let alter = "ALTER PLACEMENT p SET (default_leader = 'europe-west4')";
+        let mut s = pg_schema(&base, false);
+        let e = apply(&mut s, alter, false).unwrap_err();
+        assert!(
+            e.message
+                .contains("The ALTER PLACEMENT statement is currently not supported.")
+        );
+        let e = apply(&mut s, "DROP PLACEMENT IF EXISTS nope", false).unwrap_err();
+        assert!(e.message.contains("Placement 'nope' not found."), "{e:?}");
+        let e = apply(
+            &mut s,
+            "CREATE PLACEMENT \"default\" WITH (instance_partition = 'default')",
+            false,
+        )
+        .unwrap_err();
+        assert!(e.message.contains("'default' is reserved"), "{e:?}");
+
+        // The emulator replaces the option list and ignores IF EXISTS.
+        let mut s = pg_schema(&base, true);
+        apply(&mut s, alter, true).unwrap();
+        assert_eq!(
+            s.placement("p").unwrap().options,
+            [("default_leader".to_string(), "'europe-west4'".to_string())]
+        );
+        let e = apply(&mut s, "DROP PLACEMENT IF EXISTS nope", true).unwrap_err();
+        assert!(e.message.contains("Placement not found: nope"), "{e:?}");
+        apply(&mut s, "DROP PLACEMENT p", true).unwrap();
+        assert!(s.placements.is_empty());
+    }
+
+    #[test]
+    fn snapshot_keeps_queues_and_placements() {
+        // What only production takes: a jsonb payload.
+        let mut stmts = QUEUES.to_vec();
+        stmts.push("CREATE QUEUE qj (id bigint PRIMARY KEY, payload jsonb NOT NULL)");
+        stmts.push("CREATE PLACEMENT p WITH (instance_partition = 'default')");
+        let s = pg_schema(&stmts, false);
+        let back = decode_schema(&encode_schema(&s)).unwrap();
+        assert_eq!(back.tables, s.tables);
+        assert_eq!(back.placements, s.placements);
+        assert_eq!(back.creation_order, s.creation_order);
+        assert_eq!(
+            get_ddl(&back, false, "db").unwrap(),
+            get_ddl(&s, false, "db").unwrap()
+        );
+
+        // What only the emulator takes: an altered option list without instance_partition and
+        // with a NULL, and a placement named after a table.
+        let mut stmts = QUEUES.to_vec();
+        stmts.push("CREATE PLACEMENT p WITH (instance_partition = 'p1')");
+        stmts.push("ALTER PLACEMENT p SET (default_leader = 'r', read_lease_regions = 'null')");
+        stmts.push("CREATE PLACEMENT a WITH (instance_partition = 'default')");
+        let s = pg_schema(&stmts, true);
+        let back = decode_schema(&encode_schema(&s)).unwrap();
+        assert_eq!(back.tables, s.tables);
+        assert_eq!(back.placements, s.placements);
+        assert_eq!(back.creation_order, s.creation_order);
+        assert_eq!(
+            get_ddl(&back, true, "db").unwrap(),
+            get_ddl(&s, true, "db").unwrap()
+        );
     }
 }

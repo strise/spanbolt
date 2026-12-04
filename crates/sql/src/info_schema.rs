@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use spanbolt_ddl::names::{make_fingerprint, make_name};
 use spanbolt_ddl::{
-    ChangeStream, ColumnType, CsTarget, DEFAULT_LOCALITY_GROUP, ForeignKey, LocalityGroup,
-    OnDelete, Schema, SortOrder, Table,
+    ChangeStream, ColumnType, CsTarget, DEFAULT_LOCALITY_GROUP, DEFAULT_PLACEMENT, ForeignKey,
+    LocalityGroup, OnDelete, Schema, SortOrder, Table,
 };
 use spanbolt_storage::{Result, Value};
 
@@ -289,8 +289,13 @@ pub(crate) fn layout_rows(cat: &SqlCatalog, table: &str) -> Result<Vec<Row>> {
                     s(name),
                     opt(parent.as_deref()),
                     opt(on_delete),
-                    s("BASE TABLE"),
-                    s("COMMITTED"),
+                    s(if t.is_queue() { "QUEUE" } else { "BASE TABLE" }),
+                    // Both leave a queue's SPANNER_STATE NULL.
+                    if t.is_queue() {
+                        Value::Null
+                    } else {
+                        s("COMMITTED")
+                    },
                     opt(kind),
                     opt(rdp.as_deref()),
                 ]);
@@ -370,7 +375,10 @@ pub(crate) fn layout_rows(cat: &SqlCatalog, table: &str) -> Result<Vec<Row>> {
                     }
                     let mut r =
                         column_row(sch, name, &c.name, pos, &ty, !c.not_null, Some("COMMITTED"));
-                    r[5] = opt(c.default.as_deref());
+                    // A queue's DeliverTime shows no default, though writes default it.
+                    if !t.is_deliver_time(c) {
+                        r[5] = opt(c.default.as_deref());
+                    }
                     r[12] = opt(c.on_update.as_deref());
                     r[9] = s(generated);
                     r[10] = b(c.hidden);
@@ -713,6 +721,10 @@ pub(crate) fn layout_rows(cat: &SqlCatalog, table: &str) -> Result<Vec<Row>> {
         }
         "COLUMN_OPTIONS" => {
             for t in schema.tables.values() {
+                // Cloud Spanner lists no options of a queue's columns; the emulator does.
+                if t.is_queue() && !compat {
+                    continue;
+                }
                 let (sch, name) = split(&t.name);
                 for c in &t.columns {
                     // Production lists every column's locality group: its own, or inherited
@@ -813,6 +825,34 @@ pub(crate) fn layout_rows(cat: &SqlCatalog, table: &str) -> Result<Vec<Row>> {
             }
         }
         "LOCALITY_GROUP_OPTIONS" => locality_group_options(cat, &mut out),
+        "PLACEMENTS" => {
+            out.push(vec![s(DEFAULT_PLACEMENT), b(true)]);
+            for p in &schema.placements {
+                out.push(vec![s(&p.name), b(false)]);
+            }
+        }
+        "PLACEMENT_OPTIONS" => {
+            // `default` lives in the instance's `default` partition, led by the database's
+            // default leader; a placement's options set to NULL aren't rows.
+            let row = |p: &str, k: &str, v: &str| {
+                vec![s(p), s(k), s("STRING(MAX)"), s(&option_value(v).1)]
+            };
+            out.push(row(DEFAULT_PLACEMENT, "instance_partition", "'default'"));
+            if let Some((_, v)) = schema
+                .options
+                .iter()
+                .find(|(k, v)| k.eq_ignore_ascii_case("default_leader") && v != "NULL")
+            {
+                out.push(row(DEFAULT_PLACEMENT, "default_leader", v));
+            }
+            for p in &schema.placements {
+                for k in ["instance_partition", "default_leader"] {
+                    if let Some(v) = p.option(k) {
+                        out.push(row(&p.name, k, v));
+                    }
+                }
+            }
+        }
         "CHANGE_STREAMS" => {
             for cs in change_streams(schema) {
                 let (sch, name) = split(&cs.name);
@@ -1255,7 +1295,8 @@ struct Constraint {
 fn constraints(schema: &Schema, which: &str, compat: bool, out: &mut Vec<Row>) {
     // Managed unique indexes already listed (production lists each once).
     let mut listed: Vec<String> = Vec::new();
-    for t in schema.tables.values() {
+    // A queue has no constraints, not even its primary key's.
+    for t in schema.tables.values().filter(|t| !t.is_queue()) {
         let (sch, name) = split(&t.name);
         let mut list: Vec<Constraint> = vec![Constraint {
             name: format!("PK_{name}"),

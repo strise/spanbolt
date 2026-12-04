@@ -1,0 +1,289 @@
+# CREATE/ALTER/DROP PLACEMENT (#285). Cloud Spanner checks instance_partition against the
+# instance's partitions; the recording instance has only `default`, as spanbolt does.
+schema:
+  CREATE TABLE A (K INT64 NOT NULL, V STRING(MAX)) PRIMARY KEY (K)
+
+case create
+ddl:
+  CREATE SCHEMA s;
+  CREATE SEQUENCE Seq OPTIONS (sequence_kind = 'bit_reversed_positive');
+  CREATE PLACEMENT pz OPTIONS (instance_partition = 'default');
+  CREATE PLACEMENT pa OPTIONS (instance_partition = 'default')
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE SCHEMA s"
+  "CREATE PLACEMENT pz OPTIONS ( instance_partition = 'default' )"
+  "CREATE PLACEMENT pa OPTIONS ( instance_partition = 'default' )"
+  "CREATE SEQUENCE Seq OPTIONS (\n  sequence_kind = 'bit_reversed_positive')"
+  "CREATE TABLE A (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+expect@spanner:
+  statements:
+  "CREATE PLACEMENT pa OPTIONS (\n  instance_partition = 'default'\n)"
+  "CREATE PLACEMENT pz OPTIONS (\n  instance_partition = 'default'\n)"
+  "CREATE SCHEMA s"
+  "CREATE SEQUENCE Seq OPTIONS (\n  sequence_kind = 'bit_reversed_positive'\n)"
+  "CREATE TABLE A (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+query:
+  SELECT * FROM INFORMATION_SCHEMA.PLACEMENTS ORDER BY 1
+expect:
+  columns: PLACEMENT_NAME STRING, IS_DEFAULT BOOL
+  ["default",true]
+  ["pa",false]
+  ["pz",false]
+expect@spanner:
+  same
+query:
+  SELECT * FROM INFORMATION_SCHEMA.PLACEMENT_OPTIONS ORDER BY 1, 2
+expect:
+  columns: PLACEMENT_NAME STRING, OPTION_NAME STRING, OPTION_TYPE STRING, OPTION_VALUE STRING
+  ["default","instance_partition","STRING(MAX)","default"]
+  ["pa","instance_partition","STRING(MAX)","default"]
+  ["pz","instance_partition","STRING(MAX)","default"]
+expect@spanner:
+  same
+ddl:
+  CREATE PLACEMENT pa OPTIONS (instance_partition = 'default')
+expect:
+  error: FAILED_PRECONDITION
+  message: Duplicate name in schema: pa.
+expect@spanner:
+  same
+ddl:
+  CREATE PLACEMENT IF NOT EXISTS pa OPTIONS (instance_partition = 'default')
+expect:
+  error: FAILED_PRECONDITION
+  message: Duplicate name in schema: pa.
+expect@spanner:
+  same
+ddl:
+  CREATE TABLE pa (K INT64) PRIMARY KEY (K)
+expect:
+  error: FAILED_PRECONDITION
+  message: Duplicate name in schema: pa.
+expect@spanner:
+  same
+
+case instance_partition
+ddl:
+  CREATE PLACEMENT p OPTIONS (instance_partition = 'p1')
+expect:
+  ok
+expect@spanner:
+  error: NOT_FOUND
+  message: Instance partition not found: projects/strise-stage/instances/spanbolt-oracle-285/instancePartitions/p1
+get_ddl
+expect:
+  statements:
+  "CREATE PLACEMENT p OPTIONS ( instance_partition = 'p1' )"
+  "CREATE TABLE A (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+expect@spanner:
+  statements:
+  "CREATE TABLE A (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+
+case option_errors
+ddl:
+  CREATE PLACEMENT p
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: CREATE PLACEMENT p : CREATE PLACEMENT statements require option `instance_partition` to be set
+expect@spanner:
+  same
+ddl:
+  CREATE PLACEMENT p OPTIONS (foo = 'x')
+expect:
+  error: INVALID_ARGUMENT
+  message: Errors parsing Spanner DDL statement: CREATE PLACEMENT p OPTIONS (foo = 'x') has errors: -Option: foo is unknown. -CREATE PLACEMENT statements require option `instance_partition` to be set
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Errors parsing Spanner DDL statement: CREATE PLACEMENT p OPTIONS (foo = \'x\') : Option: foo is unknown.\nCREATE PLACEMENT statements require option `instance_partition` to be set
+ddl:
+  CREATE PLACEMENT p OPTIONS (instance_partition = 'default', foo = 'x')
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: CREATE PLACEMENT p OPTIONS (instance_partition = 'default', foo = 'x') : Option: foo is unknown.
+expect@spanner:
+  same
+ddl:
+  CREATE PLACEMENT p OPTIONS (instance_partition = '')
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: CREATE PLACEMENT p OPTIONS (instance_partition = '') : Error on line 1, column 50: Cannot parse string literal: ''
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: CREATE PLACEMENT p OPTIONS (instance_partition = '') : Empty string is an invalid value for instance_partition. If you'd like to clear a previously set value, use NULL.
+ddl:
+  CREATE PLACEMENT p OPTIONS (instance_partition = NULL)
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: CREATE PLACEMENT p OPTIONS (instance_partition = NULL) : Placements must have a non-NULL instance_partition.
+expect@spanner:
+  same
+ddl:
+  CREATE PLACEMENT p OPTIONS (instance_partition = 5)
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: CREATE PLACEMENT p OPTIONS (instance_partition = 5) : Unexpected value for option: instance_partition. Supported option values are strings and NULL.
+expect@spanner:
+  same
+ddl:
+  CREATE PLACEMENT p OPTIONS (instance_partition = 'default', instance_partition = 'default')
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: CREATE PLACEMENT p OPTIONS (instance_partition = 'default', instance_partition = 'default') : Duplicate option: instance_partition
+expect@spanner:
+  same
+ddl:
+  CREATE PLACEMENT p OPTIONS (instance_partition = 'default', default_leader = '')
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: CREATE PLACEMENT p OPTIONS (instance_partition = 'default', default_leader = '') : Invalid string literal: ''
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: CREATE PLACEMENT p OPTIONS (instance_partition = 'default', default_leader = '') : Empty string is an invalid value for default_leader. If you'd like to clear a previously set value, use NULL.
+ddl:
+  CREATE PLACEMENT s.p OPTIONS (instance_partition = 'default')
+expect:
+  error: UNIMPLEMENTED
+  message: Placement not yet supported in named schema: s.p.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: placement name not valid: s.p.
+ddl:
+  CREATE PLACEMENT default OPTIONS (instance_partition = 'default')
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: CREATE PLACEMENT default OPTIONS (instance_partition = 'default') : Syntax error on line 1, column 18: Encountered 'default' while parsing: identifier
+expect@spanner:
+  same
+ddl:
+  CREATE PLACEMENT `default` OPTIONS (instance_partition = 'default')
+expect:
+  ok
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: 'default' is reserved and cannot be used as a placement name.
+get_ddl
+expect:
+  statements:
+  "CREATE PLACEMENT `default` OPTIONS ( instance_partition = 'default' )"
+  "CREATE TABLE A (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+expect@spanner:
+  statements:
+  "CREATE TABLE A (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+
+case name_clash
+ddl:
+  CREATE PLACEMENT A OPTIONS (instance_partition = 'default')
+expect:
+  ok
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Duplicate name in schema: A.
+ddl:
+  CREATE TABLE T2 (K INT64) PRIMARY KEY (K)
+expect:
+  error: FAILED_PRECONDITION
+  message: Duplicate name in schema: A.
+expect@spanner:
+  ok
+
+case alter
+ddl:
+  CREATE PLACEMENT p OPTIONS (instance_partition = 'default')
+ddl:
+  ALTER PLACEMENT p SET OPTIONS (instance_partition = 'default')
+expect:
+  ok
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: The ALTER PLACEMENT statement is currently not supported.
+ddl:
+  ALTER PLACEMENT IF EXISTS q SET OPTIONS (instance_partition = 'default')
+expect:
+  error: NOT_FOUND
+  message: Placement not found: q
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: The ALTER PLACEMENT statement is currently not supported.
+ddl:
+  ALTER PLACEMENT q SET OPTIONS (instance_partition = 'default')
+expect:
+  error: NOT_FOUND
+  message: Placement not found: q
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: The ALTER PLACEMENT statement is currently not supported.
+ddl:
+  ALTER PLACEMENT p OPTIONS (instance_partition = 'default')
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: ALTER PLACEMENT p OPTIONS (instance_partition = 'default') : Syntax error on line 1, column 19: Expecting 'EOF' but found 'OPTIONS'
+expect@spanner:
+  same
+
+case drop_missing
+ddl:
+  DROP PLACEMENT p
+expect:
+  error: NOT_FOUND
+  message: Placement not found: p
+expect@spanner:
+  error: NOT_FOUND
+  message: Placement 'p' not found.
+ddl:
+  DROP PLACEMENT IF EXISTS p
+expect:
+  error: NOT_FOUND
+  message: Placement not found: p
+expect@spanner:
+  error: NOT_FOUND
+  message: Placement 'p' not found.
+ddl:
+  DROP PLACEMENT `default`
+expect:
+  error: NOT_FOUND
+  message: Placement not found: default
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: The DROP PLACEMENT statement is not supported for the "default" placement.
+
+case emulator_drop_and_leader
+skip@spanner: Cloud Spanner's DROP PLACEMENT doesn't finish, and the recording instance's regional configuration refuses default_leader.
+ddl:
+  CREATE PLACEMENT p OPTIONS (instance_partition = 'p1', default_leader = 'europe-west4')
+expect:
+  ok
+get_ddl
+expect:
+  statements:
+  "CREATE PLACEMENT p OPTIONS ( instance_partition = 'p1', default_leader = 'europe-west4' )"
+  "CREATE TABLE A (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+query:
+  SELECT * FROM INFORMATION_SCHEMA.PLACEMENT_OPTIONS ORDER BY 1, 2
+expect:
+  columns: PLACEMENT_NAME STRING, OPTION_NAME STRING, OPTION_TYPE STRING, OPTION_VALUE STRING
+  ["default","instance_partition","STRING(MAX)","default"]
+  ["p","default_leader","STRING(MAX)","europe-west4"]
+  ["p","instance_partition","STRING(MAX)","p1"]
+ddl:
+  ALTER PLACEMENT p SET OPTIONS (default_leader = NULL)
+expect:
+  ok
+get_ddl
+expect:
+  statements:
+  "CREATE PLACEMENT p OPTIONS ( default_leader = NULL )"
+  "CREATE TABLE A (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+ddl:
+  DROP PLACEMENT p
+expect:
+  ok
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE A (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"

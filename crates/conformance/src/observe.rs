@@ -350,6 +350,20 @@ pub fn values_match(expected: &Json, actual: &Json) -> bool {
     }
 }
 
+/// Whether two error messages differ only in the instance they name (`projects/p/instances/i`):
+/// a recording names the oracle's instance, a check the harness's.
+fn same_but_instance(expected: &str, got: &str) -> bool {
+    static INSTANCE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(r"projects/[^/\s]+/instances/[^/\s]+").expect("instance pattern")
+    });
+    let mask = |m: &str| {
+        INSTANCE
+            .replace_all(m, "projects/-/instances/-")
+            .into_owned()
+    };
+    INSTANCE.is_match(expected) && mask(expected) == mask(got)
+}
+
 /// Compares an observation with its expectation; `Err` carries a readable diff.
 pub fn compare(expected: &Observation, actual: &Observation, ordered: bool) -> Result<(), String> {
     let mut diffs = Vec::new();
@@ -366,7 +380,7 @@ pub fn compare(expected: &Observation, actual: &Observation, ordered: bool) -> R
         };
         let ok = match &expected.message {
             None | Some(MessageRule::Ignore) => true,
-            Some(MessageRule::Exact(m)) => m == got,
+            Some(MessageRule::Exact(m)) => m == got || same_but_instance(m, got),
             Some(MessageRule::Regex(r)) => r.is_match(got),
         };
         if !ok {
@@ -486,6 +500,19 @@ mod tests {
 
     fn j(s: &str) -> Json {
         serde_json::from_str(s).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    #[test]
+    fn messages_match_whatever_instance_they_name() {
+        assert!(super::same_but_instance(
+            "Instance partition not found: projects/a/instances/b/instancePartitions/p1",
+            "Instance partition not found: projects/c/instances/d/instancePartitions/p1",
+        ));
+        assert!(!super::same_but_instance(
+            "Instance partition not found: projects/a/instances/b/instancePartitions/p1",
+            "Instance partition not found: projects/a/instances/b/instancePartitions/p2",
+        ));
+        assert!(!super::same_but_instance("x", "y"));
     }
 
     #[test]

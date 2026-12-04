@@ -1,0 +1,42 @@
+# Placement details spanbolt first answered by guess (#285).
+schema:
+  CREATE TABLE A (K INT64 NOT NULL) PRIMARY KEY (K)
+
+case name_clash_same_batch
+ddl:
+  CREATE PLACEMENT X OPTIONS (instance_partition = 'default');
+  CREATE TABLE X (K INT64 NOT NULL) PRIMARY KEY (K)
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Duplicate name in schema: X.
+ddl:
+  CREATE TABLE B (K INT64 NOT NULL) PRIMARY KEY (K)
+expect:
+  error: FAILED_PRECONDITION
+  message: Duplicate name in schema: X.
+expect@spanner:
+  ok
+
+case name_clash_next_batch
+ddl:
+  CREATE PLACEMENT X OPTIONS (instance_partition = 'default')
+ddl:
+  CREATE TABLE X (K INT64 NOT NULL) PRIMARY KEY (K)
+expect:
+  error: FAILED_PRECONDITION
+  message: Duplicate name in schema: X.
+expect@spanner:
+  same
+ddl:
+  CREATE TABLE B (K INT64 NOT NULL) PRIMARY KEY (K)
+
+case default_leader_option
+skip@spanner: unverified on Cloud Spanner: the recording instance's regional configuration refuses default_leader, so production's PLACEMENT_OPTIONS row for the default placement is a guess.
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (default_leader = 'europe-west1')
+query:
+  SELECT * FROM INFORMATION_SCHEMA.PLACEMENT_OPTIONS ORDER BY 1, 2
+expect:
+  columns: PLACEMENT_NAME STRING, OPTION_NAME STRING, OPTION_TYPE STRING, OPTION_VALUE STRING
+  ["default","default_leader","STRING(MAX)","europe-west1"]
+  ["default","instance_partition","STRING(MAX)","default"]

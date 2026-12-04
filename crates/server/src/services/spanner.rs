@@ -285,9 +285,11 @@ impl SpannerService {
         mutations: &[pb::Mutation],
     ) -> Result<spanbolt_txn::CommitOutcome, Status> {
         let catalog = txn.catalog();
+        // A Send's default deliver time: the server's clock now, before the commit timestamp.
+        let now = self.emu.clock.statement_ts();
         let muts = mutations
             .iter()
-            .map(|m| mutation(&catalog, m, !self.emu.emulator_compat))
+            .map(|m| mutation(&catalog, m, now, !self.emu.emulator_compat))
             .collect::<Result<Vec<_>, _>>()?;
         txn.commit(&catalog, &muts).map_err(to_status)
     }
@@ -495,10 +497,16 @@ fn project(
             (tm, pos)
         }
     };
+    // Both Spanners name a queue's DeliverTime so, also a PostgreSQL queue's `deliver_time`.
+    let deliver_time = tm.queue.then(|| tm.columns.len() - 1);
     let fields = positions
         .iter()
         .map(|&(_, tc)| pb::struct_type::Field {
-            name: tm.columns[tc].name.clone(),
+            name: if Some(tc) == deliver_time {
+                spanbolt_ddl::DELIVER_TIME_COLUMN.to_string()
+            } else {
+                tm.columns[tc].name.clone()
+            },
             r#type: Some(spanner_type(&tm.columns[tc].ty)),
         })
         .collect();
@@ -519,7 +527,12 @@ fn project(
 
 /// `prod_messages` words key errors as production Spanner does and rejects JSON numbers it can't
 /// hold exactly and numeric text its parser refuses.
-fn mutation(cat: &Catalog, m: &pb::Mutation, prod_messages: bool) -> Result<Mutation, Status> {
+fn mutation(
+    cat: &Catalog,
+    m: &pb::Mutation,
+    now: spanbolt_storage::Timestamp,
+    prod_messages: bool,
+) -> Result<Mutation, Status> {
     use pb::mutation::Operation as Op;
     let write = |kind, w: &pb::mutation::Write| {
         // Production's PG.NUMERIC parser runs before the value decodes.
@@ -555,7 +568,8 @@ fn mutation(cat: &Catalog, m: &pb::Mutation, prod_messages: bool) -> Result<Muta
             let ks = convert::keyset(d.key_set.as_ref(), &table_key(cat.table(t)), prod_messages)?;
             Mutation::delete(cat, &d.table, ks)
         }),
-        Some(_) => return Err(unimplemented("Queue mutations (send/ack)")),
+        Some(Op::Send(s)) => convert::send(cat, s, now, prod_messages),
+        Some(Op::Ack(a)) => convert::ack(cat, a, prod_messages),
         None => return Err(Status::invalid_argument("Mutation has no operation.")),
     }
     .map_err(to_status)
@@ -591,8 +605,8 @@ fn mutations_label(ms: &[pb::Mutation]) -> String {
                 Op::InsertOrUpdate(w) => format!("INSERT_OR_UPDATE {}", w.table),
                 Op::Replace(w) => format!("REPLACE {}", w.table),
                 Op::Delete(d) => format!("DELETE {}", d.table),
-                #[allow(unreachable_patterns)]
-                _ => "OTHER".to_string(),
+                Op::Send(s) => format!("SEND {}", s.queue),
+                Op::Ack(a) => format!("ACK {}", a.queue),
             })
         })
         .collect();

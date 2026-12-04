@@ -55,6 +55,7 @@ pub fn table(name: &str, columns: Vec<Column>, pk: Vec<KeyPart>) -> Table {
         row_deletion_policy: None,
         synonym: None,
         locality_group: None,
+        queue: None,
     }
 }
 

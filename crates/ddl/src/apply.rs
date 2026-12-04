@@ -20,6 +20,10 @@ fn table_not_found(name: &str) -> DdlError {
     DdlError::NotFound(format!("Table not found: {name}"))
 }
 
+fn queue_not_found(name: &str) -> DdlError {
+    DdlError::NotFound(format!("Queue not found: {name}"))
+}
+
 /// A kind of named schema object, for the "name not valid" errors.
 #[derive(Clone, Copy)]
 enum Obj {
@@ -581,12 +585,14 @@ fn check_generated_pk_deps(t: &Table) -> R<()> {
 }
 
 /// Production finds the policy's column by its exact spelling, the emulator ignoring case.
+/// A queue's DeliverTime isn't a column to DDL.
 fn rdp_check(t: &Table, r: &RowDeletionPolicy, compat: bool) -> R<()> {
     let column = if compat {
         t.column(&r.column)
     } else {
         t.column_exact(&r.column)
-    };
+    }
+    .filter(|c| !t.is_deliver_time(c));
     match column {
         None => Err(inv(format!(
             "Cannot create ROW DELETION POLICY because there is no column named {} in table {}.",
@@ -634,10 +640,15 @@ pub enum DataCheck {
 }
 
 impl Schema {
+    /// The key of the table named `name` or with the synonym `name`, ignoring case. Queues
+    /// aren't tables to DDL: `ALTER TABLE q`, `INTERLEAVE IN PARENT q` and the like don't find
+    /// them.
     fn table_key(&self, name: &str) -> Option<String> {
         let k = key(name);
-        if self.tables.contains_key(&k) {
-            return Some(k);
+        match self.tables.get(&k) {
+            Some(t) if t.is_queue() => return None,
+            Some(_) => return Some(k),
+            None => {}
         }
         self.tables
             .iter()
@@ -649,7 +660,7 @@ impl Schema {
             .map(|(k, _)| k.clone())
     }
 
-    /// Resolves a table by name or synonym.
+    /// Resolves a table (not a queue) by name or synonym.
     pub fn resolve_table(&self, name: &str) -> Option<&Table> {
         self.table_key(name).and_then(|k| self.tables.get(&k))
     }
@@ -681,6 +692,12 @@ impl Schema {
     /// The declared spelling of the schema object whose name equals `name` ignoring case, among
     /// the objects sharing Spanner's name space.
     fn taken_spelling(&self, name: &str) -> Option<&str> {
+        self.taken_spelling_besides_placements(name)
+            .or_else(|| self.placement(name).map(|p| p.name.as_str()))
+    }
+
+    /// [`Schema::taken_spelling`] among the objects other than placements.
+    fn taken_spelling_besides_placements(&self, name: &str) -> Option<&str> {
         let k = key(name);
         let direct = [
             self.tables.get(&k).map(|t| t.name.as_str()),
@@ -921,7 +938,7 @@ impl Schema {
     }
 
     fn check_new_name(&self, name: &str, compat: bool) -> R<()> {
-        if self.name_taken(name) {
+        if self.name_taken(name) && !(compat && self.placed_in_this_batch(name)) {
             return Err(self.dup(name, compat));
         }
         if let Some((schema, _)) = name.rsplit_once('.')
@@ -1054,6 +1071,7 @@ impl Schema {
         let Some(il) = &t.interleave else {
             return Ok(());
         };
+        let what = if t.is_queue() { "Queue" } else { "Table" };
         let parent = self
             .table_exact(&il.parent)
             .ok_or_else(|| table_not_found(&il.parent))?;
@@ -1063,13 +1081,13 @@ impl Schema {
                 Some(j) if j == i => &t.primary_key[j],
                 Some(j) => {
                     return Err(pre(format!(
-                        "Table {} references parent key column {} at incorrect position {j}.",
+                        "{what} {} references parent key column {} at incorrect position {j}.",
                         t.name, pk.column
                     )));
                 }
                 None => {
                     return Err(pre(format!(
-                        "Table {} does not reference parent key column {}.",
+                        "{what} {} does not reference parent key column {}.",
                         t.name, pk.column
                     )));
                 }
@@ -1080,7 +1098,7 @@ impl Schema {
             };
             if !same_base(&pc.ty, &cc.ty) {
                 return Err(pre(format!(
-                    "Table {} references parent key column {} with incorrect type {} (should be {}).",
+                    "{what} {} references parent key column {} with incorrect type {} (should be {}).",
                     t.name,
                     pk.column,
                     base_type(&cc.ty),
@@ -1090,19 +1108,19 @@ impl Schema {
             if pk.order != child_part.order {
                 let o = if pk.order.is_desc() { "DESC" } else { "ASC" };
                 return Err(pre(format!(
-                    "Table {} references parent key column {} with incorrect order {o}.",
+                    "{what} {} references parent key column {} with incorrect order {o}.",
                     t.name, pk.column
                 )));
             }
             if pc.not_null && !cc.not_null {
                 return Err(pre(format!(
-                    "Table {} references parent key column {} that is not null, but child key is nullable.",
+                    "{what} {} references parent key column {} that is not null, but child key is nullable.",
                     t.name, pk.column
                 )));
             }
             if !pc.not_null && cc.not_null {
                 return Err(pre(format!(
-                    "Table {} references parent key column {} that is nullable, but child key is not null.",
+                    "{what} {} references parent key column {} that is nullable, but child key is not null.",
                     t.name, pk.column
                 )));
             }
@@ -1345,7 +1363,7 @@ impl Schema {
             };
         };
         let t = &self.tables[&k];
-        let children: Vec<&str> = self
+        let (queues, children): (Vec<&Table>, Vec<&Table>) = self
             .tables
             .values()
             .filter(|c| {
@@ -1353,13 +1371,26 @@ impl Schema {
                     .as_ref()
                     .is_some_and(|i| i.parent.eq_ignore_ascii_case(&t.name))
             })
-            .map(|c| c.name.as_str())
-            .collect();
+            .partition(|c| c.is_queue());
+        let names = |v: &[&Table], sep: &str| {
+            v.iter()
+                .map(|c| c.name.as_str())
+                .collect::<Vec<_>>()
+                .join(sep)
+        };
         if !children.is_empty() {
             return Err(pre(format!(
                 "Cannot drop table {} with interleaved tables: {}.",
                 t.name,
-                children.join(", ")
+                names(&children, ", ")
+            )));
+        }
+        if !queues.is_empty() {
+            // The emulator lists them without spaces.
+            return Err(pre(format!(
+                "Cannot drop table {} with interleaved queues: {}.",
+                t.name,
+                names(&queues, if compat { "," } else { ", " })
             )));
         }
         let mut idx: Vec<&str> = self
@@ -3190,7 +3221,7 @@ impl Schema {
             CsTarget::All => {
                 out.push((String::new(), String::new()));
                 for (_, n) in &self.creation_order {
-                    if let Some(t) = self.tables.get(n) {
+                    if let Some(t) = self.tables.get(n).filter(|t| !t.is_queue()) {
                         whole(t, &mut out);
                     }
                 }
@@ -3589,7 +3620,461 @@ impl Schema {
             Statement::DropLocalityGroup { name, if_exists } => {
                 self.drop_locality_group(name, *if_exists, compat)?
             }
+            Statement::CreateQueue {
+                table,
+                if_not_exists,
+            } => self.create_queue(table, *if_not_exists, compat)?,
+            Statement::AlterQueue { name, action } => self.alter_queue(name, action, compat)?,
+            Statement::DropQueue { name, if_exists } => {
+                let Some(k) = self.queue_key(name) else {
+                    return if *if_exists {
+                        Ok(())
+                    } else {
+                        Err(queue_not_found(name))
+                    };
+                };
+                let name = self.tables[&k].name.clone();
+                // The emulator words it as for a table and names the first view created over
+                // the queue; Cloud Spanner names them all.
+                if let Some(first) = self.views_using(&name).first() {
+                    return Err(pre(if compat {
+                        format!(
+                            "Cannot drop table `{name}` on which there are dependent views: {}.",
+                            first.name
+                        )
+                    } else {
+                        format!(
+                            "Cannot drop QUEUE `{name}` on which there are dependent views: {}.",
+                            self.dependent_views(&name)
+                        )
+                    }));
+                }
+                self.tables.remove(&k);
+                self.drop_order(ObjectKind::Table, &k);
+                self.grants.retain(
+                    |g| !matches!(&g.object, GrantObject::Table { table, .. } if *table == name),
+                );
+            }
+            Statement::CreatePlacement {
+                placement,
+                if_not_exists: _,
+            } => self.create_placement(placement, compat)?,
+            Statement::AlterPlacement { name, options, .. } => {
+                if !compat {
+                    return Err(DdlError::Unimplemented(
+                        "The ALTER PLACEMENT statement is currently not supported.".into(),
+                    ));
+                }
+                // The emulator ignores IF EXISTS and replaces the whole option list.
+                let p = self
+                    .placements
+                    .iter_mut()
+                    .find(|p| p.name.eq_ignore_ascii_case(name))
+                    .ok_or_else(|| DdlError::NotFound(format!("Placement not found: {name}")))?;
+                if !options.is_empty() {
+                    p.options.clone_from(options);
+                }
+            }
+            Statement::DropPlacement { name, .. } => {
+                // Both ignore IF EXISTS.
+                if !compat && name.eq_ignore_ascii_case(DEFAULT_PLACEMENT) {
+                    return Err(DdlError::Unimplemented(
+                        "The DROP PLACEMENT statement is not supported for the \"default\" placement."
+                            .into(),
+                    ));
+                }
+                let Some(i) = self
+                    .placements
+                    .iter()
+                    .position(|p| p.name.eq_ignore_ascii_case(name))
+                else {
+                    return Err(DdlError::NotFound(if compat {
+                        format!("Placement not found: {name}")
+                    } else {
+                        format!("Placement '{name}' not found.")
+                    }));
+                };
+                self.placements.remove(i);
+            }
             Statement::Opaque { object, drop } => self.opaque_stmt(object, *drop, compat)?,
+        }
+        Ok(())
+    }
+
+    /// The key of the queue spelled exactly `name` (the emulator finds queues by their declared
+    /// spelling).
+    fn queue_key(&self, name: &str) -> Option<String> {
+        let k = key(name);
+        self.tables
+            .get(&k)
+            .is_some_and(|t| t.is_queue() && t.name == name)
+            .then_some(k)
+    }
+
+    /// `CREATE QUEUE`: `table` as parsed, without DeliverTime.
+    fn create_queue(&mut self, table: &Table, if_not_exists: bool, compat: bool) -> R<()> {
+        let name = &table.name;
+        if self.name_taken(name) {
+            return if if_not_exists {
+                Ok(())
+            } else {
+                Err(self.dup(name, compat))
+            };
+        }
+        if let Some((schema, _)) = name.rsplit_once('.') {
+            // Production refuses a queue in a schema that doesn't exist as an invalid name.
+            return Err(if compat {
+                DdlError::Unimplemented(format!("Queue not yet supported in named schema: {name}."))
+            } else if self.schemas.contains_key(&key(schema)) {
+                DdlError::Unimplemented(format!("queue not yet supported in named schema: {name}."))
+            } else {
+                name_not_valid("queue", name)
+            });
+        }
+        check_name(Obj::Table, name, compat)?;
+        let mut t = table.clone();
+        for (i, c) in t.columns.iter().enumerate() {
+            if let Some(o) = t.columns[..i]
+                .iter()
+                .find(|o| o.name.eq_ignore_ascii_case(&c.name))
+            {
+                return Err(dup_column(name, &o.name, &c.name, compat));
+            }
+            check_column_name(name, &c.name, compat)?;
+            if c.default.is_some() || c.generated.is_some() || c.on_update.is_some() {
+                return Err(inv(if compat {
+                    "Queue columns do not support DEFAULT, IDENTITY, or GENERATED attributes."
+                        .into()
+                } else {
+                    "Column default values cannot be defined for queue.".into()
+                }));
+            }
+            if matches!(c.ty, ColumnType::TokenList) {
+                return Err(inv("Queue columns do not support TOKENLIST type.".into()));
+            }
+            validate_column(
+                name,
+                c,
+                compat,
+                self.dialect == crate::schema::Dialect::PostgreSql,
+            )?;
+        }
+        // The emulator ignores HIDDEN on a queue's columns.
+        if compat {
+            for c in &mut t.columns {
+                c.hidden = false;
+            }
+        }
+        for k in &t.primary_key {
+            match t.column_exact(&k.column) {
+                None => {
+                    return Err(pre(format!(
+                        "Queue {name} references nonexistent key column {}.",
+                        k.column
+                    )));
+                }
+                Some(c) if not_keyable(&c.ty) || c.ty == ColumnType::Float32 => {
+                    return Err(inv(format!(
+                        "Column {name}.{} has type {}, but is part of the primary key.",
+                        c.name,
+                        base_type(&c.ty)
+                    )));
+                }
+                _ => {}
+            }
+        }
+        if let Some(il) = &t.interleave {
+            if self.table_exact(&il.parent).is_none() {
+                return Err(table_not_found(&il.parent));
+            }
+            if compat && !il.in_parent {
+                return Err(DdlError::Internal(
+                    "Queues do not support INTERLEAVE IN.".into(),
+                ));
+            }
+            if il.in_parent && il.on_delete == OnDelete::NoAction {
+                self.no_action_under_ttl(name, &il.parent)?;
+            }
+        }
+        let options = std::mem::take(t.queue.get_or_insert_default());
+        self.check_queue_options(name, &options, compat)?;
+        merge_options(t.queue.get_or_insert_default(), &options);
+        too_many_columns(&t)?;
+        for (i, k) in t.primary_key.iter().enumerate() {
+            if t.primary_key[..i]
+                .iter()
+                .any(|o| o.column.eq_ignore_ascii_case(&k.column))
+            {
+                return Err(inv(format!(
+                    "Queue {name} references key column {} more than once.",
+                    k.column
+                )));
+            }
+        }
+        if t.primary_key.is_empty() {
+            return Err(inv(format!(
+                "Queue {name} must have Primary Key with at least one key part."
+            )));
+        }
+        if t.primary_key.len() > MAX_KEY_COLUMNS {
+            return Err(inv(format!(
+                "Queue {name} has too many keys ({}); the limit is {MAX_KEY_COLUMNS}.",
+                t.primary_key.len()
+            )));
+        }
+        self.validate_interleave(&t)?;
+        // The emulator finds the payload column ignoring case; Cloud Spanner wants one of two
+        // spellings.
+        let payload = if compat {
+            t.column("Payload")
+        } else {
+            t.column_exact("Payload")
+                .or_else(|| t.column_exact("payload"))
+        };
+        let Some(payload) = payload else {
+            return Err(inv(if compat {
+                format!("Queue {name} must have a Payload column.")
+            } else {
+                format!("Queue {name} must have a \"Payload\" or \"payload\" column.")
+            }));
+        };
+        if !payload.not_null {
+            return Err(inv(format!(
+                "Queue {name} Payload column must be NOT NULL."
+            )));
+        }
+        // The emulator keeps a PostgreSQL jsonb column as PG.JSONB, which isn't JSON to its
+        // check; Cloud Spanner takes it.
+        let json = payload.ty == ColumnType::Json || !compat && payload.ty == ColumnType::PgJsonb;
+        if !json
+            && !matches!(
+                payload.ty,
+                ColumnType::Bytes(_) | ColumnType::Proto(_) | ColumnType::String(_)
+            )
+        {
+            return Err(inv(format!(
+                "Queue {name} Payload column must be type BYTES, PROTO, STRING, or JSON."
+            )));
+        }
+        let in_key = |c: &Column| {
+            t.primary_key
+                .iter()
+                .any(|k| k.column.eq_ignore_ascii_case(&c.name))
+        };
+        let payload_name = payload.name.clone();
+        let extra = in_key(payload)
+            || t.columns
+                .iter()
+                .any(|c| !in_key(c) && c.name != payload_name);
+        if extra {
+            return Err(inv(format!(
+                "Queue {name} must have no additional columns other than its Primary Key and Payload."
+            )));
+        }
+        self.check_receive_mode(&t, compat)?;
+        if let Some(r) = &t.row_deletion_policy {
+            rdp_check(&t, r, compat)?;
+        }
+        t.columns.push(deliver_time_column(match self.dialect {
+            Dialect::PostgreSql => PG_DELIVER_TIME_COLUMN,
+            _ => DELIVER_TIME_COLUMN,
+        }));
+        let k = key(name);
+        self.tables.insert(k.clone(), t);
+        self.push_order(ObjectKind::Table, k);
+        Ok(())
+    }
+
+    /// The options a `CREATE QUEUE` or `ALTER QUEUE ... SET OPTIONS` sets that Cloud Spanner
+    /// refuses: `per_placement_tvf`, and `pubsub_topic` (refused without a message).
+    fn check_queue_options(&self, name: &str, options: &[(String, String)], compat: bool) -> R<()> {
+        if compat {
+            return Ok(());
+        }
+        for (k, v) in options {
+            if v == "NULL" {
+                continue;
+            }
+            if k.eq_ignore_ascii_case("per_placement_tvf") {
+                return Err(pre(format!(
+                    "Queue {name} has invalid per_placement_tvf option. per_placement_tvf is not supported yet."
+                )));
+            }
+            if k.eq_ignore_ascii_case("pubsub_topic") {
+                return Err(inv(String::new()));
+            }
+        }
+        Ok(())
+    }
+
+    /// A queue's `receive_mode` can only be `PULL`.
+    fn check_receive_mode(&self, t: &Table, compat: bool) -> R<()> {
+        let Some(v) = t.queue.iter().flatten().find_map(|(k, v)| {
+            (k.eq_ignore_ascii_case("receive_mode") && v != "NULL").then_some(v)
+        }) else {
+            return Ok(());
+        };
+        let mode = unquote(v).unwrap_or_else(|| v.clone());
+        if mode.eq_ignore_ascii_case("PULL") {
+            return Ok(());
+        }
+        let msg = format!(
+            "Queue {} has invalid receive_mode option: {mode}. Must be one of [PULL].",
+            t.name
+        );
+        Err(if compat { inv(msg) } else { pre(msg) })
+    }
+
+    fn alter_queue(&mut self, name: &str, action: &AlterQueue, compat: bool) -> R<()> {
+        let k = self.queue_key(name).ok_or_else(|| queue_not_found(name))?;
+        let mut t = self.tables[&k].clone();
+        let qname = t.name.clone();
+        match action {
+            AlterQueue::SetOptions(options) => {
+                self.check_queue_options(&qname, options, compat)?;
+                merge_options(t.queue.get_or_insert_default(), options);
+                self.check_receive_mode(&t, compat)?;
+            }
+            AlterQueue::SetOnDelete {
+                on_delete,
+                explicit,
+            } => {
+                let Some(il) = t.interleave.as_mut() else {
+                    return Err(if compat {
+                        inv(format!(
+                            "Cannot SET ON DELETE on table {qname} that does not have an INTERLEAVE clause."
+                        ))
+                    } else {
+                        pre(format!(
+                            "Cannot SET ON DELETE on queue {qname} that does not have an INTERLEAVE clause."
+                        ))
+                    });
+                };
+                if il.in_parent && *on_delete == OnDelete::NoAction {
+                    let parent = il.parent.clone();
+                    self.no_action_under_ttl(&qname, &parent)?;
+                }
+                il.on_delete = on_delete.clone();
+                il.on_delete_explicit = *explicit;
+            }
+            AlterQueue::SetInterleave(il) => {
+                let err = |m: String| if compat { inv(m) } else { pre(m) };
+                let Some(cur) = &t.interleave else {
+                    return Err(err(format!(
+                        "Cannot change interleaving behavior of table {qname}."
+                    )));
+                };
+                if compat && !il.in_parent {
+                    return Err(DdlError::Internal(
+                        "Queues do not support INTERLEAVE IN.".into(),
+                    ));
+                }
+                if !cur.parent.eq_ignore_ascii_case(&il.parent) {
+                    return Err(err(format!(
+                        "Cannot change the interleaving table of table {qname}."
+                    )));
+                }
+                if il.in_parent && il.on_delete == OnDelete::NoAction {
+                    self.no_action_under_ttl(&qname, &cur.parent)?;
+                }
+                t.interleave = Some(Interleave {
+                    parent: cur.parent.clone(),
+                    ..il.clone()
+                });
+            }
+            AlterQueue::AddRowDeletionPolicy(r) => {
+                if let Some(old) = &t.row_deletion_policy {
+                    return Err(inv(format!(
+                        "Cannot create ROW DELETION POLICY because there is already one on column named {} in table {qname}.",
+                        old.column
+                    )));
+                }
+                rdp_check(&t, r, compat)?;
+                t.row_deletion_policy = Some(r.clone());
+            }
+            AlterQueue::ReplaceRowDeletionPolicy(_) | AlterQueue::DropRowDeletionPolicy
+                if t.row_deletion_policy.is_none() =>
+            {
+                return Err(inv(format!(
+                    "ROW DELETION POLICY does not exist on table {qname}."
+                )));
+            }
+            AlterQueue::ReplaceRowDeletionPolicy(r) => {
+                rdp_check(&t, r, compat)?;
+                t.row_deletion_policy = Some(r.clone());
+            }
+            AlterQueue::DropRowDeletionPolicy => t.row_deletion_policy = None,
+        }
+        self.tables.insert(k, t);
+        Ok(())
+    }
+
+    /// `CREATE PLACEMENT`. Cloud Spanner checks the name against every object and knows only the
+    /// instance's partitions (spanbolt's instances have only `default`); the emulator checks it
+    /// against other placements only (see [`Schema::check_placement_clashes`]).
+    fn create_placement(&mut self, p: &Placement, compat: bool) -> R<()> {
+        let name = &p.name;
+        // IF NOT EXISTS doesn't help.
+        if self.placement(name).is_some() {
+            return Err(dup(name));
+        }
+        if name.contains('.') {
+            return Err(if compat {
+                DdlError::Unimplemented(format!(
+                    "Placement not yet supported in named schema: {name}."
+                ))
+            } else {
+                name_not_valid("placement", name)
+            });
+        }
+        if !compat {
+            if name.eq_ignore_ascii_case(DEFAULT_PLACEMENT) {
+                return Err(inv(
+                    "'default' is reserved and cannot be used as a placement name.".into(),
+                ));
+            }
+            if self.name_taken(name) {
+                return Err(self.dup(name, compat));
+            }
+            if let Some(v) = p.option("instance_partition") {
+                let partition = unquote(v).unwrap_or_else(|| v.to_string());
+                if partition != DEFAULT_PLACEMENT {
+                    let instance = self
+                        .instance
+                        .as_deref()
+                        .unwrap_or("projects/spanbolt/instances/spanbolt");
+                    return Err(DdlError::NotFound(format!(
+                        "Instance partition not found: {instance}/instancePartitions/{partition}"
+                    )));
+                }
+            }
+        }
+        self.placements.push(p.clone());
+        Ok(())
+    }
+
+    /// Whether `name` is only taken by a placement the current batch created (see
+    /// [`Schema::batch_placements`]).
+    fn placed_in_this_batch(&self, name: &str) -> bool {
+        let Some(start) = self.batch_placements else {
+            return false;
+        };
+        self.taken_spelling_besides_placements(name).is_none()
+            && self.placements[start.min(self.placements.len())..]
+                .iter()
+                .any(|p| p.name.eq_ignore_ascii_case(name))
+    }
+
+    /// The emulator doesn't check a new placement's name against other objects. It registers
+    /// every name again when a DDL batch starts, so each later batch fails with the clash: call
+    /// this before a batch's first statement (`--emulator-compat` only). It also marks where the
+    /// batch's own placements start.
+    pub fn check_placement_clashes(&mut self) -> Result<(), DdlError> {
+        self.batch_placements = Some(self.placements.len());
+        for p in &self.placements {
+            if self.taken_spelling_besides_placements(&p.name).is_some() {
+                return Err(dup(&p.name));
+            }
         }
         Ok(())
     }

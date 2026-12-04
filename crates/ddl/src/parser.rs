@@ -217,8 +217,6 @@ impl<'a> Parser<'a> {
     fn unsupported_kind(&self, verb: &str) -> Option<DdlError> {
         const KINDS: &[(&[&str], &str)] = &[
             (&["VECTOR", "INDEX"], "VECTOR INDEX"),
-            (&["QUEUE"], "QUEUE"),
-            (&["PLACEMENT"], "PLACEMENT"),
             (&["FUNCTION"], "FUNCTION"),
         ];
         KINDS
@@ -670,6 +668,18 @@ impl<'a> Parser<'a> {
                 if_not_exists,
             });
         }
+        if self.eat_kw("QUEUE") {
+            return self.create_queue();
+        }
+        if self.eat_kw("PLACEMENT") {
+            let if_not_exists = self.if_not_exists();
+            let name = self.path()?;
+            let options = self.placement_options(true)?;
+            return Ok(Statement::CreatePlacement {
+                placement: Placement { name, options },
+                if_not_exists,
+            });
+        }
         if self.eat_kw("SEQUENCE") {
             let if_not_exists = self.if_not_exists();
             let name = self.path()?;
@@ -768,6 +778,7 @@ impl<'a> Parser<'a> {
             row_deletion_policy: None,
             synonym: None,
             locality_group: None,
+            queue: None,
         };
         // A PRIMARY KEY given inside the parentheses, on a column or as an element.
         let mut inline_pk: Option<Vec<KeyPart>> = None;
@@ -889,6 +900,210 @@ impl<'a> Parser<'a> {
             table,
             if_not_exists,
         })
+    }
+
+    /// `CREATE QUEUE [IF NOT EXISTS] q ( column_def, ... ) PRIMARY KEY (...)
+    /// [, INTERLEAVE IN [PARENT] p [ON DELETE ...]] [, ROW DELETION POLICY (...)] [, OPTIONS (...)]`.
+    fn create_queue(&mut self) -> R<Statement> {
+        let if_not_exists = self.if_not_exists();
+        let name = self.path()?;
+        let mut table = Table {
+            name,
+            columns: Vec::new(),
+            primary_key: Vec::new(),
+            interleave: None,
+            foreign_keys: Vec::new(),
+            checks: Vec::new(),
+            row_deletion_policy: None,
+            synonym: None,
+            locality_group: None,
+            queue: Some(Vec::new()),
+        };
+        self.expect_sym("(")?;
+        while !self.eat_sym(")") {
+            let col = self.column_def()?;
+            if std::mem::take(&mut self.column_pk) {
+                return Err(self.statement_error("Unexpected PRIMARY KEY clause"));
+            }
+            table.columns.push(col);
+            if !self.eat_sym(",") {
+                self.expect_sym(")")?;
+                break;
+            }
+        }
+        self.expect_kw("PRIMARY")?;
+        self.expect_kw("KEY")?;
+        table.primary_key = self.key_parts()?;
+        // Each clause at most once, in this order.
+        let mut next = 0;
+        while self.eat_sym(",") {
+            if next < 1 && self.eat_kw("INTERLEAVE") {
+                self.expect_kw("IN")?;
+                let in_parent = self.eat_kw("PARENT");
+                let parent = self.path()?;
+                let on_delete = self.on_delete()?;
+                table.interleave = Some(Interleave {
+                    parent,
+                    on_delete_explicit: on_delete.is_some(),
+                    on_delete: on_delete.unwrap_or(OnDelete::NoAction),
+                    in_parent,
+                });
+                next = 1;
+            } else if next < 2 && self.is_kw("ROW") {
+                table.row_deletion_policy = Some(self.row_deletion_policy()?);
+                next = 2;
+            } else if next < 3 && self.is_kw("OPTIONS") {
+                table.queue = Some(self.queue_options()?);
+                next = 3;
+            } else {
+                return Err(self.expecting(match next {
+                    0 => "INTERLEAVE",
+                    1 => "ROW",
+                    _ => "OPTIONS",
+                }));
+            }
+        }
+        Ok(Statement::CreateQueue {
+            table,
+            if_not_exists,
+        })
+    }
+
+    /// A queue's `OPTIONS (...)`: `receive_mode` and `pubsub_topic` take strings,
+    /// `disable_delivery`, `disable_send` and `per_placement_tvf` booleans; all take NULL.
+    fn queue_options(&mut self) -> R<Vec<(String, String)>> {
+        let options = self.options()?;
+        for (k, v) in &options {
+            let null = v == "NULL";
+            let string = v.starts_with('\'');
+            let boolean = v == "true" || v == "false";
+            match k.to_ascii_lowercase().as_str() {
+                "receive_mode" | "pubsub_topic" if !(string || null) => {
+                    return Err(self.statement_error(&format!(
+                        "Unexpected value for option: {k}. Supported option values are strings and NULL."
+                    )));
+                }
+                "disable_delivery" | "disable_send" | "per_placement_tvf" if !(boolean || null) => {
+                    let supported = if self.emulator {
+                        "booleans and NULL"
+                    } else {
+                        "true, false, and null"
+                    };
+                    return Err(self.statement_error(&format!(
+                        "Unexpected value for option: {k}. Supported option values are {supported}."
+                    )));
+                }
+                "receive_mode" | "pubsub_topic" | "disable_delivery" | "disable_send"
+                | "per_placement_tvf" => {}
+                _ => {
+                    let what = if self.emulator {
+                        " in Queue Options"
+                    } else {
+                        ""
+                    };
+                    return Err(self.statement_error(&format!("Option: {k} is unknown{what}.")));
+                }
+            }
+        }
+        Ok(options)
+    }
+
+    /// The `OPTIONS (...)` of `CREATE PLACEMENT` (`create`) or `SET OPTIONS (...)` of `ALTER
+    /// PLACEMENT`, if any, checked as both oracles check them: only `instance_partition` (a
+    /// non-empty string) and `default_leader`, each once; CREATE needs `instance_partition`. The
+    /// errors of one statement are reported together.
+    fn placement_options(&mut self, create: bool) -> R<Vec<(String, String)>> {
+        let mut options: Vec<(String, String)> = Vec::new();
+        let mut errors = Vec::new();
+        if self.is_kw("OPTIONS") {
+            self.bump();
+            self.expect_sym("(")?;
+            let mut more = !self.eat_sym(")");
+            while more {
+                let key = self.ident()?;
+                self.expect_sym("=")?;
+                let at = self.toks[self.pos].start;
+                let (string, empty) = match self.tok() {
+                    Tok::Str(s) => (true, s.is_empty()),
+                    _ => (false, false),
+                };
+                let value = self.option_value()?;
+                let lower = key.to_ascii_lowercase();
+                let empty_error = |what: &str| {
+                    format!(
+                        "Empty string is an invalid value for {what}. If you'd like to clear a previously set value, use NULL."
+                    )
+                };
+                if options.iter().any(|(k, _)| k.eq_ignore_ascii_case(&key)) {
+                    errors.push(format!("Duplicate option: {key}"));
+                } else if lower == "instance_partition" {
+                    if empty && self.emulator {
+                        let (line, col) = crate::lexer::line_col(self.src, at);
+                        errors.push(format!(
+                            "Error on line {line}, column {col}: Cannot parse string literal: ''"
+                        ));
+                    } else if empty {
+                        errors.push(empty_error(&key));
+                    } else if value == "NULL" {
+                        errors.push("Placements must have a non-NULL instance_partition.".into());
+                    } else if !string {
+                        errors.push(format!(
+                            "Unexpected value for option: {key}. Supported option values are strings and NULL."
+                        ));
+                    }
+                } else if lower == "default_leader" {
+                    if empty && self.emulator {
+                        errors.push("Invalid string literal: ''".into());
+                    } else if empty {
+                        errors.push(empty_error(&key));
+                    } else if !string && value != "NULL" {
+                        errors.push(format!(
+                            "Unexpected value for option: {key}. Supported option values are strings and NULL."
+                        ));
+                    }
+                } else {
+                    errors.push(format!("Option: {key} is unknown."));
+                }
+                options.push((key, value));
+                more = !self.eat_sym(")");
+                if more {
+                    self.expect_sym(",")?;
+                }
+            }
+        }
+        if create
+            && !options
+                .iter()
+                .any(|(k, _)| k.eq_ignore_ascii_case("instance_partition"))
+        {
+            errors.push(
+                "CREATE PLACEMENT statements require option `instance_partition` to be set".into(),
+            );
+        }
+        if errors.is_empty() {
+            return Ok(options);
+        }
+        // A syntax error later in the statement comes first.
+        self.expect_eof()?;
+        Err(self.statement_errors(&errors))
+    }
+
+    /// Several errors about one statement: the emulator lists them after `has errors:`, Cloud
+    /// Spanner joins them with `\n` after the statement with its quotes escaped.
+    fn statement_errors(&self, errors: &[String]) -> DdlError {
+        match errors {
+            [one] => self.statement_error(one),
+            _ if self.emulator => DdlError::Syntax(format!(
+                "Errors parsing Spanner DDL statement: {} has errors:{}",
+                self.src,
+                errors.iter().map(|e| format!(" -{e}")).collect::<String>()
+            )),
+            _ => DdlError::Syntax(format!(
+                "Errors parsing Spanner DDL statement: {} : {}",
+                self.src.replace('\'', "\\'"),
+                errors.join("\\n")
+            )),
+        }
     }
 
     fn on_delete(&mut self) -> R<Option<OnDelete>> {
@@ -1498,10 +1713,75 @@ impl<'a> Parser<'a> {
             }
             return Ok(opaque("ALTER CHANGE STREAM", &name, ddl, false));
         }
+        if self.eat_kw("QUEUE") {
+            let name = self.path()?;
+            let action = self.alter_queue_action()?;
+            return Ok(Statement::AlterQueue { name, action });
+        }
+        if self.eat_kw("PLACEMENT") {
+            let if_exists = self.if_exists();
+            let name = self.path()?;
+            let options = if self.eat_kw("SET") {
+                self.placement_options(false)?
+            } else {
+                Vec::new()
+            };
+            return Ok(Statement::AlterPlacement {
+                name,
+                options,
+                if_exists,
+            });
+        }
         if let Some(e) = self.unsupported_kind("ALTER") {
             return Err(e);
         }
         Err(self.encountered("alter_statement"))
+    }
+
+    /// `ALTER QUEUE q { SET OPTIONS (...) | SET ON DELETE ... | SET INTERLEAVE IN [PARENT] p
+    /// [ON DELETE ...] | ADD|REPLACE ROW DELETION POLICY (...) | DROP ROW DELETION POLICY }`.
+    fn alter_queue_action(&mut self) -> R<AlterQueue> {
+        if self.eat_kw("SET") {
+            if self.is_kw("OPTIONS") {
+                return Ok(AlterQueue::SetOptions(self.queue_options()?));
+            }
+            if self.eat_kw("INTERLEAVE") {
+                self.expect_kw("IN")?;
+                let in_parent = self.eat_kw("PARENT");
+                let parent = self.path()?;
+                let on_delete = self.on_delete()?;
+                return Ok(AlterQueue::SetInterleave(Interleave {
+                    parent,
+                    on_delete_explicit: on_delete.is_some(),
+                    on_delete: on_delete.unwrap_or(OnDelete::NoAction),
+                    in_parent,
+                }));
+            }
+            let Some(on_delete) = self.on_delete()? else {
+                return Err(self.expecting("ON"));
+            };
+            return Ok(AlterQueue::SetOnDelete {
+                on_delete,
+                explicit: true,
+            });
+        }
+        if self.eat_kw("ADD") {
+            return Ok(AlterQueue::AddRowDeletionPolicy(
+                self.row_deletion_policy()?,
+            ));
+        }
+        if self.eat_kw("REPLACE") {
+            return Ok(AlterQueue::ReplaceRowDeletionPolicy(
+                self.row_deletion_policy()?,
+            ));
+        }
+        if self.eat_kw("DROP") {
+            self.expect_kw("ROW")?;
+            self.expect_kw("DELETION")?;
+            self.expect_kw("POLICY")?;
+            return Ok(AlterQueue::DropRowDeletionPolicy);
+        }
+        Err(self.encountered("alter_queue_statement"))
     }
 
     /// A column definition in ALTER TABLE, where PRIMARY KEY can't go.
@@ -1723,6 +2003,20 @@ impl<'a> Parser<'a> {
                 if_exists,
             });
         }
+        if self.eat_kw("QUEUE") {
+            let if_exists = self.if_exists();
+            return Ok(Statement::DropQueue {
+                name: self.path()?,
+                if_exists,
+            });
+        }
+        if self.eat_kw("PLACEMENT") {
+            let if_exists = self.if_exists();
+            return Ok(Statement::DropPlacement {
+                name: self.path()?,
+                if_exists,
+            });
+        }
         for (kws, kind) in [
             (&["CHANGE", "STREAM"][..], "CHANGE STREAM"),
             (&["ROLE"][..], "ROLE"),
@@ -1772,7 +2066,7 @@ enum Constraint {
 }
 
 /// `'text'` → `text` for an option value the parser printed with `quote_string`.
-fn unquote_option(v: &str) -> String {
+pub(crate) fn unquote_option(v: &str) -> String {
     match tokenize(v).ok().as_deref() {
         Some(
             [

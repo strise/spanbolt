@@ -22,6 +22,6 @@ pub use error::{Code, Error, Result};
 pub use key::{Key, KeyRange, KeySet, Span};
 pub use state::{
     DbState, Mutation, Row, RowMap, RowNote, RowNotes, Target, WriteKind, Writer, decode_key,
-    decode_point_key, index_prefix, scan,
+    decode_point_key, index_prefix, lookup_queue, lookup_writable, scan,
 };
 pub use value::{Date, Interval, Numeric, Timestamp, Value};

@@ -1,0 +1,10 @@
+{"name":"ddl/queues_details/ack_multi_part_key","status":"pass"}
+{"name":"ddl/queues_details/column_options","status":"pass"}
+{"name":"ddl/queues_details/deliver_time_clock","status":"pass"}
+{"name":"ddl/queues_details/dml_nulls","status":"pass"}
+{"name":"ddl/queues_details/drop_with_view","status":"pass"}
+{"name":"ddl/queues_details/hidden_column","status":"pass"}
+{"name":"ddl/queues_details/interleaved_queues_list","status":"pass"}
+{"name":"ddl/queues_details/name_spelling","status":"pass"}
+{"name":"ddl/queues_details/per_placement_tvf_values","status":"pass"}
+{"name":"ddl/queues_details/pubsub_topic","status":"pass"}

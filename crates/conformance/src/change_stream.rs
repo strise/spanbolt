@@ -27,7 +27,22 @@ pub async fn streaming(
     client: &mut pb::spanner_client::SpannerClient<Chan>,
     req: pb::ExecuteSqlRequest,
 ) -> Result<pb::ResultSet, Status> {
-    let mut stream = client.execute_streaming_sql(req).await?.into_inner();
+    let stream = client.execute_streaming_sql(req).await?.into_inner();
+    merge_partials(stream).await
+}
+
+/// Runs `req` with `StreamingRead` and merges the partial result sets into one result.
+pub async fn streaming_read(
+    client: &mut pb::spanner_client::SpannerClient<Chan>,
+    req: pb::ReadRequest,
+) -> Result<pb::ResultSet, Status> {
+    let stream = client.streaming_read(req).await?.into_inner();
+    merge_partials(stream).await
+}
+
+async fn merge_partials(
+    mut stream: tonic::Streaming<pb::PartialResultSet>,
+) -> Result<pb::ResultSet, Status> {
     let mut metadata = None;
     let mut stats = None;
     let mut values: Vec<prost_types::Value> = Vec::new();

@@ -116,6 +116,9 @@ pub struct Target {
     db_prefix: String,
     log: std::sync::Mutex<()>,
     run_id: String,
+    /// Between `run_id` and the counter in a database id: `x`, or `-` (see
+    /// [`Target::spanner_like_ids`]).
+    id_sep: char,
     counter: AtomicUsize,
     /// Whether the endpoint has spanbolt's `Control.CloneDatabase`.
     pub can_clone: bool,
@@ -180,6 +183,7 @@ impl Target {
             db_prefix: String::new(),
             log: std::sync::Mutex::new(()),
             run_id,
+            id_sep: 'x',
             counter: AtomicUsize::new(0),
             can_clone: false,
             templates: Mutex::new(HashMap::new()),
@@ -228,6 +232,7 @@ impl Target {
             db_prefix,
             log: std::sync::Mutex::new(()),
             run_id: String::new(),
+            id_sep: 'x',
             counter: AtomicUsize::new(1),
             can_clone: false,
             templates: Mutex::new(HashMap::new()),
@@ -333,7 +338,15 @@ impl Target {
         if self.is_spanner() {
             return format!("{}{n}", self.db_prefix);
         }
-        format!("{prefix}{}x{n}", self.run_id)
+        format!("{prefix}{}{}{n}", self.run_id, self.id_sep)
+    }
+
+    /// Names case databases with a `-`, as the Cloud Spanner recordings' ids have, so that
+    /// GetDatabaseDdl quotes them the same way (`ALTER DATABASE \`<dbid>\``): for checks
+    /// against `expect@spanner:`.
+    pub fn spanner_like_ids(mut self) -> Self {
+        self.id_sep = '-';
+        self
     }
 
     async fn create_db(
@@ -373,13 +386,40 @@ impl Target {
         Ok(name)
     }
 
-    async fn drop_db(&self, db: &str) {
-        let res = self
-            .db_admin()
-            .drop_database(da::DropDatabaseRequest {
-                database: db.to_string(),
+    /// `UpdateDatabase` setting `enable_drop_protection` on `db`.
+    async fn set_drop_protection(&self, db: &str, protect: bool) -> Result<lro::Operation, Status> {
+        self.db_admin()
+            .update_database(da::UpdateDatabaseRequest {
+                database: Some(da::Database {
+                    name: db.to_string(),
+                    enable_drop_protection: protect,
+                    ..Default::default()
+                }),
+                update_mask: Some(prost_types::FieldMask {
+                    paths: vec!["enable_drop_protection".into()],
+                }),
             })
-            .await;
+            .await
+            .map(|r| r.into_inner())
+    }
+
+    async fn drop_db(&self, db: &str) {
+        let drop = || async {
+            self.db_admin()
+                .drop_database(da::DropDatabaseRequest {
+                    database: db.to_string(),
+                })
+                .await
+        };
+        let mut res = drop().await;
+        // A case that turned drop protection on (`update_database drop_protection=true`) leaves
+        // a database DropDatabase refuses: turn it off and drop again.
+        if matches!(&res, Err(s) if s.code() == Code::FailedPrecondition)
+            && let Ok(op) = self.set_drop_protection(db, false).await
+            && self.wait(op).await.is_ok()
+        {
+            res = drop().await;
+        }
         let id = db.rsplit('/').next().unwrap_or(db);
         match res {
             Ok(_) => self.log_db("dropped", id),
@@ -894,6 +934,7 @@ impl<'a> Ctx<'a> {
             params: (!params.fields.is_empty()).then_some(params),
             param_types,
             seqno,
+            data_boost_enabled: step.has_flag("data_boost"),
             ..Default::default()
         })
     }
@@ -1153,11 +1194,16 @@ impl<'a> Ctx<'a> {
                         Some(l) => l.parse().map_err(|_| format!("bad limit `{l}`"))?,
                         None => 0,
                     },
+                    data_boost_enabled: step.has_flag("data_boost"),
                     ..Default::default()
                 };
                 Self::wait(step).await?;
-                Ok(self.t.spanner().read(req).await.map(|r| {
-                    let rs = r.into_inner();
+                let res = if step.has_flag("stream") {
+                    change_stream::streaming_read(&mut self.t.spanner(), req).await
+                } else {
+                    self.t.spanner().read(req).await.map(|r| r.into_inner())
+                };
+                Ok(res.map(|rs| {
                     self.save_read_ts(step, &rs);
                     obs_of(&rs, true)
                 }))
@@ -1298,6 +1344,7 @@ impl<'a> Ctx<'a> {
             Verb::ListOperations => self.list_saved_operations(true).await,
             Verb::ListDatabaseRoles => Ok(self.list_database_roles().await),
             Verb::CompareTs => Ok(Ok(self.compare_ts(step)?)),
+            Verb::UpdateDatabase => self.update_database(step).await,
             Verb::DropDatabase => Ok(self
                 .t
                 .db_admin()
@@ -1307,6 +1354,25 @@ impl<'a> Ctx<'a> {
                 .await
                 .map(|_| Observation::default())),
         }
+    }
+
+    /// `update_database drop_protection=true|false`: `UpdateDatabase` setting
+    /// `enable_drop_protection` (the only field in its update mask), then waits for the
+    /// operation.
+    async fn update_database(
+        &mut self,
+        step: &Step,
+    ) -> Result<Result<Observation, Status>, String> {
+        let protect = match step.opts.get("drop_protection").map(String::as_str) {
+            Some("true") => true,
+            Some("false") => false,
+            other => return Err(format!("bad drop_protection {other:?}")),
+        };
+        let res = match self.t.set_drop_protection(&self.db, protect).await {
+            Ok(op) => self.t.wait(op).await.map(|_| Observation::default()),
+            Err(s) => Err(s),
+        };
+        Ok(res)
     }
 
     /// `GetOperation` on an operation saved by `ddl op=NAME`. Observes `counts: [1]` when it is

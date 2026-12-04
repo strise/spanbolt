@@ -240,6 +240,11 @@ impl SpannerService {
     }
 
     fn execute_read(&self, req: &pb::ReadRequest) -> Result<pb::ResultSet, Status> {
+        check_data_boost(
+            req.data_boost_enabled,
+            &req.partition_token,
+            self.emu.emulator_compat,
+        )?;
         let session = self.data_session(&req.session)?;
         let resolved = self.resolve(&session, req.transaction.as_ref())?;
         let compat = self.emu.emulator_compat;
@@ -637,6 +642,11 @@ impl SpannerService {
         &self,
         req: pb::ExecuteSqlRequest,
     ) -> Result<ResultStream<Bytes>, Status> {
+        check_data_boost(
+            req.data_boost_enabled,
+            &req.partition_token,
+            self.emu.emulator_compat,
+        )?;
         let session = self.data_session(&req.session)?;
         let resume = ResumeToken::decode(&req.resume_token)?;
         let resolved = self.resolve_resumed(&session, req.transaction.as_ref(), resume)?;
@@ -659,6 +669,11 @@ impl SpannerService {
         &self,
         req: pb::ReadRequest,
     ) -> Result<ResultStream<Bytes>, Status> {
+        check_data_boost(
+            req.data_boost_enabled,
+            &req.partition_token,
+            self.emu.emulator_compat,
+        )?;
         let session = self.data_session(&req.session)?;
         let resume = ResumeToken::decode(&req.resume_token)?;
         let resolved = self.resolve_resumed(&session, req.transaction.as_ref(), resume)?;
@@ -754,6 +769,11 @@ impl Spanner for SpannerService {
     ) -> Result<Response<pb::ResultSet>, Status> {
         timing::note(req.extensions(), || req.get_ref().sql.clone(), None);
         let req = req.into_inner();
+        check_data_boost(
+            req.data_boost_enabled,
+            &req.partition_token,
+            self.emu.emulator_compat,
+        )?;
         let session = self.data_session(&req.session)?;
         let resolved = self.resolve(&session, req.transaction.as_ref())?;
         let mut rs = self
@@ -967,4 +987,17 @@ impl Spanner for SpannerService {
     ) -> Result<Response<Self::FetchCacheUpdateStream>, Status> {
         Err(unimplemented("FetchCacheUpdate"))
     }
+}
+
+/// Data Boost runs the partitions of a PartitionQuery or PartitionRead: a query or read without a
+/// partition token is refused.
+fn check_data_boost(enabled: bool, partition_token: &[u8], compat: bool) -> Result<(), Status> {
+    if !enabled || !partition_token.is_empty() {
+        return Ok(());
+    }
+    Err(Status::invalid_argument(if compat {
+        "Data Boost is only valid for partitioned queries or reads, and requires a partition token."
+    } else {
+        "DataBoost used for non-partitioned query."
+    }))
 }

@@ -173,7 +173,7 @@ Steps take `key=value` options in the header. `txn=NAME` runs the step in a tran
 | `batch_write [exclude_txn] [save=TS]:` | mutation groups | One `BatchWrite`. A `group` line starts each group (the first may be left out); in a group, mutations are written as the mutation steps are, a header (`insert T cols=k,v`, `delete T`) then its rows or key set lines. Expects one row per group, `[index, "CODE"]`, sorted by index: which groups share a response is the server's choice, so only each group's status is recorded. `save=TS` stores the latest commit timestamp of a successful response. |
 | `send QUEUE [deliver_time=RFC3339\|now±D] [txn=] [save=TS]:` | one `[[key parts], payload]` per line | Queue `Send` mutations (payload as JSON, BYTES in base64). `now+2s` is the harness clock when the step runs, plus 2 s. |
 | `ack QUEUE [ignore_not_found] [txn=] [save=TS]:` | one key per line | Queue `Ack` mutations. |
-| `read TABLE cols=A,B [index=I] [limit=N] [txn=] [bound=]:` | key set lines | Read API. Rows always compared in order. |
+| `read TABLE cols=A,B [index=I] [limit=N] [stream] [txn=] [bound=]:` | key set lines | Read API. Rows always compared in order. `stream` sends `StreamingRead` instead of `Read`. |
 | `change_stream [token=P] [any_record_order]:` | SQL reading a change stream | Runs the SQL (`ExecuteStreamingSql`, single-use strong) with the parameter `P` (default `t`; `p3` for PostgreSQL's `$3`) NULL, then once per child partition token it returns, following children up to 64 partitions. Expects `columns: change_records` and one row per record, by shape: the initial query's child partitions records (`["child_partitions", record_sequence, children, [parents per child]]`), then every data change record by commit (`["data", "tN", "xN", record_sequence, is_last, table, mod_type, value_capture_type, records, partitions, tag, is_system, column_types, mods]`, commits and transactions numbered in order). Heartbeats and the child partitions records partitions end with are left out: the emulator splits partitions on a timer. `any_record_order` compares a transaction's data change records without regard to order against the emulator's expectations (by table, mod type and keys, with `record_sequence` and `is_last` masked): the emulator orders tables by hash. |
 | `partition_query [txn=] [bound=]:` | SQL | `PartitionQuery` in the read-only transaction `txn=` or one begun inline (`bound=`, strong by default); expects `counts: [1]` when it returns partitions (`[0]` for none), or the error. |
 | `begin [txn=NAME] [ro] [bound=]` | – | `BeginTransaction` (read-write unless `ro`). |
@@ -183,6 +183,7 @@ Steps take `key=value` options in the header. `txn=NAME` runs the step in a tran
 | `get_ddl` | – | `GetDatabaseDdl`; expects `statements:`. |
 | `get_operation op=NAME [meta]` | – | `GetOperation` on the operation saved by `ddl op=NAME`; expects `counts: [1]` (done). With `meta`: `counts: [done, failed, statements, commit_timestamps]` from its `UpdateDatabaseDdlMetadata`, or `[-1]` when the `UpdateDatabaseDdl` request itself failed. |
 | `get_database` | – | `GetDatabase`; expects the database's `version_retention_period` as a one-row result. |
+| `update_database drop_protection=true\|false` | – | `UpdateDatabase` setting `enable_drop_protection` (the update mask names only it), then waits for the operation. The harness turns protection off again to drop the case database. |
 | `list_database_roles` | – | Pages through `ListDatabaseRoles`; expects one row per role, its name without the `<database>/databaseRoles/` prefix. |
 | `list_sessions [create=K] [page_size=N]` | – | Creates K sessions, then pages through `ListSessions`; expects `counts:` (sessions per page). |
 | `create_session session=S [multiplexed]` | – | `CreateSession`, saving the name under `S`. |
@@ -197,6 +198,8 @@ The flag `exclude_txn` on a read-write step that runs in its own transaction (`i
 `insert_or_update`, `replace`, `delete`, `dml`, `batch`), on `pdml`, on `batch_write` and on a
 read-write `begin` sends the transaction with `exclude_txn_from_change_streams` (`insert T cols=k exclude_txn:`,
 `begin txn=w exclude_txn`).
+
+The flag `data_boost` on `query` and `read` sets `data_boost_enabled`.
 
 `save=TS` stores the commit timestamp under `TS`; on a read-only `begin` or a single-use `read`/`query` it
 asks for `return_read_timestamp` and stores the read timestamp. `wait=D` on `begin`, `read` and `query`
@@ -248,7 +251,8 @@ Comparison rules:
   recording clock, e.g. `CURRENT_TIMESTAMP()` and commit timestamps); `"<any>"` matches any value.
 - The harness names each case database afresh on every run, so `<dbid>` replaces that id wherever a
   step observes it (row values, messages, `get_ddl` statements), when recording, checking and in
-  baseline details.
+  baseline details. Cloud Spanner's ids contain `-`, so its GetDatabaseDdl quotes them
+  (``ALTER DATABASE `<dbid>` ``); `check --oracle spanner` names its databases with a `-` too.
   `record` keeps hand-written placeholders and `message: ignore` / `message~:` rules.
 - Messages are compared after normalisation: the emulator's `goo.gle/debugonly` markers and the
   statement echo after `[at L:C]` are removed, and whitespace is collapsed. An instance path

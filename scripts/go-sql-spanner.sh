@@ -18,6 +18,10 @@ cd "$(dirname "$0")/.."
 root=$(pwd)
 
 # Bump together with the counts in docs/docker.md ("Go tools").
+# Skipped: a mock-server test that races in the client itself (#375). After opCtx.cancel(),
+# rows.Next can return the row it already buffered instead of context.Canceled; it fails about
+# 1 in 200 runs (-race -count=200) with SPANNER_EMULATOR_HOST unset, so spanbolt is not involved.
+GSS_SKIP='^TestSavepoint_EnsureReplayed_RowNextAndRunBatchContextFailure$/^row_next_after_rollback_with_cancelled_query_ctx$'
 GSS_REF=c58702a6847d8e49bc93fc65f43d5f84f24a915c
 dir="$root/target/go-sql-spanner"
 out="$root/.mcp-output/gate"; mkdir -p "$out"
@@ -51,7 +55,7 @@ echo "go-sql-spanner $GSS_REF against $GSS_TARGET (log: $log)"
 start=$(date +%s)
 status=0
 (cd "$dir" && SPANNER_EMULATOR_HOST="$GSS_TARGET" SPANNER_TEST_PROJECT=emulator-test-project \
-  SPANNER_TEST_INSTANCE=test-instance go test -race -count=1 -v ${GSS_RUN:+-run "$GSS_RUN"} .) \
+  SPANNER_TEST_INSTANCE=test-instance go test -race -count=1 -v ${GSS_RUN:+-run "$GSS_RUN"} -skip "$GSS_SKIP" .) \
   > "$log" 2>&1 || status=$?
 echo "go test: $(( $(date +%s) - start )) s, exit $status"
 

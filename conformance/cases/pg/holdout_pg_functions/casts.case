@@ -1,0 +1,146 @@
+# Casts between PostgreSQL types (#230): pg.cast_to_numeric (with and without a typmod),
+# pg.cast_to_double, pg.cast_to_float, pg.cast_to_int64, pg.cast_to_string, pg.cast_to_oid and
+# pg.cast_from_oid, pg.cast_from_jsonb, and text to jsonb.
+dialect: postgresql
+tags: pg-functions
+schema:
+  CREATE TABLE vals (
+    id bigint NOT NULL,
+    t text,
+    a numeric,
+    f float8,
+    j jsonb,
+    PRIMARY KEY (id)
+  )
+insert vals cols=id,t,a,f,j:
+  [1, "  12.50  ", "2.5", 0.1, "{\"n\": 1.5, \"b\": true, \"s\": \"x\", \"i\": 12}"]
+  [2, "-1e3", "-2.5", -1e-7, "{\"n\": -0, \"b\": false, \"s\": \"\", \"i\": -9223372036854775808}"]
+  [3, "NaN", "123.456", "NaN", "{\"n\": 1e400, \"b\": null, \"s\": null, \"i\": 1.0}"]
+  [4, null, null, null, null]
+
+case text_to_numeric_and_typmod
+query:
+  SELECT id, t::numeric AS n FROM vals ORDER BY id
+expect:
+  columns: id INT64, n PG_NUMERIC
+  ["1","12.50"]
+  ["2","-1000"]
+  ["3","NaN"]
+  ["4",null]
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: invalidCharacter found in 12.50
+query:
+  SELECT '0.000'::numeric AS a, '-0'::numeric AS b, '+.5'::numeric AS c, '1E-5'::numeric AS d,
+    'nan'::numeric AS e, '00012.3400'::numeric AS f
+expect:
+  columns: a PG_NUMERIC, b PG_NUMERIC, c PG_NUMERIC, d PG_NUMERIC, e PG_NUMERIC, f PG_NUMERIC
+  ["0.000","0","0.5","0.00001","NaN","12.3400"]
+expect@spanner:
+  same
+
+query:
+  SELECT id, a::numeric(5,2) AS a2, a::numeric(4,0) AS a0, f::numeric(10,8) AS f8 FROM vals WHERE id <> 3 ORDER BY id
+expect:
+  columns: id INT64, a2 PG_NUMERIC, a0 PG_NUMERIC, f8 PG_NUMERIC
+  ["1","2.50","3","0.10000000"]
+  ["2","-2.50","-3","-0.00000010"]
+  ["4",null,null,null]
+expect@spanner:
+  same
+query:
+  SELECT 3.14159::numeric(5,2) AS a, 0.005::numeric(3,2) AS b, -0.005::numeric(3,2) AS c, 'NaN'::numeric(3,1) AS d,
+    12345.6::numeric(10) AS e
+expect:
+  columns: a PG_NUMERIC, b PG_NUMERIC, c PG_NUMERIC, d PG_NUMERIC, e PG_NUMERIC
+  ["3.14","0.01","-0.01","NaN","12346"]
+expect@spanner:
+  same
+
+case numeric_to_other
+query:
+  SELECT id, a::float8 AS d, a::real AS r, a::bigint AS i, a::text AS t, a::int AS i4 FROM vals ORDER BY id
+expect:
+  columns: id INT64, d FLOAT64, r FLOAT32, i INT64, t STRING, i4 INT64
+  ["1",2.5,2.5,"3","2.5","3"]
+  ["2",-2.5,-2.5,"-3","-2.5","-3"]
+  ["3",123.456,123.45600128173828,"123","123.456","123"]
+  ["4",null,null,null,null,null]
+expect@spanner:
+  same
+query:
+  SELECT 0.5::numeric::bigint AS a, -0.5::numeric::bigint AS b, 1.4999::numeric::bigint AS c,
+    '1e-50'::numeric::float8 AS d, '123456789.123456789'::numeric::real AS e, 'NaN'::numeric::float8 AS f
+expect:
+  columns: a INT64, b INT64, c INT64, d FLOAT64, e FLOAT32, f FLOAT64
+  ["1","-1","1",1e-50,123456792.0,"NaN"]
+expect@spanner:
+  same
+
+case other_to_numeric
+query:
+  SELECT id, f::numeric AS a FROM vals ORDER BY id
+expect:
+  columns: id INT64, a PG_NUMERIC
+  ["1","0.1"]
+  ["2","-0.0000001"]
+  ["3","NaN"]
+  ["4",null]
+expect@spanner:
+  same
+query:
+  SELECT 9223372036854775807::numeric AS a, 1.5::real::numeric AS b, 0.1::float8::numeric AS c,
+    1e20::float8::numeric AS d, 'NaN'::real::numeric AS e, 123456789.123::float8::numeric AS f,
+    0.1::real::numeric AS g
+expect:
+  columns: a PG_NUMERIC, b PG_NUMERIC, c PG_NUMERIC, d PG_NUMERIC, e PG_NUMERIC, f PG_NUMERIC, g PG_NUMERIC
+  ["9223372036854775807","1.5","0.1","100000000000000000000","NaN","123456789.123","0.1"]
+expect@spanner:
+  same
+
+case oid_casts
+query:
+  SELECT 23::oid AS a, '42'::oid AS b, 4294967295::oid AS c, (23::oid)::bigint AS d, (23::oid)::text AS e,
+    '0'::oid AS f
+expect:
+  columns: a PG_OID, b PG_OID, c PG_OID, d INT64, e STRING, f PG_OID
+  ["23","42","4294967295","23","23","0"]
+expect@spanner:
+  same
+
+case jsonb_to_scalars
+query:
+  SELECT id, (j -> 'n')::float8 AS f, (j -> 'b')::boolean AS b, (j -> 'i')::bigint AS i,
+    (j -> 's')::text AS s, (j -> 'n')::real AS r FROM vals WHERE id <> 3 ORDER BY id
+expect:
+  columns: id INT64, f FLOAT64, b BOOL, i INT64, s STRING, r FLOAT32
+  ["1",1.5,true,"12","\"x\"",1.5]
+  ["2",0.0,false,"-9223372036854775808","\"\"",0.0]
+  ["4",null,null,null,null,null]
+expect@spanner:
+  same
+query:
+  SELECT ('1.0'::jsonb)::bigint AS a, ('2.5'::jsonb)::bigint AS b, ('-2.5'::jsonb)::bigint AS c, ('null'::jsonb)::bigint AS d,
+    ('1e2'::jsonb)::float8 AS e, ('"x"'::jsonb)::text AS f, ('"x"'::jsonb)::varchar AS g, ('[1,2]'::jsonb)::text AS h
+expect:
+  error: INVALID_ARGUMENT
+  message: cannot cast jsonb null to type bigint
+expect@spanner:
+  same
+
+case text_to_jsonb_normalisation
+query:
+  SELECT '{"b": 1, "a": 2, "a": 3}'::jsonb AS a, '[1.0, 1e2, -0, 0.10]'::jsonb AS b, '  "æ\n"  '::jsonb AS c,
+    '{"aa": 1, "b": 2, "a": 3}'::jsonb AS d, '1e-7'::jsonb AS e, '100000000000000000000000000000'::jsonb AS f
+expect:
+  columns: a PG_JSONB, b PG_JSONB, c PG_JSONB, d PG_JSONB, e PG_JSONB, f PG_JSONB
+  ["{\"a\": 3, \"b\": 1}","[1.0, 100, 0, 0.10]","\"æ\\n\"","{\"a\": 3, \"b\": 2, \"aa\": 1}","0.0000001","100000000000000000000000000000"]
+expect@spanner:
+  same
+query:
+  SELECT ('{"b": {"y": 1, "x": 2}}'::jsonb)::text AS a, (j)::text AS b FROM vals WHERE id = 3
+expect:
+  columns: a STRING, b STRING
+  ["{\"b\": {\"x\": 2, \"y\": 1}}","{\"b\": null, \"i\": 1.0, \"n\": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000, \"s\": null}"]
+expect@spanner:
+  same

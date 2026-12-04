@@ -1,0 +1,113 @@
+# PostgreSQL table-valued functions (#230): jsonb_array_elements and jsonb_object_keys in FROM
+# (UNNEST over pg.jsonb_array_elements / pg.jsonb_object_keys), and unnest over the arrays the
+# pg.* functions return. Rows compare as multisets where there is no ORDER BY.
+dialect: postgresql
+tags: pg-functions
+schema:
+  CREATE TABLE docs (
+    id bigint NOT NULL,
+    j jsonb,
+    PRIMARY KEY (id)
+  )
+insert docs cols=id,j:
+  [1, "{\"tags\": [\"rock\", \"pop\"], \"b\": 1, \"a\": {\"x\": 2}}"]
+  [2, "{\"tags\": [], \"c\": null}"]
+  [3, "{\"tags\": [1, [2, 3], {\"k\": \"v\"}, null]}"]
+  [4, null]
+
+case jsonb_array_elements_from
+query:
+  SELECT e FROM jsonb_array_elements('[1, "two", null, {"b": [2]}, [3.50], 1]'::jsonb) AS e
+expect:
+  columns: e PG_JSONB
+  ["\"two\""]
+  ["{\"b\": [2]}"]
+  ["1"]
+  ["1"]
+  ["null"]
+  ["[3.50]"]
+expect@spanner:
+  same
+query:
+  SELECT e ->> 'k' AS k, jsonb_typeof(e) AS t FROM jsonb_array_elements('[{"k": "v"}, {"k": 2}, {"z": 1}, 3]'::jsonb) AS e
+expect:
+  columns: k STRING, t STRING
+  [null,"number"]
+  [null,"object"]
+  ["2","object"]
+  ["v","object"]
+expect@spanner:
+  same
+query:
+  SELECT e FROM jsonb_array_elements('[]'::jsonb) AS e
+expect:
+  columns: e PG_JSONB
+expect@spanner:
+  same
+query:
+  SELECT d.id, e FROM docs d, jsonb_array_elements(d.j -> 'tags') AS e
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  columns: id INT64, e PG_JSONB
+  ["1","\"rock\""]
+  ["1","\"pop\""]
+  ["3","1"]
+  ["3","[2, 3]"]
+  ["3","{\"k\": \"v\"}"]
+  ["3","null"]
+
+case jsonb_object_keys_from
+query:
+  SELECT k FROM jsonb_object_keys('{"b": 1, "a": 2, "c": {"d": 3}, "a": 4}'::jsonb) AS k
+expect:
+  columns: k STRING
+  ["b"]
+  ["a"]
+  ["c"]
+expect@spanner:
+  same
+query:
+  SELECT d.id, k FROM docs d, jsonb_object_keys(d.j) AS k
+expect:
+  columns: id INT64, k STRING
+  ["2","c"]
+  ["1","a"]
+  ["3","tags"]
+  ["2","tags"]
+  ["1","b"]
+  ["1","tags"]
+expect@spanner:
+  same
+
+case unnest_pg_arrays
+query:
+  SELECT w FROM unnest(regexp_split_to_array('the quick  brown fox', '\s+')) AS w
+expect:
+  columns: w STRING
+  ["quick"]
+  ["fox"]
+  ["the"]
+  ["brown"]
+expect@spanner:
+  same
+query:
+  SELECT w, n FROM unnest(regexp_match('2024-02-29', '(\d+)-(\d+)-(\d+)')) WITH ORDINALITY AS t(w, n) ORDER BY n
+expect:
+  columns: w STRING, n INT64
+  ["2024","1"]
+  ["02","2"]
+  ["29","3"]
+expect@spanner:
+  same
+query:
+  SELECT x FROM unnest(array[3.5::numeric, 'NaN', -1, NULL]) AS x
+expect:
+  columns: x PG_NUMERIC
+  ["NaN"]
+  [null]
+  ["3.5"]
+  ["-1"]
+expect@spanner:
+  same

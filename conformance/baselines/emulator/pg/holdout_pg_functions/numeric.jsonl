@@ -1,0 +1,8 @@
+{"name":"pg/holdout_pg_functions/numeric/float4_arithmetic_and_nan","status":"pass"}
+{"name":"pg/holdout_pg_functions/numeric/greatest_least","status":"pass"}
+{"name":"pg/holdout_pg_functions/numeric/numeric_add_sub_mul","status":"pass"}
+{"name":"pg/holdout_pg_functions/numeric/numeric_aggregates","status":"pass"}
+{"name":"pg/holdout_pg_functions/numeric/numeric_division_scale","status":"pass"}
+{"name":"pg/holdout_pg_functions/numeric/numeric_mod_div","status":"pass"}
+{"name":"pg/holdout_pg_functions/numeric/numeric_nan","status":"pass"}
+{"name":"pg/holdout_pg_functions/numeric/numeric_rounding","status":"pass"}

@@ -1,0 +1,8 @@
+{"name":"pg/holdout_pg_functions/jsonb/jsonb_arrow_operators","status":"pass"}
+{"name":"pg/holdout_pg_functions/jsonb/jsonb_concat","status":"pass"}
+{"name":"pg/holdout_pg_functions/jsonb/jsonb_constructors","status":"pass"}
+{"name":"pg/holdout_pg_functions/jsonb/jsonb_containment","status":"pass"}
+{"name":"pg/holdout_pg_functions/jsonb/jsonb_delete","status":"pass"}
+{"name":"pg/holdout_pg_functions/jsonb/jsonb_existence_and_typeof","status":"pass"}
+{"name":"pg/holdout_pg_functions/jsonb/jsonb_set_insert","status":"pass"}
+{"name":"pg/holdout_pg_functions/jsonb/jsonb_strip_nulls","status":"pass"}

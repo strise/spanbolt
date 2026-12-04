@@ -1,0 +1,3 @@
+{"name":"pg/holdout_pg_functions/strings/ilike_operators","status":"pass"}
+{"name":"pg/holdout_pg_functions/strings/quote_ident","status":"pass"}
+{"name":"pg/holdout_pg_functions/strings/substring_regex","status":"pass"}

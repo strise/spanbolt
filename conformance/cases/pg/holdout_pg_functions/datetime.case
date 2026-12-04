@@ -1,0 +1,169 @@
+# PostgreSQL date/time functions (#230): text to timestamptz and date (pg.cast_to_timestamp,
+# pg.cast_to_date), pg.extract, pg.date_trunc, spanner.date_bin (pg.date_bin), date arithmetic
+# (pg.date_pli, pg.date_mii, pg.date_mi) and timestamptz arithmetic (pg.timestamptz_add,
+# pg.timestamptz_subtract, pg.timestamptz_subtract_timestamptz). Spanner's default time zone is
+# America/Los_Angeles.
+dialect: postgresql
+tags: pg-functions
+schema:
+  CREATE TABLE events (
+    id bigint NOT NULL,
+    ts timestamptz,
+    d date,
+    PRIMARY KEY (id)
+  )
+insert events cols=id,ts,d:
+  [1, "2024-02-29T13:05:09.123456Z", "2024-02-29"]
+  [2, "2023-12-31T23:59:59Z", "2023-01-01"]
+  [3, "2024-03-10T09:30:00Z", "2024-03-10"]
+  [4, "1969-07-20T20:17:40Z", "0001-01-01"]
+  [5, null, null]
+
+case text_to_datetime
+query:
+  SELECT '2024-01-15 10:30:00+02'::timestamptz AS a, '2024-01-15'::timestamptz AS b,
+    '2024-07-15 10:30:00'::timestamptz AS c, '2024-01-15T10:30:00.5Z'::timestamptz AS d,
+    'January 8, 2024 4:05 PM Europe/Oslo'::timestamptz AS e, '2024-01-15 10:30:00 UTC'::timestamptz AS f,
+    '2024-03-10 02:30:00'::timestamptz AS g, '2024-11-03 01:30:00'::timestamptz AS h
+expect:
+  columns: a TIMESTAMP, b TIMESTAMP, c TIMESTAMP, d TIMESTAMP, e TIMESTAMP, f TIMESTAMP, g TIMESTAMP, h TIMESTAMP
+  ["2024-01-15T08:30:00Z","2024-01-15T08:00:00Z","2024-07-15T17:30:00Z","2024-01-15T10:30:00.5Z","2024-01-08T15:05:00Z","2024-01-15T10:30:00Z","2024-03-10T10:30:00Z","2024-11-03T09:30:00Z"]
+expect@spanner:
+  same
+query:
+  SELECT '2024-02-29'::date AS a, 'Jan 5, 2024'::date AS b, '20240115'::date AS c, '2024-1-5'::date AS d,
+    '0001-01-01'::date AS e, '9999-12-31'::date AS f, ' 2024-02-29 '::date AS g
+expect:
+  columns: a DATE, b DATE, c DATE, d DATE, e DATE, f DATE, g DATE
+  ["2024-02-29","2024-01-05","2024-01-15","2024-01-05","0001-01-01","9999-12-31","2024-02-29"]
+expect@spanner:
+  same
+
+case extract_timestamptz
+query:
+  SELECT id, extract(year FROM ts) AS y, extract(month FROM ts) AS m, extract(day FROM ts) AS dd,
+    extract(hour FROM ts) AS h, extract(second FROM ts) AS s, extract(dow FROM ts) AS dow,
+    extract(doy FROM ts) AS doy, extract(epoch FROM ts) AS ep, extract(week FROM ts) AS w,
+    extract(quarter FROM ts) AS q, extract(microseconds FROM ts) AS us FROM events ORDER BY id
+expect:
+  columns: id INT64, y PG_NUMERIC, m PG_NUMERIC, dd PG_NUMERIC, h PG_NUMERIC, s PG_NUMERIC, dow PG_NUMERIC, doy PG_NUMERIC, ep PG_NUMERIC, w PG_NUMERIC, q PG_NUMERIC, us PG_NUMERIC
+  ["1","2024","2","29","5","9.123456","4","60","1709211909.123456","9","1","9123456"]
+  ["2","2023","12","31","15","59.000000","0","365","1704067199.000000","52","4","59000000"]
+  ["3","2024","3","10","1","0.000000","0","70","1710063000.000000","10","1","0"]
+  ["4","1969","7","20","13","40.000000","0","201","-14182940.000000","29","3","40000000"]
+  ["5",null,null,null,null,null,null,null,null,null,null,null]
+expect@spanner:
+  same
+
+case extract_date
+query:
+  SELECT id, extract(year FROM d) AS y, extract(isodow FROM d) AS dow, extract(epoch FROM d) AS ep,
+    extract(century FROM d) AS c, extract(julian FROM d) AS j FROM events ORDER BY id
+expect:
+  columns: id INT64, y PG_NUMERIC, dow PG_NUMERIC, ep PG_NUMERIC, c PG_NUMERIC, j PG_NUMERIC
+  ["1","2024","4","1709164800","21","2460370"]
+  ["2","2023","7","1672531200","21","2459946"]
+  ["3","2024","7","1710028800","21","2460380"]
+  ["4","1","1","-62135596800","1","1721426"]
+  ["5",null,null,null,null,null]
+expect@spanner:
+  same
+query:
+  SELECT extract(isoyear FROM '2024-12-30'::date) AS a, extract(millennium FROM '2001-01-01'::date) AS b,
+    extract(decade FROM '2024-06-01'::date) AS c
+expect:
+  columns: a PG_NUMERIC, b PG_NUMERIC, c PG_NUMERIC
+  ["2025","3","202"]
+expect@spanner:
+  same
+
+case date_trunc_and_bin
+query:
+  SELECT id, date_trunc('month', ts) AS m, date_trunc('day', ts) AS d, date_trunc('week', ts) AS w,
+    date_trunc('hour', ts, 'Europe/Oslo') AS h, date_trunc('year', ts, 'UTC') AS y,
+    date_trunc('milliseconds', ts) AS ms FROM events ORDER BY id
+expect:
+  columns: id INT64, m TIMESTAMP, d TIMESTAMP, w TIMESTAMP, h TIMESTAMP, y TIMESTAMP, ms TIMESTAMP
+  ["1","2024-02-01T08:00:00Z","2024-02-29T08:00:00Z","2024-02-26T08:00:00Z","2024-02-29T13:00:00Z","2024-01-01T00:00:00Z","2024-02-29T13:05:09.123Z"]
+  ["2","2023-12-01T08:00:00Z","2023-12-31T08:00:00Z","2023-12-25T08:00:00Z","2023-12-31T23:00:00Z","2023-01-01T00:00:00Z","2023-12-31T23:59:59Z"]
+  ["3","2024-03-01T08:00:00Z","2024-03-10T08:00:00Z","2024-03-04T08:00:00Z","2024-03-10T09:00:00Z","2024-01-01T00:00:00Z","2024-03-10T09:30:00Z"]
+  ["4","1969-07-01T07:00:00Z","1969-07-20T07:00:00Z","1969-07-14T07:00:00Z","1969-07-20T20:00:00Z","1969-01-01T00:00:00Z","1969-07-20T20:17:40Z"]
+  ["5",null,null,null,null,null,null]
+expect@spanner:
+  same
+query:
+  SELECT date_trunc('decade', '2024-02-29 13:05:09+00'::timestamptz) AS a, date_trunc('quarter', '2024-02-29 13:05:09+00'::timestamptz) AS b,
+    date_trunc('day', '2024-03-10 12:00:00+00'::timestamptz) AS c
+expect:
+  columns: a TIMESTAMP, b TIMESTAMP, c TIMESTAMP
+  ["2020-01-01T08:00:00Z","2024-01-01T08:00:00Z","2024-03-10T08:00:00Z"]
+expect@spanner:
+  same
+query:
+  SELECT id, spanner.date_bin('15 minutes', ts, '2000-01-01 00:00:00+00'::timestamptz) AS a,
+    spanner.date_bin('1 day', ts, '2024-01-01 06:00:00+00'::timestamptz) AS b FROM events ORDER BY id
+expect:
+  columns: id INT64, a TIMESTAMP, b TIMESTAMP
+  ["1","2024-02-29T13:00:00Z","2024-02-29T06:00:00Z"]
+  ["2","2023-12-31T23:45:00Z","2023-12-31T06:00:00Z"]
+  ["3","2024-03-10T09:30:00Z","2024-03-10T06:00:00Z"]
+  ["4","1969-07-20T20:15:00Z","1969-07-20T06:00:00Z"]
+  ["5",null,null]
+expect@spanner:
+  same
+
+case date_arithmetic
+query:
+  SELECT id, d + 7 AS a, d - 3 AS b, d - '2024-01-01'::date AS c FROM events WHERE id <> 4 ORDER BY id
+expect:
+  columns: id INT64, a DATE, b DATE, c INT64
+  ["1","2024-03-07","2024-02-26","59"]
+  ["2","2023-01-08","2022-12-29","-365"]
+  ["3","2024-03-17","2024-03-07","69"]
+  ["5",null,null,null]
+expect@spanner:
+  same
+query:
+  SELECT id, d + 0 AS a, d - '0001-01-01'::date AS b FROM events WHERE id = 4
+expect:
+  columns: id INT64, a DATE, b INT64
+  ["4","0001-01-01","0"]
+expect@spanner:
+  same
+query:
+  SELECT '2024-01-01'::date - 1 AS a, '2024-03-01'::date - '2024-02-01'::date AS b, '2024-02-28'::date + 1 AS c
+expect:
+  columns: a DATE, b INT64, c DATE
+  ["2023-12-31","29","2024-02-29"]
+expect@spanner:
+  same
+
+case timestamptz_interval_arithmetic
+query:
+  SELECT id, ts + interval '1 day' AS a, ts - interval '1 month' AS b, ts + interval '1 hour 30 minutes' AS c,
+    ts - '2024-01-01 00:00:00+00'::timestamptz AS e FROM events ORDER BY id
+expect:
+  columns: id INT64, a TIMESTAMP, b TIMESTAMP, c TIMESTAMP, e INTERVAL
+  ["1","2024-03-01T13:05:09.123456Z","2024-01-29T13:05:09.123456Z","2024-02-29T14:35:09.123456Z","PT1429H5M9.123456S"]
+  ["2","2024-01-01T23:59:59Z","2023-11-30T23:59:59Z","2024-01-01T01:29:59Z","PT-1S"]
+  ["3","2024-03-11T08:30:00Z","2024-02-10T09:30:00Z","2024-03-10T11:00:00Z","PT1665H30M"]
+  ["4","1969-07-21T20:17:40Z","1969-06-20T20:17:40Z","1969-07-20T21:47:40Z","PT-477291H-42M-20S"]
+  ["5",null,null,null,null]
+expect@spanner:
+  same
+query:
+  SELECT '2024-03-09 12:00:00'::timestamptz + interval '1 day' AS a, '2024-03-09 12:00:00'::timestamptz + interval '24 hours' AS b,
+    '2024-01-31 00:00:00+00'::timestamptz + interval '1 month' AS c, '2024-03-10 01:59:59'::timestamptz + interval '1 second' AS d
+expect:
+  columns: a TIMESTAMP, b TIMESTAMP, c TIMESTAMP, d TIMESTAMP
+  ["2024-03-10T19:00:00Z","2024-03-10T20:00:00Z","2024-03-01T00:00:00Z","2024-03-10T10:00:00Z"]
+expect@spanner:
+  same
+query:
+  SELECT ('2024-01-01 00:00:00+00'::timestamptz - '2023-01-01 00:00:00+00'::timestamptz)::text AS a,
+    ('2024-03-11 00:00:00'::timestamptz - '2024-03-10 00:00:00'::timestamptz)::text AS b
+expect:
+  columns: a STRING, b STRING
+  ["8760:00:00","23:00:00"]
+expect@spanner:
+  same

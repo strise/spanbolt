@@ -1,0 +1,7 @@
+{"name":"pg/holdout_pg_functions/errors/datetime_errors","status":"pass"}
+{"name":"pg/holdout_pg_functions/errors/division_by_zero","status":"pass"}
+{"name":"pg/holdout_pg_functions/errors/formatting_errors","status":"pass"}
+{"name":"pg/holdout_pg_functions/errors/invalid_regex","status":"pass"}
+{"name":"pg/holdout_pg_functions/errors/jsonb_cast_errors","status":"pass"}
+{"name":"pg/holdout_pg_functions/errors/jsonb_function_errors","status":"pass"}
+{"name":"pg/holdout_pg_functions/errors/numeric_cast_errors","status":"pass"}

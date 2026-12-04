@@ -83,4 +83,15 @@ impl Control for ControlService {
             .inject_aborts(req.count);
         Ok(Response::new(ctl::InjectAbortResponse {}))
     }
+
+    async fn run_row_deletion_policies(
+        &self,
+        req: Request<ctl::RunRowDeletionPoliciesRequest>,
+    ) -> Result<Response<ctl::RunRowDeletionPoliciesResponse>, Status> {
+        let db = self.emu.database(&req.into_inner().database)?.db.clone();
+        let deleted = db.delete_expired().map_err(to_status)?;
+        Ok(Response::new(ctl::RunRowDeletionPoliciesResponse {
+            deleted_rows: deleted as u64,
+        }))
+    }
 }

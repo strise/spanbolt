@@ -19,8 +19,9 @@
 //! Records follow the stream's definition at each commit (its tables and columns, its
 //! `value_capture_type`, `exclude_insert` / `exclude_update` / `exclude_delete`, and
 //! `allow_txn_exclusion` for transactions sent with `exclude_txn_from_change_streams`), so an
-//! ALTER applies to later commits only. spanbolt runs no row deletion policy, so
-//! `exclude_ttl_deletes` has nothing to exclude.
+//! ALTER applies to later commits only. Row deletion policies' deletes (TTL) come as ordinary
+//! deletes for now: production's marker for them and `exclude_ttl_deletes` wait on a recording
+//! of what Cloud Spanner sends (#344).
 //!
 //! A partition query's resume tokens name its position, the commit and how many of its records
 //! were sent, or the timestamp of the last heartbeat ([`Position`]), not a row count: a resumed

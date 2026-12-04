@@ -1,0 +1,11 @@
+{"name":"sql/commit_timestamp/batch_current_timestamp","status":"pass"}
+{"name":"sql/commit_timestamp/batch_one_hour_ahead","status":"pass"}
+{"name":"sql/commit_timestamp/dml_current_timestamp","status":"pass"}
+{"name":"sql/commit_timestamp/dml_current_timestamp_after_read_in_txn","status":"pass"}
+{"name":"sql/commit_timestamp/dml_current_timestamp_then_return","status":"pass"}
+{"name":"sql/commit_timestamp/dml_one_hour_ahead","status":"pass"}
+{"name":"sql/commit_timestamp/dml_pending_commit_timestamp","status":"pass"}
+{"name":"sql/commit_timestamp/dml_recent_past","status":"pass"}
+{"name":"sql/commit_timestamp/mutation_far_future","status":"pass"}
+{"name":"sql/commit_timestamp/mutation_past","status":"pass"}
+{"name":"sql/commit_timestamp/mutation_pending_commit_timestamp","status":"pass"}

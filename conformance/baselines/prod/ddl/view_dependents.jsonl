@@ -1,0 +1,5 @@
+{"name":"ddl/view_dependents/drop_table_used_by_view","status":"pass"}
+{"name":"ddl/view_dependents/drop_view_two_dependents","status":"pass"}
+{"name":"ddl/view_dependents/replace_view_breaks_both_dependents","status":"pass"}
+{"name":"ddl/view_dependents/replace_view_breaks_view_through_view","status":"pass"}
+{"name":"ddl/view_dependents/replace_view_type_change_through_view","status":"pass"}

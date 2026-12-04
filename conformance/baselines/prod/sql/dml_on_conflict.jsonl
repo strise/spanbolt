@@ -1,0 +1,28 @@
+{"name":"sql/dml_on_conflict/do_nothing","status":"pass"}
+{"name":"sql/dml_on_conflict/do_nothing_all_conflict","status":"pass"}
+{"name":"sql/dml_on_conflict/do_nothing_batch","status":"pass"}
+{"name":"sql/dml_on_conflict/do_nothing_composite_key_target","status":"pass"}
+{"name":"sql/dml_on_conflict/do_nothing_composite_key_target_reordered","status":"pass"}
+{"name":"sql/dml_on_conflict/do_nothing_duplicate_rows","status":"pass"}
+{"name":"sql/dml_on_conflict/do_nothing_insert_or_ignore","status":"pass"}
+{"name":"sql/dml_on_conflict/do_nothing_key_target","status":"pass"}
+{"name":"sql/dml_on_conflict/do_nothing_key_target_duplicate_rows","status":"pass"}
+{"name":"sql/dml_on_conflict/do_nothing_lower_case","status":"pass"}
+{"name":"sql/dml_on_conflict/do_nothing_non_key_target","status":"pass"}
+{"name":"sql/dml_on_conflict/do_nothing_partial_key_target","status":"pass"}
+{"name":"sql/dml_on_conflict/do_nothing_sees_buffered_insert","status":"pass"}
+{"name":"sql/dml_on_conflict/do_nothing_select","status":"pass"}
+{"name":"sql/dml_on_conflict/do_nothing_then_return","status":"pass"}
+{"name":"sql/dml_on_conflict/do_update_unimplemented","status":"unimplemented","detail":"line 274: UNIMPLEMENTED: INSERT ... ON CONFLICT DO UPDATE is not supported by spanbolt yet."}
+{"name":"sql/dml_on_conflict/null_filtered_constraint","status":"pass"}
+{"name":"sql/dml_on_conflict/null_filtered_key_target","status":"pass"}
+{"name":"sql/dml_on_conflict/null_filtered_no_target","status":"pass"}
+{"name":"sql/dml_on_conflict/null_filtered_target","status":"pass"}
+{"name":"sql/dml_on_conflict/unique_constraint","status":"pass"}
+{"name":"sql/dml_on_conflict/unique_existing_null_key","status":"pass"}
+{"name":"sql/dml_on_conflict/unique_no_target","status":"pass"}
+{"name":"sql/dml_on_conflict/unique_shared_key_in_statement","status":"unimplemented","detail":"line 373: UNIMPLEMENTED: ON CONFLICT DO NOTHING with two rows that have the same key in unique index U1ByU is not supported by spanbolt yet."}
+{"name":"sql/dml_on_conflict/unique_shared_key_with_skipped_row","status":"unimplemented","detail":"line 390: UNIMPLEMENTED: ON CONFLICT DO NOTHING with two rows that have the same key in unique index U1ByU is not supported by spanbolt yet."}
+{"name":"sql/dml_on_conflict/unique_shared_null_key_in_statement","status":"unimplemented","detail":"line 381: UNIMPLEMENTED: ON CONFLICT DO NOTHING with two rows that have the same key in unique index U1ByU is not supported by spanbolt yet."}
+{"name":"sql/dml_on_conflict/unique_target","status":"pass"}
+{"name":"sql/dml_on_conflict/unique_violation_key_target","status":"pass"}

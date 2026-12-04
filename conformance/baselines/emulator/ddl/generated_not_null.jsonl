@@ -1,0 +1,11 @@
+{"name":"ddl/generated_not_null/add_stored_not_null","status":"pass"}
+{"name":"ddl/generated_not_null/add_virtual_not_null","status":"pass"}
+{"name":"ddl/generated_not_null/alter_virtual_to_not_null","status":"pass"}
+{"name":"ddl/generated_not_null/create_stored_not_null","status":"pass"}
+{"name":"ddl/generated_not_null/create_virtual_not_null","status":"pass"}
+{"name":"ddl/generated_not_null/generated_pk_multiple_non_key_cols","status":"pass"}
+{"name":"ddl/generated_not_null/generated_pk_non_key_default","status":"pass"}
+{"name":"ddl/generated_not_null/generated_pk_single_non_key_col","status":"pass"}
+{"name":"ddl/generated_not_null/virtual_cycle","status":"pass"}
+{"name":"ddl/generated_not_null/virtual_key","status":"pass"}
+{"name":"ddl/generated_not_null/virtual_key_not_null","status":"pass"}

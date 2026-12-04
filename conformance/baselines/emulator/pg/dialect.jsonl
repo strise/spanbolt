@@ -1,0 +1,6 @@
+{"name":"pg/dialect/dml_returning","status":"pass"}
+{"name":"pg/dialect/get_ddl_after_create_index","status":"pass"}
+{"name":"pg/dialect/numeric_param","status":"pass"}
+{"name":"pg/dialect/pg_types_in_results","status":"pass"}
+{"name":"pg/dialect/select_with_param","status":"pass"}
+{"name":"pg/dialect/unknown_table","status":"pass"}

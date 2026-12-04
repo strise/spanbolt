@@ -1,0 +1,14 @@
+{"name":"sql/batch/batch_all_ok","status":"pass"}
+{"name":"sql/batch/batch_first_statement_fails","status":"pass"}
+{"name":"sql/batch/batch_sees_earlier_statements","status":"pass"}
+{"name":"sql/batch/batch_select_rejected","status":"pass"}
+{"name":"sql/batch/batch_stops_at_first_error","status":"pass"}
+{"name":"sql/batch/batch_syntax_error_middle","status":"pass"}
+{"name":"sql/batch/pdml_delete","status":"pass"}
+{"name":"sql/batch/pdml_delete_then_return_rejected","status":"pass"}
+{"name":"sql/batch/pdml_insert_rejected","status":"pass"}
+{"name":"sql/batch/pdml_insert_then_return_rejected","status":"pass"}
+{"name":"sql/batch/pdml_not_fully_partitionable","status":"pass"}
+{"name":"sql/batch/pdml_subquery_then_return_rejected","status":"pass"}
+{"name":"sql/batch/pdml_then_return_rejected","status":"pass"}
+{"name":"sql/batch/pdml_update","status":"pass"}

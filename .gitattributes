@@ -1,0 +1,2 @@
+# Written by `check --update-baseline` (GATE_UPDATE_BASELINES=1 scripts/gate.sh); collapsed in GitHub diffs.
+conformance/baselines/** linguist-generated=true

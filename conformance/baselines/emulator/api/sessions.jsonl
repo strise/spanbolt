@@ -1,0 +1,8 @@
+{"name":"api/sessions/delete_session_malformed_names","status":"pass"}
+{"name":"api/sessions/delete_session_multiplexed","status":"pass"}
+{"name":"api/sessions/delete_session_never_created","status":"pass"}
+{"name":"api/sessions/delete_session_twice","status":"pass"}
+{"name":"api/sessions/last_use_advances_with_a_query","status":"pass"}
+{"name":"api/sessions/last_use_is_the_get_session_call","status":"pass"}
+{"name":"api/sessions/last_use_multiplexed","status":"pass"}
+{"name":"api/sessions/last_use_untouched","status":"pass"}

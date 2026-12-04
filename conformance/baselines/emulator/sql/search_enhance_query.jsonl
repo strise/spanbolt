@@ -1,0 +1,15 @@
+{"name":"sql/search_enhance_query/each_word_alone","status":"pass"}
+{"name":"sql/search_enhance_query/enhance_query_false","status":"pass"}
+{"name":"sql/search_enhance_query/enhance_query_param","status":"pass"}
+{"name":"sql/search_enhance_query/made_up_term","status":"pass"}
+{"name":"sql/search_enhance_query/or_terms","status":"pass"}
+{"name":"sql/search_enhance_query/phrase","status":"pass"}
+{"name":"sql/search_enhance_query/repeated_terms","status":"pass"}
+{"name":"sql/search_enhance_query/score_ngrams_enhance_query","status":"pass"}
+{"name":"sql/search_enhance_query/several_terms","status":"pass"}
+{"name":"sql/search_enhance_query/stopword_in_query","status":"pass"}
+{"name":"sql/search_enhance_query/term_frequency_and_length","status":"pass"}
+{"name":"sql/search_enhance_query/term_no_row_contains","status":"pass"}
+{"name":"sql/search_enhance_query/two_rows_enhanced_search","status":"pass"}
+{"name":"sql/search_enhance_query/two_rows_one_term","status":"pass"}
+{"name":"sql/search_enhance_query/upper_case_query","status":"pass"}

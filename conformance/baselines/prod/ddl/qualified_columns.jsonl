@@ -1,0 +1,4 @@
+{"name":"ddl/qualified_columns/check_qualified","status":"pass"}
+{"name":"ddl/qualified_columns/default_qualified","status":"pass"}
+{"name":"ddl/qualified_columns/generated_qualified","status":"pass"}
+{"name":"ddl/qualified_columns/generated_qualified_self_named","status":"pass"}

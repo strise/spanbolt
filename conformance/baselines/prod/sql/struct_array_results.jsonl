@@ -1,0 +1,6 @@
+{"name":"sql/struct_array_results/array_constructor","status":"pass"}
+{"name":"sql/struct_array_results/grouped_aggregates","status":"pass"}
+{"name":"sql/struct_array_results/non_null_sources","status":"pass"}
+{"name":"sql/struct_array_results/nullable_flow","status":"pass"}
+{"name":"sql/struct_array_results/nullable_sources","status":"pass"}
+{"name":"sql/struct_array_results/scalar_subquery_and_aggregates","status":"pass"}

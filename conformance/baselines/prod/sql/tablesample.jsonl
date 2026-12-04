@@ -1,0 +1,8 @@
+{"name":"sql/tablesample/bernoulli_all_and_none","status":"pass"}
+{"name":"sql/tablesample/bernoulli_bad_arguments","status":"pass"}
+{"name":"sql/tablesample/bernoulli_params","status":"pass"}
+{"name":"sql/tablesample/reservoir_bad_arguments","status":"pass"}
+{"name":"sql/tablesample/reservoir_rows","status":"pass"}
+{"name":"sql/tablesample/sample_shapes","status":"pass"}
+{"name":"sql/tablesample/unsupported_clauses","status":"pass"}
+{"name":"sql/tablesample/with_weight","status":"pass"}

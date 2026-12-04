@@ -1,0 +1,9 @@
+{"name":"sql/for_update/in_subquery","status":"pass"}
+{"name":"sql/for_update/lock_scanned_ranges_exclusive","status":"pass"}
+{"name":"sql/for_update/lock_scanned_ranges_shared","status":"pass"}
+{"name":"sql/for_update/lock_scanned_ranges_without_for_update","status":"pass"}
+{"name":"sql/for_update/read_only_txn","status":"pass"}
+{"name":"sql/for_update/read_write_txn","status":"pass"}
+{"name":"sql/for_update/read_write_txn_join","status":"pass"}
+{"name":"sql/for_update/single_use","status":"pass"}
+{"name":"sql/for_update/single_use_stale","status":"pass"}

@@ -1,0 +1,3 @@
+{"name":"sql/commit_timestamp_generated_key/dml_insert","status":"pass"}
+{"name":"sql/commit_timestamp_generated_key/mutation_insert","status":"fail","detail":"line 12:\n  status: expected FAILED_PRECONDITION, got OK\nline 19:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"<now>\"]"}
+{"name":"sql/commit_timestamp_generated_key/mutation_insert_or_update","status":"fail","detail":"line 28:\n  status: expected FAILED_PRECONDITION, got OK\nline 35:\n  rows (unordered): expected 0, got 1\n    + [\"m\",\"<now>\"]"}

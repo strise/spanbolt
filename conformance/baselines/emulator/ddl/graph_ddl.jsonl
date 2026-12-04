@@ -1,0 +1,13 @@
+{"name":"ddl/graph_ddl/all_columns_after_add_column_drop_it","status":"pass"}
+{"name":"ddl/graph_ddl/all_columns_after_add_column_get_ddl","status":"pass"}
+{"name":"ddl/graph_ddl/all_columns_after_add_column_known_property","status":"pass"}
+{"name":"ddl/graph_ddl/all_columns_after_add_column_metadata","status":"pass"}
+{"name":"ddl/graph_ddl/all_columns_after_add_column_query","status":"pass"}
+{"name":"ddl/graph_ddl/create_error_position_edge_reference","status":"pass"}
+{"name":"ddl/graph_ddl/create_error_position_missing_table","status":"pass"}
+{"name":"ddl/graph_ddl/create_error_position_property","status":"pass"}
+{"name":"ddl/graph_ddl/get_ddl","status":"pass"}
+{"name":"ddl/graph_ddl/get_ddl_implicit_and_except","status":"pass"}
+{"name":"ddl/graph_ddl/get_ddl_labels_and_aliases","status":"pass"}
+{"name":"ddl/graph_ddl/get_ddl_view_element","status":"pass"}
+{"name":"ddl/graph_ddl/implicit_properties_after_add_column_query","status":"pass"}

@@ -1,0 +1,7 @@
+{"name":"sql/pipe_syntax/pipe_aggregate","status":"pass"}
+{"name":"sql/pipe_syntax/pipe_dml","status":"pass"}
+{"name":"sql/pipe_syntax/pipe_join_and_set_operations","status":"pass"}
+{"name":"sql/pipe_syntax/pipe_other_operators","status":"pass"}
+{"name":"sql/pipe_syntax/pipe_projection_operators","status":"pass"}
+{"name":"sql/pipe_syntax/pipe_subqueries","status":"pass"}
+{"name":"sql/pipe_syntax/pipe_tablesample","status":"pass"}

@@ -1,0 +1,13 @@
+{"name":"pg/ddl_expressions/add_column_default_on_numeric_jsonb_table","status":"pass"}
+{"name":"pg/ddl_expressions/check_not_boolean","status":"pass"}
+{"name":"pg/ddl_expressions/check_on_numeric_rejects_row","status":"pass"}
+{"name":"pg/ddl_expressions/default_reads_column","status":"pass"}
+{"name":"pg/ddl_expressions/default_text_for_bigint","status":"pass"}
+{"name":"pg/ddl_expressions/float_check","status":"pass"}
+{"name":"pg/ddl_expressions/float_default_cast_literal","status":"pass"}
+{"name":"pg/ddl_expressions/float_default_numeric_literal","status":"pass"}
+{"name":"pg/ddl_expressions/generated_text_on_numeric_jsonb_table","status":"pass"}
+{"name":"pg/ddl_expressions/jsonb_column_with_check","status":"pass"}
+{"name":"pg/ddl_expressions/numeric_column_with_default","status":"pass"}
+{"name":"pg/ddl_expressions/pg_functions_accepted","status":"pass"}
+{"name":"pg/ddl_expressions/set_default_wrong_type","status":"pass"}

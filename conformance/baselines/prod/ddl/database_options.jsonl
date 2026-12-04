@@ -1,0 +1,13 @@
+{"name":"ddl/database_options/default_sequence_kind_control","status":"pass"}
+{"name":"ddl/database_options/default_sequence_kind_unknown","status":"pass"}
+{"name":"ddl/database_options/default_time_zone_unknown","status":"fail","detail":"line 76:\n  status: expected FAILED_PRECONDITION, got OK"}
+{"name":"ddl/database_options/enable_key_visualizer_string","status":"pass"}
+{"name":"ddl/database_options/optimizer_statistics_package_unknown","status":"fail","detail":"line 48:\n  status: expected FAILED_PRECONDITION, got OK"}
+{"name":"ddl/database_options/optimizer_version_control","status":"pass"}
+{"name":"ddl/database_options/optimizer_version_out_of_range","status":"fail","detail":"line 19:\n  status: expected INVALID_ARGUMENT, got OK"}
+{"name":"ddl/database_options/optimizer_version_string","status":"pass"}
+{"name":"ddl/database_options/sequence_kind_from_database_default","status":"pass"}
+{"name":"ddl/database_options/sequence_kind_missing","status":"pass"}
+{"name":"ddl/database_options/sequence_kind_unknown","status":"fail","detail":"line 96:\n  status: expected INVALID_ARGUMENT, got OK"}
+{"name":"ddl/database_options/sequence_unknown_option","status":"fail","detail":"line 115:\n  status: expected INVALID_ARGUMENT, got OK"}
+{"name":"ddl/database_options/unknown_option","status":"pass"}

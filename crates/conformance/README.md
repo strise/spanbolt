@@ -25,6 +25,8 @@ cargo run --release -p spanbolt-conformance -- check --target 127.0.0.1:19220 \
 # check only
 #   --unimplemented fail    count UNIMPLEMENTED as a failure (default: skip; always reported separately)
 #   -v                      print every diff and every UNIMPLEMENTED case, not just the first 40 failures
+#   --baseline <dir>        compare with a baseline (below); the exit status then reports regressions only
+#   --update-baseline       write the run's statuses into --baseline after comparing
 ```
 
 ### Real Cloud Spanner (`--oracle spanner`)
@@ -69,6 +71,43 @@ not saved (`SAVE ...` in the output).
 
 `check` exits non-zero when any case fails (and, with `--unimplemented fail`, when any step returned
 `UNIMPLEMENTED`). The summary prints pass / fail / unimplemented / error per tag.
+
+## Baselines
+
+spanbolt doesn't pass every case, so `scripts/gate.sh` checks each server mode against a baseline of
+per-case statuses: `conformance/baselines/prod` (the default server, `check --oracle spanner`) and
+`conformance/baselines/emulator` (`--emulator-compat`, `check`). A baseline mirrors the case tree,
+one file per case file: the cases of `conformance/cases/sql/json.case` are in
+`conformance/baselines/<mode>/sql/json.jsonl`, one JSON object per line, sorted by name:
+
+```text
+{"name":"sql/json/extract","status":"pass"}
+{"name":"sql/json/lax","status":"fail","detail":"line 12:\n  rows (unordered): ..."}
+```
+
+`check --baseline <dir>` fails when a case that passes in the baseline no longer passes, or one
+that is UNIMPLEMENTED there now fails, errors, is skipped or is gone: spanbolt may only implement it
+(pass) or keep refusing it. Newly passing and new cases are reported, not judged. With `--filter` or
+`--tag` only the selected cases are compared. Totals per tag are computed from the run and printed
+(and written by `--json`); nothing derived is committed.
+
+`--update-baseline` writes the run back: it rewrites the files of the case files it ran, keeps the
+entries of cases a filtered run skipped, and deletes the entries and files of cases that no longer
+exist. Dates and timestamps within a day of the run (commit timestamps, `CURRENT_TIMESTAMP()`) become
+`<now>` in `detail`, the target address `<target>` and other local addresses `<addr>`, so a refresh
+doesn't rewrite failures that didn't change. `record` doesn't touch baselines.
+
+Refresh them with the gate after adding cases or changing behaviour, and commit the diff:
+
+```bash
+GATE_UPDATE_BASELINES=1 scripts/gate.sh
+```
+
+Don't edit or hand-merge baseline files: `check` reports a file that isn't sorted, one entry per line
+in the canonical form, as a failure. After a merge conflict in a baseline, take either side and
+regenerate. The layout is what keeps concurrent PRs from conflicting: PRs that add cases in different
+case files, or new directories, never touch the same baseline file, and nothing in a file depends
+on other files' cases.
 
 Each case runs in a fresh database (`CreateDatabase` with the case schema, then the file prelude).
 On spanbolt the harness builds one template database per distinct (schema, prelude) and gives each

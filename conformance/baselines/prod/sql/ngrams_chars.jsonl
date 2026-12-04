@@ -1,0 +1,9 @@
+{"name":"sql/ngrams_chars/min_ngrams_counts_characters","status":"pass"}
+{"name":"sql/ngrams_chars/percent_counts_characters","status":"pass"}
+{"name":"sql/ngrams_chars/score_non_ascii","status":"pass"}
+{"name":"sql/ngrams_chars/score_tri_non_ascii","status":"pass"}
+{"name":"sql/ngrams_chars/single_character","status":"pass"}
+{"name":"sql/ngrams_chars/substring_half_character","status":"pass"}
+{"name":"sql/ngrams_chars/substring_min_ngrams_counts_characters","status":"pass"}
+{"name":"sql/ngrams_chars/trigram_half_character","status":"pass"}
+{"name":"sql/ngrams_chars/typo_non_ascii","status":"pass"}

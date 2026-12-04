@@ -1,0 +1,6 @@
+{"name":"sql/dml_default_keys/dml_insert_default_key_then_return","status":"pass"}
+{"name":"sql/dml_default_keys/dml_insert_explicit_default_key_then_return","status":"pass"}
+{"name":"sql/dml_default_keys/dml_insert_generated_key_then_return","status":"pass"}
+{"name":"sql/dml_default_keys/dml_insert_key_from_volatile_column_then_return","status":"skipped","detail":"Cloud Spanner rejects generated primary keys that depend on non-key DEFAULT columns"}
+{"name":"sql/dml_default_keys/dml_insert_or_update_keeps_omitted_columns","status":"pass"}
+{"name":"sql/dml_default_keys/dml_insert_select_default_key_then_return","status":"pass"}

@@ -1,0 +1,8 @@
+{"name":"ddl/printing/change_stream_altered","status":"pass"}
+{"name":"ddl/printing/change_stream_option_order","status":"pass"}
+{"name":"ddl/printing/change_stream_option_set_to_null","status":"pass"}
+{"name":"ddl/printing/change_stream_options_replaced","status":"pass"}
+{"name":"ddl/printing/change_stream_printed_and_applied_options","status":"pass"}
+{"name":"ddl/printing/change_stream_set_for_keeps_options","status":"pass"}
+{"name":"ddl/printing/change_streams","status":"pass"}
+{"name":"ddl/printing/check_order","status":"pass"}

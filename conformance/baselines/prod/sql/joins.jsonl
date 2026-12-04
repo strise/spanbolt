@@ -1,0 +1,12 @@
+{"name":"sql/joins/ambiguous_column","status":"pass"}
+{"name":"sql/joins/cross_join","status":"pass"}
+{"name":"sql/joins/cross_join_unnest_column","status":"pass"}
+{"name":"sql/joins/four_way_join","status":"pass"}
+{"name":"sql/joins/full_outer_join","status":"pass"}
+{"name":"sql/joins/inner_join_multi_column","status":"pass"}
+{"name":"sql/joins/join_hint_apply","status":"pass"}
+{"name":"sql/joins/join_hint_hash","status":"pass"}
+{"name":"sql/joins/join_param_in_on","status":"pass"}
+{"name":"sql/joins/join_to_cte","status":"pass"}
+{"name":"sql/joins/join_using","status":"pass"}
+{"name":"sql/joins/left_join","status":"pass"}

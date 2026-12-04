@@ -1,0 +1,14 @@
+{"name":"sql/strings/case_and_trim","status":"pass"}
+{"name":"sql/strings/concat_and_operator","status":"pass"}
+{"name":"sql/strings/format_function","status":"pass"}
+{"name":"sql/strings/like_escapes","status":"pass"}
+{"name":"sql/strings/normalize_and_codepoints","status":"pass"}
+{"name":"sql/strings/regexp_contains_replace","status":"pass"}
+{"name":"sql/strings/regexp_extract","status":"pass"}
+{"name":"sql/strings/regexp_invalid","status":"pass"}
+{"name":"sql/strings/replace_repeat_pad","status":"pass"}
+{"name":"sql/strings/safe_convert_bytes","status":"pass"}
+{"name":"sql/strings/split_and_join","status":"pass"}
+{"name":"sql/strings/starts_ends_with","status":"pass"}
+{"name":"sql/strings/string_compare_collation","status":"pass"}
+{"name":"sql/strings/substr_and_strpos","status":"pass"}

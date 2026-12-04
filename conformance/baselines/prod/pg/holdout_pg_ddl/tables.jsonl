@@ -1,0 +1,6 @@
+{"name":"pg/holdout_pg_ddl/tables/alter_table_columns","status":"pass"}
+{"name":"pg/holdout_pg_ddl/tables/alter_table_constraints_and_ttl","status":"pass"}
+{"name":"pg/holdout_pg_ddl/tables/create_table_all_types","status":"pass"}
+{"name":"pg/holdout_pg_ddl/tables/defaults_generated_checks","status":"pass"}
+{"name":"pg/holdout_pg_ddl/tables/interleave_and_foreign_keys","status":"pass"}
+{"name":"pg/holdout_pg_ddl/tables/rename_and_drop_table","status":"pass"}

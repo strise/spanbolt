@@ -1,0 +1,8 @@
+{"name":"txn/read_timestamp/exact_staleness_read","status":"pass"}
+{"name":"txn/read_timestamp/exact_staleness_ro_txn","status":"pass"}
+{"name":"txn/read_timestamp/max_staleness_read","status":"pass"}
+{"name":"txn/read_timestamp/read_timestamp_read","status":"pass"}
+{"name":"txn/read_timestamp/strong_query","status":"pass"}
+{"name":"txn/read_timestamp/strong_read","status":"pass"}
+{"name":"txn/read_timestamp/strong_read_then_commit","status":"pass"}
+{"name":"txn/read_timestamp/strong_ro_txn","status":"pass"}

@@ -1,0 +1,16 @@
+{"name":"ddl/unsupported/alter_proto_bundle","status":"pass"}
+{"name":"ddl/unsupported/create_function","status":"unimplemented","detail":"line 71: UNIMPLEMENTED: CREATE FUNCTION is not supported by spanbolt yet."}
+{"name":"ddl/unsupported/create_placement","status":"unimplemented","detail":"line 43: UNIMPLEMENTED: CREATE PLACEMENT is not supported by spanbolt yet."}
+{"name":"ddl/unsupported/create_proto_bundle","status":"pass"}
+{"name":"ddl/unsupported/create_queue","status":"unimplemented","detail":"line 32: UNIMPLEMENTED: CREATE QUEUE is not supported by spanbolt yet."}
+{"name":"ddl/unsupported/create_vector_index","status":"unimplemented","detail":"line 87: UNIMPLEMENTED: CREATE VECTOR INDEX is not supported by spanbolt yet."}
+{"name":"ddl/unsupported/drop_vector_index","status":"unimplemented","detail":"line 100: UNIMPLEMENTED: DROP VECTOR INDEX is not supported by spanbolt yet."}
+{"name":"ddl/unsupported/expression_index","status":"unimplemented","detail":"line 58: UNIMPLEMENTED: An index key expression is not supported by spanbolt yet."}
+{"name":"ddl/unsupported/read_change_stream","status":"unimplemented","detail":"line 138: UNIMPLEMENTED: Reading a change stream is not supported by spanbolt yet."}
+{"name":"ddl/unsupported/read_missing_change_stream","status":"pass"}
+{"name":"ddl/unsupported/sequence_default","status":"pass"}
+{"name":"ddl/unsupported/sequence_internal_state","status":"pass"}
+{"name":"ddl/unsupported/sequence_next_value","status":"pass"}
+{"name":"ddl/unsupported/unknown_alter","status":"pass"}
+{"name":"ddl/unsupported/unknown_create","status":"pass"}
+{"name":"ddl/unsupported/unknown_drop","status":"pass"}

@@ -1,0 +1,4 @@
+{"name":"pg/holdout_pg_types/round_trip/all_types_dml_in_transaction","status":"pass"}
+{"name":"pg/holdout_pg_types/round_trip/all_types_mutation_kinds","status":"pass"}
+{"name":"pg/holdout_pg_types/round_trip/storing_index_read","status":"pass"}
+{"name":"pg/holdout_pg_types/round_trip/type_ddl_errors","status":"pass"}

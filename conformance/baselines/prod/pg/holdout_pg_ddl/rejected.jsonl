@@ -1,0 +1,4 @@
+{"name":"pg/holdout_pg_ddl/rejected/failed_batches","status":"pass"}
+{"name":"pg/holdout_pg_ddl/rejected/object_conflicts","status":"pass"}
+{"name":"pg/holdout_pg_ddl/rejected/table_shape_errors","status":"pass"}
+{"name":"pg/holdout_pg_ddl/rejected/unsupported_statements","status":"pass"}

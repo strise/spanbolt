@@ -41,6 +41,13 @@ insert T cols=Grp,Id,D,R:
   [15, 1, 1.0, 1.0]
   [15, 2, "NaN", "NaN"]
   [15, 3, 2.0, 2.0]
+  [16, 1, 1.7e308, 3.0e38]
+  [16, 2, 1.7e308, 3.0e38]
+  [16, 3, 1.7e308, 3.0e38]
+  [17, 1, -0.0, -0.0]
+  [18, 1, 1.7e308, 3.0e38]
+  [18, 2, 1.0, 1.0]
+  [18, 3, -1.7e308, -3.0e38]
 
 case running_mean_last_digit
 query:
@@ -220,3 +227,41 @@ expect:
 expect@spanner:
   columns: FLOAT64
   [1.3333333333333335]
+
+case overflow_three_rows
+query:
+  SELECT AVG(D), AVG(R) FROM T WHERE Grp = 16
+expect:
+  columns: FLOAT64, FLOAT64
+  [1.7e+308,3.0000000054977558e+38]
+expect@spanner:
+  same
+
+case negative_zero_alone
+query:
+  SELECT AVG(D), AVG(R) FROM T WHERE Grp = 17
+expect:
+  columns: FLOAT64, FLOAT64
+  [0.0,0.0]
+expect@spanner:
+  columns: FLOAT64, FLOAT64
+  [-0.0,-0.0]
+
+case extremes_cancel
+query:
+  SELECT AVG(D), AVG(R) FROM T WHERE Grp = 18
+expect:
+  columns: FLOAT64, FLOAT64
+  [0.0,0.0]
+expect@spanner:
+  columns: FLOAT64, FLOAT64
+  ["-Infinity",0.0]
+
+case int64_extremes
+query:
+  SELECT AVG(x) FROM UNNEST([9223372036854775807, -9223372036854775807, 9223372036854775807]) AS x
+expect:
+  columns: FLOAT64
+  [3.0744573456182584e+18]
+expect@spanner:
+  same

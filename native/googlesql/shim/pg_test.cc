@@ -8,11 +8,16 @@
 #include <thread>
 #include <vector>
 
+#include "absl/strings/str_cat.h"
 #include "backend/schema/ddl/operations.pb.h"
+#include "googlesql/public/value.h"
 #include "googlesql/resolved_ast/resolved_ast.pb.h"
 #include "gtest/gtest.h"
 #include "nlohmann/json.hpp"
 #include "shim/googlesql_shim.h"
+#include "third_party/spanner_pg/catalog/emulator_function_evaluators.h"
+#include "third_party/spanner_pg/postgres_includes/all.h"
+#include "third_party/spanner_pg/shims/error_shim.h"
 
 namespace {
 
@@ -437,6 +442,42 @@ TEST(PgView, TranslatesToDeparsedTextAndGoogleSql) {
       << r.proto;
   EXPECT_FALSE(out["googlesql"].get<std::string>().empty()) << r.proto;
   gsql_catalog_free(catalog);
+}
+
+// The shim's fmgr table keeps only the builtins spanner_pg reaches by OID
+// (pg/fmgr_builtins.txt). A call by OID to one that was linked out, made where
+// the evaluators make theirs, is a NOT_FOUND status (spanner_pg's error for an
+// OID fmgr can't resolve): no crash, no RET_CHECK.
+TEST(PgFmgr, LinkedOutBuiltinIsACleanError) {
+  for (Oid linked_out : {Oid{F_PG_STAT_GET_NUMSCANS}, Oid{F_TO_TSVECTOR_TEXT},
+                         Oid{F_PG_RELATION_SIZE_REGCLASS}}) {
+    googlesql::FunctionEvaluator call = postgres_translator::PGFunctionEvaluator(
+        [linked_out](absl::Span<const googlesql::Value>)
+            -> absl::StatusOr<googlesql::Value> {
+          absl::StatusOr<Datum> d = postgres_translator::CheckedOidFunctionCall1(
+              linked_out, ObjectIdGetDatum(1));
+          if (!d.ok()) return d.status();
+          return googlesql::Value::Int64(1);
+        });
+    absl::StatusOr<googlesql::Value> r = call({});
+    ASSERT_FALSE(r.ok()) << linked_out;
+    EXPECT_EQ(r.status().code(), absl::StatusCode::kNotFound) << r.status();
+    EXPECT_NE(r.status().message().find(absl::StrCat(
+                  "Unknown function or function is not a built-in: ", linked_out)),
+              std::string::npos)
+        << r.status();
+  }
+  // A kept builtin through the same path.
+  googlesql::FunctionEvaluator kept = postgres_translator::PGFunctionEvaluator(
+      [](absl::Span<const googlesql::Value>) -> absl::StatusOr<googlesql::Value> {
+        absl::StatusOr<Datum> d = postgres_translator::CheckedOidFunctionCall1(
+            F_INT8IN, CStringGetDatum("42"));
+        if (!d.ok()) return d.status();
+        return googlesql::Value::Int64(DatumGetInt64(*d));
+      });
+  absl::StatusOr<googlesql::Value> r = kept({});
+  ASSERT_TRUE(r.ok()) << r.status();
+  EXPECT_EQ(r->int64_value(), 42);
 }
 
 }  // namespace

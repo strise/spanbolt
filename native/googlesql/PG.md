@@ -57,6 +57,11 @@ evaluators included.
     side become its `parameter_list` and are correlated inside the arguments. Without the marker
     the arguments see only the outer query, and the emulator's "Column reference is unsupported
     in this context" stands.
+  - Two generator changes keep PostgreSQL's server code and unused catalog data out of the shim
+    (the stripped shim is about 4.4 MB smaller; "What the shim links" below):
+    - `Gen_fmgrtab.pl --keep` puts only the builtins in `pg/fmgr_builtins.txt` in fmgr's table.
+    - `gen_catalog_info.pl` writes only `pg_proc`'s textproto, the one `bootstrap_catalog.cc`
+      reads. The others were `std::vector<std::string>`s built at startup and never read.
 - `patches/googlesql_pg.patch`:
   - Opens googlesql's `googlesql_implementation` package group, which spanner_pg's internal
     dependencies need.
@@ -87,6 +92,47 @@ evaluators included.
   Nothing else from the emulator's `//backend` is linked.
 - `net_zstd.BUILD` and `requirements.txt` repeat what the emulator's `MODULE.bazel` declares
   (zstd, and Jinja for the bootstrap catalog codegen). Its `MODULE.bazel` is not evaluated.
+
+## What the shim links
+
+spanner_pg links all of PostgreSQL's backend, most of its libraries `alwayslink`. That flag costs
+little here, because `-dead_strip` and `--gc-sections` still drop unreferenced functions. What keeps
+the server code (`access`, `commands`, `executor`, `storage`, `replication`, ...) is fmgr's table
+in `fmgrtab.c`: it points at every one of PostgreSQL's ~3,000 internal functions, so that
+`fmgr_info` can call any of them by OID. `pg/fmgr_builtins.py` lists the ones Spanner's PostgreSQL
+dialect supports or spanner_pg reaches, in `pg/fmgr_builtins.txt` (1,474 of 2,993), and the table
+keeps only those:
+
+- `pg.*`: every function the emulator's catalog maps a GoogleSQL function to
+  (`codegen/emulator_postgresql_catalog.textproto`), which is what Spanner supports;
+- `type`: the input, output, send, receive, typmod and subscript functions of every type in
+  `pg_type.dat` (parse analysis coerces literals through them, `array_in` calls the element type's);
+- `operator`: the function behind every operator in `pg_operator.dat`;
+- `support`: the btree and hash support functions in `pg_amproc.dat` (comparison, hashing, sort
+  support);
+- `tablesample`: the TABLESAMPLE handlers, which parse analysis calls;
+- `F_`: every builtin spanner_pg's own C++ names by its `F_` constant (the evaluators'
+  `CheckedOidFunctionCall*`, the translator's constants), and the ones PostgreSQL's sources call
+  through `FunctionCall*`/`fmgr_info*` by constant.
+
+The rest stay declared in `fmgroids.h` and `fmgrprotos.h`, so everything compiles unchanged, but
+nothing references them and the linker drops them with whatever only they reach: the stripped
+darwin shim is 4.4 MB smaller (44.6 to 40.2 MB, 15.1 to 13.5 MB gzipped), PostgreSQL's server code
+2.9 to 1.0 MB and the bootstrap catalog's data 3.8 to 2.3 MB. None of the cut builtins is reachable
+from SQL: the translator rejects a function or type the catalog doesn't map ("Postgres function
+txid_current() is not supported", UNIMPLEMENTED) before fmgr sees it, as it did before. A call by
+OID to one fails cleanly with NOT_FOUND "Unknown function or function is not a built-in"
+(`builtins_linked_out_are_a_clean_error` in `crates/googlesql-sys/tests/pg.rs`, `PgFmgr` in
+`shim/pg_test.cc`).
+
+What is left of the server code (about 1 MB) is called directly from the parser and `utils`, not
+through fmgr; removing it would take stubs in PostgreSQL's sources. Of the bootstrap catalog's
+textproto data only `pg_proc` is used (`bootstrap_catalog_textproto.h`), so `gen_catalog_info.pl`
+writes the other catalogs' textproto to `/dev/null`.
+
+After an emulator bump, build once and regenerate the list (`python3 pg/fmgr_builtins.py`;
+`--check` only compares). It reads the patched emulator sources and the generated `fmgroids.h`
+and `codegen/pg_proc.dat` from the Bazel output, so build first.
 
 ## Known gaps
 

@@ -1,0 +1,15 @@
+{"name":"ddl/schema/add_column_then_read","status":"pass"}
+{"name":"ddl/schema/add_then_drop_index","status":"pass"}
+{"name":"ddl/schema/ddl_on_empty_database","status":"pass"}
+{"name":"ddl/schema/drop_column_then_read","status":"pass"}
+{"name":"ddl/schema/not_null_on_column_with_nulls","status":"pass"}
+{"name":"ddl/schema/schema_print_canonical","status":"pass"}
+{"name":"ddl/schema/schema_print_change_stream","status":"pass"}
+{"name":"ddl/schema/schema_print_fk_check","status":"pass"}
+{"name":"ddl/schema/schema_print_generated_and_default","status":"pass"}
+{"name":"ddl/schema/schema_print_interleave","status":"pass"}
+{"name":"ddl/schema/schema_print_row_deletion_policy","status":"pass"}
+{"name":"ddl/schema/schema_print_search_index","status":"pass"}
+{"name":"ddl/schema/schema_print_view_and_sequence","status":"pass"}
+{"name":"ddl/schema/shrink_string_with_long_data","status":"pass"}
+{"name":"ddl/schema/unique_index_on_duplicate_data","status":"pass"}

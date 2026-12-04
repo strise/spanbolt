@@ -1,0 +1,4 @@
+{"name":"values/bool/false","status":"pass"}
+{"name":"values/bool/null","status":"pass"}
+{"name":"values/bool/string_into_bool","status":"pass"}
+{"name":"values/bool/true","status":"pass"}

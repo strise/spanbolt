@@ -1,0 +1,6 @@
+{"name":"pg/oid_param_wrap/above_two_to_the_32_cast","status":"pass"}
+{"name":"pg/oid_param_wrap/array","status":"pass"}
+{"name":"pg/oid_param_wrap/int64_min","status":"pass"}
+{"name":"pg/oid_param_wrap/minus_one","status":"pass"}
+{"name":"pg/oid_param_wrap/minus_three_cast","status":"pass"}
+{"name":"pg/oid_param_wrap/two_to_the_32","status":"pass"}

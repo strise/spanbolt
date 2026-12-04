@@ -1,0 +1,5 @@
+{"name":"ddl/view_dependencies/drop_view_leaf_control","status":"pass"}
+{"name":"ddl/view_dependencies/drop_view_used_by_view","status":"pass"}
+{"name":"ddl/view_dependencies/replace_view_adds_column_control","status":"pass"}
+{"name":"ddl/view_dependencies/replace_view_changes_used_column_type","status":"pass"}
+{"name":"ddl/view_dependencies/replace_view_drops_used_column","status":"pass"}

@@ -1,0 +1,12 @@
+{"name":"read/filtered_index/information_schema","status":"pass"}
+{"name":"read/filtered_index/information_schema_columns","status":"pass"}
+{"name":"read/filtered_index/query_force_index_check_disabled","status":"pass"}
+{"name":"read/filtered_index/query_force_index_is_not_null","status":"pass"}
+{"name":"read/filtered_index/query_force_index_no_filter","status":"pass"}
+{"name":"read/filtered_index/query_no_hint_keeps_null_filter_rows","status":"pass"}
+{"name":"read/filtered_index/query_no_hint_null_key","status":"pass"}
+{"name":"read/filtered_index/read_all","status":"pass"}
+{"name":"read/filtered_index/read_null_key_kept","status":"pass"}
+{"name":"read/filtered_index/read_point","status":"pass"}
+{"name":"read/filtered_index/read_point_null_filter_row","status":"pass"}
+{"name":"read/filtered_index/update_into_and_out_of_filter","status":"pass"}

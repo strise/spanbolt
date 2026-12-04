@@ -1,0 +1,349 @@
+# Errors raised inside the pg.* functions (#230), most of them PostgreSQL ereports: each must come
+# back with the emulator's status code and message.
+dialect: postgresql
+tags: pg-functions
+schema:
+  CREATE TABLE e (
+    id bigint NOT NULL,
+    a numeric,
+    t text,
+    j jsonb,
+    PRIMARY KEY (id)
+  )
+insert e cols=id,a,t,j:
+  [1, "0", "abc", "{\"k\": [1, 2]}"]
+
+case division_by_zero
+query:
+  SELECT 1::numeric / a AS q FROM e
+expect:
+  error: OUT_OF_RANGE
+  message: [ERROR] division by zero
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Attempting to divide by 0.
+query:
+  SELECT mod(5::numeric, a) AS m FROM e
+expect:
+  error: OUT_OF_RANGE
+  message: [ERROR] division by zero
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Attempting to mod by 0.
+query:
+  SELECT 1::numeric / 0.0 AS q
+expect:
+  error: OUT_OF_RANGE
+  message: [ERROR] division by zero
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Attempting to divide by 0.
+query:
+  SELECT interval '1 day' / 0 AS q
+expect:
+  error: OUT_OF_RANGE
+  message: [ERROR] division by zero
+expect@spanner:
+  same
+
+case numeric_cast_errors
+query:
+  SELECT 999.995::numeric(5,2) AS a
+expect:
+  error: OUT_OF_RANGE
+  message: [ERROR] numeric field overflow Detail: A field with precision 5, scale 2 must round to an absolute value less than 10^3.
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: A field with precision 5, scale 2 must round to an absolute value less than 10^3
+query:
+  SELECT 12345::numeric(4,0) AS a
+expect:
+  error: OUT_OF_RANGE
+  message: [ERROR] numeric field overflow Detail: A field with precision 4, scale 0 must round to an absolute value less than 10^4.
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: A field with precision 4, scale 0 must round to an absolute value less than 10^4
+query:
+  SELECT 9223372036854775808::numeric::bigint AS a
+expect:
+  error: OUT_OF_RANGE
+  message: [ERROR] bigint out of range
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Cannot cast to INT64 from 9223372036854775808
+query:
+  SELECT 'NaN'::numeric::bigint AS a
+expect:
+  error: OUT_OF_RANGE
+  message: [ERROR] cannot convert NaN to bigint
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Cannot cast from NaN
+query:
+  SELECT t::numeric AS n FROM e
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid input syntax for type numeric: "abc"
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: invalidCharacter a found in abc
+query:
+  SELECT '1.2.3'::numeric AS n
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid input syntax for type numeric: "1.2.3"
+expect@spanner:
+  same
+query:
+  SELECT 1e131072::numeric AS a
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] value overflows numeric format
+expect@spanner:
+  same
+
+case jsonb_cast_errors
+query:
+  SELECT '{"a": }'::jsonb AS j
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid input syntax for type json Detail: Expected JSON value, but found "}". Context Message: JSON data, line 1: {"a": }
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid input syntax for type json\nDetail: Expected JSON value, but found \"}\".\nContext Message: JSON data, line 1: {\"a\": }
+query:
+  SELECT t::jsonb AS j FROM e
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing user input JSON : [json.exception.parse_error.101] parse error at line 1, column 1: syntax error while parsing value - invalid literal; last read: 'a'
+expect@spanner:
+  same
+query:
+  SELECT ('"x"'::jsonb)::bigint AS a
+expect:
+  error: INVALID_ARGUMENT
+  message: cannot cast jsonb string to type bigint
+expect@spanner:
+  same
+query:
+  SELECT ('9223372036854775808'::jsonb)::bigint AS a
+expect:
+  error: OUT_OF_RANGE
+  message: bigint out of range
+expect@spanner:
+  same
+query:
+  SELECT ('true'::jsonb)::float8 AS a
+expect:
+  error: INVALID_ARGUMENT
+  message: cannot cast jsonb boolean to type double precision
+expect@spanner:
+  same
+
+case jsonb_function_errors
+query:
+  SELECT k FROM e, jsonb_object_keys(j -> 'k') AS k
+expect:
+  error: INVALID_ARGUMENT
+  message: cannot call jsonb_object_keys on an array
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: cannot call jsonb_object_keys on an array
+query:
+  SELECT x FROM jsonb_array_elements('{"a": 1}'::jsonb) AS x
+expect:
+  error: INVALID_ARGUMENT
+  message: GetSerializedArrayElements can only be called on a JSONB array
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot extract elements from an object.
+query:
+  SELECT jsonb_set(j, '{k,a}', '1') AS s FROM e
+expect:
+  error: INVALID_ARGUMENT
+  message: path element at position 2 is not an integer: "a"
+expect@spanner:
+  same
+query:
+  SELECT jsonb_set_lax(j, '{k}', NULL, true, 'bogus') AS s FROM e
+expect:
+  error: INVALID_ARGUMENT
+  message: null_value_treatment must be "delete_key", "return_target", "use_json_null", or "raise_exception"
+expect@spanner:
+  same
+query:
+  SELECT jsonb_set_lax(j, '{k}', NULL, true, 'raise_exception') AS s FROM e
+expect:
+  error: INVALID_ARGUMENT
+  message: JSON value must not be null
+expect@spanner:
+  same
+query:
+  SELECT '1'::jsonb - 'a' AS s
+expect:
+  error: INVALID_ARGUMENT
+  message: cannot delete from scalar
+expect@spanner:
+  same
+query:
+  SELECT jsonb_build_object(NULL::text, 1) AS s
+expect:
+  error: INVALID_ARGUMENT
+  message: JSONB key must not be null
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: JSON key must not be null
+
+case invalid_regex
+query:
+  SELECT 'abc' ~ '(' AS a
+expect:
+  error: OUT_OF_RANGE
+  message: Cannot parse regular expression: missing ): (
+expect@spanner:
+  same
+query:
+  SELECT 'abc' !~ '(' AS a
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid regular expression: parentheses () not balanced
+expect@spanner:
+  same
+query:
+  SELECT regexp_match('abc', 'a{2,1}') AS a
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid regular expression: invalid repetition count(s)
+expect@spanner:
+  same
+query:
+  SELECT regexp_split_to_array('abc', '[z-a]') AS a
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid regular expression: invalid character range
+expect@spanner:
+  same
+query:
+  SELECT regexp_match('abc', 'b', 'z') AS a
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid regular expression option: "z"
+expect@spanner:
+  same
+query:
+  SELECT regexp_match('a1b22', '[a-z](\d+)', 'g') AS a
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] regexp_match() does not support the "global" option Hint: Use the regexp_matches function instead.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: [ERROR] regexp_match() does not support the \"global\" option\nHint: Use the regexp_matches function instead.
+
+case formatting_errors
+query:
+  SELECT to_number(t, '999') AS n FROM e
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid input syntax for type numeric: " "
+expect@spanner:
+  same
+query:
+  SELECT to_number('12', 'EEEE9') AS n
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] "EEEE" must be the last pattern used
+expect@spanner:
+  same
+query:
+  SELECT to_char(1::numeric, '9.9.9') AS a
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] multiple decimal points
+expect@spanner:
+  same
+query:
+  SELECT to_date('2024-13-01', 'YYYY-MM-DD') AS d
+expect:
+  error: INVALID_ARGUMENT
+  message: Date is out of supported range
+expect@spanner:
+  same
+query:
+  SELECT to_date('Feb 30 2023', 'Mon DD YYYY') AS d
+expect:
+  error: INVALID_ARGUMENT
+  message: Date is out of supported range
+expect@spanner:
+  same
+query:
+  SELECT to_timestamp('2024-01-15 25:00', 'YYYY-MM-DD HH24:MI') AS ts
+expect:
+  error: INVALID_ARGUMENT
+  message: Timestamp is out of supported range
+expect@spanner:
+  same
+
+case datetime_errors
+query:
+  SELECT 'not a time'::timestamptz AS ts
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid input syntax for type timestamp with time zone: "not a time"
+expect@spanner:
+  same
+query:
+  SELECT '2023-02-29'::date AS d
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] date/time field value out of range: "2023-02-29"
+expect@spanner:
+  same
+query:
+  SELECT '1 fortnight'::interval AS i
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid input syntax for type interval: "1 fortnight"
+expect@spanner:
+  same
+query:
+  SELECT '0001-01-01'::date - 1 AS d
+expect:
+  error: INVALID_ARGUMENT
+  message: Date is out of supported range
+expect@spanner:
+  same
+query:
+  SELECT 'epoch'::timestamptz AS ts
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] epoch is not supported
+expect@spanner:
+  same
+query:
+  SELECT 'infinity'::timestamptz AS ts
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] infinity and -infinity are not supported
+expect@spanner:
+  same
+query:
+  SELECT '2024-01-15 10:30:00 PST'::timestamptz AS ts
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid input syntax for type timestamp with time zone: "2024-01-15 10:30:00 PST"
+expect@spanner:
+  same
+query:
+  SELECT date_trunc('bogus', '2024-02-29 13:05:09+00'::timestamptz) AS ts
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] unit "bogus" not recognized for type timestamp with time zone
+expect@spanner:
+  same
+query:
+  SELECT extract(bogus FROM '2024-02-29 13:05:09+00'::timestamptz) AS n
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] unit "bogus" not recognized for type timestamp with time zone
+expect@spanner:
+  same

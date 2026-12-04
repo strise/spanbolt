@@ -1,0 +1,13 @@
+{"name":"ddl/graph_dependencies/alter_edge_key_column_type","status":"pass"}
+{"name":"ddl/graph_dependencies/alter_property_column_type","status":"pass"}
+{"name":"ddl/graph_dependencies/drop_all_columns_column","status":"pass"}
+{"name":"ddl/graph_dependencies/drop_edge_key_column","status":"pass"}
+{"name":"ddl/graph_dependencies/drop_edge_table","status":"pass"}
+{"name":"ddl/graph_dependencies/drop_graphs_then_table","status":"pass"}
+{"name":"ddl/graph_dependencies/drop_node_table","status":"pass"}
+{"name":"ddl/graph_dependencies/drop_property_column","status":"pass"}
+{"name":"ddl/graph_dependencies/drop_unused_column","status":"pass"}
+{"name":"ddl/graph_dependencies/drop_view","status":"pass"}
+{"name":"ddl/graph_dependencies/replace_view_changing_a_property_type","status":"pass"}
+{"name":"ddl/graph_dependencies/replace_view_keeping_the_properties","status":"pass"}
+{"name":"ddl/graph_dependencies/replace_view_without_a_property","status":"pass"}

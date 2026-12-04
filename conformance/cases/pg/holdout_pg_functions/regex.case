@@ -1,0 +1,116 @@
+# PostgreSQL regular expressions (#230). pg.regexp_match, pg.regexp_split_to_array and `!~`
+# (pg.textregexne) run PostgreSQL's ARE engine; `~` (regexp_contains) and regexp_replace map to
+# the GoogleSQL (RE2) functions on the emulator.
+dialect: postgresql
+tags: pg-functions
+schema:
+  CREATE TABLE words (
+    id bigint NOT NULL,
+    s text,
+    PRIMARY KEY (id)
+  )
+insert words cols=id,s:
+  [1, "foobarbequebaz"]
+  [2, "Hello World  foo"]
+  [3, "abc123def4567"]
+  [4, "aaa-bbb"]
+  [5, ""]
+  [6, null]
+
+case regexp_match
+query:
+  SELECT id, regexp_match(s, '(bar)(beque)') AS a, regexp_match(s, '\d+') AS b,
+    regexp_match(s, '^(\w)(\w)') AS c FROM words ORDER BY id
+expect:
+  columns: id INT64, a ARRAY<STRING>, b ARRAY<STRING>, c ARRAY<STRING>
+  ["1",["bar","beque"],null,["f","o"]]
+  ["2",null,null,["H","e"]]
+  ["3",null,["123"],["a","b"]]
+  ["4",null,null,["a","a"]]
+  ["5",null,null,null]
+  ["6",null,null,null]
+expect@spanner:
+  same
+query:
+  SELECT regexp_match('HELLO hello', 'h(e)llo', 'i') AS a, regexp_match('abc', 'x') AS b,
+    regexp_match('foo bar', '(x)?(bar)') AS c, regexp_match('a1b22', '[a-z](\d+)') AS d
+expect:
+  columns: a ARRAY<STRING>, b ARRAY<STRING>, c ARRAY<STRING>, d ARRAY<STRING>
+  [["E"],null,[null,"bar"],["1"]]
+expect@spanner:
+  same
+
+case regexp_match_are_syntax
+query:
+  SELECT regexp_match('abcabc', '(abc)\1') AS a, regexp_match('foo bar', '\mbar\M') AS b,
+    regexp_match('x1', '[[:alpha:]][[:digit:]]') AS c, regexp_match('a.b', '***=.') AS d,
+    regexp_match('ABC', '(?i)abc') AS e, regexp_match('aaaa', 'a{2,3}?') AS f, regexp_match('ab', '(?:a)(b)') AS g
+expect:
+  columns: a ARRAY<STRING>, b ARRAY<STRING>, c ARRAY<STRING>, d ARRAY<STRING>, e ARRAY<STRING>, f ARRAY<STRING>, g ARRAY<STRING>
+  [["abc"],["bar"],["x1"],["."],["ABC"],["aa"],["b"]]
+expect@spanner:
+  same
+
+case regexp_split_to_array
+query:
+  SELECT id, regexp_split_to_array(s, '\s+') AS a, regexp_split_to_array(s, '[0-9]+') AS b FROM words ORDER BY id
+expect:
+  columns: id INT64, a ARRAY<STRING>, b ARRAY<STRING>
+  ["1",["foobarbequebaz"],["foobarbequebaz"]]
+  ["2",["Hello","World","foo"],["Hello World  foo"]]
+  ["3",["abc123def4567"],["abc","def",""]]
+  ["4",["aaa-bbb"],["aaa-bbb"]]
+  ["5",[""],[""]]
+  ["6",null,null]
+expect@spanner:
+  same
+query:
+  SELECT regexp_split_to_array('hello', '') AS a, regexp_split_to_array('aXbxc', 'x', 'i') AS b,
+    regexp_split_to_array(',a,,b,', ',') AS c, regexp_split_to_array('abcabcXabc', '(abc)\1') AS d
+expect:
+  columns: a ARRAY<STRING>, b ARRAY<STRING>, c ARRAY<STRING>, d ARRAY<STRING>
+  [["h","e","l","l","o"],["a","b","c"],["","a","","b",""],["","Xabc"]]
+expect@spanner:
+  same
+
+case regexp_replace
+query:
+  SELECT id, regexp_replace(s, '[aeiou]', '_') AS a, regexp_replace(s, '(\w+) (\w+)', '\2 \1') AS b FROM words ORDER BY id
+expect:
+  columns: id INT64, a STRING, b STRING
+  ["1","f__b_rb_q__b_z","foobarbequebaz"]
+  ["2","H_ll_ W_rld  f__","World Hello  foo"]
+  ["3","_bc123d_f4567","abc123def4567"]
+  ["4","___-bbb","aaa-bbb"]
+  ["5","",""]
+  ["6",null,null]
+expect@spanner:
+  same
+query:
+  SELECT regexp_replace('Thomas', '.[mN]a.', 'M') AS a, regexp_replace('aaa', 'a+$', 'b') AS b
+expect:
+  columns: a STRING, b STRING
+  ["ThM","b"]
+expect@spanner:
+  same
+
+case regex_match_operators
+query:
+  SELECT id, s ~ '^[a-z]+$' AS a, s !~ '\d' AS b, s ~ 'o{2}' AS c, s !~ '(o)\1' AS d, NOT (s ~ 'W') AS e FROM words ORDER BY id
+expect:
+  columns: id INT64, a BOOL, b BOOL, c BOOL, d BOOL, e BOOL
+  ["1",true,true,true,false,true]
+  ["2",false,true,true,false,false]
+  ["3",false,false,false,true,true]
+  ["4",false,true,false,true,true]
+  ["5",false,true,false,true,true]
+  ["6",null,null,null,null,null]
+expect@spanner:
+  same
+query:
+  SELECT 'abcabc' !~ '(abc)\1' AS a, 'foo bar' !~ '\mbar\M' AS b, 'x1' !~ '[[:alpha:]][[:digit:]]' AS c
+expect:
+  columns: a BOOL, b BOOL, c BOOL
+  [false,false,false]
+expect@spanner:
+  same

@@ -1,0 +1,4 @@
+{"name":"pg/holdout_pg_ddl/sequences/create_alter_drop_sequence","status":"pass"}
+{"name":"pg/holdout_pg_ddl/sequences/identity_columns","status":"pass"}
+{"name":"pg/holdout_pg_ddl/sequences/sequence_default_column","status":"pass"}
+{"name":"pg/holdout_pg_ddl/sequences/sequence_errors","status":"pass"}

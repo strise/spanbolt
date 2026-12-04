@@ -1,0 +1,5 @@
+{"name":"pg/spanner_sys/column_counts","status":"pass"}
+{"name":"pg/spanner_sys/columns","status":"pass"}
+{"name":"pg/spanner_sys/columns_of_one_view","status":"pass"}
+{"name":"pg/spanner_sys/tables","status":"pass"}
+{"name":"pg/spanner_sys/tables_not_in_pg_class","status":"pass"}

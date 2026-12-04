@@ -1,0 +1,3 @@
+{"name":"ddl/change_stream_rename/rename_swap","status":"pass"}
+{"name":"ddl/change_stream_rename/rename_to","status":"pass"}
+{"name":"ddl/change_stream_rename/rename_with_synonym","status":"pass"}

@@ -1,0 +1,4 @@
+{"name":"sql/struct_lambdas/constructor","status":"pass"}
+{"name":"sql/struct_lambdas/field_read","status":"pass"}
+{"name":"sql/struct_lambdas/field_read_twice","status":"pass"}
+{"name":"sql/struct_lambdas/nullable","status":"pass"}

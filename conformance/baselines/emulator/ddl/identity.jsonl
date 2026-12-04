@@ -1,0 +1,4 @@
+{"name":"ddl/identity/identity_float_add_column","status":"pass"}
+{"name":"ddl/identity/identity_int64_ok","status":"pass"}
+{"name":"ddl/identity/identity_string_key","status":"pass"}
+{"name":"ddl/identity/identity_timestamp_column","status":"pass"}

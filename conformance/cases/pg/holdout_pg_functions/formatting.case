@@ -1,0 +1,141 @@
+# PostgreSQL formatting and parsing (#230): pg.to_char (bigint, numeric, float8, real,
+# timestamptz, interval), pg.to_number, pg.to_date and pg.to_timestamp (formatting.c), and
+# to_timestamp(bigint). Spanner's default time zone is America/Los_Angeles.
+dialect: postgresql
+tags: pg-functions
+schema:
+  CREATE TABLE fmt (
+    id bigint NOT NULL,
+    i bigint,
+    a numeric,
+    f float8,
+    ts timestamptz,
+    PRIMARY KEY (id)
+  )
+insert fmt cols=id,i,a,f,ts:
+  [1, 1234567, "1234.5678", 0.000123, "2024-02-29T13:05:09.123456Z"]
+  [2, -42, "-0.5", -98765.4321, "1999-12-31T23:59:59Z"]
+  [3, 0, "NaN", 1e20, "2024-07-04T00:00:00Z"]
+
+case to_char_int
+query:
+  SELECT id, to_char(i, '9,999,999') AS a, to_char(i, 'FM999999999') AS b, to_char(i, 'S0000000') AS c,
+    to_char(i, '99') AS d, to_char(i, 'RN') AS e FROM fmt ORDER BY id
+expect:
+  columns: id INT64, a STRING, b STRING, c STRING, d STRING, e STRING
+  ["1"," 1,234,567","1234567","+1234567"," ##","###############"]
+  ["2","       -42","-42","-0000042","-42","###############"]
+  ["3","         0","0","+0000000","  0","###############"]
+expect@spanner:
+  same
+query:
+  SELECT to_char(1994, 'RN') AS a, to_char(123, 'EEEE') AS b, to_char(5, '9th') AS c, to_char(485, '999MI') AS d
+expect:
+  columns: a STRING, b STRING, c STRING, d STRING
+  ["        MCMXCIV"," 1e+02"," 5th","485 "]
+expect@spanner:
+  same
+
+case to_char_numeric
+query:
+  SELECT id, to_char(a, '99999.99') AS a, to_char(a, 'FM9999.000') AS b, to_char(a, '0000.0PR') AS c,
+    to_char(a, 'L9G999D99') AS d, to_char(a, '9.99EEEE') AS e FROM fmt ORDER BY id
+expect:
+  columns: id INT64, a STRING, b STRING, c STRING, d STRING, e STRING
+  ["1","  1234.57","1234.568"," 1234.6 ","  1,234.57"," 1.23e+03"]
+  ["2","     -.50","-.500","<0000.5>","      -.50","-5.00e-01"]
+  ["3","   NaN","NaN"," 0NaN","    NaN"," #.######"]
+expect@spanner:
+  columns: id INT64, a STRING, b STRING, c STRING, d STRING, e STRING
+  ["1","  1234.57","1234.568"," 1234.6 ","$ 1,234.57"," 1.23e+03"]
+  ["2","     -.50","-.500","<0000.5>","$     -.50","-5.00e-01"]
+  ["3","   NaN","NaN"," 0NaN","$   NaN"," #.######"]
+query:
+  SELECT to_char(1234.5::numeric, '9999') AS a, to_char(0.005::numeric, '0.99') AS b, to_char(-0.005::numeric, 'FM0.00') AS c
+expect:
+  columns: a STRING, b STRING, c STRING
+  [" 1235"," 0.01","-0.01"]
+expect@spanner:
+  same
+
+case to_char_float
+query:
+  SELECT id, to_char(f, '999999.9999') AS a, to_char(f, '9.999EEEE') AS b, to_char(f, 'FM999990.00') AS c
+  FROM fmt ORDER BY id
+expect:
+  columns: id INT64, a STRING, b STRING, c STRING
+  ["1","       .0001"," 1.230e-04","0.00"]
+  ["2"," -98765.4321","-9.877e+04","-98765.43"]
+  ["3"," ######."," 1.000e+20","######."]
+expect@spanner:
+  same
+query:
+  SELECT to_char(2.5::real, '9.9') AS a, to_char(125.8::float8, '999') AS b, to_char(-0.1::float8, 'FM0.9') AS c
+expect:
+  columns: a STRING, b STRING, c STRING
+  [" 2.5"," 126","-0.1"]
+expect@spanner:
+  same
+
+case to_char_datetime
+query:
+  SELECT id, to_char(ts, 'YYYY-MM-DD HH24:MI:SS.US') AS a, to_char(ts, 'Day, DD Month YYYY') AS b,
+    to_char(ts, 'FMDay FMMonth DDth IYYY-IW Q') AS c, to_char(ts, 'HH12:MI AM TZ OF') AS d
+  FROM fmt ORDER BY id
+expect:
+  columns: id INT64, a STRING, b STRING, c STRING, d STRING
+  ["1","2024-02-29 05:05:09.123456","Thursday , 29 February  2024","Thursday February 29th 2024-09 1","05:05 AM PST -08"]
+  ["2","1999-12-31 15:59:59.000000","Friday   , 31 December  1999","Friday December 31st 1999-52 4","03:59 PM PST -08"]
+  ["3","2024-07-03 17:00:00.000000","Wednesday, 03 July      2024","Wednesday July 03rd 2024-27 3","05:00 PM PDT -07"]
+expect@spanner:
+  same
+query:
+  SELECT to_char(interval '1 day 02:03:04.5', 'DD HH24:MI:SS.MS') AS a,
+    to_char(interval '15 months', 'YYYY MM') AS b, to_char(interval '-3 hours', 'HH24') AS c
+expect:
+  columns: a STRING, b STRING, c STRING
+  ["01 02:03:04.500","0001 03","-03"]
+expect@spanner:
+  same
+
+case to_number_formats
+query:
+  SELECT to_number('12,454.8-', '99G999D9S') AS a, to_number('$1,234.56', 'L9,999.99') AS b,
+    to_number('  -00042', '99999') AS c, to_number('<123>', '999PR') AS d, to_number('12345', '99') AS e,
+    to_number('1.235', '9.99') AS f
+expect:
+  columns: a PG_NUMERIC, b PG_NUMERIC, c PG_NUMERIC, d PG_NUMERIC, e PG_NUMERIC, f PG_NUMERIC
+  ["-12454.8","1234.56","-4","-123","12","1.23"]
+expect@spanner:
+  same
+
+case to_date_formats
+query:
+  SELECT to_date('05 Dec 2000', 'DD Mon YYYY') AS a, to_date('2024-02-29', 'YYYY-MM-DD') AS b,
+    to_date('20240115', 'YYYYMMDD') AS c, to_date('2024 060', 'YYYY DDD') AS d,
+    to_date('2024', 'YYYY YYYY') AS e
+expect:
+  columns: a DATE, b DATE, c DATE, d DATE, e DATE
+  ["2000-12-05","2024-02-29","2024-01-15","2024-02-29","2024-01-01"]
+expect@spanner:
+  same
+
+case to_timestamp_formats
+query:
+  SELECT to_timestamp('2024-01-15 10:30:45', 'YYYY-MM-DD HH24:MI:SS') AS a,
+    to_timestamp('2024-03-10 02:30:00', 'YYYY-MM-DD HH24:MI:SS') AS b,
+    to_timestamp('15/01/2024 10:30 PM +02', 'DD/MM/YYYY HH12:MI AM TZH') AS c,
+    to_timestamp('2024-07-01 12:00:00.123456', 'YYYY-MM-DD HH24:MI:SS.US') AS d,
+    to_timestamp('2024-01-15', 'YYYY-MM-DD HH24') AS e
+expect:
+  columns: a TIMESTAMP, b TIMESTAMP, c TIMESTAMP, d TIMESTAMP, e TIMESTAMP
+  ["2024-01-15T18:30:45Z","2024-03-10T10:30:00Z","2024-01-15T20:30:00Z","2024-07-01T19:00:00.123456Z","2024-01-15T08:00:00Z"]
+expect@spanner:
+  same
+query:
+  SELECT to_timestamp(1700000000) AS a, to_timestamp(0) AS b, to_timestamp(-86400) AS c
+expect:
+  columns: a TIMESTAMP, b TIMESTAMP, c TIMESTAMP
+  ["2023-11-14T22:13:20Z","1970-01-01T00:00:00Z","1969-12-31T00:00:00Z"]
+expect@spanner:
+  same

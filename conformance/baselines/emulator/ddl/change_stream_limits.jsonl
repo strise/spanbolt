@@ -1,0 +1,5 @@
+{"name":"ddl/change_stream_limits/all_then_table","status":"pass"}
+{"name":"ddl/change_stream_limits/alter_set_for","status":"pass"}
+{"name":"ddl/change_stream_limits/columns_then_table","status":"pass"}
+{"name":"ddl/change_stream_limits/four_for_all","status":"pass"}
+{"name":"ddl/change_stream_limits/key_columns_only","status":"pass"}

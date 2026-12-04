@@ -1,0 +1,2 @@
+{"name":"pg/holdout_pg_ddl/change_streams/change_stream_errors","status":"pass"}
+{"name":"pg/holdout_pg_ddl/change_streams/create_alter_drop_change_stream","status":"pass"}

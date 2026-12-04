@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Merge gate. Run in a worktree before handing over, and by the coordinator before merging.
-#   scripts/gate.sh            fmt, clippy, tests, conformance twice: default server vs baseline-prod.json (check --oracle spanner), --emulator-compat vs baseline.json
+#   scripts/gate.sh            fmt, clippy, tests, conformance twice: default server vs conformance/baselines/prod (check --oracle spanner), --emulator-compat vs conformance/baselines/emulator
+#   GATE_UPDATE_BASELINES=1    also write each run's statuses into conformance/baselines/<mode> (regressions still fail the gate)
 #   GATE_EXTRA='<command>'     also run this command last (through the shell); it fails the gate if it fails
 #   GATE_BASE=origin/main      the ref recorded expectations are compared against (default main)
 #   GATE_PORT=24720            port for the conformance servers (one run after the other); default: a free port the OS picks
@@ -84,13 +85,30 @@ run_conformance() { # <label> <baseline> <server flags> -- <check flags>
     fail=1
     return
   fi
-  ./target/release/spanbolt-conformance check --target "127.0.0.1:$port" $cflags --json "$out/conformance-$label.json" > "$out/conformance-$label.txt" 2>&1
+  local update=""
+  [ -n "${GATE_UPDATE_BASELINES:-}" ] && update="--update-baseline"
+  # Exits non-zero on regressions against the baseline, or a baseline not in canonical form.
+  local rc=0
+  ./target/release/spanbolt-conformance check --target "127.0.0.1:$port" $cflags --json "$out/conformance-$label.json" \
+    --baseline "$baseline" $update > "$out/conformance-$label.txt" 2>&1 || rc=$?
   kill "$srv" 2>/dev/null; wait "$srv" 2>/dev/null
-  echo "[$label] $(tail -1 "$out/conformance-$label.txt")"
-  python3 scripts/conformance_compare.py "$baseline" "$out/conformance-$label.json" || fail=1
+  # The TOTAL row, then the comparison with the baseline.
+  sed -n '/^TOTAL /,$p' "$out/conformance-$label.txt" | sed "s/^/[$label] /"
+  if [ $rc -ne 0 ]; then
+    echo "FAILED: [$label] conformance (log: $out/conformance-$label.txt)"
+    fail=1
+  fi
 }
-run_conformance prod conformance/baseline-prod.json "" "--oracle spanner"
-run_conformance emulator conformance/baseline.json "--emulator-compat" ""
+# Baselines live in conformance/baselines/<mode>/, one file per case file (crates/conformance/README.md).
+# The old single-file baselines (conformance/baseline*.json) must not come back through a merge.
+for old in conformance/baseline*.json; do
+  if [ -e "$old" ]; then
+    echo "FAILED: $old is the old baseline layout; regenerate conformance/baselines with GATE_UPDATE_BASELINES=1 and delete it"
+    fail=1
+  fi
+done
+run_conformance prod conformance/baselines/prod "" "--oracle spanner"
+run_conformance emulator conformance/baselines/emulator "--emulator-compat" ""
 
 if [ -n "${GATE_EXTRA:-}" ]; then
   step "extra: $GATE_EXTRA"

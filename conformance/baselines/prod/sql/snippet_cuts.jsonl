@@ -1,0 +1,17 @@
+{"name":"sql/snippet_cuts/far_sentence_end","status":"pass"}
+{"name":"sql/snippet_cuts/punct_0","status":"pass"}
+{"name":"sql/snippet_cuts/punct_1","status":"pass"}
+{"name":"sql/snippet_cuts/punct_2","status":"pass"}
+{"name":"sql/snippet_cuts/punct_3","status":"pass"}
+{"name":"sql/snippet_cuts/punct_4","status":"pass"}
+{"name":"sql/snippet_cuts/punct_5","status":"pass"}
+{"name":"sql/snippet_cuts/punct_6","status":"pass"}
+{"name":"sql/snippet_cuts/punct_7","status":"pass"}
+{"name":"sql/snippet_cuts/repeat_window","status":"pass"}
+{"name":"sql/snippet_cuts/repeat_window2","status":"pass"}
+{"name":"sql/snippet_cuts/repeated","status":"pass"}
+{"name":"sql/snippet_cuts/repeated2","status":"pass"}
+{"name":"sql/snippet_cuts/sentence_end","status":"pass"}
+{"name":"sql/snippet_cuts/sentence_end2","status":"pass"}
+{"name":"sql/snippet_cuts/sentence_end3","status":"pass"}
+{"name":"sql/snippet_cuts/window","status":"pass"}

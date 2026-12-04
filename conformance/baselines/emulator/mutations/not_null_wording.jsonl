@@ -1,0 +1,16 @@
+{"name":"mutations/not_null_wording/batch_insert_null","status":"pass"}
+{"name":"mutations/not_null_wording/dml_insert_missing","status":"pass"}
+{"name":"mutations/not_null_wording/dml_insert_null","status":"pass"}
+{"name":"mutations/not_null_wording/dml_update_null","status":"pass"}
+{"name":"mutations/not_null_wording/dml_update_null_in_txn","status":"pass"}
+{"name":"mutations/not_null_wording/insert_missing_one","status":"pass"}
+{"name":"mutations/not_null_wording/insert_missing_two","status":"pass"}
+{"name":"mutations/not_null_wording/insert_missing_with_nullable","status":"pass"}
+{"name":"mutations/not_null_wording/insert_null","status":"pass"}
+{"name":"mutations/not_null_wording/insert_or_update_existing_null_all_columns","status":"pass"}
+{"name":"mutations/not_null_wording/insert_or_update_existing_partial","status":"pass"}
+{"name":"mutations/not_null_wording/insert_or_update_missing_new_row","status":"pass"}
+{"name":"mutations/not_null_wording/insert_or_update_null","status":"pass"}
+{"name":"mutations/not_null_wording/insert_two_nulls","status":"pass"}
+{"name":"mutations/not_null_wording/replace_missing","status":"pass"}
+{"name":"mutations/not_null_wording/update_null","status":"pass"}

@@ -1,0 +1,4 @@
+{"name":"mutations/generated_function_names/evaluated_after_the_column_it_reads","status":"pass"}
+{"name":"mutations/generated_function_names/evaluated_after_the_column_it_reads_dml","status":"pass"}
+{"name":"mutations/generated_function_names/generated_key_needs_only_its_inputs","status":"pass"}
+{"name":"mutations/generated_function_names/generated_key_needs_only_its_inputs_dml","status":"pass"}

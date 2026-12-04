@@ -1,0 +1,6 @@
+{"name":"pg/holdout_pg_functions/casts/jsonb_to_scalars","status":"pass"}
+{"name":"pg/holdout_pg_functions/casts/numeric_to_other","status":"pass"}
+{"name":"pg/holdout_pg_functions/casts/oid_casts","status":"pass"}
+{"name":"pg/holdout_pg_functions/casts/other_to_numeric","status":"pass"}
+{"name":"pg/holdout_pg_functions/casts/text_to_jsonb_normalisation","status":"pass"}
+{"name":"pg/holdout_pg_functions/casts/text_to_numeric_and_typmod","status":"pass"}

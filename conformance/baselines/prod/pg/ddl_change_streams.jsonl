@@ -1,0 +1,4 @@
+{"name":"pg/ddl_change_streams/alter_and_drop","status":"pass"}
+{"name":"pg/ddl_change_streams/bad_option","status":"pass"}
+{"name":"pg/ddl_change_streams/create_for_tables_with_options","status":"pass"}
+{"name":"pg/ddl_change_streams/unknown_table","status":"pass"}

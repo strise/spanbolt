@@ -1,0 +1,10 @@
+{"name":"values/timestamp/bad_month","status":"pass"}
+{"name":"values/timestamp/commit_ts_not_allowed","status":"pass"}
+{"name":"values/timestamp/lowercase_t","status":"pass"}
+{"name":"values/timestamp/max","status":"pass"}
+{"name":"values/timestamp/millis","status":"pass"}
+{"name":"values/timestamp/min","status":"pass"}
+{"name":"values/timestamp/nanos","status":"pass"}
+{"name":"values/timestamp/no_zone","status":"pass"}
+{"name":"values/timestamp/offset","status":"pass"}
+{"name":"values/timestamp/ten_fraction_digits","status":"pass"}

@@ -1,0 +1,11 @@
+{"name":"sql/information_schema/column_options","status":"pass"}
+{"name":"sql/information_schema/columns","status":"pass"}
+{"name":"sql/information_schema/database_options","status":"pass"}
+{"name":"sql/information_schema/index_columns","status":"pass"}
+{"name":"sql/information_schema/index_count_precondition","status":"pass"}
+{"name":"sql/information_schema/indexes","status":"pass"}
+{"name":"sql/information_schema/info_schema_in_rw_txn","status":"pass"}
+{"name":"sql/information_schema/key_columns_via_constraints","status":"pass"}
+{"name":"sql/information_schema/schemata","status":"pass"}
+{"name":"sql/information_schema/tables","status":"pass"}
+{"name":"sql/information_schema/union_tables_and_indexes","status":"pass"}

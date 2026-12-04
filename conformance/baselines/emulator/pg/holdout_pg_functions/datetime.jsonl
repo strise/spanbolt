@@ -1,0 +1,6 @@
+{"name":"pg/holdout_pg_functions/datetime/date_arithmetic","status":"pass"}
+{"name":"pg/holdout_pg_functions/datetime/date_trunc_and_bin","status":"pass"}
+{"name":"pg/holdout_pg_functions/datetime/extract_date","status":"pass"}
+{"name":"pg/holdout_pg_functions/datetime/extract_timestamptz","status":"pass"}
+{"name":"pg/holdout_pg_functions/datetime/text_to_datetime","status":"pass"}
+{"name":"pg/holdout_pg_functions/datetime/timestamptz_interval_arithmetic","status":"pass"}

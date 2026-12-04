@@ -1,0 +1,5 @@
+{"name":"pg/ddl_interleave_on_delete/create_table","status":"pass"}
+{"name":"pg/ddl_interleave_on_delete/set_interleave_no_action_on_implicit","status":"pass"}
+{"name":"pg/ddl_interleave_on_delete/set_interleave_without_on_delete","status":"pass"}
+{"name":"pg/ddl_interleave_on_delete/set_on_delete_cascade_then_no_action","status":"pass"}
+{"name":"pg/ddl_interleave_on_delete/set_on_delete_no_action","status":"pass"}

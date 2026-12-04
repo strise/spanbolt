@@ -1,0 +1,5 @@
+{"name":"sql/struct_returned_twice/array_functions","status":"pass"}
+{"name":"sql/struct_returned_twice/array_slice_alone","status":"pass"}
+{"name":"sql/struct_returned_twice/nested","status":"pass"}
+{"name":"sql/struct_returned_twice/same_column","status":"pass"}
+{"name":"sql/struct_returned_twice/two_calls","status":"pass"}

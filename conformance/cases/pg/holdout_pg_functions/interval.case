@@ -1,0 +1,55 @@
+# PostgreSQL INTERVAL (#230): text to interval and back (pg.cast_to_interval,
+# pg.cast_to_string), interval arithmetic (pg.interval_add/subtract/multiply/divide/unary_minus),
+# pg.justify_hours/days/interval and pg.extract_interval.
+dialect: postgresql
+tags: pg-functions
+
+case interval_text_round_trip
+query:
+  SELECT '1 year 2 mons 3 days 04:05:06.789'::interval::text AS a, 'P1Y2M3DT4H5M6S'::interval::text AS b,
+    '-1 day +02:00'::interval::text AS c, '1.5 hours'::interval::text AS d, '100 minutes'::interval::text AS e,
+    '2 weeks'::interval::text AS f, '0'::interval::text AS g, '@ 1 hour ago'::interval::text AS h
+expect:
+  columns: a STRING, b STRING, c STRING, d STRING, e STRING, f STRING, g STRING, h STRING
+  ["1 year 2 mons 3 days 04:05:06.789","1 year 2 mons 3 days 04:05:06","-1 days +02:00:00","01:30:00","01:40:00","14 days","00:00:00","-01:00:00"]
+expect@spanner:
+  same
+query:
+  SELECT interval '1 year 2 mons 3 days 04:05:06.5' AS a, interval '-36 hours' AS b, interval '0' AS c
+expect:
+  columns: a INTERVAL, b INTERVAL, c INTERVAL
+  ["P1Y2M3DT4H5M6.5S","PT-36H","P0Y"]
+expect@spanner:
+  same
+
+case interval_arithmetic
+query:
+  SELECT (interval '1 day' + interval '2 hours')::text AS a, (interval '1 mon' - interval '1 day')::text AS b,
+    (-interval '1 year 1 hour')::text AS c, (interval '1 day' * 2.5)::text AS d, (interval '1 mon' / 3)::text AS e,
+    (interval '1 hour' * -1.5)::text AS f, (interval '1 day' * 2.5::float8)::text AS g, (interval '10 days' / 4::float8)::text AS h
+expect:
+  columns: a STRING, b STRING, c STRING, d STRING, e STRING, f STRING, g STRING, h STRING
+  ["1 day 02:00:00","1 mon -1 days","-1 years -01:00:00","2 days 12:00:00","10 days","-01:30:00","2 days 12:00:00","2 days 12:00:00"]
+expect@spanner:
+  same
+query:
+  SELECT justify_hours(interval '50 hours')::text AS a, justify_days(interval '35 days')::text AS b,
+    justify_interval(interval '1 mon -1 hour')::text AS c, justify_hours(interval '-27 hours')::text AS d,
+    justify_interval(interval '-1 mon 40 days')::text AS e
+expect:
+  columns: a STRING, b STRING, c STRING, d STRING, e STRING
+  ["2 days 02:00:00","1 mon 5 days","29 days 23:00:00","-1 days -03:00:00","10 days"]
+expect@spanner:
+  same
+
+case extract_interval
+query:
+  SELECT extract(epoch FROM interval '1 day 2 hours') AS a, extract(hour FROM interval '50 hours') AS b,
+    extract(month FROM interval '14 months') AS c, extract(year FROM interval '14 months') AS d,
+    extract(second FROM interval '1 minute 2.5 seconds') AS e, extract(day FROM interval '-3 days') AS f,
+    extract(epoch FROM interval '1 mon') AS g
+expect:
+  columns: a PG_NUMERIC, b PG_NUMERIC, c PG_NUMERIC, d PG_NUMERIC, e PG_NUMERIC, f PG_NUMERIC, g PG_NUMERIC
+  ["93600.000000","50","2","1","2.500000","-3","2592000.000000"]
+expect@spanner:
+  same

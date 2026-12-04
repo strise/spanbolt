@@ -1,0 +1,13 @@
+{"name":"sql/hints/force_index","status":"pass"}
+{"name":"sql/hints/force_index_base_table","status":"pass"}
+{"name":"sql/hints/force_index_non_covering_column","status":"pass"}
+{"name":"sql/hints/force_index_unknown","status":"pass"}
+{"name":"sql/hints/group_by_hint","status":"pass"}
+{"name":"sql/hints/null_filtered_check_disabled","status":"pass"}
+{"name":"sql/hints/null_filtered_equality","status":"pass"}
+{"name":"sql/hints/null_filtered_in_unnest","status":"pass"}
+{"name":"sql/hints/null_filtered_in_unnest_is_not_null","status":"pass"}
+{"name":"sql/hints/null_filtered_with_is_not_null","status":"pass"}
+{"name":"sql/hints/null_filtered_without_filter","status":"pass"}
+{"name":"sql/hints/statement_hint_optimizer","status":"pass"}
+{"name":"sql/hints/unknown_hint","status":"pass"}

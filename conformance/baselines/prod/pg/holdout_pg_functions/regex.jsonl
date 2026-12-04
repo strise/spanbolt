@@ -1,0 +1,5 @@
+{"name":"pg/holdout_pg_functions/regex/regex_match_operators","status":"pass"}
+{"name":"pg/holdout_pg_functions/regex/regexp_match","status":"pass"}
+{"name":"pg/holdout_pg_functions/regex/regexp_match_are_syntax","status":"pass"}
+{"name":"pg/holdout_pg_functions/regex/regexp_replace","status":"pass"}
+{"name":"pg/holdout_pg_functions/regex/regexp_split_to_array","status":"pass"}

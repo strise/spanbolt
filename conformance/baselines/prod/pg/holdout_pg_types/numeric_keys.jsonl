@@ -1,0 +1,2 @@
+{"name":"pg/holdout_pg_types/numeric_keys/numeric_index_key_rejected","status":"pass"}
+{"name":"pg/holdout_pg_types/numeric_keys/numeric_primary_key_rejected","status":"pass"}

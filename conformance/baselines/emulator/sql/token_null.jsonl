@@ -1,0 +1,4 @@
+{"name":"sql/token_null/token_int_error","status":"pass"}
+{"name":"sql/token_null/token_null_generated_column","status":"pass"}
+{"name":"sql/token_null/token_null_select","status":"pass"}
+{"name":"sql/token_null/token_typed_null_debug","status":"pass"}

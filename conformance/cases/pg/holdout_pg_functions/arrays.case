@@ -1,0 +1,71 @@
+# PostgreSQL array functions that map to pg.* (#230): pg.array_length, pg.array_upper,
+# slices (pg.array_slice), @> / <@ / && (pg.array_contains, pg.array_contained,
+# pg.array_overlap) and op ALL (pg.array_all_equal/greater/greater_equal/less/less_equal).
+dialect: postgresql
+tags: pg-functions
+schema:
+  CREATE TABLE arrs (
+    id bigint NOT NULL,
+    xs bigint[],
+    ts text[],
+    PRIMARY KEY (id)
+  )
+insert arrs cols=id,xs,ts:
+  [1, ["1", "2", "3"], ["a", "b"]]
+  [2, [], []]
+  [3, ["5", null, "7"], ["c", null]]
+  [4, null, null]
+
+case array_length_and_slice
+query:
+  SELECT id, array_length(xs, 1) AS l, array_upper(xs, 1) AS u, array_upper(ts, 1) AS ut, array_length(xs, 0) AS l0 FROM arrs ORDER BY id
+expect:
+  columns: id INT64, l INT64, u INT64, ut INT64, l0 INT64
+  ["1","3","3","2",null]
+  ["2",null,null,null,null]
+  ["3","3","3","2",null]
+  ["4",null,null,null,null]
+expect@spanner:
+  same
+query:
+  SELECT id, xs[2:3] AS a, xs[:2] AS b, xs[2:] AS c, xs[0:1] AS d, xs[3:2] AS e, xs[2] AS f FROM arrs ORDER BY id
+expect:
+  columns: id INT64, a ARRAY<INT64>, b ARRAY<INT64>, c ARRAY<INT64>, d ARRAY<INT64>, e ARRAY<INT64>, f INT64
+  ["1",["2","3"],["1","2"],["2","3"],["1"],[],"2"]
+  ["2",[],[],null,[],[],null]
+  ["3",[null,"7"],["5",null],[null,"7"],["5"],[],null]
+  ["4",null,null,null,null,null,null]
+expect@spanner:
+  same
+
+case array_containment
+query:
+  SELECT id, xs @> array[1::bigint, 3] AS a, xs <@ array[1::bigint, 2, 3, 4] AS b, xs && array[3::bigint, 7] AS c,
+    ts @> array['a'] AS d, xs @> array[]::bigint[] AS e FROM arrs ORDER BY id
+expect:
+  columns: id INT64, a BOOL, b BOOL, c BOOL, d BOOL, e BOOL
+  ["1",true,true,true,true,true]
+  ["2",false,true,false,false,true]
+  ["3",false,false,true,false,true]
+  ["4",null,null,null,null,null]
+expect@spanner:
+  same
+
+case array_all_comparisons
+query:
+  SELECT id, 2 = ALL(xs) AS a, 0 < ALL(xs) AS b, 3 >= ALL(xs) AS c, 9 > ALL(xs) AS d, 1 <= ALL(xs) AS e FROM arrs ORDER BY id
+expect:
+  columns: id INT64, a BOOL, b BOOL, c BOOL, d BOOL, e BOOL
+  ["1",false,true,true,true,true]
+  ["2",true,true,true,true,true]
+  ["3",null,null,null,null,null]
+  ["4",true,true,true,true,true]
+expect@spanner:
+  same
+query:
+  SELECT 'a' < ALL(array['b', 'c']) AS a, 1.5::numeric <= ALL(array[1.5::numeric, 2]) AS b, 2 = ALL(array[2, NULL]::bigint[]) AS c
+expect:
+  columns: a BOOL, b BOOL, c BOOL
+  [true,true,null]
+expect@spanner:
+  same

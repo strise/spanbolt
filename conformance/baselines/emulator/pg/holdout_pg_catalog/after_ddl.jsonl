@@ -1,0 +1,7 @@
+{"name":"pg/holdout_pg_catalog/after_ddl/add_and_drop_column","status":"pass"}
+{"name":"pg/holdout_pg_catalog/after_ddl/add_and_drop_foreign_key_and_check","status":"pass"}
+{"name":"pg/holdout_pg_catalog/after_ddl/alter_and_drop_sequence","status":"pass"}
+{"name":"pg/holdout_pg_catalog/after_ddl/alter_column_type_and_nullability","status":"pass"}
+{"name":"pg/holdout_pg_catalog/after_ddl/create_and_drop_index","status":"pass"}
+{"name":"pg/holdout_pg_catalog/after_ddl/create_and_drop_table","status":"pass"}
+{"name":"pg/holdout_pg_catalog/after_ddl/replace_and_drop_view","status":"pass"}

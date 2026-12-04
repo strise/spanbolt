@@ -1,0 +1,8 @@
+{"name":"sql/value_tables_top_level/select_as_struct_from_table","status":"pass"}
+{"name":"sql/value_tables_top_level/select_as_struct_in_subquery","status":"pass"}
+{"name":"sql/value_tables_top_level/select_as_struct_literals","status":"pass"}
+{"name":"sql/value_tables_top_level/select_as_struct_union_all","status":"pass"}
+{"name":"sql/value_tables_top_level/select_as_value_from_table","status":"pass"}
+{"name":"sql/value_tables_top_level/select_as_value_in_subquery","status":"pass"}
+{"name":"sql/value_tables_top_level/select_as_value_scalar","status":"pass"}
+{"name":"sql/value_tables_top_level/select_as_value_struct","status":"pass"}

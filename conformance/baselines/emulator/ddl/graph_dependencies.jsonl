@@ -1,0 +1,13 @@
+{"name":"ddl/graph_dependencies/alter_edge_key_column_type","status":"pass"}
+{"name":"ddl/graph_dependencies/alter_property_column_type","status":"skipped","detail":"emulator 1.5.59 aborts (GOOGLESQL_RET_CHECK on the graph's columns)"}
+{"name":"ddl/graph_dependencies/drop_all_columns_column","status":"skipped","detail":"emulator 1.5.59 aborts (GOOGLESQL_RET_CHECK on the graph's columns)"}
+{"name":"ddl/graph_dependencies/drop_edge_key_column","status":"skipped","detail":"emulator 1.5.59 aborts (GOOGLESQL_RET_CHECK on the graph's columns)"}
+{"name":"ddl/graph_dependencies/drop_edge_table","status":"skipped","detail":"emulator 1.5.59 aborts (GOOGLESQL_RET_CHECK on the graph's columns)"}
+{"name":"ddl/graph_dependencies/drop_graphs_then_table","status":"pass"}
+{"name":"ddl/graph_dependencies/drop_node_table","status":"skipped","detail":"emulator 1.5.59 aborts (GOOGLESQL_RET_CHECK on the graph's columns)"}
+{"name":"ddl/graph_dependencies/drop_property_column","status":"skipped","detail":"emulator 1.5.59 aborts (GOOGLESQL_RET_CHECK on the graph's columns)"}
+{"name":"ddl/graph_dependencies/drop_unused_column","status":"pass"}
+{"name":"ddl/graph_dependencies/drop_view","status":"skipped","detail":"emulator 1.5.59 aborts (GOOGLESQL_RET_CHECK on the graph's columns)"}
+{"name":"ddl/graph_dependencies/replace_view_changing_a_property_type","status":"skipped","detail":"emulator 1.5.59 aborts (GOOGLESQL_RET_CHECK on the graph's columns)"}
+{"name":"ddl/graph_dependencies/replace_view_keeping_the_properties","status":"pass"}
+{"name":"ddl/graph_dependencies/replace_view_without_a_property","status":"skipped","detail":"emulator 1.5.59 aborts (GOOGLESQL_RET_CHECK on the graph's columns)"}

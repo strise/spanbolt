@@ -1,0 +1,233 @@
+# PostgreSQL JSONB functions and operators (#230): -> ($subscript), ->> (pg.jsonb_subscript_text),
+# @> and <@ (pg.jsonb_contains/contained), ?, ?| and ?& (pg.jsonb_exists/_any/_all),
+# || (pg.jsonb_concat), - (pg.jsonb_delete), #- (pg.jsonb_delete_path), jsonb_typeof,
+# pg.jsonb_build_array, pg.jsonb_build_object, pg.to_jsonb, pg.jsonb_set, pg.jsonb_set_lax,
+# pg.jsonb_insert and pg.jsonb_strip_nulls.
+dialect: postgresql
+tags: pg-functions
+schema:
+  CREATE TABLE docs (
+    id bigint NOT NULL,
+    j jsonb,
+    PRIMARY KEY (id)
+  )
+insert docs cols=id,j:
+  [1, "{\"name\": \"Marc\", \"tags\": [\"rock\", \"pop\"], \"age\": 41, \"addr\": {\"city\": \"Oslo\", \"zip\": null}}"]
+  [2, "[1, \"two\", 3.50, null, true, {\"k\": [1, 2]}]"]
+  [3, "\"just a string\""]
+  [4, "12345678901234567890.123456789"]
+  [5, "null"]
+  [6, null]
+
+case jsonb_arrow_operators
+query:
+  SELECT id, j -> 'name' AS a, j ->> 'name' AS b, j -> 1 AS c, j ->> 1 AS d, j -> 'addr' -> 'city' AS e,
+    j -> 'tags' ->> -1 AS f, j -> 5 -> 'k' ->> 0 AS g FROM docs ORDER BY id
+expect:
+  columns: id INT64, a PG_JSONB, b STRING, c PG_JSONB, d STRING, e PG_JSONB, f STRING, g STRING
+  ["1","\"Marc\"","Marc",null,null,"\"Oslo\"","pop",null]
+  ["2",null,null,"\"two\"","two",null,null,"1"]
+  ["3",null,null,null,null,null,null,null]
+  ["4",null,null,null,null,null,null,null]
+  ["5",null,null,null,null,null,null,null]
+  ["6",null,null,null,null,null,null,null]
+expect@spanner:
+  same
+query:
+  SELECT id, j -> 'nope' AS a, j ->> 'addr' AS b, j -> 'addr' -> 'zip' AS c, j -> 'addr' ->> 'zip' AS d,
+    j -> 100 AS e, j ->> 3 AS f, j ->> 2 AS g FROM docs ORDER BY id
+expect:
+  columns: id INT64, a PG_JSONB, b STRING, c PG_JSONB, d STRING, e PG_JSONB, f STRING, g STRING
+  ["1",null,"{\"zip\": null, \"city\": \"Oslo\"}","null",null,null,null,null]
+  ["2",null,null,null,null,null,null,"3.50"]
+  ["3",null,null,null,null,null,null,null]
+  ["4",null,null,null,null,null,null,null]
+  ["5",null,null,null,null,null,null,null]
+  ["6",null,null,null,null,null,null,null]
+expect@spanner:
+  same
+
+case jsonb_containment
+query:
+  SELECT id, j @> '{"name": "Marc"}' AS a, j @> '{"tags": ["pop"]}' AS b, j @> '[1, true]' AS c,
+    '{"age": 41}' <@ j AS d, j @> '"just a string"' AS e, j @> '[[1, 2]]' AS f FROM docs ORDER BY id
+expect:
+  columns: id INT64, a BOOL, b BOOL, c BOOL, d BOOL, e BOOL, f BOOL
+  ["1",true,true,false,true,false,false]
+  ["2",false,false,true,false,false,false]
+  ["3",false,false,false,false,true,false]
+  ["4",false,false,false,false,false,false]
+  ["5",false,false,false,false,false,false]
+  ["6",null,null,null,null,null,null]
+expect@spanner:
+  same
+query:
+  SELECT '[1, 2, [3]]'::jsonb @> '[3]' AS a, '[1, 2, [3]]'::jsonb @> '[[3]]' AS b, '{"a": 1}'::jsonb @> '{}' AS c,
+    '"foo"'::jsonb @> '"foo"' AS d, '["foo"]'::jsonb @> '"foo"' AS e, '{"a": 1.0}'::jsonb @> '{"a": 1}' AS f
+expect:
+  columns: a BOOL, b BOOL, c BOOL, d BOOL, e BOOL, f BOOL
+  [false,true,true,true,true,true]
+expect@spanner:
+  same
+
+case jsonb_existence_and_typeof
+query:
+  SELECT id, j ? 'name' AS a, j ? 'two' AS b, j ?| array['x', 'age'] AS c, j ?& array['name', 'age'] AS d,
+    j ?& array['name', 'x'] AS e, j ? 'just a string' AS f FROM docs ORDER BY id
+expect:
+  columns: id INT64, a BOOL, b BOOL, c BOOL, d BOOL, e BOOL, f BOOL
+  ["1",true,false,true,true,false,false]
+  ["2",false,true,false,false,false,false]
+  ["3",false,false,false,false,false,true]
+  ["4",false,false,false,false,false,false]
+  ["5",false,false,false,false,false,false]
+  ["6",null,null,null,null,null,null]
+expect@spanner:
+  same
+
+query:
+  SELECT id, jsonb_typeof(j) AS t, jsonb_typeof(j -> 'age') AS a, jsonb_typeof(j -> 'addr' -> 'zip') AS z FROM docs ORDER BY id
+expect:
+  columns: id INT64, t STRING, a STRING, z STRING
+  ["1","object","number","null"]
+  ["2","array",null,null]
+  ["3","string",null,null]
+  ["4","number",null,null]
+  ["5","null",null,null]
+  ["6",null,null,null]
+expect@spanner:
+  same
+
+case jsonb_constructors
+query:
+  SELECT jsonb_build_array(1, 'two', 3.50::numeric, NULL::text, true, 1.5::float8) AS a,
+    jsonb_build_object('b', 1, 'a', 'x', 'c', NULL::bigint, 'b', 2) AS b,
+    jsonb_build_array() AS c, jsonb_build_object() AS d,
+    jsonb_build_object('n', jsonb_build_array(jsonb_build_object('k', 'v'))) AS e
+expect:
+  columns: a PG_JSONB, b PG_JSONB, c PG_JSONB, d PG_JSONB, e PG_JSONB
+  ["[1, \"two\", 3.50, null, true, 1.5]","{\"b\": 1, \"a\": \"x\", \"c\": null, \"b\": 2}","[]","{}","{\"n\": [{\"k\": \"v\"}]}"]
+expect@spanner:
+  columns: a PG_JSONB, b PG_JSONB, c PG_JSONB, d PG_JSONB, e PG_JSONB
+  ["[1, \"two\", 3.50, null, true, 1.5]","{\"a\": \"x\", \"b\": 2, \"c\": null}","[]","{}","{\"n\": [{\"k\": \"v\"}]}"]
+query:
+  SELECT id, jsonb_build_object('id', id, 'doc', j) AS o FROM docs WHERE id IN (2, 6) ORDER BY id
+expect:
+  columns: id INT64, o PG_JSONB
+  ["2","{\"id\": 2, \"doc\": [1, \"two\", 3.50, null, true, {\"k\": [1, 2]}]}"]
+  ["6","{\"id\": 6, \"doc\": null}"]
+expect@spanner:
+  same
+query:
+  SELECT to_jsonb(42) AS a, to_jsonb('he said "hi"'::text) AS b, to_jsonb(1.10::numeric) AS c,
+    to_jsonb(1e100::float8) AS d, to_jsonb(true) AS e, to_jsonb('2024-02-29'::date) AS f,
+    to_jsonb('2024-02-29 10:00:00+00'::timestamptz) AS g, to_jsonb(array[1, 2]) AS h,
+    to_jsonb('NaN'::float8) AS i, to_jsonb('\x0102'::bytea) AS k, to_jsonb(j) AS l
+  FROM docs WHERE id = 3
+expect:
+  columns: a PG_JSONB, b PG_JSONB, c PG_JSONB, d PG_JSONB, e PG_JSONB, f PG_JSONB, g PG_JSONB, h PG_JSONB, i PG_JSONB, k PG_JSONB, l PG_JSONB
+  ["42","\"he said \\\"hi\\\"\"","1.10","10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000","true","\"2024-02-29\"","\"2024-02-29T10:00:00+00:00\"","[1, 2]","\"NaN\"","\"\\\\x0102\"","\"just a string\""]
+expect@spanner:
+  same
+
+case jsonb_concat
+query:
+  SELECT id, j || '{"x": 1}' AS a, j || '[9]' AS b FROM docs ORDER BY id
+expect:
+  columns: id INT64, a PG_JSONB, b PG_JSONB
+  ["1","{\"x\": 1, \"age\": 41, \"addr\": {\"zip\": null, \"city\": \"Oslo\"}, \"name\": \"Marc\", \"tags\": [\"rock\", \"pop\"]}","[9, {\"age\": 41, \"addr\": {\"zip\": null, \"city\": \"Oslo\"}, \"name\": \"Marc\", \"tags\": [\"rock\", \"pop\"]}]"]
+  ["2","[1, \"two\", 3.50, null, true, {\"k\": [1, 2]}, {\"x\": 1}]","[9, 1, \"two\", 3.50, null, true, {\"k\": [1, 2]}]"]
+  ["3","[\"just a string\", {\"x\": 1}]","[9, \"just a string\"]"]
+  ["4","[12345678901234567890.123456789, {\"x\": 1}]","[9, 12345678901234567890.123456789]"]
+  ["5","[null, {\"x\": 1}]","[9, null]"]
+  ["6",null,null]
+expect@spanner:
+  columns: id INT64, a PG_JSONB, b PG_JSONB
+  ["1","{\"x\": 1, \"age\": 41, \"addr\": {\"zip\": null, \"city\": \"Oslo\"}, \"name\": \"Marc\", \"tags\": [\"rock\", \"pop\"]}","[{\"age\": 41, \"addr\": {\"zip\": null, \"city\": \"Oslo\"}, \"name\": \"Marc\", \"tags\": [\"rock\", \"pop\"]}, 9]"]
+  ["2","[1, \"two\", 3.50, null, true, {\"k\": [1, 2]}, {\"x\": 1}]","[1, \"two\", 3.50, null, true, {\"k\": [1, 2]}, 9]"]
+  ["3","[\"just a string\", {\"x\": 1}]","[\"just a string\", 9]"]
+  ["4","[12345678901234567890.123456789, {\"x\": 1}]","[12345678901234567890.123456789, 9]"]
+  ["5","[null, {\"x\": 1}]","[null, 9]"]
+  ["6",null,null]
+query:
+  SELECT '[1, 2]'::jsonb || '[3]' AS a, '{"a": 1}'::jsonb || '{"a": 2, "b": 3}' AS b, '1'::jsonb || '2' AS c,
+    '[1, 2]'::jsonb || '{"a": 1}' AS d, '{"a": 1}'::jsonb || '[1]' AS e
+expect:
+  columns: a PG_JSONB, b PG_JSONB, c PG_JSONB, d PG_JSONB, e PG_JSONB
+  ["[3, 1, 2]","{\"a\": 2, \"b\": 3}","[1, 2]","[1, 2, {\"a\": 1}]","[1, {\"a\": 1}]"]
+expect@spanner:
+  columns: a PG_JSONB, b PG_JSONB, c PG_JSONB, d PG_JSONB, e PG_JSONB
+  ["[1, 2, 3]","{\"a\": 2, \"b\": 3}","[1, 2]","[1, 2, {\"a\": 1}]","[{\"a\": 1}, 1]"]
+
+case jsonb_delete
+query:
+  SELECT id, j - 'name' AS a, j #- '{addr,city}' AS b, j #- '{tags,0}' AS c FROM docs WHERE id = 1
+expect:
+  columns: id INT64, a PG_JSONB, b PG_JSONB, c PG_JSONB
+  ["1","{\"age\": 41, \"addr\": {\"zip\": null, \"city\": \"Oslo\"}, \"tags\": [\"rock\", \"pop\"]}","{\"age\": 41, \"addr\": {\"zip\": null}, \"name\": \"Marc\", \"tags\": [\"rock\", \"pop\"]}","{\"age\": 41, \"addr\": {\"zip\": null, \"city\": \"Oslo\"}, \"name\": \"Marc\", \"tags\": [\"pop\"]}"]
+expect@spanner:
+  same
+query:
+  SELECT id, j - 0 AS a, j - 'two' AS b, j #- '{5,k,0}' AS c, j - -1 AS d, j - 10 AS e FROM docs WHERE id = 2
+expect:
+  columns: id INT64, a PG_JSONB, b PG_JSONB, c PG_JSONB, d PG_JSONB, e PG_JSONB
+  ["2","[\"two\", 3.50, null, true, {\"k\": [1, 2]}]","[1, 3.50, null, true, {\"k\": [1, 2]}]","[1, \"two\", 3.50, null, true, {\"k\": [2]}]","[1, \"two\", 3.50, null, true]","[1, \"two\", 3.50, null, true, {\"k\": [1, 2]}]"]
+expect@spanner:
+  same
+query:
+  SELECT '[1, 2, 3]'::jsonb - -1 AS a, '["a", "b", "a"]'::jsonb - 'a' AS b, '{"a": 1}'::jsonb - 'z' AS c,
+    '{"a": {"b": 1}}'::jsonb #- '{a,b}' AS d, '{"a": [1, 2]}'::jsonb #- '{a,-1}' AS e
+expect:
+  columns: a PG_JSONB, b PG_JSONB, c PG_JSONB, d PG_JSONB, e PG_JSONB
+  ["[1, 2]","[\"b\"]","{\"a\": 1}","{\"a\": {}}","{\"a\": [1]}"]
+expect@spanner:
+  same
+
+case jsonb_set_insert
+query:
+  SELECT id, jsonb_set(j, '{name}', '"Marcus"') AS a, jsonb_set(j, '{new}', '1', false) AS b,
+    jsonb_set(j, '{tags,0}', '"jazz"') AS c, jsonb_insert(j, '{tags,1}', '"blues"') AS d,
+    jsonb_insert(j, '{tags,1}', '"blues"', true) AS e, jsonb_set(j, '{addr,zip}', '"0150"') AS f FROM docs WHERE id = 1
+expect:
+  columns: id INT64, a PG_JSONB, b PG_JSONB, c PG_JSONB, d PG_JSONB, e PG_JSONB, f PG_JSONB
+  ["1","{\"age\": 41, \"addr\": {\"zip\": null, \"city\": \"Oslo\"}, \"name\": \"Marcus\", \"tags\": [\"rock\", \"pop\"]}","{\"age\": 41, \"addr\": {\"zip\": null, \"city\": \"Oslo\"}, \"name\": \"Marc\", \"tags\": [\"rock\", \"pop\"]}","{\"age\": 41, \"addr\": {\"zip\": null, \"city\": \"Oslo\"}, \"name\": \"Marc\", \"tags\": [\"jazz\", \"pop\"]}","{\"age\": 41, \"addr\": {\"zip\": null, \"city\": \"Oslo\"}, \"name\": \"Marc\", \"tags\": [\"rock\", \"blues\", \"pop\"]}","{\"age\": 41, \"addr\": {\"zip\": null, \"city\": \"Oslo\"}, \"name\": \"Marc\", \"tags\": [\"rock\", \"pop\", \"blues\"]}","{\"age\": 41, \"addr\": {\"zip\": \"0150\", \"city\": \"Oslo\"}, \"name\": \"Marc\", \"tags\": [\"rock\", \"pop\"]}"]
+expect@spanner:
+  same
+query:
+  SELECT id, jsonb_set(j, '{1}', '"zwei"') AS a, jsonb_insert(j, '{0}', '0') AS b, jsonb_set(j, '{5,k,1}', '20') AS c FROM docs WHERE id = 2
+expect:
+  columns: id INT64, a PG_JSONB, b PG_JSONB, c PG_JSONB
+  ["2","[1, \"zwei\", 3.50, null, true, {\"k\": [1, 2]}]","[0, 1, \"two\", 3.50, null, true, {\"k\": [1, 2]}]","[1, \"two\", 3.50, null, true, {\"k\": [1, 20]}]"]
+expect@spanner:
+  same
+query:
+  SELECT jsonb_set('[1, 2]', '{5}', '9') AS a, jsonb_set('[1, 2]', '{-5}', '0') AS b,
+    jsonb_set_lax('{"a": 1}', '{a}', NULL) AS c, jsonb_set_lax('{"a": 1}', '{a}', NULL, true, 'delete_key') AS d,
+    jsonb_set_lax('{"a": 1}', '{a}', NULL, true, 'return_target') AS e, jsonb_set_lax('{"a": 1}', '{a}', NULL, true, 'use_json_null') AS f,
+    jsonb_set_lax('{"a": 1}', '{b}', '2') AS g
+expect:
+  columns: a PG_JSONB, b PG_JSONB, c PG_JSONB, d PG_JSONB, e PG_JSONB, f PG_JSONB, g PG_JSONB
+  ["[1, 2, 9]","[0, 1, 2]","{\"a\": null}","{}","{\"a\": 1}","{\"a\": null}","{\"a\": 1, \"b\": 2}"]
+expect@spanner:
+  same
+
+case jsonb_strip_nulls
+query:
+  SELECT id, jsonb_strip_nulls(j) AS s FROM docs ORDER BY id
+expect:
+  columns: id INT64, s PG_JSONB
+  ["1","{\"age\": 41, \"addr\": {\"city\": \"Oslo\"}, \"name\": \"Marc\", \"tags\": [\"rock\", \"pop\"]}"]
+  ["2","[1, \"two\", 3.50, null, true, {\"k\": [1, 2]}]"]
+  ["3","\"just a string\""]
+  ["4","12345678901234567890.123456789"]
+  ["5","null"]
+  ["6",null]
+expect@spanner:
+  same
+query:
+  SELECT jsonb_strip_nulls('{"a": null, "b": [null, {"c": null, "d": 1}]}') AS s
+expect:
+  columns: s PG_JSONB
+  ["{\"b\": [null, {\"d\": 1}]}"]
+expect@spanner:
+  same

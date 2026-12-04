@@ -1,0 +1,4 @@
+{"name":"api/pagination/list_sessions_default_page_size","status":"pass"}
+{"name":"api/pagination/list_sessions_page_size_larger_than_total","status":"pass"}
+{"name":"api/pagination/list_sessions_page_size_one","status":"pass"}
+{"name":"api/pagination/list_sessions_pages_of_two","status":"pass"}

@@ -67,7 +67,8 @@ cargo run --release -p spanbolt -- --host-port 127.0.0.1:19220 &
 cargo run --release -p spanbolt-conformance -- check --target 127.0.0.1:19220
 ```
 
-Review the recorded diff before committing.
+Review the recorded diff before committing. Then refresh the per-case statuses the gate checks
+against with `GATE_UPDATE_BASELINES=1 scripts/gate.sh` and commit `conformance/baselines` too.
 
 CI enforces this in `conformance-gate`: `feat` and `fix` PRs that modify runtime/engine code
 (`crates/sql`, `crates/ddl`, `crates/storage`, `crates/txn`, `crates/server`, `native/googlesql`)

@@ -1,0 +1,5 @@
+{"name":"pg/generated_names/added_by_alter","status":"pass"}
+{"name":"pg/generated_names/constraints","status":"pass"}
+{"name":"pg/generated_names/managed_indexes","status":"pass"}
+{"name":"pg/generated_names/pg_indexes","status":"pass"}
+{"name":"pg/generated_names/referential_constraints","status":"pass"}

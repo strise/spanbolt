@@ -1,0 +1,23 @@
+{"name":"sql/snippet_whitespace/html","status":"pass"}
+{"name":"sql/snippet_whitespace/leading_trailing","status":"pass"}
+{"name":"sql/snippet_whitespace/literal_issue","status":"pass"}
+{"name":"sql/snippet_whitespace/many_runs","status":"pass"}
+{"name":"sql/snippet_whitespace/many_runs_width","status":"pass"}
+{"name":"sql/snippet_whitespace/many_runs_width_start","status":"pass"}
+{"name":"sql/snippet_whitespace/nbsp","status":"skipped","detail":"Cloud Spanner collapses the two NO-BREAK SPACEs but then loses the space before z and its highlight, which looks like a byte/character offset slip on multi-byte whitespace"}
+{"name":"sql/snippet_whitespace/no_match","status":"pass"}
+{"name":"sql/snippet_whitespace/plain_tags","status":"pass"}
+{"name":"sql/snippet_whitespace/runs","status":"pass"}
+{"name":"sql/snippet_whitespace/single_spaced_width_mid","status":"pass"}
+{"name":"sql/snippet_whitespace/single_spaced_width_start","status":"pass"}
+{"name":"sql/snippet_whitespace/tabs_newlines","status":"pass"}
+{"name":"sql/snippet_whitespace/width_exact_fit","status":"pass"}
+{"name":"sql/snippet_whitespace/width_exact_fit_no_match","status":"pass"}
+{"name":"sql/snippet_whitespace/width_first_word","status":"pass"}
+{"name":"sql/snippet_whitespace/width_last_word","status":"pass"}
+{"name":"sql/snippet_whitespace/width_last_word_wider","status":"pass"}
+{"name":"sql/snippet_whitespace/width_left_blocked","status":"pass"}
+{"name":"sql/snippet_whitespace/width_odd_sizes","status":"pass"}
+{"name":"sql/snippet_whitespace/width_punctuation","status":"pass"}
+{"name":"sql/snippet_whitespace/width_start_wider","status":"pass"}
+{"name":"sql/snippet_whitespace/width_two_terms","status":"pass"}

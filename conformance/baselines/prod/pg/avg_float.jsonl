@@ -1,0 +1,15 @@
+{"name":"pg/avg_float/cancellation","status":"pass"}
+{"name":"pg/avg_float/grouped","status":"pass"}
+{"name":"pg/avg_float/infinity_then_finite","status":"pass"}
+{"name":"pg/avg_float/nan","status":"pass"}
+{"name":"pg/avg_float/negative_values","status":"pass"}
+{"name":"pg/avg_float/negative_zero","status":"pass"}
+{"name":"pg/avg_float/opposite_extremes","status":"pass"}
+{"name":"pg/avg_float/opposite_infinities","status":"pass"}
+{"name":"pg/avg_float/overflow","status":"pass"}
+{"name":"pg/avg_float/real_cast_to_double","status":"pass"}
+{"name":"pg/avg_float/real_wider_than_float32","status":"pass"}
+{"name":"pg/avg_float/running_mean_last_digit","status":"pass"}
+{"name":"pg/avg_float/two_infinities","status":"pass"}
+{"name":"pg/avg_float/values_in_a_third_order","status":"pass"}
+{"name":"pg/avg_float/values_in_another_order","status":"pass"}

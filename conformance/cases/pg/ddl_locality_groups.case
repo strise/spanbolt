@@ -1,0 +1,547 @@
+# PostgreSQL DDL (#276): locality groups. CREATE/ALTER/DROP LOCALITY GROUP, and SET LOCALITY GROUP
+# on tables, columns and indexes, as GetDatabaseDdl and information_schema show them.
+dialect: postgresql
+tags: ddl
+schema:
+  CREATE TABLE t (id bigint PRIMARY KEY, a text, b bigint)
+
+case create_with_options
+ddl:
+  CREATE LOCALITY GROUP lg STORAGE 'hdd' SSD_TO_HDD_SPILL_TIMESPAN '10d'
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Locality Group lg has invalid storage option: hdd. If the ssd_to_hdd_spill_timespan is set, then the storage option is required to be "ssd".
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a character varying,\n  b bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE LOCALITY GROUP lg"
+expect@spanner:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a character varying,\n  b bigint,\n  PRIMARY KEY(id)\n)"
+query:
+  SELECT locality_group_name, option_name, option_value FROM information_schema.locality_group_options ORDER BY 1, 2
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] column "locality_group_name" does not exist
+expect@spanner:
+  columns: locality_group_name STRING, option_name STRING, option_value STRING
+  ["default","ssd_to_hdd_spill_timespan",null]
+  ["default","storage","ssd"]
+
+case create_plain
+ddl:
+  CREATE LOCALITY GROUP lg
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a character varying,\n  b bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE LOCALITY GROUP lg"
+expect@spanner:
+  statements:
+  "CREATE LOCALITY GROUP lg"
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a character varying,\n  b bigint,\n  PRIMARY KEY(id)\n)"
+query:
+  SELECT locality_group_name, option_name, option_value FROM information_schema.locality_group_options ORDER BY 1, 2
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] column "locality_group_name" does not exist
+expect@spanner:
+  columns: locality_group_name STRING, option_name STRING, option_value STRING
+  ["default","ssd_to_hdd_spill_timespan",null]
+  ["default","storage","ssd"]
+  ["lg","ssd_to_hdd_spill_timespan",null]
+  ["lg","storage","ssd"]
+
+case create_ssd_with_spill
+ddl:
+  CREATE LOCALITY GROUP lg STORAGE 'ssd' SSD_TO_HDD_SPILL_TIMESPAN '48h'
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a character varying,\n  b bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE LOCALITY GROUP lg"
+expect@spanner:
+  statements:
+  "CREATE LOCALITY GROUP lg\nSTORAGE 'ssd'\nSSD_TO_HDD_SPILL_TIMESPAN '48h'"
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a character varying,\n  b bigint,\n  PRIMARY KEY(id)\n)"
+
+case create_spill_only
+ddl:
+  CREATE LOCALITY GROUP lg SSD_TO_HDD_SPILL_TIMESPAN '1d'
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Locality Group lg has invalid storage option: hdd. If the ssd_to_hdd_spill_timespan is set, then the storage option is required to be "ssd".
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a character varying,\n  b bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE LOCALITY GROUP lg"
+expect@spanner:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a character varying,\n  b bigint,\n  PRIMARY KEY(id)\n)"
+
+case create_bad_storage
+ddl:
+  CREATE LOCALITY GROUP lg STORAGE 'tape'
+expect:
+  error: FAILED_PRECONDITION
+  message: Invalid storage 'tape'. Must be one of 'ssd', 'hdd' or NULL.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid storage 'tape'. Must be one of 'ssd', 'hdd' or NULL.
+
+case create_bad_spill
+ddl:
+  CREATE LOCALITY GROUP lg SSD_TO_HDD_SPILL_TIMESPAN 'soon'
+expect:
+  error: FAILED_PRECONDITION
+  message: Invalid ssd_to_hdd_spill_timespan 'soon'. Must be a valid timespan or NULL.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid ssd_to_hdd_spill_timespan 'soon'. Must be a valid timespan or NULL.
+
+case create_duplicate
+ddl:
+  CREATE LOCALITY GROUP lg;
+  CREATE LOCALITY GROUP lg
+expect:
+  error: FAILED_PRECONDITION
+  message: Duplicate name in schema: lg.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Could not create locality group because it already exists: lg
+
+case create_if_not_exists
+ddl:
+  CREATE LOCALITY GROUP lg;
+  CREATE LOCALITY GROUP IF NOT EXISTS lg STORAGE 'hdd'
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Could not create locality group because it already exists: lg
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a character varying,\n  b bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE LOCALITY GROUP lg"
+expect@spanner:
+  statements:
+  "CREATE LOCALITY GROUP lg"
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a character varying,\n  b bigint,\n  PRIMARY KEY(id)\n)"
+
+case create_default
+ddl:
+  CREATE LOCALITY GROUP "default"
+expect:
+  error: FAILED_PRECONDITION
+  message: Default locality group cannot be created.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Could not create locality group because it already exists: default
+
+case alter_options
+ddl:
+  CREATE LOCALITY GROUP lg STORAGE 'hdd';
+  ALTER LOCALITY GROUP lg STORAGE 'ssd' SSD_TO_HDD_SPILL_TIMESPAN '5d'
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a character varying,\n  b bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE LOCALITY GROUP lg"
+expect@spanner:
+  statements:
+  "CREATE LOCALITY GROUP lg\nSTORAGE 'ssd'\nSSD_TO_HDD_SPILL_TIMESPAN '5d'"
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a character varying,\n  b bigint,\n  PRIMARY KEY(id)\n)"
+query:
+  SELECT locality_group_name, option_name, option_value FROM information_schema.locality_group_options ORDER BY 1, 2
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] column "locality_group_name" does not exist
+expect@spanner:
+  columns: locality_group_name STRING, option_name STRING, option_value STRING
+  ["default","ssd_to_hdd_spill_timespan",null]
+  ["default","storage","ssd"]
+  ["lg","ssd_to_hdd_spill_timespan","5d"]
+  ["lg","storage","ssd"]
+
+case alter_missing
+ddl:
+  ALTER LOCALITY GROUP lg STORAGE 'hdd'
+expect:
+  error: NOT_FOUND
+  message: Locality group not found: lg
+expect@spanner:
+  error: NOT_FOUND
+  message: 
+
+case alter_if_exists_missing
+ddl:
+  ALTER LOCALITY GROUP IF EXISTS lg STORAGE 'hdd'
+expect@spanner:
+  error: NOT_FOUND
+  message: 
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a character varying,\n  b bigint,\n  PRIMARY KEY(id)\n)"
+expect@spanner:
+  same
+
+case alter_default
+ddl:
+  ALTER LOCALITY GROUP "default" STORAGE 'hdd' SSD_TO_HDD_SPILL_TIMESPAN '2d'
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Locality Group default has invalid storage option: hdd. If the ssd_to_hdd_spill_timespan is set, then the storage option is required to be "ssd".
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a character varying,\n  b bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE LOCALITY GROUP \"default\""
+expect@spanner:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a character varying,\n  b bigint,\n  PRIMARY KEY(id)\n)"
+query:
+  SELECT locality_group_name, option_name, option_value FROM information_schema.locality_group_options ORDER BY 1, 2
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] column "locality_group_name" does not exist
+expect@spanner:
+  columns: locality_group_name STRING, option_name STRING, option_value STRING
+  ["default","ssd_to_hdd_spill_timespan",null]
+  ["default","storage","ssd"]
+
+case drop
+ddl:
+  CREATE LOCALITY GROUP lg;
+  DROP LOCALITY GROUP lg
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a character varying,\n  b bigint,\n  PRIMARY KEY(id)\n)"
+expect@spanner:
+  same
+
+case drop_missing
+ddl:
+  DROP LOCALITY GROUP lg
+expect:
+  error: NOT_FOUND
+  message: Locality group not found: lg
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot drop locality group lg - it does not exist.
+
+case drop_if_exists_missing
+ddl:
+  DROP LOCALITY GROUP IF EXISTS lg
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot drop locality group lg - it does not exist.
+
+case drop_in_use
+ddl:
+  CREATE LOCALITY GROUP lg;
+  ALTER TABLE t SET LOCALITY GROUP lg
+ddl:
+  DROP LOCALITY GROUP lg
+expect:
+  error: FAILED_PRECONDITION
+  message: Locality group lg cannot be dropped as it is referenced.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot drop locality group lg - it is still referenced.
+
+case drop_default
+ddl:
+  DROP LOCALITY GROUP "default"
+expect:
+  error: FAILED_PRECONDITION
+  message: Default locality group cannot be dropped.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot drop locality group default - it is still referenced.
+
+case create_table_with_locality_group
+ddl:
+  CREATE LOCALITY GROUP lg1;
+  CREATE TABLE u (id bigint PRIMARY KEY, a text) LOCALITY GROUP lg1
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a character varying,\n  b bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE u (\n  id bigint NOT NULL,\n  a character varying,\n  PRIMARY KEY(id)\n)"
+  "CREATE LOCALITY GROUP lg1"
+expect@spanner:
+  statements:
+  "CREATE LOCALITY GROUP lg1"
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a character varying,\n  b bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE u (\n  id bigint NOT NULL,\n  a character varying,\n  PRIMARY KEY(id)\n) LOCALITY GROUP lg1"
+query:
+  SELECT table_name, option_name, option_value FROM information_schema.table_options WHERE table_schema = 'public' ORDER BY 1, 2
+expect:
+  error: INVALID_ARGUMENT
+  message: relation "information_schema.table_options" does not exist
+expect@spanner:
+  columns: table_name STRING, option_name STRING, option_value STRING
+  ["u","locality_group","lg1"]
+
+case create_table_missing_locality_group
+ddl:
+  CREATE TABLE u (id bigint PRIMARY KEY, a text) LOCALITY GROUP lg1
+expect:
+  error: NOT_FOUND
+  message: Locality group not found: lg1
+expect@spanner:
+  error: NOT_FOUND
+  message: 
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a character varying,\n  b bigint,\n  PRIMARY KEY(id)\n)"
+expect@spanner:
+  same
+
+case create_table_column_locality_group
+ddl:
+  CREATE LOCALITY GROUP lg1;
+  CREATE TABLE u (id bigint PRIMARY KEY, a text LOCALITY GROUP lg1)
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a character varying,\n  b bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE u (\n  id bigint NOT NULL,\n  a character varying,\n  PRIMARY KEY(id)\n)"
+  "CREATE LOCALITY GROUP lg1"
+expect@spanner:
+  statements:
+  "CREATE LOCALITY GROUP lg1"
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a character varying,\n  b bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE u (\n  id bigint NOT NULL,\n  a character varying LOCALITY GROUP lg1,\n  PRIMARY KEY(id)\n)"
+
+case alter_table_set_locality_group
+ddl:
+  CREATE LOCALITY GROUP lg;
+  CREATE LOCALITY GROUP lg2;
+  ALTER TABLE t SET LOCALITY GROUP lg
+ddl:
+  ALTER TABLE t SET LOCALITY GROUP lg2
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a character varying,\n  b bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE LOCALITY GROUP lg"
+  "CREATE LOCALITY GROUP lg2"
+expect@spanner:
+  statements:
+  "CREATE LOCALITY GROUP lg"
+  "CREATE LOCALITY GROUP lg2"
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a character varying,\n  b bigint,\n  PRIMARY KEY(id)\n) LOCALITY GROUP lg2"
+query:
+  SELECT table_name, option_name, option_value FROM information_schema.table_options WHERE table_schema = 'public' ORDER BY 1, 2
+expect:
+  error: INVALID_ARGUMENT
+  message: relation "information_schema.table_options" does not exist
+expect@spanner:
+  columns: table_name STRING, option_name STRING, option_value STRING
+  ["t","locality_group","lg2"]
+
+case alter_table_set_missing_locality_group
+ddl:
+  ALTER TABLE t SET LOCALITY GROUP lg
+expect:
+  error: NOT_FOUND
+  message: Locality group not found: lg
+expect@spanner:
+  error: NOT_FOUND
+  message: 
+
+case alter_column_set_locality_group
+ddl:
+  CREATE LOCALITY GROUP lg;
+  ALTER TABLE t ALTER COLUMN a SET LOCALITY GROUP lg
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a character varying,\n  b bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE LOCALITY GROUP lg"
+expect@spanner:
+  statements:
+  "CREATE LOCALITY GROUP lg"
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a character varying LOCALITY GROUP lg,\n  b bigint,\n  PRIMARY KEY(id)\n)"
+query:
+  SELECT table_name, column_name, option_name, option_value FROM information_schema.column_options WHERE table_schema = 'public' ORDER BY 1, 2, 3
+expect:
+  columns: table_name STRING, column_name STRING, option_name STRING, option_value STRING
+  ["t","a","locality_group","lg"]
+expect@spanner:
+  columns: table_name STRING, column_name STRING, option_name STRING, option_value STRING
+  ["t","a","locality_group","lg"]
+  ["t","b","locality_group","default"]
+  ["t","id","locality_group","default"]
+
+case alter_column_set_missing_locality_group
+ddl:
+  ALTER TABLE t ALTER COLUMN a SET LOCALITY GROUP lg
+expect:
+  error: NOT_FOUND
+  message: Locality group not found: lg
+expect@spanner:
+  error: NOT_FOUND
+  message: 
+
+case alter_key_column_set_locality_group
+ddl:
+  CREATE LOCALITY GROUP lg;
+  ALTER TABLE t ALTER COLUMN id SET LOCALITY GROUP lg
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a character varying,\n  b bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE LOCALITY GROUP lg"
+expect@spanner:
+  statements:
+  "CREATE LOCALITY GROUP lg"
+  "CREATE TABLE t (\n  id bigint NOT NULL LOCALITY GROUP lg,\n  a character varying,\n  b bigint,\n  PRIMARY KEY(id)\n)"
+
+case create_index_with_locality_group
+ddl:
+  CREATE LOCALITY GROUP lg;
+  CREATE INDEX ta ON t (a) LOCALITY GROUP lg
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a character varying,\n  b bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE INDEX ta ON t (a)"
+  "CREATE LOCALITY GROUP lg"
+expect@spanner:
+  statements:
+  "CREATE LOCALITY GROUP lg"
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a character varying,\n  b bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE INDEX ta ON t (a) LOCALITY GROUP lg"
+
+case alter_index_set_locality_group
+ddl:
+  CREATE LOCALITY GROUP lg;
+  CREATE INDEX ta ON t (a);
+  ALTER INDEX ta SET LOCALITY GROUP lg
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a character varying,\n  b bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE INDEX ta ON t (a)"
+  "CREATE LOCALITY GROUP lg"
+expect@spanner:
+  statements:
+  "CREATE LOCALITY GROUP lg"
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a character varying,\n  b bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE INDEX ta ON t (a) LOCALITY GROUP lg"
+
+case alter_index_set_missing_locality_group
+ddl:
+  CREATE INDEX ta ON t (a);
+  ALTER INDEX ta SET LOCALITY GROUP lg
+expect:
+  error: NOT_FOUND
+  message: Locality group not found: lg
+expect@spanner:
+  error: NOT_FOUND
+  message: 
+
+case drop_used_by_index
+ddl:
+  CREATE LOCALITY GROUP lg;
+  CREATE INDEX ta ON t (a);
+  ALTER INDEX ta SET LOCALITY GROUP lg
+ddl:
+  DROP LOCALITY GROUP lg
+expect:
+  error: FAILED_PRECONDITION
+  message: Locality group lg cannot be dropped as it is referenced.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot drop locality group lg - it is still referenced.
+
+case drop_used_by_column
+ddl:
+  CREATE LOCALITY GROUP lg;
+  ALTER TABLE t ALTER COLUMN a SET LOCALITY GROUP lg
+ddl:
+  DROP LOCALITY GROUP lg
+expect:
+  error: FAILED_PRECONDITION
+  message: Locality group lg cannot be dropped as it is referenced.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot drop locality group lg - it is still referenced.
+
+case alter_default_storage
+ddl:
+  ALTER LOCALITY GROUP "default" STORAGE 'hdd'
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a character varying,\n  b bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE LOCALITY GROUP \"default\""
+expect@spanner:
+  statements:
+  "ALTER LOCALITY GROUP \"default\"\nSTORAGE 'hdd'"
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a character varying,\n  b bigint,\n  PRIMARY KEY(id)\n)"
+query:
+  SELECT locality_group_name, option_name, option_value FROM information_schema.locality_group_options ORDER BY 1, 2
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] column "locality_group_name" does not exist
+expect@spanner:
+  columns: locality_group_name STRING, option_name STRING, option_value STRING
+  ["default","ssd_to_hdd_spill_timespan",null]
+  ["default","storage","hdd"]
+
+case alter_spill_then_drop_options
+ddl:
+  CREATE LOCALITY GROUP lg STORAGE 'ssd' SSD_TO_HDD_SPILL_TIMESPAN '4d'
+ddl:
+  ALTER LOCALITY GROUP lg SSD_TO_HDD_SPILL_TIMESPAN NULL
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a character varying,\n  b bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE LOCALITY GROUP lg"
+expect@spanner:
+  statements:
+  "CREATE LOCALITY GROUP lg\nSTORAGE 'ssd'"
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a character varying,\n  b bigint,\n  PRIMARY KEY(id)\n)"
+
+case table_column_and_index_set_null
+ddl:
+  CREATE LOCALITY GROUP lg;
+  CREATE TABLE u (id bigint PRIMARY KEY, a text LOCALITY GROUP lg) LOCALITY GROUP lg;
+  CREATE INDEX ua ON u (a) LOCALITY GROUP lg
+ddl:
+  ALTER TABLE u SET LOCALITY GROUP NULL;
+  ALTER TABLE u ALTER COLUMN a SET LOCALITY GROUP NULL;
+  ALTER INDEX ua SET LOCALITY GROUP NULL
+expect:
+  error: INTERNAL
+  message: GOOGLESQL_RET_CHECK failure (backend/schema/updater/schema_updater.cc:1349) false Option locality_group can only take string_value.
+expect@spanner:
+  ok
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a character varying,\n  b bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE u (\n  id bigint NOT NULL,\n  a character varying,\n  PRIMARY KEY(id)\n)"
+  "CREATE INDEX ua ON u (a)"
+  "CREATE LOCALITY GROUP lg"
+expect@spanner:
+  statements:
+  "CREATE LOCALITY GROUP lg"
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  a character varying,\n  b bigint,\n  PRIMARY KEY(id)\n)"
+  "CREATE TABLE u (\n  id bigint NOT NULL,\n  a character varying,\n  PRIMARY KEY(id)\n)"
+  "CREATE INDEX ua ON u (a)"
+ddl:
+  DROP LOCALITY GROUP lg
+expect:
+  error: FAILED_PRECONDITION
+  message: Locality group lg cannot be dropped as it is referenced.
+expect@spanner:
+  ok

@@ -76,6 +76,13 @@ fn c_escape(name: &str) -> String {
     out
 }
 
+/// A string as protobuf text format prints it, without the quotes.
+fn proto_text_escape(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\'', "\\'")
+}
+
 fn name_not_valid(label: &str, name: &str) -> DdlError {
     let lead = if label.is_empty() {
         String::new()
@@ -101,7 +108,15 @@ fn check_name(kind: Obj, name: &str, compat: bool) -> R<()> {
 /// and underscores) and names them with their table; the emulator only rejects a leading
 /// underscore and overlong names.
 fn check_column_name(table: &str, name: &str, compat: bool) -> R<()> {
-    if compat && !names::valid_column_name(name) {
+    // The emulator allows the leading underscore of an expression index key's hidden column
+    // (and snapshots replay them through its rules).
+    let checked = match name.strip_prefix('_') {
+        Some(rest) if compat && crate::schema::expression_index_of(name).is_some() => {
+            format!("E{rest}")
+        }
+        _ => name.to_string(),
+    };
+    if compat && !names::valid_column_name(&checked) {
         Err(inv(format!("Column name not valid: {name}.")))
     } else if !compat && !names::valid_name(name) {
         Err(inv(format!(
@@ -606,6 +621,9 @@ pub enum DataCheck {
     ForeignKey { table: String, name: String },
     /// Existing rows must satisfy the new check constraint on `table`.
     Check { table: String, name: String },
+    /// Every row of `table`, moving from INTERLEAVE IN to INTERLEAVE IN PARENT, must have its
+    /// parent row.
+    ParentRows { table: String },
 }
 
 impl Schema {
@@ -714,6 +732,10 @@ impl Schema {
                 v
             }
             Statement::CreateIndex { index, .. } => index.locality_group.iter().cloned().collect(),
+            Statement::AlterIndex {
+                action: AlterIndex::SetLocalityGroup(Some(g)),
+                ..
+            } => vec![g.clone()],
             Statement::AlterTable { action, .. } => match action {
                 AlterTable::AddColumn { column, .. } | AlterTable::AlterColumn { column } => {
                     cols(std::slice::from_ref(column))
@@ -752,7 +774,9 @@ impl Schema {
                 .find(|(n, v)| n.eq_ignore_ascii_case(k) && v != "NULL")
                 .map(|(_, v)| v.as_str())
         };
-        if opt("storage") == Some("'hdd'") && opt("ssd_to_hdd_spill_timespan").is_some() {
+        // Storage defaults to HDD.
+        if opt("storage").is_none_or(|s| s == "'hdd'") && opt("ssd_to_hdd_spill_timespan").is_some()
+        {
             return Err(pre(format!(
                 "Locality Group {} has invalid storage option: hdd. If the ssd_to_hdd_spill_timespan is set, then the storage option is required to be \"ssd\".",
                 g.name
@@ -776,7 +800,12 @@ impl Schema {
         compat: bool,
     ) -> R<()> {
         let name = &group.name;
-        if self.locality_group(name).is_some() {
+        // `default` always exists, created or not.
+        if name.eq_ignore_ascii_case(DEFAULT_LOCALITY_GROUP) && compat {
+            return Err(pre("Default locality group cannot be created.".into()));
+        }
+        if self.locality_group(name).is_some() || name.eq_ignore_ascii_case(DEFAULT_LOCALITY_GROUP)
+        {
             // Production refuses even with IF NOT EXISTS.
             return match (compat, if_not_exists) {
                 (true, true) => Ok(()),
@@ -832,6 +861,15 @@ impl Schema {
     }
 
     fn drop_locality_group(&mut self, name: &str, if_exists: bool, compat: bool) -> R<()> {
+        if name.eq_ignore_ascii_case(DEFAULT_LOCALITY_GROUP) {
+            return Err(if compat {
+                pre("Default locality group cannot be dropped.".into())
+            } else {
+                inv(format!(
+                    "Cannot drop locality group {name} - it is still referenced."
+                ))
+            });
+        }
         let Some(i) = self.locality_group(name) else {
             // Production refuses even with IF EXISTS.
             return match (compat, if_exists) {
@@ -986,6 +1024,25 @@ impl Schema {
         }
     }
 
+    /// A table interleaved IN PARENT `parent` with ON DELETE NO ACTION can't have an ancestor
+    /// with a row deletion policy, up to the first INTERLEAVE IN table.
+    fn no_action_under_ttl(&self, tname: &str, parent: &str) -> R<()> {
+        let mut next = self.table_exact(parent);
+        while let Some(a) = next {
+            if a.row_deletion_policy.is_some() {
+                return Err(inv(format!(
+                    "Cannot create or alter table {tname} with ON DELETE NO ACTION because there is a row deletion policy on ancestor table {}.",
+                    a.name
+                )));
+            }
+            next = match &a.interleave {
+                Some(il) if il.in_parent => self.table_exact(&il.parent),
+                _ => None,
+            };
+        }
+        Ok(())
+    }
+
     fn validate_interleave(&self, t: &Table) -> R<()> {
         let Some(il) = &t.interleave else {
             return Ok(());
@@ -1104,7 +1161,7 @@ impl Schema {
                         k.column
                     )));
                 }
-                Some(c) if not_keyable(&c.ty) => {
+                Some(c) if not_keyable(&c.ty) || c.ty == ColumnType::Float32 => {
                     return Err(inv(format!(
                         "Column {}.{} has type {}, but is part of the primary key.",
                         t.name,
@@ -1147,6 +1204,13 @@ impl Schema {
             )));
         }
         self.validate_interleave(&t)?;
+        if let Some(il) = t
+            .interleave
+            .as_ref()
+            .filter(|il| il.in_parent && il.on_delete == OnDelete::NoAction)
+        {
+            self.no_action_under_ttl(&t.name, &il.parent)?;
+        }
         let mut names: Vec<String> = Vec::new();
         for i in 0..t.foreign_keys.len() {
             if t.foreign_keys[i].generated_name {
@@ -1349,6 +1413,23 @@ impl Schema {
     /// reads it is checked by analysing its expression again (the server's job), except under
     /// `compat`: the emulator rejects it like a stored one.
     fn check_type_change_dependents(&self, t: &Table, column: &str, compat: bool) -> R<()> {
+        if !compat
+            && let Some(i) = t
+                .columns
+                .iter()
+                .filter(|c| c.is_expression_index_key())
+                .find(|c| {
+                    c.generated
+                        .as_ref()
+                        .and_then(Generated::expr)
+                        .is_some_and(|(e, _)| reads_column(e, column))
+                })
+                .and_then(|c| crate::schema::expression_index_of(&c.name))
+        {
+            return Err(inv(format!(
+                "Cannot change the data type of column `{column}` that is directly or indirectly referenced by non stored generated column on Index {i}."
+            )));
+        }
         if generated_readers(t, column).any(|(_, stored)| stored || compat) {
             return Err(pre(format!(
                 "Cannot change the data type of column `{column}`, which has a dependent stored generated column."
@@ -1485,6 +1566,25 @@ impl Schema {
                         count_streams(&streams)
                     )));
                 }
+                // A column an expression key reads, even (under the emulator) once its index is
+                // gone.
+                if let Some(i) = t
+                    .columns
+                    .iter()
+                    .filter(|c| c.is_expression_index_key() && !c.name.eq_ignore_ascii_case(name))
+                    .find(|c| {
+                        c.generated
+                            .as_ref()
+                            .and_then(Generated::expr)
+                            .is_some_and(|(e, _)| reads_column(e, name))
+                    })
+                    .and_then(|c| crate::schema::expression_index_of(&c.name))
+                {
+                    let msg = format!(
+                        "Cannot drop column {cname} from table {tname} because it is used by index {i}."
+                    );
+                    return Err(if compat { pre(msg) } else { inv(msg) });
+                }
                 let mut users: Vec<&str> = self
                     .indexes_on(&tname)
                     .filter(|i| {
@@ -1566,6 +1666,18 @@ impl Schema {
                         .is_some_and(|r| r.column.eq_ignore_ascii_case(&column.name))
                 {
                     return Err(rdp_break(&old.name, &tname));
+                }
+                // Production checks the key's type before the type change.
+                if !compat
+                    && column.ty == ColumnType::Float32
+                    && t.primary_key
+                        .iter()
+                        .any(|p| p.column.eq_ignore_ascii_case(&column.name))
+                {
+                    return Err(inv(format!(
+                        "Column {}.{} has type FLOAT32, but is part of the primary key.",
+                        t.name, old.name
+                    )));
                 }
                 if !type_change_ok(&old.ty, &column.ty) {
                     let is_proto = |t: &ColumnType| {
@@ -1879,6 +1991,39 @@ impl Schema {
                     il.on_delete_explicit = *explicit;
                 }
             }
+            AlterTable::SetInterleave(il) => {
+                // Cloud Spanner answers FAILED_PRECONDITION where the emulator says
+                // INVALID_ARGUMENT.
+                let err = |m: String| if compat { inv(m) } else { pre(m) };
+                let Some(cur) = &t.interleave else {
+                    return Err(err(format!(
+                        "Cannot change interleaving behavior of table {tname}."
+                    )));
+                };
+                if !cur.parent.eq_ignore_ascii_case(&il.parent) {
+                    return Err(err(format!(
+                        "Cannot change the interleaving table of table {tname}."
+                    )));
+                }
+                if !il.in_parent && il.on_delete_explicit {
+                    return Err(inv(format!(
+                        "Cannot SET ON DELETE on an INTERLEAVE IN table {tname}."
+                    )));
+                }
+                if il.in_parent && il.on_delete == OnDelete::NoAction {
+                    self.no_action_under_ttl(&tname, &cur.parent)?;
+                }
+                if !cur.in_parent && il.in_parent && il.on_delete == OnDelete::Cascade {
+                    return Err(DdlError::Unimplemented(format!(
+                        "Altering the table {tname} from INTERLEAVE IN to INTERLEAVE IN PARENT ON DELETE CASCADE is not supported. Please migrate the table to INTERLEAVE IN PARENT ON DELETE NO ACTION first, then migrate it to ON DELETE CASCADE."
+                    )));
+                }
+                let parent = cur.parent.clone();
+                self.table_mut(&k)?.interleave = Some(Interleave {
+                    parent,
+                    ..il.clone()
+                });
+            }
             AlterTable::AddRowDeletionPolicy(r) => {
                 if let Some(old) = &t.row_deletion_policy {
                     return Err(inv(format!(
@@ -2085,22 +2230,49 @@ impl Schema {
         Ok(())
     }
 
-    fn create_index(&mut self, index: &Index, if_not_exists: bool, compat: bool) -> R<()> {
+    fn create_index(
+        &mut self,
+        index: &Index,
+        if_not_exists: bool,
+        expressions: &[IndexExpression],
+        compat: bool,
+    ) -> R<()> {
         if if_not_exists && self.indexes.contains_key(&key(&index.name)) {
             return Ok(());
         }
         let tk = self.need_table(&index.table)?;
         self.check_new_name(&index.name, compat)?;
         check_name(Obj::Index, &index.name, compat)?;
-        let t = &self.tables[&tk];
+        let base = &self.tables[&tk];
         let n = &index.name;
         let schema_of = |s: &str| s.rsplit_once('.').map(|(a, _)| a.to_ascii_lowercase());
-        if schema_of(n) != schema_of(&t.name) {
+        if schema_of(n) != schema_of(&base.name) {
             return Err(pre(format!(
                 "Index {n} does not match the schema of the indexed table {}.",
-                t.name
+                base.name
             )));
         }
+        // Each expression key becomes a hidden generated column of the table. Cloud Spanner keys
+        // the index on it; the emulator leaves it out of the key.
+        let mut with_keys = base.clone();
+        let mut index = index.clone();
+        for (k, e) in expressions.iter().enumerate() {
+            let column = self.expression_key_column(&with_keys, &index, k, e, compat)?;
+            if let Some(kp) = index.key.get_mut(e.position) {
+                kp.column = column.name.clone();
+            }
+            with_keys.columns.push(column);
+        }
+        if compat {
+            let positions: Vec<usize> = expressions.iter().map(|e| e.position).collect();
+            let mut i = 0;
+            index.key.retain(|_| {
+                i += 1;
+                !positions.contains(&(i - 1))
+            });
+        }
+        let index = &index;
+        let t = &with_keys;
         let missing = |c: &str| {
             let msg = format!(
                 "Index {n} specifies key column {c} which does not exist in the index's base table."
@@ -2120,13 +2292,18 @@ impl Schema {
                     c.name
                 )));
             }
-            if !compat && matches!(c.ty, ColumnType::PgNumeric | ColumnType::PgJsonb) {
+            if !compat
+                && matches!(
+                    c.ty,
+                    ColumnType::PgNumeric | ColumnType::PgJsonb | ColumnType::Float32
+                )
+            {
                 return Err(pre(format!(
                     "Index {n} is defined on a column of unsupported type {}.",
                     base_type(&c.ty)
                 )));
             }
-            if not_keyable(&c.ty) {
+            if not_keyable(&c.ty) || c.ty == ColumnType::Float32 {
                 let msg = format!(
                     "Cannot reference {} {} in the creation of index {n}.",
                     base_type(&c.ty),
@@ -2237,8 +2414,92 @@ impl Schema {
             )));
         }
         self.check_index_counts(n, &t.name)?;
+        if !expressions.is_empty() {
+            let columns = with_keys.columns;
+            self.table_mut(&tk)?.columns = columns;
+        }
         self.indexes.insert(key(&index.name), index.clone());
         Ok(())
+    }
+
+    /// The hidden generated column that holds the `k`th expression key `e` of `index` on `t`.
+    fn expression_key_column(
+        &self,
+        t: &Table,
+        index: &Index,
+        k: usize,
+        e: &IndexExpression,
+        compat: bool,
+    ) -> R<Column> {
+        let n = &index.name;
+        let name = crate::schema::expression_index_column(n, k);
+        let Some(ty) = e.ty.clone() else {
+            return Err(DdlError::Unimplemented(
+                "Expression index keys require the SQL engine".to_string(),
+            ));
+        };
+        if !names::valid_name(&format!("E{}", &name[1..])) {
+            return Err(inv(if compat {
+                format!("Column name not valid: {name}.")
+            } else {
+                format!("Column name not valid: {}.{name}.", t.name)
+            }));
+        }
+        if let Some(old) = t.column(&name) {
+            return Err(dup_column(&t.name, &old.name, &name, compat));
+        }
+        match &ty {
+            ColumnType::Array(_) if compat => {
+                // The emulator fails converting the column's type back to DDL.
+                let pg = self.dialect == crate::schema::Dialect::PostgreSql;
+                let written = index
+                    .key
+                    .get(e.position)
+                    .map_or("", |kp| kp.column.as_str());
+                let (expr, origin) = if pg {
+                    (
+                        String::new(),
+                        format!(
+                            " expression_origin {{ original_expression: \"{}\" }}",
+                            proto_text_escape(written)
+                        ),
+                    )
+                } else {
+                    (proto_text_escape(&e.expr), String::new())
+                };
+                return Err(DdlError::Internal(format!(
+                    "GOOGLESQL_RET_CHECK failure (backend/schema/updater/ddl_type_conversion.cc:191) ddl_column_def.has_array_subtype() Missing array_subtype field for ddl::ColumnDefinition input: column_name: \"{name}\" type: ARRAY hidden: true generated_column {{ expression: \"{expr}\" stored: false{origin} }}"
+                )));
+            }
+            ColumnType::Array(_) => {
+                return Err(inv(format!(
+                    "Cannot reference an ARRAY in the creation of expression index {n}."
+                )));
+            }
+            ColumnType::Json | ColumnType::PgJsonb if !compat => {
+                return Err(pre(format!(
+                    "Index {n} is defined on a column of unsupported type {}.",
+                    base_type(&ty)
+                )));
+            }
+            _ => {}
+        }
+        Ok(Column {
+            name,
+            ty,
+            not_null: false,
+            default: None,
+            on_update: None,
+            generated: Some(Generated::Expr {
+                expr: e.expr.clone(),
+                stored: false,
+            }),
+            allow_commit_timestamp: false,
+            hidden: true,
+            vector_length: None,
+            locality_group: None,
+            origin: e.origin.clone(),
+        })
     }
 
     fn create_search_index(&mut self, index: &SearchIndex, compat: bool) -> R<()> {
@@ -2280,17 +2541,28 @@ impl Schema {
                         o.column
                     )));
                 }
+                // Production checks the type before NOT NULL.
+                Some(c) if !compat && c.ty != ColumnType::Int64 => {
+                    return Err(pre(format!(
+                        "Column {} in search index {n} has invalid column type. Only integer type is supported in ORDER BY clause.",
+                        c.name
+                    )));
+                }
+                // The emulator calls FLOAT32 FLOAT here.
+                Some(c) if c.ty != ColumnType::Int64 => {
+                    let ty = match c.ty {
+                        ColumnType::Float32 => "FLOAT".to_string(),
+                        _ => base_type(&c.ty).to_string(),
+                    };
+                    return Err(inv(format!(
+                        "Search index {n} ordered by column {} with invalid type {ty}",
+                        c.name
+                    )));
+                }
                 Some(c) if !c.not_null => {
                     return Err(inv(format!(
                         "Column {} in search index {n} must be NOT NULL.",
                         c.name
-                    )));
-                }
-                Some(c) if c.ty != ColumnType::Int64 => {
-                    return Err(inv(format!(
-                        "Search index {n} ordered by column {} with invalid type {}",
-                        c.name,
-                        base_type(&c.ty)
                     )));
                 }
                 _ => {}
@@ -2379,6 +2651,11 @@ impl Schema {
             .resolve_table(&idx.table)
             .ok_or_else(|| table_not_found(&idx.table))?;
         match action {
+            AlterIndex::SetLocalityGroup(g) => {
+                if let Some(i) = self.indexes.get_mut(&k) {
+                    i.locality_group = g.clone();
+                }
+            }
             AlterIndex::AddStoredColumn(c) => {
                 let Some(col) = t.column_exact(c) else {
                     // Production looks the column up by its exact spelling; the emulator finds
@@ -2489,8 +2766,18 @@ impl Schema {
                 }
                 self.check_new_name(name, compat)?;
                 check_name(Obj::ChangeStream, name, compat)?;
-                let cs = ChangeStream::parse(&ddl)?;
+                let mut cs = ChangeStream::parse(&ddl)?;
                 self.validate_change_stream(&cs, compat)?;
+                // The emulator leaves `partition_mode = NULL` out of the stream it creates.
+                let null_mode = |(k, v): &(String, String)| {
+                    k.eq_ignore_ascii_case("partition_mode") && v.eq_ignore_ascii_case("NULL")
+                };
+                let ddl = if compat && cs.options.iter().any(null_mode) {
+                    cs.options.retain(|o| !null_mode(o));
+                    cs.to_ddl()
+                } else {
+                    ddl
+                };
                 self.opaque.push(OpaqueObject {
                     kind: kind.to_string(),
                     name: name.to_string(),
@@ -2505,8 +2792,12 @@ impl Schema {
                     )));
                 };
                 let mut cs = ChangeStream::parse(&self.opaque[i].ddl)?;
+                let before = partition_mode(&cs);
                 let written = cs.alter(&object.ddl, compat)?;
                 self.validate_change_stream(&cs, compat)?;
+                if let Some(w) = &written {
+                    check_partition_mode_change(&cs.name, before.as_deref(), w, compat)?;
+                }
                 let o = &mut self.opaque[i];
                 // The emulator prints the option list last written; its effective options merge.
                 let printed_options = match (written, &o.printed) {
@@ -2850,6 +3141,9 @@ impl Schema {
 
     fn apply_inner(&mut self, stmt: &Statement, compat: bool) -> R<()> {
         self.check_locality_refs(stmt, compat)?;
+        if compat {
+            emulator_unset_locality_group(stmt)?;
+        }
         let resolved = self.resolve_proto_columns(stmt, compat)?;
         let stmt = resolved.as_ref().unwrap_or(stmt);
         match stmt {
@@ -2979,12 +3273,23 @@ impl Schema {
             Statement::CreateIndex {
                 index,
                 if_not_exists,
-            } => self.create_index(index, *if_not_exists, compat)?,
+                expressions,
+            } => self.create_index(index, *if_not_exists, expressions, compat)?,
             Statement::DropIndex { name, if_exists } => {
                 let k = key(name);
                 let exact = self.indexes.get(&k).is_some_and(|i| i.name == *name);
                 if exact {
-                    self.indexes.remove(&k);
+                    let dropped = self.indexes.remove(&k);
+                    // Cloud Spanner drops the hidden columns of the index's expression keys; the
+                    // emulator keeps them.
+                    if let Some(i) = dropped.filter(|_| !compat)
+                        && let Some(tk) = self.resolve_table(&i.table).map(|t| key(&t.name))
+                    {
+                        self.table_mut(&tk)?.columns.retain(|c| {
+                            !(c.is_expression_index_key()
+                                && i.key.iter().any(|p| p.column == c.name))
+                        });
+                    }
                 } else if !if_exists {
                     return Err(DdlError::NotFound(format!("Index not found: {name}")));
                 }
@@ -3151,8 +3456,17 @@ impl Schema {
                 group,
                 if_not_exists,
             } => self.create_locality_group(group, *if_not_exists, compat)?,
-            Statement::AlterLocalityGroup { name, options } => {
-                self.alter_locality_group(name, options, compat)?
+            Statement::AlterLocalityGroup {
+                name,
+                options,
+                if_exists,
+            } => {
+                // The emulator skips a missing group under IF EXISTS; production refuses.
+                let missing = self.locality_group(name).is_none()
+                    && !name.eq_ignore_ascii_case(DEFAULT_LOCALITY_GROUP);
+                if !(compat && *if_exists && missing) {
+                    self.alter_locality_group(name, options, compat)?
+                }
             }
             Statement::DropLocalityGroup { name, if_exists } => {
                 self.drop_locality_group(name, *if_exists, compat)?
@@ -3175,6 +3489,8 @@ impl Schema {
     pub fn apply_emulator_compat(&mut self, stmt: &Statement) -> Result<(), DdlError> {
         match stmt {
             Statement::AlterIndex { name, action } => {
+                self.check_locality_refs(stmt, true)?;
+                emulator_unset_locality_group(stmt)?;
                 self.alter_index(name, action, true)?;
                 self.version += 1;
                 Ok(())
@@ -3240,6 +3556,13 @@ impl Schema {
                         table: t.name.clone(),
                         name: c.name.clone(),
                     }),
+                    AlterTable::SetInterleave(il)
+                        if il.in_parent && t.interleave.as_ref().is_some_and(|c| !c.in_parent) =>
+                    {
+                        out.push(DataCheck::ParentRows {
+                            table: t.name.clone(),
+                        })
+                    }
                     _ => {}
                 }
             }
@@ -3324,6 +3647,32 @@ fn sequences_read(expr: &str) -> Vec<String> {
 }
 
 /// A sequence's skip range must not be reversed.
+/// Setting a table's, column's or index's `locality_group` to NULL: production moves it back to
+/// the default group; the emulator fails a check on the option's value.
+fn emulator_unset_locality_group(stmt: &Statement) -> R<()> {
+    let unset = matches!(
+        stmt,
+        Statement::AlterTable {
+            action: AlterTable::SetOptions {
+                locality_group: None
+            } | AlterTable::SetColumnOptions {
+                locality_group: Some(None),
+                ..
+            },
+            ..
+        } | Statement::AlterIndex {
+            action: AlterIndex::SetLocalityGroup(None),
+            ..
+        }
+    );
+    if unset {
+        return Err(DdlError::Internal(
+            "GOOGLESQL_RET_CHECK failure (backend/schema/updater/schema_updater.cc:1349) false Option locality_group can only take string_value.".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn check_skip_range(seq: &Sequence, compat: bool) -> R<()> {
     let get = |k: &str| {
         seq.options
@@ -3459,6 +3808,43 @@ fn duration_secs(v: &str) -> Option<u64> {
     n.parse::<u64>().ok()?.checked_mul(unit)
 }
 
+/// A change stream's `partition_mode` values; the first is the default.
+const PARTITION_MODES: [&str; 2] = ["IMMUTABLE_KEY_RANGE", "MUTABLE_KEY_RANGE"];
+
+/// The `partition_mode` a change stream was created (or last set) with, if any.
+fn partition_mode(cs: &ChangeStream) -> Option<String> {
+    cs.options
+        .iter()
+        .find(|(k, _)| k == "partition_mode")
+        .and_then(|(_, v)| unquote(v))
+}
+
+/// `ALTER CHANGE STREAM ... SET OPTIONS` can't change `partition_mode` (NULL is the default,
+/// `IMMUTABLE_KEY_RANGE`), except that the emulator takes NULL as it is.
+fn check_partition_mode_change(
+    name: &str,
+    before: Option<&str>,
+    written: &[(String, String)],
+    compat: bool,
+) -> R<()> {
+    let Some((_, v)) = written.iter().find(|(k, _)| k == "partition_mode") else {
+        return Ok(());
+    };
+    let new = unquote(v);
+    if compat && new.is_none() {
+        return Ok(());
+    }
+    let old = before.unwrap_or(PARTITION_MODES[0]);
+    let new = new.as_deref().unwrap_or(PARTITION_MODES[0]);
+    if new == old {
+        return Ok(());
+    }
+    let msg = format!(
+        "Cannot alter partition_mode to a different value. A Change Stream of IMMUTABLE_KEY_RANGE (by default or created with partition_mode='IMMUTABLE_KEY_RANGE') cannot be altered with partition_mode='MUTABLE_KEY_RANGE' or vice versa. Change Stream {name} was created with partition_mode {old}."
+    );
+    Err(if compat { pre(msg) } else { inv(msg) })
+}
+
 /// `retention_period` and `value_capture_type` values. The emulator allows up to 7 days of
 /// retention, production 30.
 fn check_change_stream_options(cs: &ChangeStream, compat: bool) -> R<()> {
@@ -3506,11 +3892,28 @@ fn check_change_stream_options(cs: &ChangeStream, compat: bool) -> R<()> {
                 )
             }
         });
+    let partition = opt("partition_mode")
+        .filter(|v| !PARTITION_MODES.contains(&v.as_str()))
+        .map(|v| {
+            if compat {
+                format!(
+                    "Invalid partition_mode: {v}. Change Streams only support partition modes in IMMUTABLE_KEY_RANGE and MUTABLE_KEY_RANGE."
+                )
+            } else {
+                format!(
+                    "ChangeStream {name} has invalid partition_mode option: {v}. Invalid change stream partition_mode"
+                )
+            }
+        });
     // The emulator stops at the first bad option; Spanner lists them all, value_capture_type first.
     let errors: Vec<String> = if compat {
-        retention.or(capture).into_iter().collect()
+        retention.or(capture).or(partition).into_iter().collect()
     } else {
-        capture.into_iter().chain(retention).collect()
+        capture
+            .into_iter()
+            .chain(retention)
+            .chain(partition)
+            .collect()
     };
     if errors.is_empty() {
         Ok(())

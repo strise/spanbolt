@@ -48,7 +48,10 @@ fn key_sql(parts: &[KeyPart]) -> String {
     parts
         .iter()
         .map(|k| {
-            if k.order.is_desc() {
+            // An expression key (`LOWER(S)`, `(V + 1)`) as written; no column name has `(`.
+            if k.column.contains('(') {
+                k.column.clone()
+            } else if k.order.is_desc() {
                 format!("{} DESC", crate::parser::quote_ident(&k.column))
             } else {
                 crate::parser::quote_ident(&k.column)
@@ -59,10 +62,12 @@ fn key_sql(parts: &[KeyPart]) -> String {
 }
 
 pub(crate) fn column_sql(c: &Column) -> String {
-    column_sql_in(c, false)
+    column_sql_in(c, false, false)
 }
 
-fn column_sql_in(c: &Column, production: bool) -> String {
+/// With `emulator`, the hidden column of an expression index key as the emulator prints it:
+/// the key's text after `AS`, without parentheses of its own.
+fn column_sql_in(c: &Column, production: bool, emulator: bool) -> String {
     let mut s = format!(
         "{} {}",
         crate::parser::quote_ident(&c.name),
@@ -81,6 +86,9 @@ fn column_sql_in(c: &Column, production: bool) -> String {
         s.push_str(&format!(" ON UPDATE ({e})"));
     }
     match &c.generated {
+        Some(Generated::Expr { expr, .. }) if emulator && c.is_expression_index_key() => {
+            s.push_str(&format!(" AS {expr}"));
+        }
         Some(Generated::Expr { expr, stored }) => {
             s.push_str(&format!(" AS ({expr})"));
             if *stored {
@@ -213,17 +221,22 @@ pub(crate) fn rdp_sql(r: &RowDeletionPolicy) -> String {
 
 pub(crate) fn table_sql(t: &Table) -> String {
     let fks: Vec<&ForeignKey> = t.foreign_keys.iter().collect();
-    table_sql_ordered(t, &fks, false)
+    table_sql_ordered(t, &fks, false, false)
 }
 
 /// `CREATE TABLE` with the foreign keys `fks`. With `production`, as production's
 /// GetDatabaseDdl prints it: the CHECK constraints in name order (case-insensitive, generated
-/// names included) rather than in the order they were added, and proto and enum types unquoted.
-fn table_sql_ordered(t: &Table, fks: &[&ForeignKey], production: bool) -> String {
+/// names included) rather than in the order they were added, proto and enum types unquoted, and
+/// the hidden columns of expression index keys left out. With `emulator`, those columns as the
+/// emulator prints them.
+fn table_sql_ordered(t: &Table, fks: &[&ForeignKey], production: bool, emulator: bool) -> String {
     let checks_by_name = production;
     let mut s = format!("CREATE TABLE {} (\n", quote_path(&t.name));
     for c in &t.columns {
-        s.push_str(&format!("  {},\n", column_sql_in(c, production)));
+        if production && c.is_expression_index_key() {
+            continue;
+        }
+        s.push_str(&format!("  {},\n", column_sql_in(c, production, emulator)));
     }
     for fk in fks {
         s.push_str(&format!("  {},\n", fk_sql(fk)));
@@ -287,6 +300,21 @@ pub(crate) fn index_sql(i: &Index) -> String {
     }
     s.push_str(&locality_clause(&i.locality_group));
     s
+}
+
+/// `i` with each key part on the hidden column of an expression key replaced by its expression.
+pub fn expression_keys_written_out(i: &Index, t: &Table) -> Index {
+    let mut out = i.clone();
+    for k in &mut out.key {
+        if let Some(c) = t
+            .column_exact(&k.column)
+            .filter(|c| c.is_expression_index_key())
+            && let Some((expr, _)) = c.generated.as_ref().and_then(Generated::expr)
+        {
+            k.column = expr.to_string();
+        }
+    }
+    out
 }
 
 pub(crate) fn search_index_sql(i: &SearchIndex) -> String {
@@ -492,8 +520,8 @@ impl Schema {
             for key in ordered(ObjectKind::Table) {
                 if let Some(t) = self.tables.get(key) {
                     let fks: Vec<&ForeignKey> = t.foreign_keys.iter().collect();
-                    out.push(table_sql_ordered(t, &fks, false));
-                    self.table_tail_ddl(t, out, access);
+                    out.push(table_sql_ordered(t, &fks, false, !access));
+                    self.table_tail_ddl(t, out, access, false);
                 }
             }
         }
@@ -695,7 +723,7 @@ impl Schema {
                 }
             }
             inline.sort_by(|a, b| a.name.cmp(&b.name));
-            out.push(table_sql_ordered(t, &inline, true));
+            out.push(table_sql_ordered(t, &inline, true, false));
             if let Some(mut waiting) = deferred.remove(&lower) {
                 waiting.sort_by(|a, b| a.1.name.cmp(&b.1.name));
                 for (owner, fk) in waiting {
@@ -706,17 +734,25 @@ impl Schema {
                     ));
                 }
             }
-            self.table_tail_ddl(t, out, access);
+            self.table_tail_ddl(t, out, access, true);
         }
     }
 
-    /// A table's indexes and search indexes, by name, then (with `access`) its grants.
-    fn table_tail_ddl(&self, t: &Table, out: &mut Vec<String>, access: bool) {
+    /// A table's indexes and search indexes, by name, then (with `access`) its grants. With
+    /// `production`, an expression key as its expression rather than its hidden column.
+    fn table_tail_ddl(&self, t: &Table, out: &mut Vec<String>, access: bool, production: bool) {
         let mut idx: Vec<(&str, String)> = self
             .indexes
             .values()
             .filter(|i| i.table.eq_ignore_ascii_case(&t.name))
-            .map(|i| (i.name.as_str(), index_sql(i)))
+            .map(|i| {
+                let sql = if production {
+                    index_sql(&expression_keys_written_out(i, t))
+                } else {
+                    index_sql(i)
+                };
+                (i.name.as_str(), sql)
+            })
             .chain(
                 self.search_indexes
                     .values()
@@ -885,6 +921,15 @@ fn alter_table_sql(table: &str, action: &AlterTable) -> String {
         AlterTable::AddCheck(c) => format!("ADD {}", check_sql(c)),
         AlterTable::DropConstraint { name } => format!("DROP CONSTRAINT {}", q(name)),
         AlterTable::SetOnDelete { on_delete, .. } => format!("SET {}", on_delete_sql(on_delete)),
+        AlterTable::SetInterleave(il) if il.in_parent && il.on_delete_explicit => format!(
+            "SET INTERLEAVE IN PARENT {} {}",
+            quote_path(&il.parent),
+            on_delete_sql(&il.on_delete)
+        ),
+        AlterTable::SetInterleave(il) if il.in_parent => {
+            format!("SET INTERLEAVE IN PARENT {}", quote_path(&il.parent))
+        }
+        AlterTable::SetInterleave(il) => format!("SET INTERLEAVE IN {}", quote_path(&il.parent)),
         AlterTable::AddRowDeletionPolicy(r) => format!("ADD {}", rdp_sql(r)),
         AlterTable::ReplaceRowDeletionPolicy(r) => format!("REPLACE {}", rdp_sql(r)),
         AlterTable::DropRowDeletionPolicy => "DROP ROW DELETION POLICY".to_string(),
@@ -972,6 +1017,7 @@ pub fn print_statement(stmt: &Statement) -> String {
         Statement::CreateIndex {
             index,
             if_not_exists: ine,
+            ..
         } => {
             let s = index_sql(index);
             if *ine {
@@ -997,6 +1043,11 @@ pub fn print_statement(stmt: &Statement) -> String {
                 quote_path(name),
                 crate::parser::quote_ident(c)
             ),
+            AlterIndex::SetLocalityGroup(g) => format!(
+                "ALTER INDEX {} SET OPTIONS (locality_group = {})",
+                quote_path(name),
+                g.as_deref().map_or("NULL".to_string(), quote_string)
+            ),
         },
         Statement::CreateSearchIndex { index } => search_index_sql(index),
         Statement::CreateLocalityGroup {
@@ -1014,7 +1065,7 @@ pub fn print_statement(stmt: &Statement) -> String {
             }
             s
         }
-        Statement::AlterLocalityGroup { name, options } => format!(
+        Statement::AlterLocalityGroup { name, options, .. } => format!(
             "ALTER LOCALITY GROUP {} SET {}",
             crate::parser::quote_ident(name),
             options_paren(options)

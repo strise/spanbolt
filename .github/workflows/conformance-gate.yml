@@ -124,7 +124,8 @@ jobs:
 
           ready=0
           for _ in $(seq 1 300); do
-            if docker logs "$container" 2>&1 | grep -Eq 'Cloud Spanner emulator running\.'; then
+            # Not grep -q: under pipefail its early exit fails the pipeline (SIGPIPE in docker logs).
+            if docker logs "$container" 2>&1 | grep -E 'Cloud Spanner emulator running\.' >/dev/null; then
               ready=1
               break
             fi

@@ -295,6 +295,41 @@ impl DbState {
                 }
                 Ok(())
             }
+            DataCheck::ParentRows { table } => {
+                let Some((t, m)) = rows(table) else {
+                    return Ok(());
+                };
+                let tm = self.catalog.table(t);
+                let Some(parent) = tm.parent else {
+                    return Ok(());
+                };
+                let pm = self.catalog.table(parent);
+                let n = pm.pk.len();
+                let mut buf = Vec::with_capacity(32);
+                for r in m.values() {
+                    buf.clear();
+                    for (&c, &order) in tm.pk[..n].iter().zip(&tm.pk_order[..n]) {
+                        encode_part(&mut buf, &r[c], order)?;
+                    }
+                    if self.tables[parent].get(&buf[..]).is_some() {
+                        continue;
+                    }
+                    let key = if self.prod_messages {
+                        prod_check_key(&pk_values(tm, r), ",")
+                    } else {
+                        // The emulator prints the missing parent key.
+                        let vals: Vec<Value> = tm.pk[..n].iter().map(|&c| r[c].clone()).collect();
+                        let types: Vec<&ColumnType> =
+                            tm.pk[..n].iter().map(|&c| &tm.columns[c].ty).collect();
+                        key_debug(&vals, &types)
+                    };
+                    return Err(Error::failed_precondition(format!(
+                        "Parent-child row existence constraint validation failed for table {} at row key: {key}. To migrate this table from INTERLEAVE IN to INTERLEAVE IN PARENT, all its rows must have existing parent rows in the {} table.",
+                        tm.name, pm.name
+                    )));
+                }
+                Ok(())
+            }
         }
     }
 
@@ -447,8 +482,18 @@ impl DbState {
                 continue;
             };
             let old = self.catalog.table(old_id);
-            let mapping: Vec<Option<usize>> =
-                tm.columns.iter().map(|c| old.column(&c.name)).collect();
+            // A generated column whose expression changed (an expression index dropped and
+            // created again under its name in one batch) is computed afresh, like a new column.
+            let mapping: Vec<Option<usize>> = tm
+                .columns
+                .iter()
+                .enumerate()
+                .map(|(i, c)| {
+                    old.column(&c.name).filter(|&o| {
+                        tm.pk.contains(&i) || c.expr.is_none() || old.columns[o].expr == c.expr
+                    })
+                })
+                .collect();
             let same_layout = mapping.len() == old.columns.len()
                 && mapping.iter().enumerate().all(|(i, m)| *m == Some(i));
             // Columns whose values change representation: STRING <-> BYTES (or arrays of them).
@@ -746,7 +791,7 @@ pub fn index_prefix(im: &IndexMeta, row: &[Value]) -> Result<Option<Vec<u8>>> {
 }
 
 /// The base table's primary key values of an index entry row.
-fn entry_pk(im: &IndexMeta, tm: &TableMeta, entry: &[Value]) -> Vec<Value> {
+pub fn entry_pk(im: &IndexMeta, tm: &TableMeta, entry: &[Value]) -> Vec<Value> {
     tm.pk
         .iter()
         .map(|c| {
@@ -1188,21 +1233,16 @@ impl Writer {
                                     ),
                                 ));
                             }
-                            // Otherwise the duplicate is the last entry with this key written in
-                            // the transaction.
-                            let dup = self
-                                .deferred
-                                .iter()
-                                .rev()
-                                .find_map(|d| match d {
-                                    Deferred::Unique { ix: i, key: k, .. }
-                                        if i == ix && k.starts_with(p) =>
-                                    {
-                                        entries.get(&**k)
-                                    }
-                                    _ => None,
-                                })
-                                .unwrap_or(row);
+                            // Otherwise the rows clashing were all written by this statement, and
+                            // the duplicate is the second in primary key order, whatever order
+                            // the statement wrote them in.
+                            let dup = entries
+                                .range::<_, [u8]>((
+                                    std::ops::Bound::Included(p),
+                                    std::ops::Bound::Excluded(&end[..]),
+                                ))
+                                .nth(1)
+                                .map_or(row, |(_, other)| other);
                             return Err(Error::constraint(
                                 Code::AlreadyExists,
                                 format!(
@@ -1871,6 +1911,18 @@ impl Writer {
             }
             if child.on_delete == OnDelete::NoAction {
                 let ct = catalog.table(child.table);
+                if self.state.prod_messages
+                    && let Some(row) = self.state.tables[child.table].get(&*keys[0])
+                {
+                    return Err(Error::constraint(
+                        Code::FailedPrecondition,
+                        format!(
+                            "Integrity constraint violation during DELETE/REPLACE. Found child row {} in table {}.",
+                            prod_key(&pk_values(ct, row)),
+                            ct.name
+                        ),
+                    ));
+                }
                 let vals: Vec<Value> = tm.pk.iter().map(|&c| old[c].clone()).collect();
                 let types: Vec<&ColumnType> = tm.pk.iter().map(|&c| &tm.columns[c].ty).collect();
                 return Err(Error::constraint(

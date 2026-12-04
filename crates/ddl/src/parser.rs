@@ -131,6 +131,10 @@ impl<'a> Parser<'a> {
         matches!(self.tok(), Tok::Sym(x) if *x == s)
     }
 
+    fn is_sym_at(&self, n: usize, s: &str) -> bool {
+        matches!(self.tok_at(n), Tok::Sym(x) if *x == s)
+    }
+
     fn eat_sym(&mut self, s: &str) -> bool {
         if self.is_sym(s) {
             self.bump();
@@ -304,7 +308,9 @@ impl<'a> Parser<'a> {
             if self.eat_sym(")") {
                 return Ok(out);
             }
-            self.expect_sym(",")?;
+            if !self.eat_sym(",") {
+                return Err(self.expecting(")"));
+            }
         }
     }
 
@@ -332,6 +338,79 @@ impl<'a> Parser<'a> {
             SortOrder::Asc
         };
         Ok(KeyPart { column, order })
+    }
+
+    /// `CREATE INDEX`'s key: columns with an optional order, and expressions, `func(args)` or
+    /// `(expr)`, which take no order.
+    fn index_key_parts(&mut self) -> R<(Vec<KeyPart>, Vec<IndexExpression>)> {
+        self.expect_sym("(")?;
+        let mut key = Vec::new();
+        let mut expressions = Vec::new();
+        if self.eat_sym(")") {
+            return Ok((key, expressions));
+        }
+        loop {
+            match self.index_key_expression()? {
+                Some(text) => {
+                    expressions.push(IndexExpression {
+                        position: key.len(),
+                        expr: text.clone(),
+                        origin: None,
+                        ty: None,
+                    });
+                    key.push(KeyPart {
+                        column: text,
+                        order: SortOrder::Asc,
+                    });
+                }
+                None => key.push(self.key_part()?),
+            }
+            if self.eat_sym(")") {
+                return Ok((key, expressions));
+            }
+            if !self.eat_sym(",") {
+                return Err(self.expecting(")"));
+            }
+        }
+    }
+
+    /// An expression key as Spanner spells it: `(expr)` with the text inside the parentheses
+    /// trimmed, or `name(args)` with the arguments trimmed. `None` (nothing consumed) for a column.
+    fn index_key_expression(&mut self) -> R<Option<String>> {
+        if self.is_sym("(") {
+            if self.is_sym_at(1, ")") {
+                self.bump();
+                return Err(self.encountered("expression"));
+            }
+            let inner = self.paren_text()?;
+            return Ok(Some(format!("({inner})")));
+        }
+        // A qualified function name, then `(` and at least one token.
+        let mut n = 0;
+        loop {
+            let name = match self.tok_at(n) {
+                Tok::Ident(w) => !is_reserved(w),
+                Tok::QuotedIdent(_) => true,
+                _ => false,
+            };
+            if !name {
+                return Ok(None);
+            }
+            n += 1;
+            match self.tok_at(n) {
+                Tok::Sym(".") => n += 1,
+                Tok::Sym("(") if !self.is_sym_at(n + 1, ")") => break,
+                _ => return Ok(None),
+            }
+        }
+        let start = self.toks[self.pos].start;
+        let end = self.toks[self.pos + n - 1].end;
+        let name = self.src[start..end].to_string();
+        for _ in 0..n {
+            self.bump();
+        }
+        let args = self.paren_text()?;
+        Ok(Some(format!("{name}({args})")))
     }
 
     fn uint(&mut self) -> R<u64> {
@@ -1090,24 +1169,7 @@ impl<'a> Parser<'a> {
         let name = self.path()?;
         self.expect_kw("ON")?;
         let table = self.path()?;
-        // An expression key, `ON T((expr), ...)`: Spanner indexes it through a hidden generated
-        // column, which spanbolt doesn't model.
-        let mut depth = 0usize;
-        for i in 0.. {
-            match self.tok_at(i) {
-                Tok::Sym("(")
-                    if depth == 1 && matches!(self.tok_at(i - 1), Tok::Sym("(" | ",")) =>
-                {
-                    return Err(self.unimplemented("An index key expression"));
-                }
-                Tok::Sym("(") => depth += 1,
-                Tok::Sym(")") if depth <= 1 => break,
-                Tok::Sym(")") => depth -= 1,
-                Tok::Eof => break,
-                _ => {}
-            }
-        }
-        let key = self.key_parts()?;
+        let (key, expressions) = self.index_key_parts()?;
         let mut index = Index {
             name,
             table,
@@ -1139,6 +1201,7 @@ impl<'a> Parser<'a> {
         Ok(Statement::CreateIndex {
             index,
             if_not_exists,
+            expressions,
         })
     }
 
@@ -1226,9 +1289,10 @@ impl<'a> Parser<'a> {
     fn check_change_stream_options(&self, options: &[(String, String)]) -> R<()> {
         for (k, v) in options {
             let supported = match k.as_str() {
-                "retention_period" | "value_capture_type" => (v == "NULL" || v.starts_with('\''))
-                    .then_some(())
-                    .ok_or("strings and NULL"),
+                "retention_period" | "value_capture_type" | "partition_mode" => (v == "NULL"
+                    || v.starts_with('\''))
+                .then_some(())
+                .ok_or("strings and NULL"),
                 "exclude_ttl_deletes"
                 | "exclude_insert"
                 | "exclude_update"
@@ -1395,7 +1459,11 @@ impl<'a> Parser<'a> {
             let name = self.locality_group_name()?;
             self.expect_kw("SET")?;
             let options = self.locality_group_options()?;
-            return Ok(Statement::AlterLocalityGroup { name, options });
+            return Ok(Statement::AlterLocalityGroup {
+                name,
+                options,
+                if_exists: false,
+            });
         }
         if self.eat_kw("SEQUENCE") {
             // The emulator accepts IF EXISTS here; Cloud Spanner's GoogleSQL parser doesn't.
@@ -1560,6 +1628,18 @@ impl<'a> Parser<'a> {
             if self.is_kw("OPTIONS") {
                 let locality_group = self.locality_options(" in Table Options")?.flatten();
                 return Ok(AlterTable::SetOptions { locality_group });
+            }
+            if self.eat_kw("INTERLEAVE") {
+                self.expect_kw("IN")?;
+                let in_parent = self.eat_kw("PARENT");
+                let parent = self.path()?;
+                let on_delete = self.on_delete()?;
+                return Ok(AlterTable::SetInterleave(Interleave {
+                    parent,
+                    on_delete_explicit: on_delete.is_some(),
+                    on_delete: on_delete.unwrap_or(OnDelete::NoAction),
+                    in_parent,
+                }));
             }
             self.expect_kw("ON")?;
             self.expect_kw("DELETE")?;
@@ -1785,7 +1865,7 @@ impl ChangeStream {
     /// As production's GetDatabaseDdl prints it: `FOR` on its own line, and one option per line
     /// in production's order.
     pub(crate) fn to_ddl_production(&self) -> String {
-        const ORDER: [&str; 7] = [
+        const ORDER: [&str; 8] = [
             "value_capture_type",
             "retention_period",
             "exclude_insert",
@@ -1793,6 +1873,7 @@ impl ChangeStream {
             "exclude_delete",
             "allow_txn_exclusion",
             "exclude_ttl_deletes",
+            "partition_mode",
         ];
         let mut s = format!("CREATE CHANGE STREAM {}", quote_path(&self.name));
         if let Some(target) = self.target_sql() {

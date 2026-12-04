@@ -1,0 +1,87 @@
+# PostgreSQL DDL (#284): real (float4) columns as primary key and index key columns.
+dialect: postgresql
+tags: ddl
+schema:
+  CREATE TABLE g (k bigint PRIMARY KEY, a real, b double precision, c real[])
+
+case primary_key
+ddl:
+  CREATE TABLE pk8 (id float4 PRIMARY KEY)
+expect:
+  error: INVALID_ARGUMENT
+  message: Column pk8.id has type FLOAT32, but is part of the primary key.
+expect@spanner:
+  same
+
+case primary_key_table_constraint
+ddl:
+  CREATE TABLE pk8 (k bigint, id real, PRIMARY KEY (k, id))
+expect:
+  error: INVALID_ARGUMENT
+  message: Column pk8.id has type FLOAT32, but is part of the primary key.
+expect@spanner:
+  same
+
+case primary_key_float8_ok
+ddl:
+  CREATE TABLE pk8 (id float8 PRIMARY KEY)
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE g (\n  k bigint NOT NULL,\n  a real,\n  b double precision,\n  c real[],\n  PRIMARY KEY(k)\n)"
+  "CREATE TABLE pk8 (\n  id double precision NOT NULL,\n  PRIMARY KEY(id)\n)"
+expect@spanner:
+  same
+
+case index_key
+ddl:
+  CREATE INDEX gi ON g (a)
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot reference FLOAT32 a in the creation of index gi.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Index gi is defined on a column of unsupported type FLOAT32.
+
+case index_key_second
+ddl:
+  CREATE INDEX gi ON g (b, a DESC)
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot reference FLOAT32 a in the creation of index gi.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Index gi is defined on a column of unsupported type FLOAT32.
+
+case unique_index_key
+ddl:
+  CREATE UNIQUE INDEX gi ON g (a)
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot reference FLOAT32 a in the creation of index gi.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Index gi is defined on a column of unsupported type FLOAT32.
+
+case index_include
+ddl:
+  CREATE INDEX gi ON g (b) INCLUDE (a)
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE g (\n  k bigint NOT NULL,\n  a real,\n  b double precision,\n  c real[],\n  PRIMARY KEY(k)\n)"
+  "CREATE INDEX gi ON g (b) INCLUDE (a)"
+expect@spanner:
+  same
+
+case alter_column_type_to_real_in_key
+ddl:
+  CREATE INDEX gi ON g (b)
+ddl:
+  ALTER TABLE g ALTER COLUMN b TYPE real
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column `b` from `FLOAT64` to `FLOAT32`
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column g.b from FLOAT64 to FLOAT32.

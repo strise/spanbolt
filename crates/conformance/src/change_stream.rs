@@ -35,6 +35,19 @@ pub async fn streaming(
     Ok(merged(None, parts))
 }
 
+/// Runs `req` with `StreamingRead` and merges the partial result sets into one result.
+pub async fn streaming_read(
+    client: &mut pb::spanner_client::SpannerClient<Chan>,
+    req: pb::ReadRequest,
+) -> Result<pb::ResultSet, Status> {
+    let mut stream = client.streaming_read(req).await?.into_inner();
+    let mut parts = Vec::new();
+    while let Some(prs) = stream.message().await? {
+        parts.push(prs);
+    }
+    Ok(merged(None, parts))
+}
+
 /// Merges partial result sets into one result; `metadata`: the result's metadata when the first
 /// partial has none (a resumed stream).
 fn merged(

@@ -58,6 +58,12 @@ struct ServeArgs {
     /// `--emulator-compat`, off otherwise.
     #[arg(long, env = "SPANBOLT_CHANGE_STREAM_CHURN_SECONDS")]
     change_stream_churn_seconds: Option<u64>,
+    /// How often each database runs its row deletion policies (TTL), in seconds, counted on the
+    /// server's clock from the database's creation (`SetClock` moves it). 0 never runs them on a
+    /// schedule; `Control.RunRowDeletionPolicies` runs them on demand either way. Default 3600, or
+    /// 0 with `--emulator-compat`: the emulator never deletes expired rows.
+    #[arg(long, env = "SPANBOLT_ROW_DELETION_INTERVAL")]
+    row_deletion_interval: Option<u64>,
     /// Databases to create at startup, as `projects/P/instances/I/databases/D` (repeat the flag or
     /// separate with commas), each with an empty schema and its instance if missing. Ones that
     /// already exist, from `--snapshot`, are kept.
@@ -157,6 +163,12 @@ async fn serve(args: ServeArgs, started: Instant) -> std::process::ExitCode {
         .change_stream_churn_seconds
         .unwrap_or(if args.emulator_compat { 20 } else { 0 });
     emu.change_stream_churn = (churn > 0).then(|| std::time::Duration::from_secs(churn));
+    emu.row_deletion_interval = match args.row_deletion_interval {
+        Some(0) => None,
+        Some(secs) => Some(std::time::Duration::from_secs(secs)),
+        None if args.emulator_compat => None,
+        None => Some(spanbolt_server::emulator::DEFAULT_ROW_DELETION_INTERVAL),
+    };
     let emu = Arc::new(emu);
     if let Some(path) = &args.snapshot {
         let loading = Instant::now();

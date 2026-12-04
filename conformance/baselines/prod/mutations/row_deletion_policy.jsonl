@@ -1,0 +1,3 @@
+{"name":"mutations/row_deletion_policy/expired_rows_stay_until_swept","status":"pass"}
+{"name":"mutations/row_deletion_policy/expired_rows_take_dml","status":"pass"}
+{"name":"mutations/row_deletion_policy/pg_expired_rows_stay_until_swept","status":"pass"}

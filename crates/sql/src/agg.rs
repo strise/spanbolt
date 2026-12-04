@@ -8,6 +8,7 @@ use spanbolt_storage::{Error, Numeric, Result, Value};
 
 use crate::agg_variance::{self, Stat};
 use crate::exec::{BoxOp, Cx, Env, Eval, Op, Row, RowIter, indent};
+use crate::f80::F80;
 use crate::func::{NUMERIC_MAX, numeric_checked, numeric_div};
 use crate::ops::{SortKey, compare_keys};
 use crate::types::{Type, unimplemented};
@@ -115,8 +116,8 @@ enum Fold {
     Sum(Result<Option<Value>>),
     /// AVG over NUMERIC: exact scaled sum and count of non-NULL inputs.
     AvgNumeric(Result<i128>, i64),
-    /// AVG over everything else: f64 sum and count of non-NULL inputs.
-    AvgFloat(f64, i64),
+    /// The emulator's AVG over floating point and INT64 (`--emulator-compat`).
+    AvgFloat(EmulatorAvg),
     /// `pg.sum` / `pg.avg`: the running sum (or the first overflow), the count of inputs and
     /// whether it is `pg.avg`.
     PgSum(Result<Option<Value>>, i64, bool),
@@ -141,7 +142,7 @@ impl Acc {
             AggKind::Count | AggKind::CountIf => Fold::Count(0),
             AggKind::Sum => Fold::Sum(Ok(None)),
             AggKind::Avg if matches!(spec.ret, Type::Numeric) => Fold::AvgNumeric(Ok(0), 0),
-            AggKind::Avg => Fold::AvgFloat(0.0, 0),
+            AggKind::Avg => Fold::AvgFloat(EmulatorAvg::default()),
             AggKind::Min | AggKind::Max | AggKind::PgMin => Fold::MinMax(None),
             AggKind::PgSum | AggKind::PgAvg => {
                 Fold::PgSum(Ok(None), 0, spec.kind == AggKind::PgAvg)
@@ -183,15 +184,7 @@ fn step(kind: AggKind, f: &mut Fold, v: Value) {
                     .ok_or_else(|| out_of_range("numeric overflow"));
             }
         }
-        Fold::AvgFloat(s, n) => {
-            *n += 1;
-            *s += match v {
-                Value::Int64(i) => i as f64,
-                Value::Float64(f) => f,
-                Value::Float32(f) => f as f64,
-                _ => 0.0,
-            };
-        }
+        Fold::AvgFloat(a) => a.step(&v),
         Fold::MinMax(best) if kind == AggKind::PgMin => {
             if best.as_ref().is_none_or(|b| pg_less(&v, b)) {
                 *best = Some(v);
@@ -272,13 +265,7 @@ fn finish_fold(f: Fold) -> Result<Value> {
                 _ => return Err(out_of_range("numeric overflow")),
             }
         }
-        Fold::AvgFloat(s, n) => {
-            if n == 0 {
-                Value::Null
-            } else {
-                Value::Float64(s / n as f64)
-            }
-        }
+        Fold::AvgFloat(a) => a.finish(),
         Fold::MinMax(v) | Fold::AnyValue(v) => v.unwrap_or(Value::Null),
         Fold::Logical(r) => r.map_or(Value::Null, Value::Bool),
         Fold::Bit(r) => r.map_or(Value::Null, Value::Int64),
@@ -286,10 +273,24 @@ fn finish_fold(f: Fold) -> Result<Value> {
 }
 
 impl Op for Aggregate {
+    fn explain(&self, b: &mut crate::query_plan::PlanBuilder) -> usize {
+        let iterator = if self.group.is_empty() {
+            "Stream"
+        } else {
+            "Hash"
+        };
+        let n = b.node(
+            "Aggregate",
+            Some(crate::query_plan::key(self)),
+            &[("call_type", "Global"), ("iterator_type", iterator)],
+        );
+        b.child(n, self.input.as_ref(), "");
+        n
+    }
     fn open<'a>(&'a self, cx: &'a Cx<'a>, env: &'a Env<'a>) -> Result<RowIter<'a>> {
         let mut groups: HashMap<Key, usize> = HashMap::new();
         let mut order: Vec<(Vec<Value>, Vec<Acc>)> = Vec::new();
-        for r in self.input.open(cx, env)? {
+        for r in self.input.run(cx, env)? {
             let r = r?;
             let e = Env {
                 row: &r,
@@ -572,6 +573,58 @@ fn pg_finish(acc: Option<Value>, n: i64, avg: bool) -> Result<Value> {
     })
 }
 
+/// The emulator's AVG over FLOAT64, FLOAT32 (widened to double) and INT64 (#263). GoogleSQL keeps
+/// a running mean in `long double` (x87 extended precision on the emulator's x86-64),
+/// `m += (x - m) / n`, over rows in an order the emulator scrambles at every operator of its plan
+/// (table scan, filter, ...), which spanbolt doesn't reproduce (DESIGN.md: scans return key
+/// order). Its last digits depend on that order; this is the order-independent value the running
+/// mean approximates: the sum in extended precision divided by the count, rounded to double. A
+/// finite sum doesn't overflow. Infinities follow the running mean: after an infinity every step
+/// subtracts it from a value, so two of them give NaN; a single one keeps its sign, as when it is
+/// the last row.
+/// The sum starts at +0, like the mean, so the average of -0.0 is 0.0.
+pub(crate) struct EmulatorAvg {
+    sum: F80,
+    n: u64,
+    infinities: u32,
+}
+
+impl Default for EmulatorAvg {
+    fn default() -> Self {
+        EmulatorAvg {
+            sum: F80::ZERO,
+            n: 0,
+            infinities: 0,
+        }
+    }
+}
+
+impl EmulatorAvg {
+    fn step(&mut self, v: &Value) {
+        let x = match *v {
+            Value::Float64(x) => x,
+            Value::Float32(x) => f64::from(x),
+            Value::Int64(x) => x as f64,
+            _ => return,
+        };
+        self.n += 1;
+        if x.is_infinite() {
+            self.infinities = self.infinities.saturating_add(1);
+        }
+        self.sum = self.sum.add(F80::from_f64(x));
+    }
+
+    fn finish(&self) -> Value {
+        if self.n == 0 {
+            Value::Null
+        } else if self.infinities > 1 {
+            Value::Float64(f64::NAN)
+        } else {
+            Value::Float64(self.sum.div_count(self.n).to_f64())
+        }
+    }
+}
+
 fn mean_step(mean: &mut f64, n: &mut i64, v: &Value) {
     let x = match *v {
         Value::Float64(x) => x,
@@ -580,7 +633,13 @@ fn mean_step(mean: &mut f64, n: &mut i64, v: &Value) {
         _ => return,
     };
     *n += 1;
-    *mean += (x - *mean) * (1.0 / *n as f64);
+    // The first value is the mean as it is, so the average of -0.0 is -0.0
+    // (`sql/avg_float/negative_zero_alone`); 0 + (-0 - 0) would be +0.
+    if *n == 1 {
+        *mean = x;
+    } else {
+        *mean += (x - *mean) * (1.0 / *n as f64);
+    }
 }
 
 fn mean_finish(mean: f64, n: i64) -> Value {
@@ -631,16 +690,11 @@ fn avg<'v>(vals: impl Iterator<Item = &'v Value>, ret: &Type) -> Result<Value> {
             }
         }
         _ => {
-            let mut s = 0f64;
+            let mut a = EmulatorAvg::default();
             for v in &vals {
-                s += match v {
-                    Value::Int64(i) => *i as f64,
-                    Value::Float64(f) => *f,
-                    Value::Float32(f) => *f as f64,
-                    _ => 0.0,
-                };
+                a.step(v);
             }
-            Ok(Value::Float64(s / n as f64))
+            Ok(a.finish())
         }
     }
 }

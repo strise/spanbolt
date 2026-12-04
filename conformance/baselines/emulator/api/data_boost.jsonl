@@ -1,0 +1,8 @@
+{"name":"api/data_boost/execute_sql_in_read_only_transaction","status":"pass"}
+{"name":"api/data_boost/execute_sql_without_data_boost","status":"pass"}
+{"name":"api/data_boost/execute_sql_without_partition_token","status":"pass"}
+{"name":"api/data_boost/execute_streaming_sql_without_partition_token","status":"pass"}
+{"name":"api/data_boost/postgresql_execute_sql_without_partition_token","status":"pass"}
+{"name":"api/data_boost/read_in_read_write_transaction","status":"pass"}
+{"name":"api/data_boost/read_without_partition_token","status":"pass"}
+{"name":"api/data_boost/streaming_read_without_partition_token","status":"pass"}

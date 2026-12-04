@@ -12,6 +12,8 @@ mod dml;
 mod engine;
 mod exec;
 mod expr_uses;
+mod f80;
+mod fdlibm;
 mod func;
 mod func_array;
 mod func_hash;

@@ -170,10 +170,12 @@ Steps take `key=value` options in the header. `txn=NAME` runs the step in a tran
 | `batch [txn=]:` | statements, `;` at line end | `ExecuteBatchDml`; expects `counts:` and optionally `error:`. |
 | `insert\|update\|insert_or_update\|replace TABLE cols=A,B [txn=] [save=TS]:` | one JSON array per row | Mutations. |
 | `delete TABLE [txn=] [save=TS]:` | key set lines | Delete mutation. |
+| `batch_write [exclude_txn] [save=TS]:` | mutation groups | One `BatchWrite`. A `group` line starts each group (the first may be left out); in a group, mutations are written as the mutation steps are, a header (`insert T cols=k,v`, `delete T`) then its rows or key set lines. Expects one row per group, `[index, "CODE"]`, sorted by index: which groups share a response is the server's choice, so only each group's status is recorded. `save=TS` stores the latest commit timestamp of a successful response. |
 | `send QUEUE [deliver_time=RFC3339\|now±D] [txn=] [save=TS]:` | one `[[key parts], payload]` per line | Queue `Send` mutations (payload as JSON, BYTES in base64). `now+2s` is the harness clock when the step runs, plus 2 s. |
 | `ack QUEUE [ignore_not_found] [txn=] [save=TS]:` | one key per line | Queue `Ack` mutations. |
 | `read TABLE cols=A,B [index=I] [limit=N] [txn=] [bound=]:` | key set lines | Read API. Rows always compared in order. |
 | `change_stream [token=P] [any_record_order]:` | SQL reading a change stream | Runs the SQL (`ExecuteStreamingSql`, single-use strong) with the parameter `P` (default `t`; `p3` for PostgreSQL's `$3`) NULL, then once per child partition token it returns, following children up to 64 partitions. Expects `columns: change_records` and one row per record, by shape: the initial query's child partitions records (`["child_partitions", record_sequence, children, [parents per child]]`), then every data change record by commit (`["data", "tN", "xN", record_sequence, is_last, table, mod_type, value_capture_type, records, partitions, tag, is_system, column_types, mods]`, commits and transactions numbered in order). Heartbeats and the child partitions records partitions end with are left out: the emulator splits partitions on a timer. `any_record_order` compares a transaction's data change records without regard to order against the emulator's expectations (by table, mod type and keys, with `record_sequence` and `is_last` masked): the emulator orders tables by hash. |
+| `partition_query [txn=] [bound=]:` | SQL | `PartitionQuery` in the read-only transaction `txn=` or one begun inline (`bound=`, strong by default); expects `counts: [1]` when it returns partitions (`[0]` for none), or the error. |
 | `begin [txn=NAME] [ro] [bound=]` | – | `BeginTransaction` (read-write unless `ro`). |
 | `commit [txn=NAME] [save=TS]` | – | Commits buffered mutations. |
 | `rollback [txn=NAME]` | – | |
@@ -188,12 +190,12 @@ Steps take `key=value` options in the header. `txn=NAME` runs the step in a tran
 | `session_last_use session=S [wait=D]` | – | Same, read from `ListSessions` (not a use); `[-1]` when `S` is not listed. |
 | `compare_ts A B` | – | Compares two saved timestamps; expects `counts: [1]` when `A` is at least 0.5 s after `B`, `[-1]` when at least 0.5 s before, else `[0]`. |
 | `delete_session session=S` / `name=TEXT` | – | `DeleteSession` on a saved session or a literal name (`<db>` is the case database). |
-| `params:` | `@name TYPE = <json>` per line | Attaches to the preceding `query`/`dml`/`pdml`. |
+| `params:` | `@name TYPE = <json>` per line | Attaches to the preceding `query`/`dml`/`pdml`/`partition_query`/`change_stream`. |
 | `expect:` | see below | Attaches to the preceding step. Written by `record`. |
 
 The flag `exclude_txn` on a read-write step that runs in its own transaction (`insert`, `update`,
-`insert_or_update`, `replace`, `delete`, `dml`, `batch`), on `pdml` and on a read-write `begin` sends
-the transaction with `exclude_txn_from_change_streams` (`insert T cols=k exclude_txn:`,
+`insert_or_update`, `replace`, `delete`, `dml`, `batch`), on `pdml`, on `batch_write` and on a
+read-write `begin` sends the transaction with `exclude_txn_from_change_streams` (`insert T cols=k exclude_txn:`,
 `begin txn=w exclude_txn`).
 
 `save=TS` stores the commit timestamp under `TS`; on a read-only `begin` or a single-use `read`/`query` it

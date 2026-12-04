@@ -67,13 +67,21 @@ suite and the conformance cases exercise.
   and go-sql-spanner's emulator tests pass, `TestPostgreSQL` among them (CI runs them). What is
   still missing is tracked under #215.
 - Not supported: `APPROX_*` distance functions with `options`, backups, IAM policies, the
-  emulator's own command-line flags (see below for what to use instead), change stream reads
-  (`READ_<stream>`), and these DDL statements: user-defined functions and vector indexes.
+  emulator's own command-line flags (see below for what to use instead), and these DDL
+  statements: user-defined functions and vector indexes.
 - Queues (`CREATE/ALTER/DROP QUEUE`) and placements (`CREATE/ALTER/DROP PLACEMENT`), in both
   dialects. A queue holds rows like a table (queries, the Read API, `INSERT` and `DELETE` DML, and
   `Send` and `Ack` mutations) but nothing delivers its messages: `RECEIVE_<queue>()` is not
   supported. A placement is a schema object only; spanbolt's instance has one instance partition,
   `default` (`--emulator-compat` takes any name, as the emulator does).
+- Change stream reads: `READ_<stream>` and, on PostgreSQL databases,
+  `spanner.read_json_<stream>`, with heartbeats, the stream's options (value capture types,
+  column lists, `exclude_*`, `allow_txn_exclusion`) and production's errors and record order.
+  The initial query returns two partitions; they never split or end before `end_timestamp`.
+  Each database keeps its records for the streams' retention period, within
+  `--change-stream-memory-mb` (`SPANBOLT_CHANGE_STREAM_MEMORY_MB`, default 256): past it the
+  oldest commits are dropped with a warning, and a read starting before them gets the too-old
+  error.
 - Expression index keys (`CREATE INDEX I ON T (LOWER(S))`, PostgreSQL `(lower(s))`) are kept in a
   hidden generated column per key, as in Cloud Spanner. `FORCE_INDEX` uses the index, but
   predicates on the expression don't narrow its key range: the scan reads the whole index.
@@ -190,7 +198,7 @@ spanbolt doesn't take the emulator's flags. What each one maps to:
 | `--enable_fault_injection`, `--abort_current_transaction_probability` | `Control.InjectAbort`: the next `n` commits fail with `ABORTED`, deterministically instead of at random. |
 | `--log_requests` | `SPANBOLT_TIMING=<path>`: one JSON line per call with its timing (not the messages). |
 | `--override_max_databases_per_instance`, `MAX_DATABASES_PER_INSTANCE` | Not needed: spanbolt has no limit. |
-| `--override_change_stream_partition_token_alive_seconds`, `--enable_change_stream_churning` | Not needed: change streams are stored but can't be read. |
+| `--override_change_stream_partition_token_alive_seconds`, `--enable_change_stream_churning` | Not supported: a change stream's partitions never split or end before `end_timestamp`. |
 | `--copy_emulator_stdout`, `--copy_emulator_stderr` | Not needed: one process, logs go to stderr. |
 
 `--emulator-compat` is more than the null-filtered check: it follows the emulator wherever it and

@@ -39,6 +39,8 @@ pub enum Verb {
     DropDatabase,
     CompareTs,
     ChangeStream,
+    BatchWrite,
+    PartitionQuery,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -561,6 +563,8 @@ fn parse_step(b: &Block) -> Result<Step, String> {
         "drop_database" => Verb::DropDatabase,
         "compare_ts" => Verb::CompareTs,
         "change_stream" => Verb::ChangeStream,
+        "batch_write" => Verb::BatchWrite,
+        "partition_query" => Verb::PartitionQuery,
         other => return Err(format!("unknown directive `{other}`")),
     };
     let needs_table = matches!(
@@ -631,6 +635,9 @@ fn parse_step(b: &Block) -> Result<Step, String> {
     if matches!(verb, Verb::Write(_) | Verb::Read) && !opts.contains_key("cols") {
         return Err(format!("`{verb_text}` needs cols="));
     }
+    if verb == Verb::BatchWrite {
+        mutation_groups(&b.body)?;
+    }
     Ok(Step {
         verb,
         table,
@@ -646,6 +653,68 @@ fn parse_step(b: &Block) -> Result<Step, String> {
         insert_at: b.end,
         descriptors: None,
     })
+}
+
+/// The body of a `batch_write` step: mutation groups, each started by a `group` line (the first
+/// `group` may be left out), each holding mutations written as the mutation steps are, a header
+/// (`insert T cols=A,B`, `delete T`; the `:` is optional) followed by its rows or key set lines.
+pub fn mutation_groups(body: &[String]) -> Result<Vec<Vec<Step>>, String> {
+    const MUTATIONS: [&str; 5] = ["insert", "update", "insert_or_update", "replace", "delete"];
+    let mut groups: Vec<Vec<Step>> = Vec::new();
+    let mut current: Option<Block> = None;
+    let finish = |groups: &mut Vec<Vec<Step>>, block: Option<Block>| -> Result<(), String> {
+        if let Some(b) = block {
+            let step = parse_step(&b)?;
+            if !b.body.iter().any(|l| !l.trim().is_empty()) {
+                return Err(format!("`{}` needs rows", b.header));
+            }
+            groups.last_mut().ok_or("no group")?.push(step);
+        }
+        Ok(())
+    };
+    for (i, raw) in body.iter().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line == "group" {
+            finish(&mut groups, current.take())?;
+            groups.push(Vec::new());
+            continue;
+        }
+        let first = line.split_whitespace().next().unwrap_or_default();
+        if MUTATIONS.contains(&first) {
+            finish(&mut groups, current.take())?;
+            if groups.is_empty() {
+                groups.push(Vec::new());
+            }
+            let header = line.strip_suffix(':').unwrap_or(line);
+            if header
+                .split_whitespace()
+                .any(|t| t.starts_with("txn=") || t == "exclude_txn")
+            {
+                return Err(format!(
+                    "`{header}`: a batch_write mutation takes no txn= or exclude_txn"
+                ));
+            }
+            current = Some(Block {
+                header: format!("{header}:"),
+                body: Vec::new(),
+                line: i,
+                end: i + 1,
+            });
+            continue;
+        }
+        match current.as_mut() {
+            Some(b) => b.body.push(line.to_string()),
+            None => return Err(format!("`{line}`: rows before a mutation header")),
+        }
+    }
+    finish(&mut groups, current.take())?;
+    if groups.is_empty() || groups.iter().any(Vec::is_empty) {
+        return Err("`batch_write` needs mutation groups with at least one mutation each".into());
+    }
+    Ok(groups)
 }
 
 fn parse_param(line: &str) -> Result<Param, String> {

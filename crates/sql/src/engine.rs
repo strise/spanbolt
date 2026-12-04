@@ -1391,6 +1391,17 @@ impl Engine {
                 "PartitionQuery only supports queries, not DML statements.",
             ));
         }
+        // Cloud Spanner can't partition a change stream read function (sql/ and
+        // pg/change_stream_partition_query.case); the emulator partitions it as one.
+        if let Body::ChangeStream(_) = p.body
+            && !self.opts.emulator_compat
+        {
+            return Err(Error::invalid_argument(
+                "Queries with more than one non-Local Distributed Union or Distributed Apply are \
+                 currently considered not partitionable. Please check the conditions for a query \
+                 to be root-partitionable.",
+            ));
+        }
         p.search.check_partitioned()?;
         Ok(vec![pb::Partition {
             partition_token: b"spanbolt:query".to_vec(),

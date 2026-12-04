@@ -1,0 +1,21 @@
+# PartitionQuery over a change stream read function (#278). `partition_query` observes the status,
+# or `counts: [1]` when the query was partitioned (crates/conformance/README.md).
+tags: change_streams
+schema:
+  CREATE TABLE T (
+    k INT64 NOT NULL,
+    v STRING(MAX),
+  ) PRIMARY KEY (k);
+  CREATE CHANGE STREAM cs FOR ALL
+
+case read_function
+partition_query:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => NULL, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$now-1s"
+  @e TIMESTAMP = "$now+10s"
+expect:
+  counts: [1]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Queries with more than one non-Local Distributed Union or Distributed Apply are currently considered not partitionable. Please check the conditions for a query to be root-partitionable.

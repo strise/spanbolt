@@ -1,0 +1,182 @@
+# BatchWrite and change streams (#278): `exclude_txn_from_change_streams` on a BatchWrite request
+# marks every group's transaction, like a single-use commit's. `batch_write` observes each group's
+# status code by index, whichever response carries it (crates/conformance/README.md). Writes happen
+# in the cases, not the prelude: on spanbolt a case database is a clone, which starts with no change
+# records.
+tags: change_streams
+
+case allow_txn_exclusion
+# The excluded BatchWrite writes no records to cs (allow_txn_exclusion), and still writes them to
+# u_only, which allows no exclusion. The two groups write different tables, so u_only's records
+# don't depend on the order the groups commit in.
+schema:
+  CREATE TABLE T (
+    k INT64 NOT NULL,
+    v STRING(MAX),
+  ) PRIMARY KEY (k);
+  CREATE TABLE U (
+    k INT64 NOT NULL,
+    v STRING(MAX),
+  ) PRIMARY KEY (k);
+  CREATE CHANGE STREAM cs FOR ALL OPTIONS ( allow_txn_exclusion = true );
+  CREATE CHANGE STREAM u_only FOR U
+insert T cols=k,v save=C1:
+  [1, "a"]
+batch_write exclude_txn:
+  group
+  insert T cols=k,v
+  [2, "b"]
+  update T cols=k,v
+  [1, "a2"]
+  group
+  insert U cols=k,v
+  [1, "u"]
+expect:
+  [0,"OK"]
+  [1,"OK"]
+expect@spanner:
+  same
+insert T cols=k,v save=C3:
+  [3, "c"]
+change_stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$C1"
+  @e TIMESTAMP = "$C3+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a"},{}]]]
+  ["data","t2","x2","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"3"},{"v":"c"},{}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a"},{}]]]
+  ["data","t2","x2","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"3"},{"v":"c"},{}]]]
+change_stream:
+  SELECT ChangeRecord FROM READ_u_only(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$C1"
+  @e TIMESTAMP = "$C3+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"U","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"u"},{}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"U","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"u"},{}]]]
+
+case allow_txn_exclusion_unset
+# Without allow_txn_exclusion the stream records an excluded BatchWrite all the same.
+schema:
+  CREATE TABLE T (
+    k INT64 NOT NULL,
+    v STRING(MAX),
+  ) PRIMARY KEY (k);
+  CREATE CHANGE STREAM cs FOR ALL
+insert T cols=k,v save=C1:
+  [1, "a"]
+batch_write exclude_txn:
+  insert T cols=k,v
+  [2, "b"]
+  update T cols=k,v
+  [1, "a2"]
+expect:
+  [0,"OK"]
+expect@spanner:
+  same
+insert T cols=k,v save=C3:
+  [3, "c"]
+change_stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$C1"
+  @e TIMESTAMP = "$C3+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a"},{}]]]
+  ["data","t2","x2","00000000",false,"T","UPDATE","OLD_AND_NEW_VALUES",2,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a2"},{"v":"a"}]]]
+  ["data","t2","x2","00000001",true,"T","INSERT","OLD_AND_NEW_VALUES",2,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"2"},{"v":"b"},{}]]]
+  ["data","t3","x3","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"3"},{"v":"c"},{}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a"},{}]]]
+  ["data","t2","x2","00000000",false,"T","UPDATE","OLD_AND_NEW_VALUES",2,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a2"},{"v":"a"}]]]
+  ["data","t2","x2","00000001",true,"T","INSERT","OLD_AND_NEW_VALUES",2,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"2"},{"v":"b"},{}]]]
+  ["data","t3","x3","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"3"},{"v":"c"},{}]]]
+
+case not_excluded
+# A BatchWrite without the flag is recorded in a stream that allows exclusion; save= keeps its
+# commit timestamp.
+schema:
+  CREATE TABLE T (
+    k INT64 NOT NULL,
+    v STRING(MAX),
+  ) PRIMARY KEY (k);
+  CREATE CHANGE STREAM cs FOR ALL OPTIONS ( allow_txn_exclusion = true )
+batch_write save=C1:
+  insert T cols=k,v
+  [1, "a"]
+expect:
+  [0,"OK"]
+expect@spanner:
+  same
+change_stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$C1"
+  @e TIMESTAMP = "$C1+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a"},{}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a"},{}]]]
+
+case group_status
+# Groups commit on their own: a failing group doesn't stop the others.
+schema:
+  CREATE TABLE T (
+    k INT64 NOT NULL,
+    v STRING(MAX),
+  ) PRIMARY KEY (k);
+  CREATE CHANGE STREAM cs FOR ALL OPTIONS ( allow_txn_exclusion = true )
+insert T cols=k,v:
+  [1, "a"]
+batch_write exclude_txn:
+  group
+  insert T cols=k,v
+  [2, "b"]
+  group
+  insert T cols=k,v
+  [1, "dup"]
+  group
+  delete T
+  [9]
+expect:
+  [0,"OK"]
+  [1,"ALREADY_EXISTS"]
+  [2,"OK"]
+expect@spanner:
+  same
+query:
+  SELECT k, v FROM T ORDER BY k
+expect:
+  columns: k INT64, v STRING
+  ["1","a"]
+  ["2","b"]
+expect@spanner:
+  same

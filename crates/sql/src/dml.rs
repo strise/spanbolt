@@ -70,7 +70,7 @@ enum Kind {
     Insert {
         mode: WriteKind,
         ignore: Skip,
-        upsert: Option<Upsert>,
+        upsert: Option<Box<Upsert>>,
         columns: Vec<usize>,
         source: Source,
     },
@@ -260,7 +260,7 @@ fn insert(p: &mut Planner, ins: &ResolvedInsertStmtProto) -> Result<(DmlPlan, Fi
             let target = on_conflict(p, oc, table, &layout)?;
             if is_do_update(oc) {
                 let up = upsert(p, ins, oc, ts, table, &layout, &columns, target)?;
-                (Skip::default(), Some(up))
+                (Skip::default(), Some(Box::new(up)))
             } else {
                 (target, None)
             }
@@ -321,6 +321,8 @@ fn insert(p: &mut Planner, ins: &ResolvedInsertStmtProto) -> Result<(DmlPlan, Fi
 
 /// A unique index and the encoded index key (without the primary key suffix) a row would have.
 type IndexKey = (IndexId, Vec<u8>);
+/// Checks pending rows before a DML statement applies (`ReadWriteTxn::apply_dml_checked`).
+type Check<'a> = dyn Fn(&[(TableId, usize)]) -> Result<()> + 'a;
 
 /// The keys each row would have in the unique indexes ON CONFLICT DO NOTHING checks. Two rows
 /// with the same key are UNIMPLEMENTED: which one Cloud Spanner keeps follows no rule we found
@@ -1087,7 +1089,7 @@ fn run_upsert(
     up: &Upsert,
     rows: KeyedRows,
     ts_cells: &[(usize, usize)],
-    check: &dyn Fn(&[(TableId, usize)]) -> Result<()>,
+    check: &Check,
     partitioned: bool,
     keys_after: &mut Vec<(Vec<Value>, &'static str)>,
 ) -> Result<usize> {

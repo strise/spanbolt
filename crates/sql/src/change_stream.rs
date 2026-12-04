@@ -19,9 +19,8 @@
 //! Records follow the stream's definition at each commit (its tables and columns, its
 //! `value_capture_type`, `exclude_insert` / `exclude_update` / `exclude_delete`, and
 //! `allow_txn_exclusion` for transactions sent with `exclude_txn_from_change_streams`), so an
-//! ALTER applies to later commits only. Row deletion policies' deletes (TTL) come as ordinary
-//! deletes for now: production's marker for them and `exclude_ttl_deletes` wait on a recording
-//! of what Cloud Spanner sends (#344).
+//! ALTER applies to later commits only. Row deletion policies' deletes (TTL) come as a system
+//! transaction tagged `RowDeletionPolicy`, which `exclude_ttl_deletes` leaves out (#344).
 //!
 //! A partition query's resume tokens name its position, the commit and how many of its records
 //! were sent, or the timestamp of the last heartbeat ([`Position`]), not a row count: a resumed
@@ -912,6 +911,8 @@ struct DataRecord {
     capture: Capture,
     records: usize,
     tag: &'static str,
+    /// A system transaction: row deletion policies' deletes.
+    system: bool,
 }
 
 fn seq(n: usize) -> String {
@@ -1027,7 +1028,7 @@ impl DataRecord {
                 Value::Int64(self.records as i64),
                 Value::Int64(1),
                 s(self.tag),
-                Value::Bool(false),
+                Value::Bool(self.system),
             ]
             .into(),
         )
@@ -1076,7 +1077,7 @@ impl DataRecord {
             ("number_of_records_in_transaction", Json::from(self.records)),
             ("number_of_partitions_in_transaction", Json::from(1)),
             ("transaction_tag", Json::String(self.tag.into())),
-            ("is_system_transaction", Json::Bool(false)),
+            ("is_system_transaction", Json::Bool(self.system)),
         ])
     }
 }
@@ -1177,12 +1178,17 @@ impl Renderer {
         if c.marks.exclude_from_change_streams && flag(&cs, "allow_txn_exclusion") {
             return Vec::new();
         }
+        if c.marks.ttl && flag(&cs, "exclude_ttl_deletes") {
+            return Vec::new();
+        }
         let capture = Capture::of(&cs);
         let excluded = |mod_type: &str| flag(&cs, &format!("exclude_{}", mod_type.to_lowercase()));
         let mut mods = mods(c, &cs, capture, self.compat);
         mods.retain(|m| !excluded(m.mod_type));
         // Production tags a partitioned DML statement's records.
-        let tag = if c.marks.partitioned_dml && !self.compat {
+        let tag = if c.marks.ttl {
+            "RowDeletionPolicy"
+        } else if c.marks.partitioned_dml && !self.compat {
             "PartitionedUpdateMutationPoolOnServer"
         } else {
             ""
@@ -1241,6 +1247,7 @@ impl Renderer {
                     capture,
                     records: n,
                     tag,
+                    system: c.marks.ttl,
                 })
             })
             .collect()

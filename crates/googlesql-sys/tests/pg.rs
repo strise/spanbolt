@@ -410,6 +410,23 @@ fn functions_evaluate_concurrently() {
     }
 }
 
+#[test]
+fn timestamp_literals_fold_in_the_catalog_time_zone() {
+    let literal = |cat: &Catalog| {
+        cat.pg_translate_expression("users", "'2024-03-10 01:02:03'::timestamptz")
+            .expect("translate")
+            .googlesql
+    };
+    let mut cat = catalog();
+    assert_eq!(literal(&cat), r#"TIMESTAMP "2024-03-10 09:02:03+00""#);
+    cat.set_time_zone("Asia/Tokyo").expect("zone");
+    assert_eq!(literal(&cat), r#"TIMESTAMP "2024-03-09 16:02:03+00""#);
+    let err = cat
+        .set_time_zone("Nowhere/Nothing")
+        .expect_err("unknown zone");
+    assert!(err.message.contains("Nowhere/Nothing"), "{err:?}");
+}
+
 /// The shim's fmgr table keeps only the builtins spanner_pg can reach
 /// (`native/googlesql/pg/fmgr_builtins.txt`); the rest of PostgreSQL's backend is linked out. A
 /// query naming one of the builtins it cut is the translator's UNIMPLEMENTED, as on Cloud Spanner,

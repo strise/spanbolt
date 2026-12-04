@@ -17,15 +17,16 @@ use crate::expr_uses::Uses;
 use crate::prepared::Body;
 use crate::types;
 
-/// A schema expression catalog's key: the database's proto bundle, and whether it is a
-/// PostgreSQL database.
-type CatalogKey = (Option<Arc<ProtoBundle>>, bool);
+/// A schema expression catalog's key: the database's proto bundle, whether it is a PostgreSQL
+/// database, and the time zone its expressions read.
+type CatalogKey = (Option<Arc<ProtoBundle>>, bool, Option<Arc<str>>);
 
 pub struct SchemaExprs {
     engine: Engine,
     state: DbState,
     cat: Arc<SqlCatalog>,
-    /// Catalogs of databases with a proto bundle or in the PostgreSQL dialect, most recent last.
+    /// Catalogs of databases with a proto bundle, in the PostgreSQL dialect or with a
+    /// `default_time_zone`, most recent last.
     bundles: Mutex<Vec<(CatalogKey, Arc<SqlCatalog>)>>,
 }
 
@@ -48,15 +49,22 @@ impl SchemaExprs {
     }
 
     /// The catalog for `table`'s expressions: with the database's proto bundle when it has one,
-    /// and the emulator's functions in a PostgreSQL database.
+    /// the emulator's functions in a PostgreSQL database, and the database's time zone. Cloud
+    /// Spanner reads a PostgreSQL database's schema expressions in America/Los_Angeles
+    /// (`pg/time_zone.case`), the emulator in the database's zone.
     fn catalog(&self, table: &TableMeta) -> Result<Arc<SqlCatalog>> {
         const KEEP: usize = 8;
         let bundle = table.proto_bundle.as_ref();
-        if bundle.is_none() && !table.postgresql {
+        let tz = table
+            .time_zone
+            .as_ref()
+            .filter(|_| !table.postgresql || self.engine.opts.emulator_compat);
+        if bundle.is_none() && !table.postgresql && tz.is_none() {
             return Ok(self.cat.clone());
         }
-        let same = |(b, pg): &CatalogKey| {
+        let same = |(b, pg, z): &CatalogKey| {
             *pg == table.postgresql
+                && z.as_ref() == tz
                 && match (b, bundle) {
                     (None, None) => true,
                     (Some(b), Some(bundle)) => {
@@ -71,6 +79,9 @@ impl SchemaExprs {
         }
         let schema = spanbolt_ddl::Schema {
             proto_bundle: bundle.map(|b| (**b).clone()),
+            options: tz
+                .map(|z| vec![("default_time_zone".to_string(), format!("'{z}'"))])
+                .unwrap_or_default(),
             ..Default::default()
         };
         let state = DbState {
@@ -85,7 +96,10 @@ impl SchemaExprs {
         if cache.len() >= KEEP {
             cache.remove(0);
         }
-        cache.push(((bundle.cloned(), table.postgresql), cat.clone()));
+        cache.push((
+            (bundle.cloned(), table.postgresql, tz.cloned()),
+            cat.clone(),
+        ));
         Ok(cat)
     }
 }

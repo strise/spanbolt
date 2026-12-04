@@ -360,7 +360,7 @@ mod tests {
         );
         let arrays = [Type::Array(Box::new(Type::Int64))];
         assert!(
-            analysis_error("tokenize_number", &[none.clone()], &arrays)
+            analysis_error("tokenize_number", std::slice::from_ref(&none), &arrays)
                 .is_some_and(|e| e.message.starts_with("Range indexing is not supported"))
         );
         assert_eq!(

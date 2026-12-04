@@ -636,7 +636,8 @@ pub fn search(args: &[Value], emulator: bool) -> Result<Value> {
     let toks = tokenlist(&args[0])?;
     let (map, source_null) = match &toks {
         Some(t) => token_map(t, "SEARCH")?,
-        None => (HashMap::new(), false),
+        // Cloud Spanner's tokenizers give a NULL TOKENLIST for a NULL value.
+        None => (HashMap::new(), true),
     };
     let Value::String(q) = &args[1] else {
         return Ok(Value::Null);
@@ -703,7 +704,8 @@ pub fn score(args: &[Value], emulator: bool) -> Result<Value> {
     let toks = tokenlist(&args[0])?;
     let (map, source_null) = match &toks {
         Some(t) => token_map(t, "SCORE")?,
-        None => (HashMap::new(), false),
+        // Cloud Spanner's tokenizers give a NULL TOKENLIST for a NULL value.
+        None => (HashMap::new(), true),
     };
     let Value::String(q) = &args[1] else {
         return Ok(Value::Float64(0.0));

@@ -1,3 +1,5 @@
+{"name":"pg/search_ddl/dml_insert_tokenlist_column","status":"pass"}
+{"name":"pg/search_ddl/dml_update_tokenlist_column","status":"pass"}
 {"name":"pg/search_ddl/drop_index_with_drop_search_index","status":"pass"}
 {"name":"pg/search_ddl/drop_indexed_tokenlist_column","status":"pass"}
 {"name":"pg/search_ddl/drop_search_index","status":"pass"}
@@ -15,10 +17,13 @@
 {"name":"pg/search_ddl/information_schema_index_columns","status":"pass"}
 {"name":"pg/search_ddl/information_schema_index_options","status":"pass"}
 {"name":"pg/search_ddl/information_schema_indexes","status":"pass"}
+{"name":"pg/search_ddl/insert_or_update_tokenlist_column","status":"pass"}
 {"name":"pg/search_ddl/pg_catalog_attributes","status":"pass"}
 {"name":"pg/search_ddl/pg_catalog_classes","status":"pass"}
 {"name":"pg/search_ddl/pg_catalog_index","status":"pass"}
 {"name":"pg/search_ddl/pg_catalog_tokenlist_type","status":"pass"}
+{"name":"pg/search_ddl/read_hidden_tokenlist","status":"pass"}
+{"name":"pg/search_ddl/replace_tokenlist_column","status":"pass"}
 {"name":"pg/search_ddl/search_index_all_clauses","status":"pass"}
 {"name":"pg/search_ddl/search_index_clauses_with_uid","status":"pass"}
 {"name":"pg/search_ddl/search_index_disable_uid_only","status":"pass"}
@@ -32,7 +37,11 @@
 {"name":"pg/search_ddl/search_index_order_by_nullable","status":"pass"}
 {"name":"pg/search_ddl/search_index_unknown_option","status":"pass"}
 {"name":"pg/search_ddl/select_hidden_tokenlist","status":"pass"}
+{"name":"pg/search_ddl/select_hidden_tokenlist_rows","status":"pass"}
+{"name":"pg/search_ddl/select_hidden_tokenlist_rows_stream","status":"pass"}
+{"name":"pg/search_ddl/select_hidden_tokenlist_where","status":"pass"}
 {"name":"pg/search_ddl/select_star_skips_hidden","status":"pass"}
+{"name":"pg/search_ddl/select_tokenlist_expression","status":"pass"}
 {"name":"pg/search_ddl/token_on_text_array","status":"pass"}
 {"name":"pg/search_ddl/tokenize_on_wrong_type","status":"pass"}
 {"name":"pg/search_ddl/tokenlist_add_column","status":"pass"}
@@ -41,4 +50,6 @@
 {"name":"pg/search_ddl/tokenlist_not_generated","status":"pass"}
 {"name":"pg/search_ddl/tokenlist_not_hidden","status":"pass"}
 {"name":"pg/search_ddl/tokenlist_virtual","status":"pass"}
+{"name":"pg/search_ddl/update_tokenlist_column","status":"pass"}
 {"name":"pg/search_ddl/write_tokenlist_column","status":"pass"}
+{"name":"pg/search_ddl/write_tokenlist_column_null","status":"pass"}

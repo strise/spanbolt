@@ -114,13 +114,6 @@ suite and the conformance cases exercise.
   fails. Replaying a snapshot numbers oids statement by statement, where Cloud Spanner numbers a
   batch at once, so production-mode oids can change after a restore. The oid order of two change
   streams of the same kind created in one batch wasn't confirmed against production (#253).
-- In a PostgreSQL database, a query that returns a hidden `spanner.tokenlist` column fails with
-  the TOKENLIST error, where Cloud Spanner returns a column of type `TYPE_CODE_UNSPECIFIED`. A
-  mutation that writes such a column fails with the generated-column error, where Cloud Spanner
-  answers `INTERNAL`. spanbolt keeps both errors on purpose, because they say what is wrong (#319).
-- In a PostgreSQL database, `spanner.token(text[])` and `spanner.tokenize_number(double precision,
-  ...)` fail with "function ... does not exist", where Cloud Spanner says "Postgres function ... is
-  not supported". The shim's spanner_pg catalog lacks those signatures (#318).
 - Identity columns count one value at a time, as the emulator does. Cloud Spanner reserves counter
   values in blocks, so after a few inserts PostgreSQL's `spanner.get_table_column_identity_state`
   answers about 3000 there, where spanbolt and the emulator answer the next counter value (4 after
@@ -225,13 +218,17 @@ spanbolt doesn't take the emulator's flags. What each one maps to:
 production disagree and we have recorded both (error messages, full-text search details,
 INFORMATION_SCHEMA views). Use it if your tests assert on the emulator's exact answers.
 
-Two places where it can't match every last digit:
+Three places where it can't match every last digit:
 
 - SIN, COS, TAN, ASIN, ACOS, ATAN and ATAN2 come from glibc's libm in the emulator, which is an ulp
   off the correctly rounded answer on about 0.2% of inputs. A Linux glibc build of spanbolt (the
   Docker image, the Linux release binaries) uses the same libm and gives the emulator's digits.
   macOS and musl builds give the correctly rounded answers there, as production does. glibc's
   algorithms are LGPL, so spanbolt doesn't carry a copy (#320).
+- ATANH comes from glibc's libm in both the emulator and production. A Linux glibc build calls
+  glibc's atanh and gives the same digits. macOS and musl builds use a port of fdlibm's atanh, the
+  code glibc's descends from, which agrees with glibc on all but about 1 input in 2,000. This holds
+  with and without `--emulator-compat`, since production gives glibc's digits too.
 - The emulator's AVG over FLOAT64, FLOAT32 and INT64 keeps a running mean in extended precision
   over rows in a scrambled order. spanbolt divides an extended-precision sum by the count. That
   gives the same edges (a finite sum doesn't overflow, two infinities give NaN) and usually the

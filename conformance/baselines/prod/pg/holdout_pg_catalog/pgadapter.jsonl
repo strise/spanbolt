@@ -1,5 +1,5 @@
 {"name":"pg/holdout_pg_catalog/pgadapter/connect_database_options","status":"pass"}
 {"name":"pg/holdout_pg_catalog/pgadapter/drop_cascade_lookups","status":"pass"}
 {"name":"pg/holdout_pg_catalog/pgadapter/psql_d_table","status":"pass"}
-{"name":"pg/holdout_pg_catalog/pgadapter/psql_di_and_dn","status":"fail","detail":"line 208:\n  rows (unordered): expected 4, got 4\n    - [\"<any>\",\"public\",\"concerts\",\"IDX_concerts_singer_id_N_E69EF1394455F7E2\",\"INDEX\",\"\",\"NO\",\"YES\",\"READ_WRITE\",\"YES\"]\n    + [\"k21ub2x1382\",\"public\",\"concerts\",\"IDX_concerts_singer_id_N_E92CCCE963BE681C\",\"INDEX\",\"\",\"NO\",\"YES\",\"READ_WRITE\",\"YES\"]"}
+{"name":"pg/holdout_pg_catalog/pgadapter/psql_di_and_dn","status":"fail","detail":"line 208:\n  rows (unordered): expected 4, got 4\n    - [\"<any>\",\"public\",\"concerts\",\"IDX_concerts_singer_id_N_E69EF1394455F7E2\",\"INDEX\",\"\",\"NO\",\"YES\",\"READ_WRITE\",\"YES\"]\n    + [\"<dbid>\",\"public\",\"concerts\",\"IDX_concerts_singer_id_N_E92CCCE963BE681C\",\"INDEX\",\"\",\"NO\",\"YES\",\"READ_WRITE\",\"YES\"]"}
 {"name":"pg/holdout_pg_catalog/pgadapter/psql_dt_and_d","status":"pass"}

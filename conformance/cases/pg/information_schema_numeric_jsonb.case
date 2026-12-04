@@ -1,0 +1,54 @@
+# information_schema.columns for numeric and jsonb columns and arrays of them: psql's `\d` through
+# PGAdapter reads `spanner_type` to name a column's type.
+dialect: postgresql
+schema:
+  CREATE TABLE t (
+    id bigint NOT NULL,
+    n numeric,
+    j jsonb,
+    na numeric[],
+    ja jsonb[],
+    nd numeric DEFAULT 1.5,
+    ng numeric GENERATED ALWAYS AS (n + 1) STORED,
+    PRIMARY KEY (id)
+  );
+  CREATE INDEX t_by_id ON t (id DESC) INCLUDE (n, j);
+  CREATE VIEW v SQL SECURITY INVOKER AS SELECT t.n, t.j FROM t
+
+case columns
+query:
+  SELECT table_name, column_name, ordinal_position, column_default, is_nullable, data_type, character_maximum_length, numeric_precision, numeric_precision_radix, numeric_scale, udt_name, is_generated, generation_expression, spanner_type, is_stored, spanner_state FROM information_schema.columns WHERE table_schema = 'public' ORDER BY table_name, ordinal_position
+expect:
+  columns: table_name STRING, column_name STRING, ordinal_position INT64, column_default STRING, is_nullable STRING, data_type STRING, character_maximum_length INT64, numeric_precision INT64, numeric_precision_radix INT64, numeric_scale INT64, udt_name STRING, is_generated STRING, generation_expression STRING, spanner_type STRING, is_stored STRING, spanner_state STRING
+  ["t","id","1",null,"NO","bigint",null,"64","2","0","","NEVER",null,"bigint",null,"COMMITTED"]
+  ["t","n","2",null,"YES","numeric",null,null,"10",null,"","NEVER",null,"numeric",null,"COMMITTED"]
+  ["t","j","3",null,"YES","jsonb",null,null,null,null,"","NEVER",null,"jsonb",null,"COMMITTED"]
+  ["t","na","4",null,"YES","ARRAY",null,null,null,null,"","NEVER",null,"numeric[]",null,"COMMITTED"]
+  ["t","ja","5",null,"YES","ARRAY",null,null,null,null,"","NEVER",null,"jsonb[]",null,"COMMITTED"]
+  ["t","nd","6","1.5","YES","numeric",null,null,"10",null,"","NEVER",null,"numeric",null,"COMMITTED"]
+  ["t","ng","7",null,"YES","numeric",null,null,"10",null,"","ALWAYS","(n + ('1'::bigint)::numeric)","numeric","YES","COMMITTED"]
+  ["v","n","1",null,"YES","numeric",null,null,"10",null,"","NEVER",null,"numeric",null,"COMMITTED"]
+  ["v","j","2",null,"YES","jsonb",null,null,null,null,"","NEVER",null,"jsonb",null,"COMMITTED"]
+expect@spanner:
+  columns: table_name STRING, column_name STRING, ordinal_position INT64, column_default STRING, is_nullable STRING, data_type STRING, character_maximum_length INT64, numeric_precision INT64, numeric_precision_radix INT64, numeric_scale INT64, udt_name STRING, is_generated STRING, generation_expression STRING, spanner_type STRING, is_stored STRING, spanner_state STRING
+  ["t","id","1",null,"NO","bigint",null,"64","2","0",null,"NEVER",null,"bigint",null,"COMMITTED"]
+  ["t","n","2",null,"YES","numeric",null,null,"10",null,null,"NEVER",null,"numeric",null,"COMMITTED"]
+  ["t","j","3",null,"YES","jsonb",null,null,null,null,null,"NEVER",null,"jsonb",null,"COMMITTED"]
+  ["t","na","4",null,"YES","ARRAY",null,null,null,null,null,"NEVER",null,"numeric[]",null,"COMMITTED"]
+  ["t","ja","5",null,"YES","ARRAY",null,null,null,null,null,"NEVER",null,"jsonb[]",null,"COMMITTED"]
+  ["t","nd","6","1.5","YES","numeric",null,null,"10",null,null,"NEVER",null,"numeric",null,"COMMITTED"]
+  ["t","ng","7",null,"YES","numeric",null,null,"10",null,null,"ALWAYS","(n + ('1'::bigint)::numeric)","numeric","YES","COMMITTED"]
+  ["v","n","1",null,"YES","numeric",null,null,"10",null,null,"NEVER",null,"numeric",null,"COMMITTED"]
+  ["v","j","2",null,"YES","jsonb",null,null,null,null,null,"NEVER",null,"jsonb",null,"COMMITTED"]
+
+case index_columns
+query:
+  SELECT index_name, column_name, ordinal_position, column_ordering, is_nullable, spanner_type FROM information_schema.index_columns WHERE table_schema = 'public' ORDER BY index_name, ordinal_position
+expect:
+  columns: index_name STRING, column_name STRING, ordinal_position INT64, column_ordering STRING, is_nullable STRING, spanner_type STRING
+  ["PRIMARY_KEY","id","1","ASC","NO","bigint"]
+  ["t_by_id","id","1","DESC","NO","bigint"]
+  ["t_by_id","n",null,null,"YES","numeric"]
+  ["t_by_id","j",null,null,"YES","jsonb"]
+expect@spanner:
+  same

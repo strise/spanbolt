@@ -1,0 +1,83 @@
+# PostgreSQL numeric (and jsonb) as a primary key or index key (#229). Both the emulator (1.5.59) and
+# Cloud Spanner reject them at DDL time, with different codes and messages; numeric[] and jsonb as
+# key parts too. A numeric column can still be stored in an index (round_trip/storing_index_read).
+dialect: postgresql
+schema:
+  CREATE TABLE vals (
+    id bigint NOT NULL,
+    n numeric,
+    j jsonb,
+    na numeric[],
+    PRIMARY KEY (id)
+  )
+
+case numeric_primary_key_rejected
+ddl:
+  CREATE TABLE nk (k numeric NOT NULL, v bigint, PRIMARY KEY (k))
+expect:
+  error: INVALID_ARGUMENT
+  message: Column nk.k has type PG.NUMERIC, but is part of the primary key.
+expect@spanner:
+  same
+ddl:
+  CREATE TABLE nk2 (id bigint NOT NULL, k numeric NOT NULL, PRIMARY KEY (id, k))
+expect:
+  error: INVALID_ARGUMENT
+  message: Column nk2.k has type PG.NUMERIC, but is part of the primary key.
+expect@spanner:
+  same
+ddl:
+  CREATE TABLE jk (k jsonb NOT NULL PRIMARY KEY)
+expect:
+  error: INVALID_ARGUMENT
+  message: Column jk.k has type PG.JSONB, but is part of the primary key.
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE vals (\n  id bigint NOT NULL,\n  n numeric,\n  j jsonb,\n  na numeric[],\n  PRIMARY KEY(id)\n)"
+expect@spanner:
+  same
+
+case numeric_index_key_rejected
+ddl:
+  CREATE INDEX vals_by_n ON vals (n)
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot reference PG.NUMERIC n in the creation of index vals_by_n.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Index vals_by_n is defined on a column of unsupported type PG.NUMERIC.
+ddl:
+  CREATE UNIQUE INDEX vals_by_n_desc ON vals (n DESC)
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot reference PG.NUMERIC n in the creation of index vals_by_n_desc.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Index vals_by_n_desc is defined on a column of unsupported type PG.NUMERIC.
+ddl:
+  CREATE INDEX vals_by_id_n ON vals (id, n)
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot reference PG.NUMERIC n in the creation of index vals_by_id_n.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Index vals_by_id_n is defined on a column of unsupported type PG.NUMERIC.
+ddl:
+  CREATE INDEX vals_by_j ON vals (j)
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot reference PG.JSONB j in the creation of index vals_by_j.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Index vals_by_j is defined on a column of unsupported type PG.JSONB.
+ddl:
+  CREATE INDEX vals_by_na ON vals (na)
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot reference ARRAY na in the creation of index vals_by_na.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot reference ARRAY na in the creation of index vals_by_na.

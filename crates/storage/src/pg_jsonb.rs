@@ -102,7 +102,7 @@ pub fn cmp(a: &str, b: &str) -> Ordering {
     if a == b {
         return Ordering::Equal;
     }
-    match (parse_normalized(a), parse_normalized(b)) {
+    match (parse(a).ok(), parse(b).ok()) {
         (Some(x), Some(y)) => cmp_top(&x, &y),
         _ => a.cmp(b),
     }
@@ -111,19 +111,10 @@ pub fn cmp(a: &str, b: &str) -> Ordering {
 /// Hashes a normalised document consistently with [`cmp`]: documents that compare equal hash
 /// alike (`1.0` and `1`).
 pub fn hash_value<H: Hasher>(s: &str, h: &mut H) {
-    match parse_normalized(s) {
+    match parse(s).ok() {
         Some(n) => n.hash_value(h),
         None => s.hash(h),
     }
-}
-
-fn parse_normalized(s: &str) -> Option<Node> {
-    let mut p = Parser {
-        b: s.as_bytes(),
-        i: 0,
-    };
-    p.ws();
-    p.value(0).ok()
 }
 
 fn cmp_top(a: &Node, b: &Node) -> Ordering {
@@ -168,19 +159,6 @@ impl PartialOrd for Key {
 }
 
 impl Node {
-    fn text(&self) -> String {
-        let mut out = String::new();
-        self.print(&mut out);
-        out
-    }
-
-    fn into_items(self) -> Vec<Node> {
-        match self {
-            Node::Array(items) => items,
-            other => vec![other],
-        }
-    }
-
     fn is_scalar(&self) -> bool {
         !matches!(self, Node::Array(_) | Node::Object(_))
     }
@@ -246,6 +224,19 @@ impl Node {
                     v.hash_value(h);
                 }
             }
+        }
+    }
+
+    fn text(&self) -> String {
+        let mut out = String::new();
+        self.print(&mut out);
+        out
+    }
+
+    fn into_items(self) -> Vec<Node> {
+        match self {
+            Node::Array(items) => items,
+            other => vec![other],
         }
     }
 

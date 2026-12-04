@@ -260,6 +260,7 @@ fn map_statement(schema: &Schema, s: Pb, production: bool) -> Result<Statement> 
             Statement::AlterSequence {
                 name: a.sequence_name().to_string(),
                 options,
+                if_exists: exists(a.existence_modifier, E::IfExists),
             }
         }
         Pb::DropSequence(d) => Statement::DropSequence {
@@ -273,6 +274,7 @@ fn map_statement(schema: &Schema, s: Pb, production: bool) -> Result<Statement> 
         },
         Pb::DropSchema(d) => Statement::DropSchema {
             name: d.schema_name().to_string(),
+            if_exists: d.if_exists(),
         },
         Pb::AlterDatabase(a) => {
             let Some(pb::alter_database::AlterType::SetOptions(o)) = &a.alter_type else {

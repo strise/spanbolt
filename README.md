@@ -59,16 +59,17 @@ suite and the conformance cases exercise.
 - PostgreSQL-dialect databases: `CreateDatabase` with `database_dialect = POSTGRESQL`, and their
   DDL (tables, indexes, views, sequences, change streams, schemas, `ALTER DATABASE ... SET
   spanner.*`) through the emulator's PostgreSQL translator, with `GetDatabaseDdl` in PostgreSQL
-  form; mutations, the Read API, and queries and DML over `bigint`, `double precision`, `real`,
-  `boolean`, `text`/`varchar`, `bytea`, `date` and `timestamptz`, and every `information_schema`
-  and `pg_catalog` relation the emulator serves, oids included (PGAdapter connects and `psql`'s
-  `\d` works). Not yet supported, and so `UNIMPLEMENTED`: `numeric` and `jsonb` columns and
-  values, and most PostgreSQL functions (`ILIKE`, `EXTRACT`, `to_char`, ...).
+  form; mutations, the Read API, and queries and DML over every PostgreSQL type Spanner has
+  (`numeric`, `jsonb` and `oid` included), the `spanner.*` and PostgreSQL functions the emulator
+  evaluates, sequences (`nextval`, identity columns), `QueryMode.PLAN` and undeclared parameters,
+  and every `information_schema` and `pg_catalog` relation the emulator serves, oids included.
+  PGAdapter connects and `psql` works through it (`\d` included; the image smoke test runs both),
+  and go-sql-spanner's emulator tests pass, `TestPostgreSQL` among them (CI runs them). What is
+  still missing is tracked under #215.
 - Not supported: `APPROX_*` distance functions with `options`, backups, IAM policies, the
-  emulator's own command-line flags (see below for what to use instead), change stream reads (`READ_<stream>`), sequence values
-  (`GET_NEXT_SEQUENCE_VALUE`; sequences themselves are stored), `ListDatabaseRoles`, and these
-  DDL statements: queues, placements, user-defined functions, vector indexes and expression
-  index keys.
+  emulator's own command-line flags (see below for what to use instead), change stream reads
+  (`READ_<stream>`), and these DDL statements: queues, placements, user-defined functions, vector
+  indexes and expression index keys.
 - Proto bundles (`CREATE/ALTER/DROP PROTO BUNDLE`) and PROTO and ENUM columns: DDL, mutations,
   the Read API, `INFORMATION_SCHEMA`, and SQL (field access, `NEW`, `REPLACE_FIELDS`, casts to and
   from STRING, BYTES and INT64, `TO_JSON`, DML and `UPDATE ... SET col.field`). Not supported:

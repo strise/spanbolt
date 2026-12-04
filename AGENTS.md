@@ -52,7 +52,10 @@ docs/building.md cover setup.
   spanner_pg's DDL protos onto the schema model and back (GetDatabaseDdl, snapshots), behind the
   seam `spanbolt_storage::pg::PgDdl`. Expressions keep the deparsed PostgreSQL text in `origin`.
   Cloud Spanner rejects `extra_statements` in a PostgreSQL `CreateDatabase`; `--emulator-compat`
-  applies them. Data-plane RPCs on such a database are UNIMPLEMENTED (`SpannerService::data_session`).
+  applies them. Queries and DML: `crates/sql/src/pg_query.rs` (spanner_pg translates each statement to a
+  GoogleSQL resolved AST, which the planner runs) and `func_pg.rs` (the `pg.*` functions). Checked
+  end to end by the PGAdapter step of `scripts/docker-smoke.sh` and by go-sql-spanner's tests
+  (`scripts/go-sql-spanner.sh`, in CI).
 - Threads (`crates/server/src/offload.rs`): every gRPC and REST call runs its handler on tokio's blocking pool, because handlers do engine work synchronously; on the runtime workers a few long queries would stall every other call and the HTTP/2 handshake of new connections. Check with `--example connect_storm -- HOST:PORT` (40 new clients connecting while 24 others run long queries).
 - Streaming (`crates/server/src/stream.rs`, `wire.rs`): `PartialWriter` encodes values into wire bytes as rows arrive; `wire::SpannerRouter` serves ExecuteStreamingSql/StreamingRead with a pass-through codec and hands every other Spanner method to the generated server.
 - Full-text search (`crates/sql/src/search`): a port of the emulator's tokenizers, rquery parser and evaluators (TOKENLISTs are emulator-format token lists). A `SEARCH` conjunct over a TOKENIZE_FULLTEXT column in a search index scans candidate rows from an inverted index cached per table version and updated from the row map's diff.

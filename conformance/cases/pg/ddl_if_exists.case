@@ -1,0 +1,46 @@
+# IF EXISTS on ALTER SEQUENCE and DROP SCHEMA in PostgreSQL DDL: a missing object is not an error.
+dialect: postgresql
+tags: ddl
+
+case alter_sequence_if_exists_missing
+ddl:
+  ALTER SEQUENCE IF EXISTS nosuch RESTART COUNTER WITH 1
+expect:
+  ok
+expect@spanner:
+  error: NOT_FOUND
+  message: nosuch
+get_ddl
+expect:
+  statements:
+expect@spanner:
+  same
+
+case alter_sequence_if_exists_present
+ddl:
+  CREATE SEQUENCE s BIT_REVERSED_POSITIVE;
+  ALTER SEQUENCE IF EXISTS s RESTART COUNTER WITH 5
+get_ddl
+expect:
+  statements:
+  "CREATE SEQUENCE s BIT_REVERSED_POSITIVE START COUNTER WITH 5"
+expect@spanner:
+  same
+
+case drop_schema_if_exists_missing
+ddl:
+  DROP SCHEMA IF EXISTS nosuch
+expect:
+  ok
+expect@spanner:
+  same
+
+case drop_schema_if_exists_present
+ddl:
+  CREATE SCHEMA sch;
+  DROP SCHEMA IF EXISTS sch
+get_ddl
+expect:
+  statements:
+expect@spanner:
+  same

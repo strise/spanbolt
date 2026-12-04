@@ -708,12 +708,13 @@ mod change_stream {
                     .and_then(Result::ok)
                     .unwrap_or_else(|| panic!("stream ended"));
                 if let Some(v) = p.values.first() {
-                    return record(v)[0].len();
+                    return (record(v)[0].len(), p.resume_token);
                 }
             }
         })
         .await
         .unwrap_or_else(|_| panic!("no record within 2 s of the commit"));
+        let (data, resume_token) = data;
         assert_eq!(data, 1);
         assert!(committed.elapsed() < Duration::from_secs(1));
 
@@ -727,5 +728,39 @@ mod change_stream {
             );
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
+
+        // Resumed from the token after the first record, the read sends the commits made while
+        // the client was away, once, and not the record it had (#332).
+        insert(&env, &session, 8).await;
+        insert(&env, &session, 9).await;
+        let mut req = read(&session, &start, Some(&tokens[1]));
+        req.resume_token = resume_token;
+        let mut stream = env
+            .spanner()
+            .execute_streaming_sql(req)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .into_inner();
+        let keys = tokio::time::timeout(Duration::from_secs(2), async {
+            let mut keys = Vec::new();
+            while keys.len() < 2 {
+                let p = stream
+                    .next()
+                    .await
+                    .and_then(Result::ok)
+                    .unwrap_or_else(|| panic!("stream ended"));
+                for v in &p.values {
+                    for d in record(v)[0] {
+                        let mods = list(&list(d)[6]);
+                        keys.push(text(&list(&mods[0])[0]));
+                    }
+                }
+            }
+            keys
+        })
+        .await
+        .unwrap_or_else(|_| panic!("no records within 2 s of resuming"));
+        assert_eq!(keys, [r#"{"Id":"8"}"#, r#"{"Id":"9"}"#]);
+        drop(stream);
     }
 }

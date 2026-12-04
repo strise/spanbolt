@@ -323,9 +323,9 @@
     "pg": {
       "error": 0,
       "fail": 12,
-      "pass": 980,
+      "pass": 1039,
       "skipped": 0,
-      "total": 995,
+      "total": 1054,
       "unimplemented": 3
     },
     "pg-ddl": {
@@ -334,6 +334,14 @@
       "pass": 30,
       "skipped": 0,
       "total": 30,
+      "unimplemented": 0
+    },
+    "pg-functions": {
+      "error": 0,
+      "fail": 0,
+      "pass": 59,
+      "skipped": 0,
+      "total": 59,
       "unimplemented": 0
     },
     "pg_catalog": {
@@ -11387,7 +11395,7 @@
       ]
     },
     {
-      "detail": "line 208:\n  rows (unordered): expected 4, got 4\n    - [\"<any>\",\"public\",\"concerts\",\"IDX_concerts_singer_id_N_E69EF1394455F7E2\",\"INDEX\",\"\",\"NO\",\"YES\",\"READ_WRITE\",\"YES\"]\n    + [\"k63p7px1384\",\"public\",\"concerts\",\"IDX_concerts_singer_id_N_E92CCCE963BE681C\",\"INDEX\",\"\",\"NO\",\"YES\",\"READ_WRITE\",\"YES\"]",
+      "detail": "line 208:\n  rows (unordered): expected 4, got 4\n    - [\"<any>\",\"public\",\"concerts\",\"IDX_concerts_singer_id_N_E69EF1394455F7E2\",\"INDEX\",\"\",\"NO\",\"YES\",\"READ_WRITE\",\"YES\"]\n    + [\"ku7i8tx1384\",\"public\",\"concerts\",\"IDX_concerts_singer_id_N_E92CCCE963BE681C\",\"INDEX\",\"\",\"NO\",\"YES\",\"READ_WRITE\",\"YES\"]",
       "name": "pg/holdout_pg_catalog/pgadapter/psql_di_and_dn",
       "status": "fail",
       "tags": [
@@ -11827,6 +11835,537 @@
       "tags": [
         "pg",
         "pg-ddl"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/arrays/array_length_and_slice",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/arrays/array_containment",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/arrays/array_all_comparisons",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/casts/text_to_numeric_and_typmod",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/casts/numeric_to_other",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/casts/other_to_numeric",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/casts/oid_casts",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/casts/jsonb_to_scalars",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/casts/text_to_jsonb_normalisation",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/datetime/text_to_datetime",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/datetime/extract_timestamptz",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/datetime/extract_date",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/datetime/date_trunc_and_bin",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/datetime/date_arithmetic",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/datetime/timestamptz_interval_arithmetic",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/errors/division_by_zero",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/errors/numeric_cast_errors",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/errors/jsonb_cast_errors",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/errors/jsonb_function_errors",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/errors/invalid_regex",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/errors/formatting_errors",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/errors/datetime_errors",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/formatting/to_char_int",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/formatting/to_char_numeric",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/formatting/to_char_float",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/formatting/to_char_datetime",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/formatting/to_number_formats",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/formatting/to_date_formats",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/formatting/to_timestamp_formats",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/interval/interval_text_round_trip",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/interval/interval_arithmetic",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/interval/extract_interval",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/jsonb/jsonb_arrow_operators",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/jsonb/jsonb_containment",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/jsonb/jsonb_existence_and_typeof",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/jsonb/jsonb_constructors",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/jsonb/jsonb_concat",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/jsonb/jsonb_delete",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/jsonb/jsonb_set_insert",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/jsonb/jsonb_strip_nulls",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/numeric/numeric_add_sub_mul",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/numeric/numeric_division_scale",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/numeric/numeric_rounding",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/numeric/numeric_mod_div",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/numeric/numeric_nan",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/numeric/numeric_aggregates",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/numeric/greatest_least",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/numeric/float4_arithmetic_and_nan",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/regex/regexp_match",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/regex/regexp_match_are_syntax",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/regex/regexp_split_to_array",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/regex/regexp_replace",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/regex/regex_match_operators",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/strings/quote_ident",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/strings/ilike_operators",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/strings/substring_regex",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/tvf/jsonb_array_elements_from",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/tvf/jsonb_object_keys_from",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
+      ]
+    },
+    {
+      "detail": null,
+      "name": "pg/holdout_pg_functions/tvf/unnest_pg_arrays",
+      "status": "pass",
+      "tags": [
+        "pg",
+        "pg-functions"
       ]
     },
     {
@@ -59189,13 +59728,13 @@
       ]
     }
   ],
-  "target": "127.0.0.1:58176",
+  "target": "127.0.0.1:59033",
   "totals": {
     "error": 0,
     "fail": 79,
-    "pass": 6401,
+    "pass": 6460,
     "skipped": 24,
-    "total": 6538,
+    "total": 6597,
     "unimplemented": 34
   },
   "unimplemented": "skip"

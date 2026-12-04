@@ -1,0 +1,250 @@
+# PostgreSQL NUMERIC arithmetic, rounding and math (#230): the operators and math functions with
+# PG.NUMERIC overloads (+ - * / %, unary minus, abs, ceil, floor, trunc, mod, div), pg.sum,
+# pg.avg, pg.min, pg.max, pg.greatest, pg.least, the float4 operators (pg.float_add/subtract/
+# multiply/divide) and float comparisons through pg.map_double_to_int / pg.map_float_to_int.
+dialect: postgresql
+tags: pg-functions
+schema:
+  CREATE TABLE nums (
+    id bigint NOT NULL,
+    a numeric,
+    b numeric,
+    f float8,
+    r real,
+    i bigint,
+    PRIMARY KEY (id)
+  )
+insert nums cols=id,a,b,f,r,i:
+  [1, "10.5", "3", 2.5, 1.5, 7]
+  [2, "-7.25", "2", -0.5, -2.25, -3]
+  [3, "123456789012345678901234567890.123456789", "0.000000001", 1e300, 3.5, 9223372036854775807]
+  [4, "NaN", "1", "NaN", "NaN", 0]
+  [5, "0.5", "-0.5", 0.0, 0.0, 1]
+  [6, null, "4", null, null, null]
+
+case numeric_add_sub_mul
+query:
+  SELECT id, a + b AS s, a - b AS d, a * b AS p, -a AS n FROM nums ORDER BY id
+expect:
+  columns: id INT64, s PG_NUMERIC, d PG_NUMERIC, p PG_NUMERIC, n PG_NUMERIC
+  ["1","13.5","7.5","31.5","-10.5"]
+  ["2","-5.25","-9.25","-14.50","7.25"]
+  ["3","123456789012345678901234567890.123456790","123456789012345678901234567890.123456788","123456789012345678901.234567890123456789","-123456789012345678901234567890.123456789"]
+  ["4","NaN","NaN","NaN","NaN"]
+  ["5","0.0","1.0","-0.25","-0.5"]
+  ["6",null,null,null,null]
+expect@spanner:
+  same
+
+case numeric_division_scale
+query:
+  SELECT id, a / b AS q FROM nums WHERE id <> 4 ORDER BY id
+expect:
+  columns: id INT64, q PG_NUMERIC
+  ["1","3.5000000000000000"]
+  ["2","-3.6250000000000000"]
+  ["3","123456789012345678901234567890123456789.000000000"]
+  ["5","-1.00000000000000000000"]
+  ["6",null]
+expect@spanner:
+  same
+query:
+  SELECT 1::numeric / 3 AS a, 2::numeric / 3 AS b, 10::numeric / 4 AS c,
+    1::numeric / 7000000 AS d, 100000000000000000000::numeric / 3 AS e,
+    0.000001::numeric / 3 AS f
+expect:
+  columns: a PG_NUMERIC, b PG_NUMERIC, c PG_NUMERIC, d PG_NUMERIC, e PG_NUMERIC, f PG_NUMERIC
+  ["0.33333333333333333333","0.66666666666666666667","2.5000000000000000","0.000000142857142857142857","33333333333333333333","0.000000333333333333333333"]
+expect@spanner:
+  same
+
+case numeric_rounding
+query:
+  SELECT id, abs(a) AS ab, ceil(a) AS c, ceiling(a) AS cg, floor(a) AS fl FROM nums ORDER BY id
+expect:
+  columns: id INT64, ab PG_NUMERIC, c PG_NUMERIC, cg PG_NUMERIC, fl PG_NUMERIC
+  ["1","10.5","11","11","10"]
+  ["2","7.25","-7","-7","-8"]
+  ["3","123456789012345678901234567890.123456789","123456789012345678901234567891","123456789012345678901234567891","123456789012345678901234567890"]
+  ["4","NaN","NaN","NaN","NaN"]
+  ["5","0.5","1","1","0"]
+  ["6",null,null,null,null]
+expect@spanner:
+  same
+
+query:
+  SELECT id, trunc(a, 1) AS t1, trunc(a, 0) AS t0, trunc(a, -1) AS tm FROM nums ORDER BY id
+expect:
+  columns: id INT64, t1 PG_NUMERIC, t0 PG_NUMERIC, tm PG_NUMERIC
+  ["1","10.5","10","10"]
+  ["2","-7.2","-7","0"]
+  ["3","123456789012345678901234567890.1","123456789012345678901234567890","123456789012345678901234567890"]
+  ["4","NaN","NaN","NaN"]
+  ["5","0.5","0","0"]
+  ["6",null,null,null]
+expect@spanner:
+  same
+query:
+  SELECT round(2.5::float8) AS r1, round(-2.5::float8) AS r2, round(3.5::float8) AS r3,
+    trunc(-2.7::float8) AS t1, trunc(2.7::float8) AS t2
+expect:
+  columns: r1 FLOAT64, r2 FLOAT64, r3 FLOAT64, t1 FLOAT64, t2 FLOAT64
+  [3.0,-3.0,4.0,-2.0,2.0]
+expect@spanner:
+  same
+query:
+  SELECT round(2.5::numeric) AS r1, round(2.345::numeric, 2) AS r2
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] function round(numeric, bigint) does not exist Hint: No function matches the given name and argument types. You might need to add explicit type casts.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: [ERROR] function round(numeric, bigint) does not exist\nHint: No function matches the given name and argument types. You might need to add explicit type casts.
+
+case numeric_mod_div
+query:
+  SELECT id, mod(a, b) AS m, a % b AS m2, div(a, b) AS dv FROM nums WHERE id <> 3 ORDER BY id
+expect:
+  columns: id INT64, m PG_NUMERIC, m2 PG_NUMERIC, dv PG_NUMERIC
+  ["1","1.5","1.5","3"]
+  ["2","-1.25","-1.25","-3"]
+  ["4","NaN","NaN","NaN"]
+  ["5","0.0","0.0","-1"]
+  ["6",null,null,null]
+expect@spanner:
+  same
+query:
+  SELECT mod(-7, 3) AS a, -7 % 3 AS b, div(-7::numeric, 2::numeric) AS c
+expect:
+  columns: a INT64, b INT64, c PG_NUMERIC
+  ["-1","-1","-3"]
+expect@spanner:
+  same
+
+case numeric_nan
+query:
+  SELECT 'NaN'::numeric + 1 AS a, 'NaN'::numeric * 0 AS b, 'NaN'::numeric / 'NaN'::numeric AS c,
+    abs('NaN'::numeric) AS d, ceil('NaN'::numeric) AS e, -('NaN'::numeric) AS f,
+    0::numeric / 'NaN'::numeric AS g, mod('NaN'::numeric, 2) AS h
+expect:
+  columns: a PG_NUMERIC, b PG_NUMERIC, c PG_NUMERIC, d PG_NUMERIC, e PG_NUMERIC, f PG_NUMERIC, g PG_NUMERIC, h PG_NUMERIC
+  ["NaN","NaN","NaN","NaN","NaN","NaN","NaN","NaN"]
+expect@spanner:
+  same
+
+case numeric_aggregates
+query:
+  SELECT sum(a) AS s, avg(a) AS av, min(a) AS mn, max(a) AS mx, count(*) AS c FROM nums WHERE id IN (1, 2, 5, 6)
+expect:
+  columns: s PG_NUMERIC, av PG_NUMERIC, mn PG_NUMERIC, mx PG_NUMERIC, c INT64
+  ["3.75","1.25000000000000000000","-7.25","10.5","4"]
+expect@spanner:
+  same
+query:
+  SELECT sum(a) AS s, avg(a) AS av, min(a) AS mn, max(a) AS mx FROM nums
+expect:
+  columns: s PG_NUMERIC, av PG_NUMERIC, mn PG_NUMERIC, mx PG_NUMERIC
+  ["NaN","NaN","-7.25","NaN"]
+expect@spanner:
+  same
+query:
+  SELECT avg(i) AS ai, sum(i) AS si, avg(f) AS af FROM nums WHERE id IN (1, 2, 5)
+expect:
+  columns: ai PG_NUMERIC, si PG_NUMERIC, af FLOAT64
+  ["1.6666666666666667","5",0.6666666666666666]
+expect@spanner:
+  columns: ai PG_NUMERIC, si PG_NUMERIC, af FLOAT64
+  ["1.6666666666666667","5",0.6666666666666667]
+query:
+  SELECT avg(x) AS a FROM (SELECT 1::numeric AS x UNION ALL SELECT 2::numeric UNION ALL SELECT 2::numeric) t
+expect:
+  columns: a PG_NUMERIC
+  ["1.6666666666666667"]
+expect@spanner:
+  same
+query:
+  SELECT avg(x) AS a, sum(x) AS s FROM (SELECT 0.001::numeric AS x UNION ALL SELECT 0.0020::numeric) t
+expect:
+  columns: a PG_NUMERIC, s PG_NUMERIC
+  ["0.00150000000000000000","0.0030"]
+expect@spanner:
+  same
+
+case greatest_least
+query:
+  SELECT id, greatest(f, 1.0) AS gf, least(f, 0.0) AS lf, least(i, 0) AS li, greatest(r, 2::real) AS gr FROM nums ORDER BY id
+expect:
+  columns: id INT64, gf FLOAT64, lf FLOAT64, li INT64, gr FLOAT32
+  ["1",2.5,0.0,"0",2.0]
+  ["2",1.0,-0.5,"-3",2.0]
+  ["3",1e+300,0.0,"0",3.5]
+  ["4","NaN",0.0,"0","NaN"]
+  ["5",1.0,0.0,"0",2.0]
+  ["6",1.0,0.0,"0",2.0]
+expect@spanner:
+  same
+query:
+  SELECT id, greatest(a, b) AS g FROM nums ORDER BY id
+expect:
+  error: INVALID_ARGUMENT
+  message: Unsupported type PG.NUMERIC when calling pg.greatest()
+expect@spanner:
+  columns: id INT64, g PG_NUMERIC
+  ["1","10.5"]
+  ["2","2"]
+  ["3","123456789012345678901234567890.123456789"]
+  ["4","NaN"]
+  ["5","0.5"]
+  ["6","4"]
+query:
+  SELECT greatest('apple', 'banana', 'cherry') AS g, least('b', NULL, 'a') AS l, greatest(NULL::bigint, NULL) AS n
+expect:
+  columns: g STRING, l STRING, n INT64
+  ["cherry","a",null]
+expect@spanner:
+  same
+
+case float4_arithmetic_and_nan
+query:
+  SELECT id, r + r AS s, r - 1::real AS d, r * 2::real AS p, r / 3::real AS q FROM nums ORDER BY id
+expect:
+  columns: id INT64, s FLOAT32, d FLOAT32, p FLOAT32, q FLOAT32
+  ["1",3.0,0.5,3.0,0.5]
+  ["2",-4.5,-3.25,-4.5,-0.75]
+  ["3",7.0,2.5,7.0,1.1666666269302368]
+  ["4","NaN","NaN","NaN","NaN"]
+  ["5",0.0,-1.0,0.0,0.0]
+  ["6",null,null,null,null]
+expect@spanner:
+  same
+
+query:
+  SELECT id FROM nums WHERE f = 'NaN'::float8 ORDER BY id
+expect:
+  columns: id INT64
+  ["4"]
+expect@spanner:
+  same
+query:
+  SELECT id FROM nums WHERE f > 1e299 ORDER BY id
+expect:
+  columns: id INT64
+  ["3"]
+  ["4"]
+expect@spanner:
+  same
+query:
+  SELECT id FROM nums WHERE r IN (SELECT r FROM nums WHERE id IN (4, 1)) ORDER BY id
+expect:
+  columns: id INT64
+  ["1"]
+  ["4"]
+expect@spanner:
+  same
+query:
+  SELECT id FROM nums WHERE r >= 'NaN'::real ORDER BY id
+expect:
+  columns: id INT64
+  ["4"]
+expect@spanner:
+  same

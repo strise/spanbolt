@@ -1,0 +1,91 @@
+# PostgreSQL string functions that map to pg.* (#230): pg.quote_ident, ILIKE / NOT ILIKE / ~~* /
+# !~~* (pg.ilike, pg.not_ilike) and substring(text FROM pattern) (pg.substring).
+dialect: postgresql
+tags: pg-functions
+schema:
+  CREATE TABLE words (
+    id bigint NOT NULL,
+    s text,
+    PRIMARY KEY (id)
+  )
+insert words cols=id,s:
+  [1, "foobarbequebaz"]
+  [2, "Hello World  foo"]
+  [3, "abc123def4567"]
+  [4, "aaa-bbb"]
+  [5, ""]
+  [6, null]
+
+case quote_ident
+query:
+  SELECT quote_ident('foo') AS a, quote_ident('Foo') AS b, quote_ident('foo bar') AS c, quote_ident('a"b') AS d,
+    quote_ident('select') AS e, quote_ident('_x1') AS f, quote_ident('') AS g, quote_ident('1abc') AS h,
+    quote_ident('ÆØÅ') AS i, quote_ident(NULL) AS j
+expect:
+  columns: a STRING, b STRING, c STRING, d STRING, e STRING, f STRING, g STRING, h STRING, i STRING, j STRING
+  ["\"foo\"","\"Foo\"","\"foo bar\"","\"a\"b\"","\"select\"","\"_x1\"","\"\"","\"1abc\"","\"ÆØÅ\"",null]
+expect@spanner:
+  columns: a STRING, b STRING, c STRING, d STRING, e STRING, f STRING, g STRING, h STRING, i STRING, j STRING
+  ["foo","\"Foo\"","\"foo bar\"","\"a\"\"b\"","\"select\"","_x1","\"\"","\"1abc\"","\"ÆØÅ\"",null]
+query:
+  SELECT id, quote_ident(s) AS q FROM words ORDER BY id
+expect:
+  columns: id INT64, q STRING
+  ["1","\"foobarbequebaz\""]
+  ["2","\"Hello World  foo\""]
+  ["3","\"abc123def4567\""]
+  ["4","\"aaa-bbb\""]
+  ["5","\"\""]
+  ["6",null]
+expect@spanner:
+  columns: id INT64, q STRING
+  ["1","foobarbequebaz"]
+  ["2","\"Hello World  foo\""]
+  ["3","abc123def4567"]
+  ["4","\"aaa-bbb\""]
+  ["5","\"\""]
+  ["6",null]
+
+case ilike_operators
+query:
+  SELECT id, s ILIKE '%WORLD%' AS a, s NOT ILIKE 'F%' AS b, s ~~* 'abc%' AS c, s !~~* '%B%' AS d FROM words ORDER BY id
+expect:
+  columns: id INT64, a BOOL, b BOOL, c BOOL, d BOOL
+  ["1",false,false,false,false]
+  ["2",true,true,false,true]
+  ["3",false,true,true,false]
+  ["4",false,true,false,false]
+  ["5",false,true,false,true]
+  ["6",null,null,null,null]
+expect@spanner:
+  same
+query:
+  SELECT 'ÆØÅ' ILIKE 'æøå' AS a, 'a_c' ILIKE 'A\_C' AS b, 'abc' ILIKE 'A_C' AS c, 'abc' NOT ILIKE 'ABC' AS d
+expect:
+  columns: a BOOL, b BOOL, c BOOL, d BOOL
+  [false,true,true,false]
+expect@spanner:
+  columns: a BOOL, b BOOL, c BOOL, d BOOL
+  [true,true,true,false]
+
+case substring_regex
+query:
+  SELECT id, substring(s FROM '\d+') AS a, substring(s FROM '(\w)\w$') AS b, substring(s, 'o+') AS c FROM words ORDER BY id
+expect:
+  columns: id INT64, a STRING, b STRING, c STRING
+  ["1",null,"a","oo"]
+  ["2",null,"o","o"]
+  ["3","123","6",null]
+  ["4",null,"b",null]
+  ["5",null,null,null]
+  ["6",null,null,null]
+expect@spanner:
+  same
+query:
+  SELECT substring('foobar' FROM 'o(.)b') AS a, substring('foobar' FROM 'z') AS b, substring('foobar' FROM 2 FOR 3) AS c,
+    substring('abcabc' FROM '(abc)\1') AS d
+expect:
+  columns: a STRING, b STRING, c STRING, d STRING
+  ["o",null,"oob","abc"]
+expect@spanner:
+  same

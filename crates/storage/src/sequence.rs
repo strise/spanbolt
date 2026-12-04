@@ -348,6 +348,40 @@ impl<'a> SeqCx<'a> {
         Ok(self.draws().sequences().state(&key))
     }
 
+    /// `GET_TABLE_COLUMN_IDENTITY_STATE('[schema.]table.column')`: the state of an identity
+    /// column's counter, as `state` gives a sequence's. Names match case-insensitively; the
+    /// errors quote them as written, as the emulator's and Cloud Spanner's do.
+    pub fn identity_state(&self, path: &str) -> Result<Option<i64>> {
+        let parts: Vec<&str> = path.split('.').collect();
+        let (table, column) = match parts.as_slice() {
+            [t, c] => ((*t).to_string(), *c),
+            [s, t, c] => (format!("{s}.{t}"), *c),
+            _ => {
+                return Err(Error::invalid_argument(format!(
+                    "The column identifier's format is invalid: {path}. It should be either \
+                     \"<schema>.<table>.<column>\" or \"<table>.<column>\"."
+                )));
+            }
+        };
+        let t = self.schema.table(&table).ok_or_else(|| {
+            Error::invalid_argument(format!(
+                "Table not found for the GET_TABLE_COLUMN_IDENTITY_STATE function: {table}"
+            ))
+        })?;
+        let c = t
+            .column(column)
+            .filter(|c| matches!(c.generated, Some(Generated::Identity { .. })))
+            .ok_or_else(|| {
+                Error::invalid_argument(format!(
+                    "Identity column not found in table {table}: {column}"
+                ))
+            })?;
+        Ok(self
+            .draws()
+            .sequences()
+            .state(&identity_key(&t.name, &c.name)))
+    }
+
     /// The next value of identity column `c` of `tm`.
     pub fn next_identity(&self, tm: &TableMeta, c: usize) -> Result<i64> {
         let cm = &tm.columns[c];

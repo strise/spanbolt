@@ -621,6 +621,173 @@ expect@spanner:
   error: INVALID_ARGUMENT
   message: min is not allowed for algorithm IEEE_FP
 
+case tokenize_number_float_min
+query:
+  SELECT TOKENIZE_NUMBER(1.5, min => 0.0) IS NULL AS a
+expect:
+  columns: a BOOL
+  [false]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: min is not allowed for algorithm IEEE_FP
+
+case tokenize_number_float_max
+query:
+  SELECT TOKENIZE_NUMBER(1.5, max => 1.0) IS NULL AS a
+expect:
+  columns: a BOOL
+  [false]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: max is not allowed for algorithm IEEE_FP
+
+case tokenize_number_float_granularity_only
+query:
+  SELECT TOKENIZE_NUMBER(1.5, granularity => 1.0) IS NULL AS a
+expect:
+  columns: a BOOL
+  [false]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: granularity is not allowed for algorithm IEEE_FP
+
+case tokenize_number_float_tree_base
+query:
+  SELECT TOKENIZE_NUMBER(1.5, tree_base => 4) IS NULL AS a
+expect:
+  columns: a BOOL
+  [false]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: base is not allowed for algorithm IEEE_FP
+
+case tokenize_number_float_auto_min
+query:
+  SELECT TOKENIZE_NUMBER(1.5, algorithm => 'AUTO', min => 0.0, max => 10.0) IS NULL AS a
+expect:
+  columns: a BOOL
+  [false]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: min is not allowed for algorithm IEEE_FP
+
+case tokenize_number_float_logtree_min
+query:
+  SELECT TOKENIZE_NUMBER(1.5, algorithm => 'logtree', min => 0.0, max => 10.0) IS NULL AS a
+expect:
+  columns: a BOOL
+  [false]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: when indexing DOUBLE with logtree or prefixtree algorithm, you must set the 'granularity' argument to a non-null value.
+
+case tokenize_number_float_floatingpoint_min
+query:
+  SELECT TOKENIZE_NUMBER(1.5, algorithm => 'floatingpoint', min => 0.0) IS NULL AS a
+expect:
+  columns: a BOOL
+  [false]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: min is not allowed for algorithm IEEE_FP
+
+case tokenize_number_float_array_min
+query:
+  SELECT TOKENIZE_NUMBER([1.5, 2.5], min => 0.0, max => 10.0) IS NULL AS a
+expect:
+  columns: a BOOL
+  [false]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Range indexing is not supported for number arrays. Set comparison_type=>'equality' to index this array for equality search.
+
+case tokenize_number_float_null_min
+query:
+  SELECT TOKENIZE_NUMBER(1.5, min => CAST(NULL AS FLOAT64)) IS NULL AS a
+expect:
+  columns: a BOOL
+  [false]
+expect@spanner:
+  same
+
+case tokenize_number_float_equality_min
+query:
+  SELECT TOKENIZE_NUMBER(1.5, comparison_type => 'equality', min => 0.0) IS NULL AS a
+expect:
+  columns: a BOOL
+  [false]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: min, max, granularity, tree_base, precision, and algorithm arguments are not allowed in equality comparison mode (because they would not affect the generated tokenlist).
+
+case tokenize_number_float_column_min
+query:
+  SELECT TOKENIZE_NUMBER(Ratio, min => 0.0, max => 10.0) IS NULL AS a FROM Docs WHERE Id < 0
+expect:
+  columns: a BOOL
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: min is not allowed for algorithm IEEE_FP
+
+case tokenize_number_float_nonliteral_min
+query:
+  SELECT TOKENIZE_NUMBER(1.5, min => m, max => 10.0) IS NULL AS a FROM (SELECT 0.0 AS m)
+expect:
+  error: INVALID_ARGUMENT
+  message: Argument 'min' to SPANNER:TOKENIZE_NUMBER must be a literal or query parameter [at 1:29]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Argument \'min\' to SPANNER:TOKENIZE_NUMBER must be a literal or query parameter [at 1:29]
+
+case tokenize_number_float_bad_algorithm_min
+query:
+  SELECT TOKENIZE_NUMBER(1.5, algorithm => 'magic', min => 0.0) IS NULL AS a
+expect:
+  error: INVALID_ARGUMENT
+  message: TOKENIZE_NUMBER: Algorithm is not supported: 'magic'; supported algorithms are: 'auto', 'logtree', 'prefixtree', 'floatingpoint' (floatingpoint is supported only for floating point types)
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: unsupported algorithm 'magic'; supported algorithms are 'auto', 'logtree', 'prefixtree', or 'floatingpoint' (floatingpoint is supported only for floating point types)
+
+case tokenize_number_float_array_plain
+query:
+  SELECT TOKENIZE_NUMBER([1.5, 2.5]) IS NULL AS a
+expect:
+  columns: a BOOL
+  [false]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Range indexing is not supported for number arrays. Set comparison_type=>'equality' to index this array for equality search.
+
+case tokenize_number_int_array_plain
+query:
+  SELECT TOKENIZE_NUMBER([1, 2]) IS NULL AS a
+expect:
+  columns: a BOOL
+  [false]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Range indexing is not supported for number arrays. Set comparison_type=>'equality' to index this array for equality search.
+
+case tokenize_number_int_array_min
+query:
+  SELECT TOKENIZE_NUMBER([1, 2], min => 0, max => 10) IS NULL AS a
+expect:
+  columns: a BOOL
+  [false]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Range indexing is not supported for number arrays. Set comparison_type=>'equality' to index this array for equality search.
+
+case tokenize_number_float_array_column
+query:
+  SELECT TOKENIZE_NUMBER([Ratio], min => 0.0, max => 10.0) IS NULL AS a FROM Docs WHERE Id < 0
+expect:
+  columns: a BOOL
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Range indexing is not supported for number arrays. Set comparison_type=>'equality' to index this array for equality search.
+
 case tokenize_number_fp_on_int
 query:
   SELECT TOKENIZE_NUMBER(5, algorithm => 'floatingpoint') IS NULL AS a
@@ -639,6 +806,61 @@ expect:
   message~: ^TOKENLIST is an internal-only type and cannot be returned to the user by SQL query
 expect@spanner:
   same
+
+# #319: a TOKENLIST column with no rows to return, read with the Read API, and written by a
+# mutation (PostgreSQL's answers are in pg/search_ddl.case).
+case select_tokenlist_column_no_rows
+query:
+  SELECT Id, Code_Token FROM Docs WHERE Id < 0
+expect:
+  error: INVALID_ARGUMENT
+  message~: ^TOKENLIST is an internal-only type and cannot be returned to the user by SQL query\.; when converting column Code_Token of type 0x[0-9a-f]+ at position 1 in row cursor$
+expect@spanner:
+  columns: Id INT64, Code_Token TYPE_CODE_UNSPECIFIED
+
+case read_tokenlist_column
+read Docs cols=Id,Code_Token:
+  all
+expect:
+  error: INVALID_ARGUMENT
+  message~: ^TOKENLIST is an internal-only type and cannot be returned to the user by SQL query\.; when converting column Code_Token of type 0x[0-9a-f]+ at position 1 in row cursor$
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot read generated column without STORED attribute 'Code_Token', from Spanner's Read API. Use a SQL query to read instead.
+
+case write_tokenlist_column
+insert Docs cols=Id,Code_Token:
+  [100, null]
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot write into generated column `Docs.Code_Token`.
+expect@spanner:
+  error: NOT_FOUND
+  message: Column not found in table Docs: Code_Token
+
+# Which tokenizers give a NULL TOKENLIST for a NULL value (row 4 has NULL Parts, Code, Amount,
+# Ratio, Flag and Meta; row 5 NULL Body).
+case tokenlist_is_null
+query:
+  SELECT Id, Body_Tokens IS NULL AS b, Parts_Tokens IS NULL AS p, Body_Substr IS NULL AS bs,
+    Code_Substr IS NULL AS cs, Code_Ngrams IS NULL AS cn, Code_Token IS NULL AS ct,
+    Amount_Tokens IS NULL AS a, Ratio_Tokens IS NULL AS r, Flag_Tokens IS NULL AS f,
+    Meta_Tokens IS NULL AS m
+  FROM Docs ORDER BY Id
+expect:
+  columns: Id INT64, b BOOL, p BOOL, bs BOOL, cs BOOL, cn BOOL, ct BOOL, a BOOL, r BOOL, f BOOL, m BOOL
+  ["1",false,false,false,false,false,false,false,false,false,false]
+  ["2",false,false,false,false,false,false,false,false,false,false]
+  ["3",false,false,false,false,false,false,false,false,false,false]
+  ["4",false,false,false,false,false,false,false,false,false,false]
+  ["5",false,false,false,false,false,false,false,false,false,false]
+expect@spanner:
+  columns: Id INT64, b BOOL, p BOOL, bs BOOL, cs BOOL, cn BOOL, ct BOOL, a BOOL, r BOOL, f BOOL, m BOOL
+  ["1",false,false,false,false,false,false,false,false,false,false]
+  ["2",false,false,false,false,false,false,false,false,false,true]
+  ["3",false,false,false,false,false,false,false,false,false,false]
+  ["4",false,true,false,true,true,true,true,true,true,true]
+  ["5",true,false,true,false,false,false,false,false,false,false]
 
 case snippet_default
 query:

@@ -32,6 +32,18 @@ pub trait RowSink {
     fn closed(&self) -> bool {
         false
     }
+    /// A row of a statement that names its own position (a change stream read): `cursor` is
+    /// where it stands after the row, which later resume tokens carry.
+    fn row_at(&mut self, values: Vec<prost_types::Value>, _cursor: Vec<u8>) -> Result<(), Status> {
+        self.row(values)
+    }
+    /// The cursor of the resume token the request carried, if any.
+    fn resumed_at(&self) -> Option<&[u8]> {
+        None
+    }
+    /// Moves the statement's position without a row (a change stream window with nothing to
+    /// send).
+    fn position(&mut self, _cursor: Vec<u8>) {}
 }
 
 pub trait SqlEngine: Send + Sync + 'static {
@@ -159,6 +171,20 @@ impl SqlEngine for spanbolt_sql::Engine {
             }
             fn closed(&self) -> bool {
                 self.sink.closed()
+            }
+            fn row_at(
+                &mut self,
+                values: Vec<prost_types::Value>,
+                cursor: Vec<u8>,
+            ) -> spanbolt_storage::Result<()> {
+                let r = self.sink.row_at(values, cursor);
+                self.keep(r)
+            }
+            fn resumed_at(&self) -> Option<&[u8]> {
+                self.sink.resumed_at()
+            }
+            fn position(&mut self, cursor: Vec<u8>) {
+                self.sink.position(cursor);
             }
         }
         let mut a = Adapter { sink, failed: None };

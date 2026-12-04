@@ -1290,6 +1290,16 @@ impl Schema {
         Ok(())
     }
 
+    /// The queues `view`'s query names, in creation order.
+    pub(crate) fn queues_read_by(&self, view: &View) -> Vec<&Table> {
+        self.creation_order
+            .iter()
+            .filter(|(kind, _)| *kind == ObjectKind::Table)
+            .filter_map(|(_, k)| self.tables.get(k))
+            .filter(|t| t.is_queue() && sql_mentions(&view.sql, &t.name))
+            .collect()
+    }
+
     /// The views whose query names `name`, in creation order.
     fn views_using(&self, name: &str) -> Vec<&View> {
         self.creation_order

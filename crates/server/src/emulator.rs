@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use dashmap::DashMap;
@@ -43,6 +43,15 @@ pub struct DatabaseEntry {
     pub name: String,
     pub db: Arc<Database>,
     pub create_time: Timestamp,
+    /// `enable_drop_protection`, set by UpdateDatabase: DropDatabase, and DeleteInstance on its
+    /// instance, refuse while it is on. Not kept in snapshots.
+    pub drop_protection: AtomicBool,
+}
+
+impl DatabaseEntry {
+    pub fn drop_protected(&self) -> bool {
+        self.drop_protection.load(Ordering::Relaxed)
+    }
 }
 
 pub struct Session {
@@ -155,6 +164,10 @@ pub struct Emulator {
     pub emulator_compat: bool,
     /// Byte budget of each database's change stream records (`--change-stream-memory-mb`).
     pub change_log_bytes: usize,
+    /// How often each database runs its row deletion policies (`--row-deletion-interval`), counted
+    /// on the commit clock from the database's creation; `None` never runs them on a schedule
+    /// (`Control.RunRowDeletionPolicies` still does).
+    pub row_deletion_interval: Option<Duration>,
 }
 
 /// The most operations kept; past it the oldest go first. Every spanbolt operation is done when it
@@ -242,6 +255,11 @@ impl Operations {
 /// Transactions idle this long are dropped by the sweeper.
 pub const TXN_IDLE: Duration = Duration::from_secs(3600);
 
+/// How often each database runs its row deletion policies by default. Cloud Spanner deletes
+/// expired rows in the background, typically within 72 hours; once an hour keeps a short test's
+/// databases (and every conformance case's) from ever seeing a sweep they didn't ask for.
+pub const DEFAULT_ROW_DELETION_INTERVAL: Duration = Duration::from_secs(3600);
+
 /// Regular sessions unused this long expire, like the emulator's and Cloud Spanner's.
 pub const SESSION_IDLE: Duration = Duration::from_secs(3600);
 
@@ -271,6 +289,7 @@ impl Emulator {
             sql,
             emulator_compat: false,
             change_log_bytes: spanbolt_txn::DEFAULT_CHANGE_LOG_BYTES,
+            row_deletion_interval: Some(DEFAULT_ROW_DELETION_INTERVAL),
         }
     }
 
@@ -324,11 +343,20 @@ impl Emulator {
     }
 
     pub fn delete_instance(&self, name: &str) -> Result<(), Status> {
-        let inst = self
-            .instances
-            .write()
-            .remove(name)
-            .ok_or_else(|| instance_not_found(name))?;
+        let inst = {
+            let mut instances = self.instances.write();
+            let inst = instances
+                .get(name)
+                .ok_or_else(|| instance_not_found(name))?;
+            if inst.databases.read().values().any(|d| d.drop_protected()) {
+                return Err(Status::failed_precondition(format!(
+                    "Cannot delete instance {name} because it contains databases with drop protection enabled. Please disable drop protection for all databases in the instance before deleting it."
+                )));
+            }
+            instances
+                .remove(name)
+                .ok_or_else(|| instance_not_found(name))?
+        };
         for db in inst.databases.read().values() {
             db.db.mark_dropped();
         }
@@ -378,6 +406,7 @@ impl Emulator {
             name: name.to_string(),
             db: Arc::new(make()?),
             create_time: self.clock.now(),
+            drop_protection: AtomicBool::new(false),
         });
         dbs.insert(dn.id.to_string(), entry.clone());
         Ok(entry)
@@ -420,7 +449,15 @@ impl Emulator {
     pub fn drop_database(&self, name: &str) -> Result<(), Status> {
         let dn = names::database_name(name)?;
         let inst = self.instance(dn.instance)?;
-        let removed = inst.databases.write().remove(dn.id);
+        let removed = {
+            let mut dbs = inst.databases.write();
+            if dbs.get(dn.id).is_some_and(|d| d.drop_protected()) {
+                return Err(Status::failed_precondition(format!(
+                    "Cannot drop database {name} because the `enable_drop_protection` setting is currently enabled for it. Please disable the setting and try again."
+                )));
+            }
+            dbs.remove(dn.id)
+        };
         // The emulator answers OK for a database the instance doesn't have.
         let Some(entry) = removed else {
             return Ok(());
@@ -610,6 +647,36 @@ impl Emulator {
         });
     }
 
+    /// Runs the row deletion policies of every database they are due in
+    /// (`row_deletion_interval` since they last ran, on the commit clock). Returns the rows deleted.
+    pub fn run_due_row_deletions(&self) -> usize {
+        let Some(interval) = self.row_deletion_interval else {
+            return 0;
+        };
+        let now = self.clock.write_horizon();
+        let dbs: Vec<Arc<DatabaseEntry>> = self
+            .instances
+            .read()
+            .values()
+            .flat_map(|i| i.databases.read().values().cloned().collect::<Vec<_>>())
+            .collect();
+        let mut deleted = 0;
+        for d in dbs {
+            if !d.db.row_deletion_due(now, interval) {
+                continue;
+            }
+            match d.db.delete_expired() {
+                Ok(n) => deleted += n,
+                Err(e) if d.db.is_dropped() => drop(e),
+                Err(e) => eprintln!(
+                    "spanbolt: warning: row deletion policies of {} failed: {}",
+                    d.name, e.message
+                ),
+            }
+        }
+        deleted
+    }
+
     /// Entry counts of the registries (soak tests).
     pub fn registry_sizes(&self) -> Vec<(&'static str, usize)> {
         let instances = self.instances.read();
@@ -672,12 +739,13 @@ impl Emulator {
                         .read()
                         .values()
                         .map(|d| {
-                            let v = d.db.latest();
+                            let (v, changes) = d.db.image();
                             DatabaseImage {
                                 name: d.name.clone(),
                                 commit_ts: v.ts,
                                 state: v.state.clone(),
                                 sequences: d.db.sequences().entries(),
+                                changes: Some(changes),
                             }
                         })
                         .collect(),
@@ -703,15 +771,19 @@ impl Emulator {
                     ts: d.commit_ts,
                     state: Arc::new(state),
                 });
-                let db = Database::at_version(self.clock.clone(), version)
-                    .with_sequences(Sequences::from_entries(d.sequences))
-                    .with_change_log_budget(self.change_log_bytes);
+                let mut db = Database::at_version(self.clock.clone(), version)
+                    .with_sequences(Sequences::from_entries(d.sequences));
+                if let Some(changes) = d.changes {
+                    db = db.with_change_log(changes);
+                }
+                let db = db.with_change_log_budget(self.change_log_bytes);
                 dbs.insert(
                     id,
                     Arc::new(DatabaseEntry {
                         name: d.name,
                         db: Arc::new(db),
                         create_time: now,
+                        drop_protection: AtomicBool::new(false),
                     }),
                 );
                 n_dbs += 1;

@@ -33,7 +33,8 @@ It also adds what the emulator lacks:
 - **Snapshots:** save every instance and database to a file and load it at startup. A pre-seeded
   Docker image is the binary plus that file.
 - **Real concurrency:** optimistic transactions; non-conflicting transactions never abort.
-- **Test controls:** a settable clock and deterministic `ABORTED` injection.
+- **Test controls:** a settable clock, deterministic `ABORTED` injection, and running row
+  deletion policies (TTL) on demand.
 - **Production behaviour by default.** Where the emulator and production Spanner disagree and we
   have recorded production's answer (full-text search, pipe syntax, `NULL_FILTERED` indexes, window
   functions, filtered indexes, reading a field of a returned `ARRAY<STRUCT>` subquery, returning an
@@ -82,6 +83,16 @@ suite and the conformance cases exercise.
   `--change-stream-memory-mb` (`SPANBOLT_CHANGE_STREAM_MEMORY_MB`, default 256): past it the
   oldest commits are dropped with a warning, and a read starting before them gets the too-old
   error.
+- Row deletion policies (`ROW DELETION POLICY (OLDER_THAN(...))`, PostgreSQL `TTL INTERVAL ...
+  ON`) run, in both dialects. Cloud Spanner deletes expired rows in the background, typically
+  within 72 hours; spanbolt deletes them every `--row-deletion-interval` seconds
+  (`SPANBOLT_ROW_DELETION_INTERVAL`, default 3600, 0 for never), counted on the server's clock
+  from each database's creation, so `Control.SetClock` moves the schedule. A test that needs them
+  gone calls `Control.RunRowDeletionPolicies`. A row expires once its policy column is more than
+  the policy's days before now, on the commit clock; NULL never expires. Interleaved children and
+  index entries go with it. Change streams record the deletes as ordinary deletes for now, and
+  `exclude_ttl_deletes` doesn't filter them yet (#344). `--emulator-compat` turns the
+  schedule off by default, as the emulator never deletes expired rows.
 - Expression index keys (`CREATE INDEX I ON T (LOWER(S))`, PostgreSQL `(lower(s))`) are kept in a
   hidden generated column per key, as in Cloud Spanner. `FORCE_INDEX` uses the index, but
   predicates on the expression don't narrow its key range: the scan reads the whole index.
@@ -103,13 +114,6 @@ suite and the conformance cases exercise.
   fails. Replaying a snapshot numbers oids statement by statement, where Cloud Spanner numbers a
   batch at once, so production-mode oids can change after a restore. The oid order of two change
   streams of the same kind created in one batch wasn't confirmed against production (#253).
-- In a PostgreSQL database, a query that returns a hidden `spanner.tokenlist` column fails with
-  the TOKENLIST error, where Cloud Spanner returns a column of type `TYPE_CODE_UNSPECIFIED`. A
-  mutation that writes such a column fails with the generated-column error, where Cloud Spanner
-  answers `INTERNAL`. spanbolt keeps both errors on purpose, because they say what is wrong (#319).
-- In a PostgreSQL database, `spanner.token(text[])` and `spanner.tokenize_number(double precision,
-  ...)` fail with "function ... does not exist", where Cloud Spanner says "Postgres function ... is
-  not supported". The shim's spanner_pg catalog lacks those signatures (#318).
 - Identity columns count one value at a time, as the emulator does. Cloud Spanner reserves counter
   values in blocks, so after a few inserts PostgreSQL's `spanner.get_table_column_identity_state`
   answers about 3000 there, where spanbolt and the emulator answer the next counter value (4 after
@@ -204,6 +208,7 @@ spanbolt doesn't take the emulator's flags. What each one maps to:
 | `--http_port` | `--rest-port PORT` (off unless set; the image sets 9020) |
 | `--disable_query_null_filtered_index_check` | `--emulator-compat`, which also honours the `spanner_emulator.disable_query_null_filtered_index_check` hint. Without it a `NULL_FILTERED` index needs `IS NOT NULL` filters on its columns, as in production. |
 | `--enable_fault_injection`, `--abort_current_transaction_probability` | `Control.InjectAbort`: the next `n` commits fail with `ABORTED`, deterministically instead of at random. |
+| (none: the emulator never runs row deletion policies) | `--row-deletion-interval SECONDS` and `Control.RunRowDeletionPolicies`: expired rows are deleted on a schedule and on demand. |
 | `--log_requests` | `SPANBOLT_TIMING=<path>`: one JSON line per call with its timing (not the messages). |
 | `--override_max_databases_per_instance`, `MAX_DATABASES_PER_INSTANCE` | Not needed: spanbolt has no limit. |
 | `--override_change_stream_partition_token_alive_seconds`, `--enable_change_stream_churning` | Not supported: a change stream's partitions never split or end before `end_timestamp`. |
@@ -212,6 +217,22 @@ spanbolt doesn't take the emulator's flags. What each one maps to:
 `--emulator-compat` is more than the null-filtered check: it follows the emulator wherever it and
 production disagree and we have recorded both (error messages, full-text search details,
 INFORMATION_SCHEMA views). Use it if your tests assert on the emulator's exact answers.
+
+Three places where it can't match every last digit:
+
+- SIN, COS, TAN, ASIN, ACOS, ATAN and ATAN2 come from glibc's libm in the emulator, which is an ulp
+  off the correctly rounded answer on about 0.2% of inputs. A Linux glibc build of spanbolt (the
+  Docker image, the Linux release binaries) uses the same libm and gives the emulator's digits.
+  macOS and musl builds give the correctly rounded answers there, as production does. glibc's
+  algorithms are LGPL, so spanbolt doesn't carry a copy (#320).
+- ATANH comes from glibc's libm in both the emulator and production. A Linux glibc build calls
+  glibc's atanh and gives the same digits. macOS and musl builds use a port of fdlibm's atanh, the
+  code glibc's descends from, which agrees with glibc on all but about 1 input in 2,000. This holds
+  with and without `--emulator-compat`, since production gives glibc's digits too.
+- The emulator's AVG over FLOAT64, FLOAT32 and INT64 keeps a running mean in extended precision
+  over rows in a scrambled order. spanbolt divides an extended-precision sum by the count. That
+  gives the same edges (a finite sum doesn't overflow, two infinities give NaN) and usually the
+  same last digit, but not always, since the emulator's digits depend on its row order (#263).
 
 ### Row order
 

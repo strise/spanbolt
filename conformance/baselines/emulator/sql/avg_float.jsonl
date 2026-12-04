@@ -1,18 +1,22 @@
 {"name":"sql/avg_float/array_order","status":"pass"}
 {"name":"sql/avg_float/cancellation","status":"pass"}
+{"name":"sql/avg_float/extremes_cancel","status":"pass"}
 {"name":"sql/avg_float/grouped","status":"pass"}
 {"name":"sql/avg_float/infinity_then_finite","status":"pass"}
 {"name":"sql/avg_float/int64","status":"pass"}
 {"name":"sql/avg_float/int64_column","status":"pass"}
+{"name":"sql/avg_float/int64_extremes","status":"pass"}
 {"name":"sql/avg_float/int64_overflow","status":"pass"}
 {"name":"sql/avg_float/nan","status":"pass"}
 {"name":"sql/avg_float/negative_values","status":"pass"}
 {"name":"sql/avg_float/negative_zero","status":"pass"}
+{"name":"sql/avg_float/negative_zero_alone","status":"pass"}
 {"name":"sql/avg_float/opposite_extremes","status":"pass"}
 {"name":"sql/avg_float/opposite_infinities","status":"pass"}
-{"name":"sql/avg_float/overflow","status":"fail","detail":"line 102:\n  rows (unordered): expected 1, got 1\n    - [1.7e+308,3.0000000054977558e+38]\n    + [\"Infinity\",3.0000000054977558e+38]"}
+{"name":"sql/avg_float/overflow","status":"pass"}
+{"name":"sql/avg_float/overflow_three_rows","status":"pass"}
 {"name":"sql/avg_float/real_wider_than_float32","status":"pass"}
 {"name":"sql/avg_float/running_mean_last_digit","status":"pass"}
-{"name":"sql/avg_float/two_infinities","status":"fail","detail":"line 149:\n  rows (unordered): expected 1, got 1\n    - [\"NaN\",\"NaN\"]\n    + [\"Infinity\",\"Infinity\"]"}
+{"name":"sql/avg_float/two_infinities","status":"pass"}
 {"name":"sql/avg_float/values_in_a_third_order","status":"pass"}
 {"name":"sql/avg_float/values_in_another_order","status":"pass"}

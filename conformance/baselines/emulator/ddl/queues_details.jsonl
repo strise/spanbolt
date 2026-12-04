@@ -2,7 +2,7 @@
 {"name":"ddl/queues_details/column_options","status":"pass"}
 {"name":"ddl/queues_details/deliver_time_clock","status":"pass"}
 {"name":"ddl/queues_details/dml_nulls","status":"pass"}
-{"name":"ddl/queues_details/drop_with_view","status":"fail","detail":"line 80:\n  statements:\n    - CREATE TABLE P (\n    K INT64 NOT NULL,\n  ) PRIMARY KEY(K)\n      CREATE QUEUE Q (\n    Id INT64,\n    Payload BYTES(MAX) NOT NULL,\n  ) PRIMARY KEY(Id)\n      CREATE TABLE Q (\n    Id INT64,\n    Payload BYTES(MAX) NOT NULL,\n    DeliverTime TIMESTAMP NOT NULL,\n  ) PRIMARY KEY(Id)\n      CREATE VIEW V SQL SECURITY INVOKER AS SELECT Q.Id FROM Q\n    + CREATE TABLE P (\n    K INT64 NOT NULL,\n  ) PRIMARY KEY(K)\n      CREATE QUEUE Q (\n    Id INT64,\n    Payload BYTES(MAX) NOT NULL,\n  ) PRIMARY KEY(Id)\n      CREATE VIEW V SQL SECURITY INVOKER AS SELECT Q.Id FROM Q"}
+{"name":"ddl/queues_details/drop_with_view","status":"pass"}
 {"name":"ddl/queues_details/hidden_column","status":"pass"}
 {"name":"ddl/queues_details/interleaved_queues_list","status":"pass"}
 {"name":"ddl/queues_details/name_spelling","status":"pass"}

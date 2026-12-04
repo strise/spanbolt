@@ -174,7 +174,8 @@ fn alter(st: &DbState, sql: &str) -> (DbState, Vec<DataCheck>) {
     let checks = schema.data_checks(&stmt);
     schema.apply(&stmt).unwrap_or_else(|e| panic!("{e}"));
     (
-        st.with_schema(schema).unwrap_or_else(|e| panic!("{e}")),
+        st.with_schema_at(schema, Timestamp::from_micros(0))
+            .unwrap_or_else(|e| panic!("{e}")),
         checks,
     )
 }
@@ -196,13 +197,18 @@ fn adding_a_foreign_key_validates_existing_rows() {
         "ALTER TABLE ByCode ADD CONSTRAINT FkR FOREIGN KEY (K) REFERENCES R (R)",
     );
     assert!(matches!(checks.as_slice(), [DataCheck::ForeignKey { .. }]));
-    assert!(next.run_data_check(&checks[0]).is_ok());
+    assert!(
+        next.run_data_check(&checks[0], Timestamp::from_micros(0))
+            .is_ok()
+    );
 
     let (next, checks) = alter(
         &st,
         "ALTER TABLE R ADD CONSTRAINT FkP2 FOREIGN KEY (P) REFERENCES P (P)",
     );
-    let err = next.run_data_check(&checks[0]).err();
+    let err = next
+        .run_data_check(&checks[0], Timestamp::from_micros(0))
+        .err();
     assert_eq!(err.map(|e| e.code), Some(Code::FailedPrecondition));
 }
 

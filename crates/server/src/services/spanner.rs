@@ -1,8 +1,10 @@
 use std::sync::Arc;
 
 use prost::bytes::Bytes;
+use spanbolt_ddl::ColumnType;
 use spanbolt_proto::spanner as pb;
 use spanbolt_proto::spanner::spanner_server::Spanner;
+use spanbolt_storage::catalog::ColumnMeta;
 use spanbolt_storage::{Catalog, Error, KeySet, Mutation, Target, WriteKind, scan};
 use spanbolt_txn::{OpenReadOnlyTxn, ReadOnlyTxn, ReadView, ReadWriteTxn, TimestampBound};
 use tonic::{Request, Response, Status};
@@ -180,7 +182,7 @@ impl SpannerService {
         &self,
         session: &Session,
         sel: Option<&pb::TransactionSelector>,
-        resume: Option<ResumeToken>,
+        resume: Option<&ResumeToken>,
     ) -> Result<Resolved, Status> {
         use pb::transaction_selector::Selector;
         let pinned = resume.and_then(|t| t.read_ts);
@@ -240,6 +242,11 @@ impl SpannerService {
     }
 
     fn execute_read(&self, req: &pb::ReadRequest) -> Result<pb::ResultSet, Status> {
+        check_data_boost(
+            req.data_boost_enabled,
+            &req.partition_token,
+            self.emu.emulator_compat,
+        )?;
         let session = self.data_session(&req.session)?;
         let resolved = self.resolve(&session, req.transaction.as_ref())?;
         let compat = self.emu.emulator_compat;
@@ -296,11 +303,12 @@ impl SpannerService {
         mutations: &[pb::Mutation],
     ) -> Result<spanbolt_txn::CommitOutcome, Status> {
         let catalog = txn.catalog();
+        let pg = txn.database().latest().state.schema.dialect == spanbolt_ddl::Dialect::PostgreSql;
         // A Send's default deliver time: the server's clock now, before the commit timestamp.
         let now = self.emu.clock.statement_ts();
         let muts = mutations
             .iter()
-            .map(|m| mutation(&catalog, m, now, !self.emu.emulator_compat))
+            .map(|m| mutation(&catalog, m, now, !self.emu.emulator_compat, pg))
             .collect::<Result<Vec<_>, _>>()?;
         txn.commit(&catalog, &muts).map_err(to_status)
     }
@@ -508,6 +516,18 @@ fn project(
             (tm, pos)
         }
     };
+    if let Some((i, &(_, tc))) = positions
+        .iter()
+        .enumerate()
+        .find(|(_, (_, tc))| tm.columns[*tc].ty == ColumnType::TokenList)
+    {
+        return Err(tokenlist_read_error(
+            &tm.columns[tc],
+            i,
+            view.state.schema.dialect == spanbolt_ddl::Dialect::PostgreSql,
+            emulator_compat,
+        ));
+    }
     // Both Spanners name a queue's DeliverTime so, also a PostgreSQL queue's `deliver_time`.
     let deliver_time = tm.queue.then(|| tm.columns.len() - 1);
     let fields = positions
@@ -536,6 +556,29 @@ fn project(
     Ok(())
 }
 
+/// Reading a TOKENLIST column (column `i` of the read). The emulator fails converting the result's
+/// metadata, as for a query; Cloud Spanner gives a PostgreSQL database the query's error and a
+/// GoogleSQL one its error for a generated column that isn't STORED.
+fn tokenlist_read_error(c: &ColumnMeta, i: usize, pg: bool, emulator_compat: bool) -> Status {
+    const MSG: &str =
+        "TOKENLIST is an internal-only type and cannot be returned to the user by SQL query.";
+    Status::invalid_argument(if emulator_compat {
+        format!(
+            "{MSG}; when converting column {} of type {:p} at position {i} in row cursor",
+            c.name, &c.ty as *const ColumnType
+        )
+    } else if pg {
+        format!(
+            "{MSG} Please use DEBUG_TOKENLIST(<tokenlist_column>) to inspect the content of TOKENLIST for diagnostic purposes."
+        )
+    } else {
+        format!(
+            "Cannot read generated column without STORED attribute '{}', from Spanner's Read API. Use a SQL query to read instead.",
+            c.name
+        )
+    })
+}
+
 /// `prod_messages` words key errors as production Spanner does and rejects JSON numbers it can't
 /// hold exactly and numeric text its parser refuses.
 fn mutation(
@@ -543,12 +586,13 @@ fn mutation(
     m: &pb::Mutation,
     now: spanbolt_storage::Timestamp,
     prod_messages: bool,
+    pg: bool,
 ) -> Result<Mutation, Status> {
     use pb::mutation::Operation as Op;
     let write = |kind, w: &pb::mutation::Write| {
         // Production's PG.NUMERIC parser runs before the value decodes.
         if let Some(e) = prod_messages
-            .then(|| convert::prod_hidden_column_error(cat, w))
+            .then(|| convert::prod_hidden_column_error(cat, w, pg))
             .flatten()
         {
             return Err(e);
@@ -637,9 +681,14 @@ impl SpannerService {
         &self,
         req: pb::ExecuteSqlRequest,
     ) -> Result<ResultStream<Bytes>, Status> {
+        check_data_boost(
+            req.data_boost_enabled,
+            &req.partition_token,
+            self.emu.emulator_compat,
+        )?;
         let session = self.data_session(&req.session)?;
         let resume = ResumeToken::decode(&req.resume_token)?;
-        let resolved = self.resolve_resumed(&session, req.transaction.as_ref(), resume)?;
+        let resolved = self.resolve_resumed(&session, req.transaction.as_ref(), resume.as_ref())?;
         let emu = self.emu.clone();
         stream::spawn(move |emit, closed| {
             let mut w = PartialWriter::new(emit)
@@ -659,9 +708,14 @@ impl SpannerService {
         &self,
         req: pb::ReadRequest,
     ) -> Result<ResultStream<Bytes>, Status> {
+        check_data_boost(
+            req.data_boost_enabled,
+            &req.partition_token,
+            self.emu.emulator_compat,
+        )?;
         let session = self.data_session(&req.session)?;
         let resume = ResumeToken::decode(&req.resume_token)?;
-        let resolved = self.resolve_resumed(&session, req.transaction.as_ref(), resume)?;
+        let resolved = self.resolve_resumed(&session, req.transaction.as_ref(), resume.as_ref())?;
         // Errors in the table, index, columns or key set fail the RPC before it streams.
         let compat = self.emu.emulator_compat;
         let view = read_view(&resolved.reader, &req, compat)?;
@@ -754,6 +808,11 @@ impl Spanner for SpannerService {
     ) -> Result<Response<pb::ResultSet>, Status> {
         timing::note(req.extensions(), || req.get_ref().sql.clone(), None);
         let req = req.into_inner();
+        check_data_boost(
+            req.data_boost_enabled,
+            &req.partition_token,
+            self.emu.emulator_compat,
+        )?;
         let session = self.data_session(&req.session)?;
         let resolved = self.resolve(&session, req.transaction.as_ref())?;
         let mut rs = self
@@ -967,4 +1026,17 @@ impl Spanner for SpannerService {
     ) -> Result<Response<Self::FetchCacheUpdateStream>, Status> {
         Err(unimplemented("FetchCacheUpdate"))
     }
+}
+
+/// Data Boost runs the partitions of a PartitionQuery or PartitionRead: a query or read without a
+/// partition token is refused.
+fn check_data_boost(enabled: bool, partition_token: &[u8], compat: bool) -> Result<(), Status> {
+    if !enabled || !partition_token.is_empty() {
+        return Ok(());
+    }
+    Err(Status::invalid_argument(if compat {
+        "Data Boost is only valid for partitioned queries or reads, and requires a partition token."
+    } else {
+        "DataBoost used for non-partitioned query."
+    }))
 }

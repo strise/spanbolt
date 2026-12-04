@@ -1,0 +1,68 @@
+# How GetDatabaseDdl prints ALTER DATABASE SET OPTIONS (#217): Cloud Spanner one option per line,
+# in its own order; the emulator on one line, in the order they were set. `<dbid>` is the case
+# database's id. default_time_zone can only be set before the first table.
+tags: ddl
+
+case one_option
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (default_time_zone = 'Europe/Oslo');
+  CREATE TABLE A (K INT64 NOT NULL) PRIMARY KEY (K)
+get_ddl
+expect:
+  statements:
+  "ALTER DATABASE <dbid> SET OPTIONS (default_time_zone = 'Europe/Oslo')"
+  "CREATE TABLE A (\n  K INT64 NOT NULL,\n) PRIMARY KEY(K)"
+expect@spanner:
+  statements:
+  "ALTER DATABASE `<dbid>` SET OPTIONS (\n  default_time_zone = 'Europe/Oslo'\n)"
+  "CREATE TABLE A (\n  K INT64 NOT NULL,\n) PRIMARY KEY(K)"
+
+case options_set_together
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (default_time_zone = 'UTC', default_sequence_kind = 'bit_reversed_positive', version_retention_period = '2h');
+  CREATE TABLE A (K INT64 NOT NULL) PRIMARY KEY (K)
+get_ddl
+expect:
+  statements:
+  "ALTER DATABASE <dbid> SET OPTIONS (default_time_zone = 'UTC')"
+  "ALTER DATABASE <dbid> SET OPTIONS (default_sequence_kind = 'bit_reversed_positive')"
+  "ALTER DATABASE <dbid> SET OPTIONS (version_retention_period = '2h')"
+  "CREATE TABLE A (\n  K INT64 NOT NULL,\n) PRIMARY KEY(K)"
+expect@spanner:
+  statements:
+  "ALTER DATABASE `<dbid>` SET OPTIONS (\n  version_retention_period = '2h',\n  default_sequence_kind = 'bit_reversed_positive',\n  default_time_zone = 'UTC'\n)"
+  "CREATE TABLE A (\n  K INT64 NOT NULL,\n) PRIMARY KEY(K)"
+
+case options_set_apart
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (default_time_zone = 'America/New_York');
+  ALTER DATABASE `<dbid>` SET OPTIONS (default_sequence_kind = 'bit_reversed_positive');
+  ALTER DATABASE `<dbid>` SET OPTIONS (version_retention_period = '3d')
+get_ddl
+expect:
+  statements:
+  "ALTER DATABASE <dbid> SET OPTIONS (version_retention_period = '3d')"
+expect@spanner:
+  statements:
+  "ALTER DATABASE `<dbid>` SET OPTIONS (\n  version_retention_period = '3d',\n  default_sequence_kind = 'bit_reversed_positive',\n  default_time_zone = 'America/New_York'\n)"
+
+case option_reset_to_null
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (default_time_zone = 'UTC', version_retention_period = '2h');
+  ALTER DATABASE `<dbid>` SET OPTIONS (default_time_zone = NULL)
+get_ddl
+expect:
+  statements:
+  "ALTER DATABASE <dbid> SET OPTIONS (default_time_zone = '')"
+expect@spanner:
+  statements:
+  "ALTER DATABASE `<dbid>` SET OPTIONS (\n  version_retention_period = '2h'\n)"
+
+case production_only_options
+skip@emulator: the emulator doesn't know optimizer_version or enable_key_visualizer
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (enable_key_visualizer = true, optimizer_version = 6, default_time_zone = 'UTC', default_sequence_kind = 'bit_reversed_positive', version_retention_period = '2h')
+get_ddl
+expect@spanner:
+  statements:
+  "ALTER DATABASE `<dbid>` SET OPTIONS (\n  optimizer_version = 6,\n  enable_key_visualizer = true,\n  version_retention_period = '2h',\n  default_sequence_kind = 'bit_reversed_positive',\n  default_time_zone = 'UTC'\n)"

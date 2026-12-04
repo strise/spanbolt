@@ -1,0 +1,144 @@
+# QueryMode PLAN (`explain`) and PROFILE (`profile`) on a PostgreSQL database (#290); see
+# sql/query_plan.case for what a step records.
+tags: plan
+dialect: postgresql
+schema:
+  CREATE TABLE singers (
+    singer_id bigint NOT NULL,
+    name varchar,
+    age bigint,
+    PRIMARY KEY (singer_id)
+  );
+  CREATE INDEX singers_by_name ON singers(name)
+insert singers cols=singer_id,name,age:
+  [1, "Marc", 30]
+  [2, "Catalina", 41]
+  [3, "Alice", 25]
+
+case explain_point_lookup
+query explain:
+  SELECT singer_id, name FROM singers WHERE singer_id = 1
+expect:
+  columns: singer_id INT64, name STRING
+  plan: No query plan
+expect@spanner:
+  columns: singer_id INT64, name STRING
+  plan: relational; scans: singers TableScan
+
+case profile_point_lookup_param
+query profile:
+  SELECT singer_id, name FROM singers WHERE singer_id = $1
+params:
+  @p1 INT64 = 2
+expect:
+  columns: singer_id INT64, name STRING
+  plan: No query plan
+  stats: elapsed_time=duration rows_returned=1
+  ["2","Catalina"]
+expect@spanner:
+  columns: singer_id INT64, name STRING
+  plan: relational; scans: singers TableScan; root rows: 1
+  stats: bytes_returned=int cpu_time=msecs deleted_rows_scanned=int elapsed_time=msecs filesystem_delay_seconds=msecs is_graph_query=bool locking_delay=msecs memory_peak_usage_bytes=int memory_usage_percentage=decimal optimizer_statistics_package=empty optimizer_version=int query_plan_creation_time=msecs query_text=sql remote_server_calls=ratio rows_returned=1 rows_scanned=int runtime_creation_time=msecs server_queue_delay=msecs statistics_load_time=int total_memory_peak_usage_byte=int
+  ["2","Catalina"]
+
+case profile_aggregate
+query profile:
+  SELECT age, count(*) AS n FROM singers GROUP BY age
+expect:
+  columns: age INT64, n INT64
+  plan: No query plan
+  stats: elapsed_time=duration rows_returned=3
+  ["30","1"]
+  ["25","1"]
+  ["41","1"]
+expect@spanner:
+  columns: age INT64, n INT64
+  plan: relational; scans: singers TableScan; root rows: 3
+  stats: bytes_returned=int cpu_time=msecs deleted_rows_scanned=int elapsed_time=msecs filesystem_delay_seconds=msecs is_graph_query=bool locking_delay=msecs memory_peak_usage_bytes=int memory_usage_percentage=decimal optimizer_statistics_package=empty optimizer_version=int query_plan_creation_time=msecs query_text=sql remote_server_calls=ratio rows_returned=3 rows_scanned=int runtime_creation_time=msecs server_queue_delay=msecs statistics_load_time=int total_memory_peak_usage_byte=int
+  ["41","1"]
+  ["30","1"]
+  ["25","1"]
+
+case profile_order_limit
+query profile:
+  SELECT singer_id, age FROM singers ORDER BY age DESC LIMIT 2
+expect:
+  columns: singer_id INT64, age INT64
+  plan: No query plan
+  stats: elapsed_time=duration rows_returned=2
+  ["2","41"]
+  ["1","30"]
+expect@spanner:
+  columns: singer_id INT64, age INT64
+  plan: relational; scans: singers TableScan; root rows: 2
+  stats: bytes_returned=int cpu_time=msecs deleted_rows_scanned=int elapsed_time=msecs filesystem_delay_seconds=msecs is_graph_query=bool locking_delay=msecs memory_peak_usage_bytes=int memory_usage_percentage=decimal optimizer_statistics_package=empty optimizer_version=int query_plan_creation_time=msecs query_text=sql remote_server_calls=ratio rows_returned=2 rows_scanned=int runtime_creation_time=msecs server_queue_delay=msecs statistics_load_time=int total_memory_peak_usage_byte=int
+  ["2","41"]
+  ["1","30"]
+
+case profile_stream
+query profile stream:
+  SELECT singer_id FROM singers
+expect:
+  columns: singer_id INT64
+  plan: (none)
+  stats: elapsed_time=duration rows_returned=3
+  ["2"]
+  ["1"]
+  ["3"]
+expect@spanner:
+  columns: singer_id INT64
+  plan: relational; scans: singers_by_name IndexScan; root rows: 3
+  stats: bytes_returned=int cpu_time=msecs deleted_rows_scanned=int elapsed_time=msecs filesystem_delay_seconds=msecs is_graph_query=bool locking_delay=msecs memory_peak_usage_bytes=int memory_usage_percentage=decimal optimizer_statistics_package=empty optimizer_version=int query_plan_creation_time=msecs query_text=sql remote_server_calls=ratio rows_returned=3 rows_scanned=int runtime_creation_time=msecs server_queue_delay=msecs statistics_load_time=int total_memory_peak_usage_byte=int
+  ["3"]
+  ["2"]
+  ["1"]
+
+case explain_insert
+dml explain:
+  INSERT INTO singers (singer_id, name) VALUES (10, 'New')
+expect:
+  count: 0
+  plan: No query plan
+expect@spanner:
+  count: 0
+  plan: Apply Mutations INSERT singers; root rows: 0
+
+case profile_insert
+dml profile:
+  INSERT INTO singers (singer_id, name) VALUES (10, 'New'), (11, 'Newer')
+expect:
+  count: 2
+  plan: No query plan
+  stats: elapsed_time=duration rows_returned=0
+expect@spanner:
+  count: 2
+  plan: Apply Mutations INSERT singers; root rows: 2
+  stats: bytes_returned=int cpu_time=msecs deleted_rows_scanned=int elapsed_time=msecs filesystem_delay_seconds=msecs is_graph_query=bool locking_delay=msecs memory_peak_usage_bytes=int memory_usage_percentage=decimal optimizer_statistics_package=empty optimizer_version=int query_plan_creation_time=msecs query_text=sql remote_server_calls=ratio rows_returned=0 rows_scanned=int runtime_creation_time=msecs server_queue_delay=msecs statistics_load_time=int total_memory_peak_usage_byte=int
+
+case profile_update
+dml profile:
+  UPDATE singers SET age = age + 1 WHERE age > 26
+expect:
+  count: 2
+  plan: No query plan
+  stats: elapsed_time=duration rows_returned=0
+expect@spanner:
+  count: 2
+  plan: Apply Mutations UPDATE singers; scans: singers TableScan; root rows: 2
+  stats: bytes_returned=int cpu_time=msecs deleted_rows_scanned=int elapsed_time=msecs filesystem_delay_seconds=msecs is_graph_query=bool locking_delay=msecs memory_peak_usage_bytes=int memory_usage_percentage=decimal optimizer_statistics_package=empty optimizer_version=int query_plan_creation_time=msecs query_text=sql remote_server_calls=ratio rows_returned=0 rows_scanned=int runtime_creation_time=msecs server_queue_delay=msecs statistics_load_time=int total_memory_peak_usage_byte=int
+
+case profile_delete_returning
+dml profile:
+  DELETE FROM singers WHERE singer_id = 3 RETURNING singer_id
+expect:
+  count: 1
+  columns: singer_id INT64
+  plan: No query plan
+  stats: elapsed_time=duration rows_returned=0
+  ["3"]
+expect@spanner:
+  count: 1
+  columns: singer_id INT64
+  plan: Apply Mutations DELETE singers; scans: singers TableScan; root rows: 1
+  stats: bytes_returned=int cpu_time=msecs deleted_rows_scanned=int elapsed_time=msecs filesystem_delay_seconds=msecs is_graph_query=bool locking_delay=msecs memory_peak_usage_bytes=int memory_usage_percentage=decimal optimizer_statistics_package=empty optimizer_version=int query_plan_creation_time=msecs query_text=sql remote_server_calls=ratio rows_returned=0 rows_scanned=int runtime_creation_time=msecs server_queue_delay=msecs statistics_load_time=int total_memory_peak_usage_byte=int
+  ["3"]

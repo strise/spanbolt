@@ -39,6 +39,18 @@ pub trait RowSink {
     fn closed(&self) -> bool {
         false
     }
+    /// A row of a statement that names its own position (a change stream read): `cursor` is
+    /// where it stands after the row, which later resume tokens carry.
+    fn row_at(&mut self, values: Vec<prost_types::Value>, _cursor: Vec<u8>) -> Result<()> {
+        self.row(values)
+    }
+    /// The cursor of the resume token the request carried, if any.
+    fn resumed_at(&self) -> Option<&[u8]> {
+        None
+    }
+    /// Moves the statement's position without a row (a change stream window with nothing to
+    /// send).
+    fn position(&mut self, _cursor: Vec<u8>) {}
 }
 
 /// Collects a whole result set (unary ExecuteSql).
@@ -87,6 +99,15 @@ impl RowSink for WithUndeclared<'_> {
     }
     fn closed(&self) -> bool {
         self.sink.closed()
+    }
+    fn row_at(&mut self, values: Vec<prost_types::Value>, cursor: Vec<u8>) -> Result<()> {
+        self.sink.row_at(values, cursor)
+    }
+    fn resumed_at(&self) -> Option<&[u8]> {
+        self.sink.resumed_at()
+    }
+    fn position(&mut self, cursor: Vec<u8>) {
+        self.sink.position(cursor)
     }
 }
 
@@ -1016,7 +1037,15 @@ impl Engine {
         req: &pb::ExecuteSqlRequest,
         sink: &mut dyn RowSink,
     ) -> Result<Option<pb::ResultSetStats>> {
-        self.execute(db, txn, req, sink, false)
+        let stats = self.execute(db, txn, req, sink, false)?;
+        // The emulator streams PLAN and PROFILE results without a query plan.
+        let normal = req.query_mode == pb::execute_sql_request::QueryMode::Normal as i32;
+        Ok(stats.map(|mut s| {
+            if self.opts.emulator_compat && !normal {
+                s.query_plan = None;
+            }
+            s
+        }))
     }
 
     /// `unary`: the request is ExecuteSql, not ExecuteStreamingSql.
@@ -1031,6 +1060,8 @@ impl Engine {
         let mode = pb::execute_sql_request::QueryMode::try_from(req.query_mode)
             .unwrap_or(pb::execute_sql_request::QueryMode::Normal);
         let plan = mode == pb::execute_sql_request::QueryMode::Plan;
+        let profile = mode == pb::execute_sql_request::QueryMode::Profile;
+        let start = std::time::Instant::now();
         let st = Stmt {
             sql: &req.sql,
             params: req.params.as_ref(),
@@ -1079,9 +1110,10 @@ impl Engine {
                     &p,
                     &params,
                     None,
-                    db.clock().now(),
+                    db.clock().statement_ts(),
                     database_id(&req.session),
                     mode,
+                    (start, &req.sql),
                     sink,
                 )
             }
@@ -1108,9 +1140,13 @@ impl Engine {
                     // A plan of a DML statement changes nothing and counts no rows.
                     Body::Dml(_) if plan => {
                         sink.metadata(metadata(&p.fields))?;
-                        Ok(Some(stats(Some(
-                            pb::result_set_stats::RowCount::RowCountExact(0),
-                        ))))
+                        Ok(Some(self.plan_stats(
+                            &state,
+                            &p,
+                            None,
+                            None,
+                            Some(pb::result_set_stats::RowCount::RowCountExact(0)),
+                        )))
                     }
                     Body::Query { .. } | Body::ChangeStream(_) => self.run_query(
                         db,
@@ -1122,10 +1158,12 @@ impl Engine {
                         db.clock().statement_ts(),
                         database_id(&req.session),
                         mode,
+                        (start, &req.sql),
                         sink,
                     ),
-                    Body::Dml(d) => drain(
-                        crate::dml::execute(
+                    Body::Dml(d) => {
+                        let prof = profile.then(crate::query_plan::Profile::default);
+                        let rs = crate::dml::execute(
                             &cat,
                             d,
                             &p,
@@ -1134,10 +1172,11 @@ impl Engine {
                             db.clock().statement_ts(),
                             database_id(&req.session),
                             false,
+                            prof.as_ref(),
                         )
-                        .inspect_err(|e| rw.dml_failed(e))?,
-                        sink,
-                    ),
+                        .inspect_err(|e| rw.dml_failed(e))?;
+                        self.drain_dml(rs, &state, &p, prof.as_ref(), &req.sql, start, sink)
+                    }
                 }
             }
             Txn::PartitionedDml(exclude) => {
@@ -1169,10 +1208,15 @@ impl Engine {
                     };
                     if plan {
                         sink.metadata(metadata(&p.fields))?;
-                        return Ok(Some(stats(Some(
-                            pb::result_set_stats::RowCount::RowCountLowerBound(0),
-                        ))));
+                        return Ok(Some(self.plan_stats(
+                            &state,
+                            &p,
+                            None,
+                            None,
+                            Some(pb::result_set_stats::RowCount::RowCountLowerBound(0)),
+                        )));
                     }
+                    let prof = profile.then(crate::query_plan::Profile::default);
                     let rs = crate::dml::execute(
                         &cat,
                         d,
@@ -1182,9 +1226,20 @@ impl Engine {
                         db.clock().statement_ts(),
                         database_id(&req.session),
                         true,
+                        prof.as_ref(),
                     )?;
                     match rw.commit(&state.catalog, &[]) {
-                        Ok(_) => return drain(rs, sink),
+                        Ok(_) => {
+                            return self.drain_dml(
+                                rs,
+                                &state,
+                                &p,
+                                prof.as_ref(),
+                                &req.sql,
+                                start,
+                                sink,
+                            );
+                        }
                         Err(e) if e.code == Code::Aborted => last = Some(e),
                         Err(e) => return Err(e),
                     }
@@ -1232,6 +1287,7 @@ impl Engine {
         now: spanbolt_storage::Timestamp,
         database: &str,
         mode: pb::execute_sql_request::QueryMode,
+        (start, sql): (std::time::Instant, &str),
         sink: &mut dyn RowSink,
     ) -> Result<Option<pb::ResultSetStats>> {
         use pb::execute_sql_request::QueryMode;
@@ -1240,8 +1296,11 @@ impl Engine {
         };
         sink.metadata(metadata(&p.fields))?;
         if mode == QueryMode::Plan {
-            return Ok(Some(stats(None)));
+            return Ok(Some(self.plan_stats(state, p, None, None, None)));
         }
+        let planning = start.elapsed();
+        let profile = (mode == QueryMode::Profile).then(crate::query_plan::Profile::default);
+        let (mut rows, mut bytes) = (0u64, 0u64);
         let draws = db.draws();
         let cx = Cx {
             state,
@@ -1253,24 +1312,163 @@ impl Engine {
             with: RefCell::new(Vec::new()),
             memo: RefCell::new(HashMap::new()),
             seq: spanbolt_storage::sequence::SeqCx::new(&state.schema, Some(&draws)),
+            profile: profile.as_ref(),
         };
-        for r in op.open(&cx, &Env::EMPTY)? {
+        for r in op.run(&cx, &Env::EMPTY)? {
             let r = r?;
-            sink.row(
-                positions
+            let row: Vec<prost_types::Value> = positions
+                .iter()
+                .map(|&i| {
+                    r.get(i).map_or(
+                        prost_types::Value {
+                            kind: Some(Kind::NullValue(0)),
+                        },
+                        Value::to_proto,
+                    )
+                })
+                .collect();
+            if profile.is_some() {
+                rows += 1;
+                bytes += row
                     .iter()
-                    .map(|&i| {
-                        r.get(i).map_or(
-                            prost_types::Value {
-                                kind: Some(Kind::NullValue(0)),
-                            },
-                            Value::to_proto,
-                        )
-                    })
-                    .collect(),
-            )?;
+                    .map(|v| prost::Message::encoded_len(v) as u64)
+                    .sum::<u64>();
+            }
+            sink.row(row)?;
         }
-        Ok((mode == QueryMode::Profile).then(|| stats(None)))
+        drop(cx);
+        Ok(profile.as_ref().map(|prof| {
+            self.plan_stats(
+                state,
+                p,
+                Some(prof),
+                Some(Run {
+                    sql,
+                    rows,
+                    bytes,
+                    elapsed: start.elapsed(),
+                    planning,
+                }),
+                None,
+            )
+        }))
+    }
+
+    /// Drains a DML result into `sink`; profiled (`profile`), its stats carry the plan and the
+    /// query stats.
+    #[allow(clippy::too_many_arguments)]
+    fn drain_dml(
+        &self,
+        rs: pb::ResultSet,
+        state: &DbState,
+        p: &Prepared,
+        profile: Option<&crate::query_plan::Profile>,
+        sql: &str,
+        start: std::time::Instant,
+        sink: &mut dyn RowSink,
+    ) -> Result<Option<pb::ResultSetStats>> {
+        let Some(prof) = profile else {
+            return drain(rs, sink);
+        };
+        // Both the emulator and Cloud Spanner count no rows returned for DML, THEN RETURN too.
+        let rows = 0;
+        let bytes = rs
+            .rows
+            .iter()
+            .map(|r| prost::Message::encoded_len(r) as u64)
+            .sum();
+        let row_count = rs.stats.as_ref().and_then(|s| s.row_count);
+        drain(rs, sink)?;
+        Ok(Some(self.plan_stats(
+            state,
+            p,
+            Some(prof),
+            Some(Run {
+                sql,
+                rows,
+                bytes,
+                elapsed: start.elapsed(),
+                planning: std::time::Duration::ZERO,
+            }),
+            row_count,
+        )))
+    }
+
+    /// The stats of a PLAN (`run` None) or PROFILE result: the emulator's under
+    /// `--emulator-compat`, else the statement's plan and Cloud Spanner's query stats.
+    fn plan_stats(
+        &self,
+        state: &DbState,
+        p: &Prepared,
+        profile: Option<&crate::query_plan::Profile>,
+        run: Option<Run>,
+        row_count: Option<pb::result_set_stats::RowCount>,
+    ) -> pb::ResultSetStats {
+        use crate::query_plan::{NodeStats, PlanBuilder};
+        if self.opts.emulator_compat {
+            return pb::ResultSetStats {
+                query_plan: Some(crate::query_plan::emulator_plan()),
+                query_stats: run
+                    .map(|r| crate::query_plan::emulator_query_stats(r.rows, r.elapsed)),
+                row_count,
+            };
+        }
+        let mut b = PlanBuilder::new(&state.catalog, profile);
+        let root_stats = NodeStats {
+            rows: run.as_ref().map_or(0, |r| r.rows),
+            executions: 1,
+            latency: run.as_ref().map_or(Default::default(), |r| r.elapsed),
+        };
+        let root = match &p.body {
+            Body::Query { op, .. } => {
+                let n = b.node("Serialize Result", None, &[]);
+                b.set_stats(n, root_stats);
+                b.child(n, op.as_ref(), "");
+                for (name, _) in &p.fields {
+                    let r = b.scalar("Reference", name);
+                    b.link(n, r, "", "");
+                }
+                n
+            }
+            Body::Dml(d) => {
+                let rows = match row_count {
+                    Some(pb::result_set_stats::RowCount::RowCountExact(n))
+                    | Some(pb::result_set_stats::RowCount::RowCountLowerBound(n)) => n as u64,
+                    None => 0,
+                };
+                d.explain(&mut b, NodeStats { rows, ..root_stats })
+            }
+            Body::ChangeStream(read) => b.node(
+                "Change Stream Read",
+                None,
+                &[("change_stream", read.stream.as_str())],
+            ),
+        };
+        for (kind, sub) in &p.subplans {
+            let s = b.scalar("Subquery", kind);
+            b.link(root, s, "Scalar", "");
+            b.child(s, sub.as_ref().as_ref(), "");
+        }
+        let rows_scanned = b.rows_scanned;
+        let plan = b.finish();
+        let query_stats = run.map(|r| {
+            let has = |name: &str| plan.plan_nodes.iter().any(|n| n.display_name == name);
+            crate::query_plan::query_stats(&crate::query_plan::QueryStats {
+                sql: r.sql,
+                rows_returned: r.rows,
+                rows_scanned,
+                bytes_returned: r.bytes,
+                elapsed: r.elapsed,
+                planning: r.planning,
+                reads_tables: has("Scan"),
+                graph: has("Graph Match"),
+            })
+        });
+        pb::ResultSetStats {
+            query_plan: Some(plan),
+            query_stats,
+            row_count,
+        }
     }
 
     pub fn execute_batch_dml(
@@ -1317,6 +1515,7 @@ impl Engine {
                         db.clock().statement_ts(),
                         database_id(&req.session),
                         false,
+                        None,
                     ),
                     Body::Query { .. } | Body::ChangeStream(_) => Err(Error::invalid_argument(
                         "ExecuteBatchDml only supports DML statements.",
@@ -1475,6 +1674,15 @@ pub fn metadata(fields: &[(String, Type)]) -> pb::ResultSetMetadata {
         }),
         ..Default::default()
     }
+}
+
+/// What a profiled statement did.
+struct Run<'a> {
+    sql: &'a str,
+    rows: u64,
+    bytes: u64,
+    elapsed: std::time::Duration,
+    planning: std::time::Duration,
 }
 
 pub fn stats(row_count: Option<pb::result_set_stats::RowCount>) -> pb::ResultSetStats {

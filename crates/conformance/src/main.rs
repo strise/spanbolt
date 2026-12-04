@@ -240,11 +240,14 @@ fn exit_on_ctrl_c() {
     });
 }
 
-async fn prepare(c: &Common) -> Result<(Corpus, Arc<Target>), String> {
+async fn prepare(c: &Common, oracle: Oracle) -> Result<(Corpus, Arc<Target>), String> {
     if c.target.is_empty() {
         return Err("--target is required".into());
     }
-    let target = Target::connect(&c.target).await?;
+    let mut target = Target::connect(&c.target).await?;
+    if oracle == Oracle::Spanner {
+        target = target.spanner_like_ids();
+    }
     load_for(c, target)
 }
 
@@ -273,7 +276,7 @@ async fn record(r: RecordArgs) -> Result<ExitCode, String> {
         return record_spanner(r).await;
     }
     let c = r.common;
-    let (corpus, target) = prepare(&c).await?;
+    let (corpus, target) = prepare(&c, Oracle::Emulator).await?;
     let cases = select(&corpus, &c);
     let mut rec = Recorder::new(&corpus, Oracle::Emulator, unix_now());
     run_all(target, &cases, Oracle::Emulator, c.jobs, |case, run| {
@@ -291,9 +294,9 @@ async fn record(r: RecordArgs) -> Result<ExitCode, String> {
 
 async fn check(a: CheckArgs) -> Result<ExitCode, String> {
     let started = unix_now();
-    let (corpus, target) = prepare(&a.common).await?;
-    let cases = select(&corpus, &a.common);
     let oracle = a.oracle.oracle();
+    let (corpus, target) = prepare(&a.common, oracle).await?;
+    let cases = select(&corpus, &a.common);
     let runs = run_all(target, &cases, oracle, a.common.jobs, |_, _| {}).await;
     let results = cases
         .iter()

@@ -45,6 +45,7 @@ libstdc++, tzdata), under their Debian package licenses.
 | `crates/sql/src/supported_functions.txt`, `crates/sql/src/info_schema_columns.tsv` | Cloud Spanner Emulator | Apache-2.0 |
 | Ported code (see `NOTICE`) | Cloud Spanner Emulator, GoogleSQL | Apache-2.0 |
 | `crates/storage/src/json_number.rs` (ported, see `NOTICE`) | nlohmann/json 3.12.0 `to_chars` | MIT |
+| `crates/sql/src/fdlibm.rs` (ported, see `NOTICE`) | fdlibm 5.3 `e_atanh.c`, `s_log1p.c` | Sun Microsystems notice (permissive: use, copy, modify, distribute with the notice kept) |
 
 `crates/conformance/beam` is a Maven project that depends on Apache Beam (Apache-2.0) and SLF4J
 (MIT); nothing from it ships.

@@ -116,6 +116,9 @@ pub struct Target {
     db_prefix: String,
     log: std::sync::Mutex<()>,
     run_id: String,
+    /// Between `run_id` and the counter in a database id: `x`, or `-` (see
+    /// [`Target::spanner_like_ids`]).
+    id_sep: char,
     counter: AtomicUsize,
     /// Whether the endpoint has spanbolt's `Control.CloneDatabase`.
     pub can_clone: bool,
@@ -180,6 +183,7 @@ impl Target {
             db_prefix: String::new(),
             log: std::sync::Mutex::new(()),
             run_id,
+            id_sep: 'x',
             counter: AtomicUsize::new(0),
             can_clone: false,
             templates: Mutex::new(HashMap::new()),
@@ -228,6 +232,7 @@ impl Target {
             db_prefix,
             log: std::sync::Mutex::new(()),
             run_id: String::new(),
+            id_sep: 'x',
             counter: AtomicUsize::new(1),
             can_clone: false,
             templates: Mutex::new(HashMap::new()),
@@ -333,7 +338,15 @@ impl Target {
         if self.is_spanner() {
             return format!("{}{n}", self.db_prefix);
         }
-        format!("{prefix}{}x{n}", self.run_id)
+        format!("{prefix}{}{}{n}", self.run_id, self.id_sep)
+    }
+
+    /// Names case databases with a `-`, as the Cloud Spanner recordings' ids have, so that
+    /// GetDatabaseDdl quotes them the same way (`ALTER DATABASE \`<dbid>\``): for checks
+    /// against `expect@spanner:`.
+    pub fn spanner_like_ids(mut self) -> Self {
+        self.id_sep = '-';
+        self
     }
 
     async fn create_db(
@@ -373,13 +386,40 @@ impl Target {
         Ok(name)
     }
 
-    async fn drop_db(&self, db: &str) {
-        let res = self
-            .db_admin()
-            .drop_database(da::DropDatabaseRequest {
-                database: db.to_string(),
+    /// `UpdateDatabase` setting `enable_drop_protection` on `db`.
+    async fn set_drop_protection(&self, db: &str, protect: bool) -> Result<lro::Operation, Status> {
+        self.db_admin()
+            .update_database(da::UpdateDatabaseRequest {
+                database: Some(da::Database {
+                    name: db.to_string(),
+                    enable_drop_protection: protect,
+                    ..Default::default()
+                }),
+                update_mask: Some(prost_types::FieldMask {
+                    paths: vec!["enable_drop_protection".into()],
+                }),
             })
-            .await;
+            .await
+            .map(|r| r.into_inner())
+    }
+
+    async fn drop_db(&self, db: &str) {
+        let drop = || async {
+            self.db_admin()
+                .drop_database(da::DropDatabaseRequest {
+                    database: db.to_string(),
+                })
+                .await
+        };
+        let mut res = drop().await;
+        // A case that turned drop protection on (`update_database drop_protection=true`) leaves
+        // a database DropDatabase refuses: turn it off and drop again.
+        if matches!(&res, Err(s) if s.code() == Code::FailedPrecondition)
+            && let Ok(op) = self.set_drop_protection(db, false).await
+            && self.wait(op).await.is_ok()
+        {
+            res = drop().await;
+        }
         let id = db.rsplit('/').next().unwrap_or(db);
         match res {
             Ok(_) => self.log_db("dropped", id),
@@ -692,6 +732,12 @@ fn sql_obs_of(rs: &pb::ResultSet, is_query: bool, step: &Step) -> Observation {
             .filter(|u| !u.fields.is_empty())
             .map(value::fields_text);
     }
+    if step.has_flag("explain") || step.has_flag("profile") {
+        obs.plan = Some(crate::plan::plan_summary(rs.stats.as_ref()));
+    }
+    if step.has_flag("profile") {
+        obs.stats = crate::plan::stats_summary(rs.stats.as_ref(), &step.sql());
+    }
     obs
 }
 
@@ -880,9 +926,12 @@ impl<'a> Ctx<'a> {
         seqno: i64,
     ) -> Result<pb::ExecuteSqlRequest, String> {
         let (params, param_types) = self.params(step)?;
-        let query_mode = match step.has_flag("plan") {
-            true => pb::execute_sql_request::QueryMode::Plan,
-            false => pb::execute_sql_request::QueryMode::Normal,
+        let query_mode = if step.has_flag("plan") || step.has_flag("explain") {
+            pb::execute_sql_request::QueryMode::Plan
+        } else if step.has_flag("profile") {
+            pb::execute_sql_request::QueryMode::Profile
+        } else {
+            pb::execute_sql_request::QueryMode::Normal
         };
         Ok(pb::ExecuteSqlRequest {
             query_mode: query_mode as i32,
@@ -894,6 +943,7 @@ impl<'a> Ctx<'a> {
             params: (!params.fields.is_empty()).then_some(params),
             param_types,
             seqno,
+            data_boost_enabled: step.has_flag("data_boost"),
             ..Default::default()
         })
     }
@@ -988,6 +1038,9 @@ impl<'a> Ctx<'a> {
         let mut client = self.t.spanner();
         let mut initial = Vec::new();
         let mut partitions = Vec::new();
+        if step.has_flag("resume") {
+            return self.change_stream_resumed(step).await;
+        }
         let mut queue: std::collections::VecDeque<Option<String>> = [None].into();
         let mut seen = std::collections::HashSet::new();
         let mut read = 0;
@@ -1025,6 +1078,95 @@ impl<'a> Ctx<'a> {
                 None => initial = recs,
                 Some(_) => partitions.extend(recs),
             }
+        }
+        Ok(Ok(change_stream::observe(&initial, &partitions)))
+    }
+
+    /// The request of a `change_stream` step for `token` (the initial query without one).
+    fn change_stream_request(
+        &self,
+        step: &Step,
+        token: Option<&str>,
+    ) -> Result<pb::ExecuteSqlRequest, String> {
+        let token_param = step.opts.get("token").map_or("t", String::as_str);
+        let selector = Selector::SingleUse(ro_options(
+            topts::read_only::TimestampBound::Strong(true),
+            step,
+        ));
+        let mut req = self.sql_request(step, self.session.clone(), selector, 0)?;
+        req.params
+            .get_or_insert_with(Default::default)
+            .fields
+            .insert(
+                token_param.to_string(),
+                token.map_or_else(value::null, |t| value::string(t.to_string())),
+            );
+        req.param_types.insert(
+            token_param.to_string(),
+            pb::Type {
+                code: pb::TypeCode::String as i32,
+                ..Default::default()
+            },
+        );
+        Ok(req)
+    }
+
+    /// `change_stream resume:` reads the partitions at the same time, each cut once and resumed
+    /// from its resume token ([`change_stream::read_with_cut`]), committing the step's `between:`
+    /// mutations while the partition that carries data is cut. A faithful resume observes what a
+    /// read without the cut would: every record once.
+    async fn change_stream_resumed(
+        &mut self,
+        step: &Step,
+    ) -> Result<Result<Observation, Status>, String> {
+        let between = crate::case::mutation_groups(&step.between)?
+            .concat()
+            .iter()
+            .map(mutation)
+            .collect::<Result<Vec<_>, _>>()?;
+        let between = std::sync::Arc::new(tokio::sync::Mutex::new(Some(between)));
+        let req = self.change_stream_request(step, None)?;
+        let rs = match change_stream::streaming(&mut self.t.spanner(), req).await {
+            Ok(rs) => rs,
+            Err(s) => return Ok(Err(s)),
+        };
+        let initial = change_stream::records(&rs);
+        let mut seen = std::collections::HashSet::new();
+        let mut wave: Vec<String> = change_stream::child_tokens(&initial);
+        let mut partitions = Vec::new();
+        let mut committed = false;
+        let mut read = 0;
+        while !wave.is_empty() {
+            read += wave.len();
+            if !change_stream::under_limit(read) {
+                return Err(format!("more than {read} partitions"));
+            }
+            let mut tasks = Vec::new();
+            for t in wave.drain(..) {
+                seen.insert(t.clone());
+                let req = self.change_stream_request(step, Some(&t))?;
+                tasks.push(tokio::spawn(change_stream::read_with_cut(
+                    self.t.spanner(),
+                    req,
+                    between.clone(),
+                )));
+            }
+            for task in tasks {
+                let (recs, c) = match task.await.map_err(|e| e.to_string())? {
+                    Ok(r) => r,
+                    Err(s) => return Ok(Err(s)),
+                };
+                committed |= c;
+                for t in change_stream::child_tokens(&recs) {
+                    if !seen.contains(&t) && !wave.contains(&t) {
+                        wave.push(t);
+                    }
+                }
+                partitions.extend(recs);
+            }
+        }
+        if !step.between.is_empty() && !committed {
+            return Err("change_stream resume: no read was cut after a data change record".into());
         }
         Ok(Ok(change_stream::observe(&initial, &partitions)))
     }
@@ -1153,11 +1295,16 @@ impl<'a> Ctx<'a> {
                         Some(l) => l.parse().map_err(|_| format!("bad limit `{l}`"))?,
                         None => 0,
                     },
+                    data_boost_enabled: step.has_flag("data_boost"),
                     ..Default::default()
                 };
                 Self::wait(step).await?;
-                Ok(self.t.spanner().read(req).await.map(|r| {
-                    let rs = r.into_inner();
+                let res = if step.has_flag("stream") {
+                    change_stream::streaming_read(&mut self.t.spanner(), req).await
+                } else {
+                    self.t.spanner().read(req).await.map(|r| r.into_inner())
+                };
+                Ok(res.map(|rs| {
                     self.save_read_ts(step, &rs);
                     obs_of(&rs, true)
                 }))
@@ -1298,6 +1445,7 @@ impl<'a> Ctx<'a> {
             Verb::ListOperations => self.list_saved_operations(true).await,
             Verb::ListDatabaseRoles => Ok(self.list_database_roles().await),
             Verb::CompareTs => Ok(Ok(self.compare_ts(step)?)),
+            Verb::UpdateDatabase => self.update_database(step).await,
             Verb::DropDatabase => Ok(self
                 .t
                 .db_admin()
@@ -1307,6 +1455,25 @@ impl<'a> Ctx<'a> {
                 .await
                 .map(|_| Observation::default())),
         }
+    }
+
+    /// `update_database drop_protection=true|false`: `UpdateDatabase` setting
+    /// `enable_drop_protection` (the only field in its update mask), then waits for the
+    /// operation.
+    async fn update_database(
+        &mut self,
+        step: &Step,
+    ) -> Result<Result<Observation, Status>, String> {
+        let protect = match step.opts.get("drop_protection").map(String::as_str) {
+            Some("true") => true,
+            Some("false") => false,
+            other => return Err(format!("bad drop_protection {other:?}")),
+        };
+        let res = match self.t.set_drop_protection(&self.db, protect).await {
+            Ok(op) => self.t.wait(op).await.map(|_| Observation::default()),
+            Err(s) => Err(s),
+        };
+        Ok(res)
     }
 
     /// `GetOperation` on an operation saved by `ddl op=NAME`. Observes `counts: [1]` when it is

@@ -234,7 +234,7 @@ impl ViewRows {
         }
         let mut rows = Vec::new();
         let order = vec![spanbolt_storage::key::SortOrder::Asc; key.len()];
-        for r in query.open(cx, &Env::EMPTY)? {
+        for r in query.run(cx, &Env::EMPTY)? {
             let r = r?;
             let vals: Vec<Value> = key.iter().map(|&k| r[k].clone()).collect();
             let k: Arc<[u8]> = Arc::from(encode_key(&vals, &order)?);
@@ -347,8 +347,13 @@ pub struct GraphMatch {
 }
 
 impl Op for GraphMatch {
+    fn explain(&self, b: &mut crate::query_plan::PlanBuilder) -> usize {
+        let n = b.node("Graph Match", Some(crate::query_plan::key(self)), &[]);
+        b.child(n, self.input.as_ref(), "");
+        n
+    }
     fn open<'a>(&'a self, cx: &'a Cx<'a>, env: &'a Env<'a>) -> Result<RowIter<'a>> {
-        let it = self.input.open(cx, env)?;
+        let it = self.input.run(cx, env)?;
         let views = ViewRows {
             slots: Mutex::new(HashMap::new()),
         };

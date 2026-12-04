@@ -7,14 +7,17 @@
 //! PostgreSQL schema is the bytes of [`crate::pg::PgDdl::encode`] instead of bundle and statements.
 //! From version 4 the database's sequence counters follow its rows (key and next counter, see
 //! [`crate::sequence`]); a database from an older file starts with none, as if no sequence had
-//! been used. Indexes are rebuilt on load.
+//! been used. From version 6 a PostgreSQL database's oids ([`spanbolt_ddl::PgOids`]) follow its
+//! schema, so they survive the replay of its DDL. Indexes are rebuilt on load.
 
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::Arc;
 
 use spanbolt_ddl::protos::ProtoKind;
-use spanbolt_ddl::{Dialect, ProtoBundle, Schema, Statement};
+use std::collections::BTreeMap;
+
+use spanbolt_ddl::{ColumnNumbers, Dialect, OidMap, PgOids, ProtoBundle, Schema, Statement};
 
 use crate::error::{Error, Result};
 use crate::key::encode_key;
@@ -23,9 +26,10 @@ use crate::value::{Date, Interval, Numeric, PgNumeric, Timestamp, Value};
 
 const MAGIC: &[u8; 8] = b"SPANBOLT";
 /// Version 2 added the proto bundle, version 3 the database dialect, version 4 sequence counters,
-/// version 5 PostgreSQL's numeric and jsonb values (tags 16 and 17); older files still load (as
-/// GoogleSQL databases before version 3, without counters before version 4).
-const FORMAT_VERSION: u32 = 5;
+/// version 5 PostgreSQL's numeric and jsonb values (tags 16 and 17), version 6 a PostgreSQL
+/// database's oids; older files still load (as GoogleSQL databases before version 3, without
+/// counters before version 4, with oids renumbered from the DDL before version 6).
+const FORMAT_VERSION: u32 = 6;
 
 #[derive(Debug, Clone, Default)]
 pub struct InstanceImage {
@@ -100,6 +104,7 @@ pub fn write_to<W: Write>(mut w: W, instances: &[InstanceImage]) -> Result<()> {
                 Dialect::PostgreSql => {
                     e.byte(1);
                     e.bytes(&crate::pg::pg_ddl()?.encode(&db.state.schema));
+                    e.pg_oids(&db.state.schema.pg_oids);
                 }
             }
             let cat = &db.state.catalog;
@@ -178,7 +183,13 @@ pub fn read_from<R: Read>(mut r: R) -> Result<Vec<InstanceImage>> {
                 }
                 1 => {
                     let codec = crate::pg::pg_ddl()?;
-                    codec.decode(d.bytes()?)?
+                    let mut sch = codec.decode(d.bytes()?)?;
+                    // Replaying the DDL numbers it as one statement per batch; the oids the
+                    // database had come with the snapshot.
+                    if version >= 6 {
+                        sch.pg_oids = d.pg_oids()?;
+                    }
+                    sch
                 }
                 _ => return Err(corrupt()),
             };
@@ -235,6 +246,32 @@ struct Enc {
 }
 
 impl Enc {
+    fn oid_map(&mut self, m: &OidMap) {
+        self.u32(m.next);
+        self.len(m.oids.len());
+        for (k, v) in &m.oids {
+            self.str(k);
+            self.u32(*v);
+        }
+    }
+    fn pg_oids(&mut self, o: &PgOids) {
+        self.oid_map(&o.emulator);
+        self.oid_map(&o.spanner);
+        self.len(o.columns.len());
+        for (t, c) in &o.columns {
+            self.str(t);
+            self.u32(c.next);
+            self.len(c.columns.len());
+            for (k, v) in &c.columns {
+                self.str(k);
+                self.u32(*v);
+            }
+            self.len(c.children.len());
+            for k in &c.children {
+                self.str(k);
+            }
+        }
+    }
     fn varint(&mut self, mut v: u64) {
         while v >= 0x80 {
             self.buf.push((v as u8) | 0x80);
@@ -381,6 +418,43 @@ struct Dec<'a> {
 }
 
 impl Dec<'_> {
+    fn oid_map(&mut self) -> Result<OidMap> {
+        let next = self.u32()?;
+        let mut oids = BTreeMap::new();
+        for _ in 0..self.len()? {
+            oids.insert(self.str()?, self.u32()?);
+        }
+        Ok(OidMap {
+            next,
+            oids,
+            ..OidMap::default()
+        })
+    }
+    fn pg_oids(&mut self) -> Result<PgOids> {
+        let emulator = self.oid_map()?;
+        let spanner = self.oid_map()?;
+        let mut columns = BTreeMap::new();
+        for _ in 0..self.len()? {
+            let table = self.str()?;
+            let next = self.u32()?;
+            let mut numbers = ColumnNumbers {
+                next,
+                ..ColumnNumbers::default()
+            };
+            for _ in 0..self.len()? {
+                numbers.columns.insert(self.str()?, self.u32()?);
+            }
+            for _ in 0..self.len()? {
+                numbers.children.insert(self.str()?);
+            }
+            columns.insert(table, numbers);
+        }
+        Ok(PgOids {
+            emulator,
+            spanner,
+            columns,
+        })
+    }
     fn byte(&mut self) -> Result<u8> {
         let b = *self.buf.get(self.pos).ok_or_else(corrupt)?;
         self.pos += 1;

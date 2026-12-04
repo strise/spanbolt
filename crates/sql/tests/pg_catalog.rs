@@ -193,3 +193,34 @@ fn an_interleaved_child_advances_cloud_spanners_column_numbers() {
                WHERE table_name = 'p' AND column_name = 'x'";
     assert_eq!(run(&engine(false), &db, sql).expect("columns"), ["4"]);
 }
+
+/// A snapshot keeps the oids: replaying its DDL one statement at a time would number a batch
+/// differently (here the sequence before the table, where Cloud Spanner numbers the table first).
+#[test]
+fn oids_survive_a_snapshot() {
+    use spanbolt_storage::snapshot;
+    let db = database_of(&[&[
+        "CREATE SEQUENCE sq BIT_REVERSED_POSITIVE",
+        "CREATE TABLE a (id bigint PRIMARY KEY, v bigint)",
+        "CREATE INDEX a_by_v ON a (v)",
+        "CREATE CHANGE STREAM cs FOR a",
+    ]]);
+    let state = db.latest().state.clone();
+    let img = snapshot::InstanceImage {
+        name: "projects/p/instances/i".into(),
+        databases: vec![snapshot::DatabaseImage {
+            name: "db".into(),
+            commit_ts: Default::default(),
+            state: state.clone(),
+            sequences: Vec::new(),
+        }],
+        ..Default::default()
+    };
+    let mut buf = Vec::new();
+    snapshot::write_to(&mut buf, std::slice::from_ref(&img)).expect("save");
+    let loaded = snapshot::read_from(&buf[..]).expect("load");
+    let restored = &loaded[0].databases[0].state.schema.pg_oids;
+    assert_eq!(restored, &state.schema.pg_oids);
+    let oids = &restored.spanner.oids;
+    assert!(oids["t:a"] < oids["s:sq"], "{oids:?}");
+}

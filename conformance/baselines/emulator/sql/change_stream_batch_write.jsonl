@@ -1,0 +1,4 @@
+{"name":"sql/change_stream_batch_write/allow_txn_exclusion","status":"pass"}
+{"name":"sql/change_stream_batch_write/allow_txn_exclusion_unset","status":"pass"}
+{"name":"sql/change_stream_batch_write/group_status","status":"pass"}
+{"name":"sql/change_stream_batch_write/not_excluded","status":"pass"}

@@ -1106,6 +1106,8 @@ impl<'a> Ctx<'a> {
                     .map(|r| obs_of(&r.into_inner(), false)))
             }
             Verb::Batch => self.batch(step).await,
+            Verb::BatchWrite => self.batch_write(step).await,
+            Verb::PartitionQuery => self.partition_query(step).await,
             Verb::Write(_) | Verb::Delete => {
                 let m = mutation(step)?;
                 if let Some(name) = step.txn() {
@@ -1663,6 +1665,83 @@ impl<'a> Ctx<'a> {
         })
     }
 
+    /// `batch_write [exclude_txn] [save=TS]:` sends one `BatchWrite` with the body's mutation
+    /// groups and observes one row per group, `[index, "CODE"]`, sorted by index: how a server
+    /// splits the groups into responses is its own choice, so only each group's status counts.
+    /// `save=TS` keeps the latest commit timestamp of a successful response.
+    async fn batch_write(&mut self, step: &Step) -> Result<Result<Observation, Status>, String> {
+        let mut mutation_groups = Vec::new();
+        for group in crate::case::mutation_groups(&step.body)? {
+            let mutations = group.iter().map(mutation).collect::<Result<_, _>>()?;
+            mutation_groups.push(pb::batch_write_request::MutationGroup { mutations });
+        }
+        let req = pb::BatchWriteRequest {
+            session: self.session.clone(),
+            mutation_groups,
+            exclude_txn_from_change_streams: step.has_flag("exclude_txn"),
+            ..Default::default()
+        };
+        let mut stream = match self.t.spanner().batch_write(req).await {
+            Ok(r) => r.into_inner(),
+            Err(s) => return Ok(Err(s)),
+        };
+        let mut responses = Vec::new();
+        loop {
+            match stream.message().await {
+                Ok(Some(r)) => responses.push(r),
+                Ok(None) => break,
+                Err(s) => return Ok(Err(s)),
+            }
+        }
+        let (obs, latest) = observe_batch_write(responses);
+        if let (Some(name), Some(ts)) = (step.opts.get("save"), latest) {
+            self.timestamps.insert(name.clone(), ts);
+        }
+        Ok(Ok(obs))
+    }
+
+    /// `partition_query [txn=NAME] [bound=]:` sends `PartitionQuery` with the SQL and params, in
+    /// the read-only transaction `NAME` or one it begins inline, and observes `counts: [1]` when
+    /// it returns at least one partition (`[0]` for none): the number is the server's choice.
+    async fn partition_query(
+        &mut self,
+        step: &Step,
+    ) -> Result<Result<Observation, Status>, String> {
+        let (session, selector) = match step.txn() {
+            Some(name) => {
+                let txn = self
+                    .txns
+                    .get(name)
+                    .ok_or_else(|| format!("no open transaction `{name}`"))?;
+                (txn.session.clone(), Selector::Id(txn.id.clone()))
+            }
+            None => (
+                self.session.clone(),
+                Selector::Begin(ro_options(self.bound(step)?, step)),
+            ),
+        };
+        let (params, param_types) = self.params(step)?;
+        let req = pb::PartitionQueryRequest {
+            session,
+            transaction: Some(pb::TransactionSelector {
+                selector: Some(selector),
+            }),
+            sql: step.sql(),
+            params: (!params.fields.is_empty()).then_some(params),
+            param_types,
+            ..Default::default()
+        };
+        Ok(self
+            .t
+            .spanner()
+            .partition_query(req)
+            .await
+            .map(|r| Observation {
+                counts: Some(vec![i64::from(!r.get_ref().partitions.is_empty())]),
+                ..Default::default()
+            }))
+    }
+
     async fn batch(&mut self, step: &Step) -> Result<Result<Observation, Status>, String> {
         let statements = split_statements(&step.body)
             .into_iter()
@@ -1730,6 +1809,34 @@ impl<'a> Ctx<'a> {
         }
         Ok(Ok(obs))
     }
+}
+
+/// A `batch_write` step's observation, one row `[index, "CODE"]` per mutation group sorted by
+/// index (which groups share a response is the server's choice), and the latest commit timestamp
+/// of a successful response.
+fn observe_batch_write(responses: Vec<pb::BatchWriteResponse>) -> (Observation, Option<Timestamp>) {
+    let mut latest: Option<Timestamp> = None;
+    let mut groups = Vec::new();
+    for r in &responses {
+        let code = r.status.as_ref().map_or(0, |s| s.code);
+        if code == 0
+            && let Some(ts) = r.commit_timestamp
+            && latest.is_none_or(|l| (ts.seconds, ts.nanos) > (l.seconds, l.nanos))
+        {
+            latest = Some(ts);
+        }
+        groups.extend(r.indexes.iter().map(|&i| (i, code)));
+    }
+    groups.sort_unstable();
+    let rows = groups
+        .into_iter()
+        .map(|(i, code)| serde_json::json!([i, crate::observe::code_name(Code::from(code))]))
+        .collect();
+    let obs = Observation {
+        rows,
+        ..Default::default()
+    };
+    (obs, latest)
 }
 
 fn cols(step: &Step) -> Vec<String> {
@@ -1826,6 +1933,73 @@ mod tests {
         assert!(rw_options(&steps[0]).exclude_txn_from_change_streams);
         assert!(rw_options(&steps[1]).exclude_txn_from_change_streams);
         assert!(!rw_options(&steps[2]).exclude_txn_from_change_streams);
+    }
+
+    #[test]
+    fn batch_write_groups() {
+        let text = "schema:\n  CREATE TABLE T (k INT64, v STRING(MAX)) PRIMARY KEY (k)\n\ncase c\n\
+                    batch_write exclude_txn save=B:\n  insert T cols=k,v\n  [1, \"a\"]\n  [2, \"b\"]\n\
+                    \x20 delete T\n  [3]\n  group\n  replace T cols=k:\n  [4]\n";
+        let cases = crate::case::parse(text, "x.case", 0).unwrap();
+        let step = &cases[0].steps[0];
+        assert_eq!(step.verb, Verb::BatchWrite);
+        assert!(step.has_flag("exclude_txn"));
+        let groups = crate::case::mutation_groups(&step.body).unwrap();
+        assert_eq!(groups.iter().map(Vec::len).collect::<Vec<_>>(), [2, 1]);
+        let m = mutation(&groups[0][0]).unwrap();
+        let Some(pb::mutation::Operation::Insert(w)) = m.operation else {
+            panic!("{m:?}")
+        };
+        assert_eq!(
+            (w.table.as_str(), w.columns.len(), w.values.len()),
+            ("T", 2, 2)
+        );
+        assert!(matches!(
+            mutation(&groups[0][1]).unwrap().operation,
+            Some(pb::mutation::Operation::Delete(_))
+        ));
+        for bad in [
+            "batch_write:\n  [1]\n",
+            "batch_write:\n  group\n",
+            "batch_write:\n  insert T cols=k\n",
+            "batch_write:\n  insert T cols=k txn=w\n  [1]\n",
+        ] {
+            let text = format!("case c\n{bad}");
+            assert!(crate::case::parse(&text, "x.case", 0).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn batch_write_responses_by_shape() {
+        let ts = |seconds| Some(Timestamp { seconds, nanos: 0 });
+        let status = |code| {
+            Some(spanbolt_proto::google::rpc::Status {
+                code,
+                ..Default::default()
+            })
+        };
+        let responses = vec![
+            pb::BatchWriteResponse {
+                indexes: vec![2],
+                status: status(6),
+                commit_timestamp: None,
+            },
+            pb::BatchWriteResponse {
+                indexes: vec![0, 1],
+                status: status(0),
+                commit_timestamp: ts(7),
+            },
+        ];
+        let obs = observe_batch_write(responses);
+        assert_eq!(
+            obs.0.rows,
+            [
+                serde_json::json!([0, "OK"]),
+                serde_json::json!([1, "OK"]),
+                serde_json::json!([2, "ALREADY_EXISTS"])
+            ]
+        );
+        assert_eq!(obs.1, ts(7));
     }
 
     #[test]

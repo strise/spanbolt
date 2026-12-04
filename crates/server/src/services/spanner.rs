@@ -918,7 +918,10 @@ impl Spanner for SpannerService {
         let session = self.data_session(&req.session)?;
         let mut out = Vec::with_capacity(req.mutation_groups.len());
         for (i, group) in req.mutation_groups.iter().enumerate() {
-            let txn = ReadWriteTxn::new(session.db.clone());
+            // Each group commits like a single-use read-write transaction, with the request's
+            // `exclude_txn_from_change_streams`.
+            let txn = ReadWriteTxn::new(session.db.clone())
+                .excluding_change_streams(req.exclude_txn_from_change_streams);
             let (status, commit_timestamp) = match self.commit_mutations(&txn, &group.mutations) {
                 Ok(c) => (
                     spanbolt_proto::google::rpc::Status::default(),

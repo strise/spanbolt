@@ -39,7 +39,12 @@ impl Status {
 }
 
 pub fn ordered(step: &crate::case::Step) -> bool {
-    if step.has_flag("ordered") || matches!(step.verb, Verb::Read | Verb::ChangeStream) {
+    if step.has_flag("ordered")
+        || matches!(
+            step.verb,
+            Verb::Read | Verb::ChangeStream | Verb::BatchWrite
+        )
+    {
         return true;
     }
     if step.has_flag("unordered") {

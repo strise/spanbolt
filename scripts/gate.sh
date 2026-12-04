@@ -42,7 +42,7 @@ removed=$(git diff "$base" -- conformance/cases | grep -E '^-[^-]' | grep -v -E 
 # Not `grep -q`: it exits at the first match, git log dies of SIGPIPE, and pipefail fails the check.
 if [ -n "$removed" ] && ! git log "$base"..HEAD --format=%B | grep '\[expectation-edit\]' >/dev/null; then
   echo "FAILED: existing conformance lines changed (needs a commit tagged [expectation-edit] and a reason):"
-  echo "$removed" | head -20
+  echo "$removed" | sed -n 1,20p
   fail=1
 else
   echo "ok"

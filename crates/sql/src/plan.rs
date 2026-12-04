@@ -3339,6 +3339,19 @@ impl<'c> Planner<'c> {
                     })
                 })
             }
+            // PostgreSQL's `spanner.get_table_column_identity_state('[schema.]table.column')`.
+            // Cloud Spanner answers NULL for a NULL argument (the emulator aborts).
+            "get_table_column_identity_state" if args.len() == 1 => {
+                let a0 = args.remove(0);
+                Arc::new(move |cx: &Cx, env: &Env| match a0(cx, env)? {
+                    Value::String(path) => Ok(cx
+                        .seq
+                        .identity_state(&path)?
+                        .map_or(Value::Null, Value::Int64)),
+                    Value::Null => Ok(Value::Null),
+                    _ => Err(Error::internal("column identifier is not a STRING")),
+                })
+            }
             _ => {
                 let sig = Sig {
                     name: &name,

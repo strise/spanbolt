@@ -31,6 +31,10 @@ expect@spanner:
   "CREATE TABLE docs (\n  id bigint NOT NULL,\n  kind character varying(16) NOT NULL,\n  rank bigint NOT NULL,\n  title character varying,\n  body character varying,\n  tags character varying[],\n  weight double precision,\n  title_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(title)) STORED HIDDEN,\n  body_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(body, language_tag => 'en-us'::text)) STORED HIDDEN,\n  tags_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(tags)) STORED HIDDEN,\n  title_substr spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_substring(title, ngram_size_max => '4'::bigint, ngram_size_min => '2'::bigint)) STORED HIDDEN,\n  PRIMARY KEY(id)\n)"
   "CREATE SEARCH INDEX docs_search ON docs(title_tokens, body_tokens, tags_tokens, title_substr) INCLUDE (weight)"
 
+# Known difference from Cloud Spanner (#318): spanner_pg's catalog in the shim has no tokenize_number(double precision, ...)
+# signature, so spanbolt's error says the function does not exist, while Cloud Spanner maps it and
+# then reports "Postgres function ... is not supported". The Cloud Spanner expectation fails here
+# until a shim release that ships for another reason carries the signature.
 case tokenlist_more_tokenizers
 ddl:
   CREATE TABLE more (
@@ -118,6 +122,10 @@ expect@spanner:
   "CREATE TABLE docs (\n  id bigint NOT NULL,\n  kind character varying(16) NOT NULL,\n  rank bigint NOT NULL,\n  title character varying,\n  body character varying,\n  tags character varying[],\n  weight double precision,\n  title_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(title)) STORED HIDDEN,\n  body_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(body, language_tag => 'en-us'::text)) STORED HIDDEN,\n  tags_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(tags)) STORED HIDDEN,\n  title_substr spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_substring(title, ngram_size_max => '4'::bigint, ngram_size_min => '2'::bigint)) STORED HIDDEN,\n  kind_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.token(kind)) STORED HIDDEN,\n  PRIMARY KEY(id)\n)"
   "CREATE SEARCH INDEX docs_search ON docs(title_tokens, body_tokens, tags_tokens, title_substr) INCLUDE (weight)"
 
+# Known difference from Cloud Spanner (#318): spanner_pg's catalog in the shim has no token(text[])
+# signature, so spanbolt's error says the function does not exist, while Cloud Spanner maps it and
+# then reports "Postgres function ... is not supported". The Cloud Spanner expectation fails here
+# until a shim release that ships for another reason carries the signature.
 case token_on_text_array
 ddl:
   ALTER TABLE docs ADD COLUMN extra_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.token(tags)) STORED HIDDEN
@@ -498,6 +506,9 @@ expect:
 expect@spanner:
   same
 
+# Known difference from Cloud Spanner (#319), kept on purpose: Cloud Spanner returns a hidden
+# TOKENLIST column as a column of TYPE_CODE_UNSPECIFIED. spanbolt keeps the TOKENLIST error, which
+# says what is wrong, so the Cloud Spanner expectation fails here.
 case select_hidden_tokenlist
 query:
   SELECT title_tokens FROM docs
@@ -518,6 +529,9 @@ expect:
 expect@spanner:
   same
 
+# Known difference from Cloud Spanner (#319), kept on purpose: Cloud Spanner answers a write to a
+# TOKENLIST column with INTERNAL. spanbolt keeps the generated-column error, which says what is
+# wrong, so the Cloud Spanner expectation fails here.
 case write_tokenlist_column
 insert docs cols=id,kind,rank,title_tokens:
   [1, "news", 1, "abc"]

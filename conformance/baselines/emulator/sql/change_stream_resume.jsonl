@@ -1,0 +1,2 @@
+{"name":"sql/change_stream_resume/live_read","status":"pass"}
+{"name":"sql/change_stream_resume/live_read_mutations_in_one_commit","status":"pass"}

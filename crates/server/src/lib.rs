@@ -45,6 +45,20 @@ pub async fn serve(
             }
         })
     };
+    // Row deletion policies: due-ness is checked every second on the commit clock, so a test
+    // that moves the clock with `SetClock` sees the sweep within a second.
+    let ttl = emu.row_deletion_interval.map(|_| {
+        let emu = emu.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(1));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tick.tick().await;
+                let emu = emu.clone();
+                let _ = tokio::task::spawn_blocking(move || emu.run_due_row_deletions()).await;
+            }
+        })
+    });
     let flusher = timing::enabled().then(|| {
         tokio::spawn(async {
             let mut tick = tokio::time::interval(Duration::from_secs(1));
@@ -80,6 +94,9 @@ pub async fn serve(
         .serve_with_incoming_shutdown(TcpListenerStream::new(listener), shutdown)
         .await;
     sweeper.abort();
+    if let Some(t) = ttl {
+        t.abort();
+    }
     if let Some(f) = flusher {
         f.abort();
     }

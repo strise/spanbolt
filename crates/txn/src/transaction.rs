@@ -30,6 +30,9 @@ struct Inner {
     local: Option<Arc<DbState>>,
     reads: ReadSet,
     dml: Vec<Mutation>,
+    /// The `CURRENT_TIMESTAMP()` of the statement each `dml` op came from: its DEFAULTs take the
+    /// same value when the op is re-applied at commit.
+    dml_now: Vec<Timestamp>,
     /// The sequence values `dml` drew for DEFAULTs and identity columns, in order.
     drawn: Vec<i64>,
     /// `(table, column)`s DML wrote with the commit timestamp: unreadable until commit.
@@ -66,6 +69,7 @@ impl ReadWriteTxn {
                 local: None,
                 reads: ReadSet::default(),
                 dml: Vec::new(),
+                dml_now: Vec::new(),
                 drawn: Vec::new(),
                 pending: Vec::new(),
                 commit: None,
@@ -192,15 +196,19 @@ impl ReadWriteTxn {
 
     /// Applies DML effects to the transaction's private view; they are re-applied at commit.
     pub fn apply_dml(&self, ops: Vec<Mutation>) -> Result<()> {
-        self.apply_dml_checked(ops, &|_| Ok(()), true)
+        let now = self.db.clock().statement_ts();
+        self.apply_dml_checked(ops, now, &|_| Ok(()), true)
     }
 
     /// Like [`Self::apply_dml`], but first hands `check` the `(table, column)`s that would be
     /// pending a commit timestamp afterwards; an error leaves the transaction as it was.
     /// `limit_mutations` applies production's per-statement mutation limit (not to partitioned DML).
+    /// `now` is the statement's `CURRENT_TIMESTAMP()` (`Clock::statement_ts`), which DEFAULTs
+    /// take as in Spanner.
     pub fn apply_dml_checked(
         &self,
         ops: Vec<Mutation>,
+        now: Timestamp,
         check: &PendingCheck,
         limit_mutations: bool,
     ) -> Result<()> {
@@ -212,7 +220,7 @@ impl ReadWriteTxn {
         let drawn = Arc::new(std::sync::Mutex::new(Vec::new()));
         let mut w = Writer::new(&state, ts)
             .with_max_ts(clock.write_horizon())
-            .with_now(clock.now())
+            .with_now(now)
             .with_dml()
             .with_draws(Draws::Record(self.db.sequences().clone(), drawn.clone()));
         for m in &ops {
@@ -235,6 +243,7 @@ impl ReadWriteTxn {
         for (t, k) in written {
             inner.reads.record(t, &[Span::Point(k)]);
         }
+        inner.dml_now.extend(std::iter::repeat_n(now, ops.len()));
         inner.dml.extend(ops);
         inner
             .drawn
@@ -271,6 +280,7 @@ impl ReadWriteTxn {
             catalog,
             mutations: muts,
             dml_ops,
+            dml_now: &inner.dml_now,
             drawn: &inner.drawn,
             marks: self.marks,
         });

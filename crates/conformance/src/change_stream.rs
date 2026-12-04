@@ -28,11 +28,36 @@ pub async fn streaming(
     req: pb::ExecuteSqlRequest,
 ) -> Result<pb::ResultSet, Status> {
     let mut stream = client.execute_streaming_sql(req).await?.into_inner();
-    let mut metadata = None;
+    let mut parts = Vec::new();
+    while let Some(prs) = stream.message().await? {
+        parts.push(prs);
+    }
+    Ok(merged(None, parts))
+}
+
+/// Runs `req` with `StreamingRead` and merges the partial result sets into one result.
+pub async fn streaming_read(
+    client: &mut pb::spanner_client::SpannerClient<Chan>,
+    req: pb::ReadRequest,
+) -> Result<pb::ResultSet, Status> {
+    let mut stream = client.streaming_read(req).await?.into_inner();
+    let mut parts = Vec::new();
+    while let Some(prs) = stream.message().await? {
+        parts.push(prs);
+    }
+    Ok(merged(None, parts))
+}
+
+/// Merges partial result sets into one result; `metadata`: the result's metadata when the first
+/// partial has none (a resumed stream).
+fn merged(
+    mut metadata: Option<pb::ResultSetMetadata>,
+    parts: Vec<pb::PartialResultSet>,
+) -> pb::ResultSet {
     let mut stats = None;
     let mut values: Vec<prost_types::Value> = Vec::new();
     let mut chunked = false;
-    while let Some(prs) = stream.message().await? {
+    for prs in parts {
         if metadata.is_none() {
             metadata = prs.metadata;
         }
@@ -58,12 +83,74 @@ pub async fn streaming(
             .map(|c| prost_types::ListValue { values: c.to_vec() })
             .collect()
     };
-    Ok(pb::ResultSet {
+    pb::ResultSet {
         metadata,
         rows,
         stats,
         ..Default::default()
-    })
+    }
+}
+
+/// Reads a partition with a cut, for `change_stream resume`: at the first partial that ends with
+/// a heartbeat, after a resume token, the read is dropped; if a data change record came before,
+/// `between` commits (once a step, whichever partition gets there first) in `session`; then the
+/// read resumes from the token and runs to its end. Returns the records of both halves, and
+/// whether it committed.
+pub async fn read_with_cut(
+    mut client: pb::spanner_client::SpannerClient<Chan>,
+    req: pb::ExecuteSqlRequest,
+    between: std::sync::Arc<tokio::sync::Mutex<Option<Vec<pb::Mutation>>>>,
+) -> Result<(Vec<Record>, bool), Status> {
+    let mut stream = client
+        .execute_streaming_sql(req.clone())
+        .await?
+        .into_inner();
+    let mut first: Vec<pb::PartialResultSet> = Vec::new();
+    let mut cut = None;
+    while let Some(prs) = stream.message().await? {
+        let token =
+            (!prs.chunked_value && !prs.resume_token.is_empty()).then(|| prs.resume_token.clone());
+        first.push(prs);
+        let Some(token) = token else { continue };
+        let recs = records(&merged(None, first.clone()));
+        if recs.last().is_some_and(|(k, _)| k == "heartbeat_record") {
+            let data = recs.iter().any(|(k, _)| k == "data_change_record");
+            cut = Some((token, data));
+            break;
+        }
+    }
+    drop(stream);
+    let metadata = first.first().and_then(|p| p.metadata.clone());
+    let mut out = records(&merged(None, first));
+    let Some((token, data)) = cut else {
+        return Ok((out, false));
+    };
+    let mut committed = false;
+    if data && let Some(mutations) = between.lock().await.take() {
+        client
+            .commit(pb::CommitRequest {
+                session: req.session.clone(),
+                transaction: Some(pb::commit_request::Transaction::SingleUseTransaction(
+                    pb::TransactionOptions {
+                        mode: Some(pb::transaction_options::Mode::ReadWrite(Default::default())),
+                        ..Default::default()
+                    },
+                )),
+                mutations,
+                ..Default::default()
+            })
+            .await?;
+        committed = true;
+    }
+    let mut resumed = req;
+    resumed.resume_token = token;
+    let mut stream = client.execute_streaming_sql(resumed).await?.into_inner();
+    let mut rest = Vec::new();
+    while let Some(prs) = stream.message().await? {
+        rest.push(prs);
+    }
+    out.extend(records(&merged(metadata, rest)));
+    Ok((out, committed))
 }
 
 /// Joins a value split across two partial result sets: strings concatenate; lists concatenate,

@@ -1,0 +1,139 @@
+# CURRENT_TIMESTAMP() and DEFAULT (CURRENT_TIMESTAMP()) against commit and read timestamps (#330).
+# A default filled in by DML, by a mutation or by a schema change comes before the commit timestamp
+# of the write that holds it and after earlier commits; a read-only query's CURRENT_TIMESTAMP() is
+# no earlier than the commits it reads.
+tags: txn
+schema:
+  CREATE TABLE T (
+    K INT64 NOT NULL,
+    D TIMESTAMP DEFAULT (CURRENT_TIMESTAMP()),
+    X TIMESTAMP,
+    C TIMESTAMP OPTIONS (allow_commit_timestamp = true),
+  ) PRIMARY KEY (K)
+
+case dml_default_is_statement_time
+dml:
+  INSERT INTO T (K, X, C) VALUES (1, CURRENT_TIMESTAMP(), PENDING_COMMIT_TIMESTAMP())
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT D = X, D < C FROM T
+expect:
+  columns: BOOL, BOOL
+  [true,true]
+expect@spanner:
+  same
+
+case dml_default_two_statements
+batch:
+  INSERT INTO T (K, X, C) VALUES (1, CURRENT_TIMESTAMP(), PENDING_COMMIT_TIMESTAMP());
+  INSERT INTO T (K, X, C) VALUES (2, CURRENT_TIMESTAMP(), PENDING_COMMIT_TIMESTAMP())
+expect:
+  counts: [1,1]
+expect@spanner:
+  same
+query:
+  SELECT K, D = X, D < C FROM T ORDER BY K
+expect:
+  columns: K INT64, BOOL, BOOL
+  ["1",true,true]
+  ["2",true,true]
+expect@spanner:
+  same
+
+case dml_default_in_txn_after_commit
+insert T cols=K,C:
+  [1, "spanner.commit_timestamp()"]
+begin txn=t
+dml txn=t:
+  INSERT INTO T (K, C) VALUES (2, PENDING_COMMIT_TIMESTAMP())
+expect:
+  count: 1
+expect@spanner:
+  same
+commit txn=t
+query:
+  SELECT (SELECT D FROM T WHERE K = 2) > (SELECT C FROM T WHERE K = 1), (SELECT D < C FROM T WHERE K = 2)
+expect:
+  columns: BOOL, BOOL
+  [true,true]
+expect@spanner:
+  same
+
+case mutation_default_before_commit
+insert T cols=K,C:
+  [1, "spanner.commit_timestamp()"]
+insert T cols=K,C:
+  [2, "spanner.commit_timestamp()"]
+query:
+  SELECT K, D < C, D > (SELECT C FROM T WHERE K = 1) FROM T ORDER BY K
+expect:
+  columns: K INT64, BOOL, BOOL
+  ["1",true,false]
+  ["2",true,true]
+expect@spanner:
+  same
+
+case strong_query_current_timestamp_after_commit
+insert T cols=K,C:
+  [1, "spanner.commit_timestamp()"]
+query:
+  SELECT CURRENT_TIMESTAMP() >= C, CURRENT_TIMESTAMP() > C FROM T
+expect:
+  columns: BOOL, BOOL
+  [true,true]
+expect@spanner:
+  same
+
+case ro_txn_current_timestamp_is_read_timestamp
+insert T cols=K,C:
+  [1, "spanner.commit_timestamp()"]
+begin txn=r ro save=r
+query txn=r:
+  SELECT CURRENT_TIMESTAMP() = @r, CURRENT_TIMESTAMP() >= C FROM T
+params:
+  @r TIMESTAMP = "$r"
+expect:
+  columns: BOOL, BOOL
+  [false,true]
+expect@spanner:
+  same
+query txn=r wait=1s:
+  SELECT CURRENT_TIMESTAMP() = @r
+params:
+  @r TIMESTAMP = "$r"
+expect:
+  columns: BOOL
+  [false]
+expect@spanner:
+  same
+
+case stale_ro_txn_current_timestamp
+begin txn=s ro bound=exact_staleness:10s save=s
+query txn=s:
+  SELECT CURRENT_TIMESTAMP() = @s, CURRENT_TIMESTAMP() > @s
+params:
+  @s TIMESTAMP = "$s"
+expect:
+  columns: BOOL, BOOL
+  [false,true]
+expect@spanner:
+  same
+
+case ddl_default_backfill_between_commits
+insert T cols=K,C:
+  [1, "spanner.commit_timestamp()"]
+ddl:
+  ALTER TABLE T ADD COLUMN E TIMESTAMP DEFAULT (CURRENT_TIMESTAMP())
+insert T cols=K,C:
+  [2, "spanner.commit_timestamp()"]
+query:
+  SELECT K, E IS NULL, E > (SELECT C FROM T WHERE K = 1), E < (SELECT C FROM T WHERE K = 2) FROM T ORDER BY K
+expect:
+  columns: K INT64, BOOL, BOOL, BOOL
+  ["1",false,true,true]
+  ["2",false,true,true]
+expect@spanner:
+  same

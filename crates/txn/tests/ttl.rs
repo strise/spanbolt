@@ -63,6 +63,7 @@ fn db_commit(db: &Database, ms: &[Mutation]) {
         mutations: ms,
         dml_ops: 0,
         drawn: &[],
+        dml_now: &[],
         marks: Default::default(),
     })
     .expect("commit");

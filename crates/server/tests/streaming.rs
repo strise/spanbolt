@@ -323,7 +323,7 @@ mod sql {
         }
     }
 
-    async fn run(env: &Env, req: pb::ExecuteSqlRequest) -> Vec<pb::PartialResultSet> {
+    pub(super) async fn run(env: &Env, req: pb::ExecuteSqlRequest) -> Vec<pb::PartialResultSet> {
         let mut stream = env
             .spanner()
             .execute_streaming_sql(req)
@@ -555,4 +555,177 @@ async fn streamed_data_frames_are_at_most_16_kib() {
         frames >= total / (16 << 10),
         "{frames} frames for {total} bytes"
     );
+}
+
+/// Change stream reads (`READ_<stream>`) stream records in real time and stop when the client
+/// goes away (#278).
+#[cfg(feature = "googlesql")]
+mod change_stream {
+    use std::collections::HashMap;
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    const CS_DB: &str = "projects/p/instances/inst/databases/csdb";
+
+    fn list(v: &Value) -> &[Value] {
+        match &v.kind {
+            Some(Kind::ListValue(l)) => &l.values,
+            other => panic!("not a list: {other:?}"),
+        }
+    }
+
+    fn null() -> Value {
+        Value {
+            kind: Some(Kind::NullValue(0)),
+        }
+    }
+
+    fn ty(code: pb::TypeCode) -> pb::Type {
+        pb::Type {
+            code: code as i32,
+            ..Default::default()
+        }
+    }
+
+    fn read(session: &str, start: &str, token: Option<&str>) -> pb::ExecuteSqlRequest {
+        let mut fields = std::collections::BTreeMap::new();
+        fields.insert("s".to_string(), s(start));
+        fields.insert("t".to_string(), token.map_or_else(null, s));
+        pb::ExecuteSqlRequest {
+            session: session.into(),
+            sql: "SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => NULL, \
+                  partition_token => @t, heartbeat_milliseconds => 300000)"
+                .into(),
+            params: Some(prost_types::Struct { fields }),
+            param_types: HashMap::from([
+                ("s".to_string(), ty(pb::TypeCode::Timestamp)),
+                ("t".to_string(), ty(pb::TypeCode::String)),
+            ]),
+            ..Default::default()
+        }
+    }
+
+    /// The (data, heartbeat, child partitions) arrays of a ChangeRecord value.
+    fn record(v: &Value) -> [&[Value]; 3] {
+        let r = list(&list(v)[0]);
+        [list(&r[0]), list(&r[1]), list(&r[2])]
+    }
+
+    async fn insert(env: &Env, session: &str, k: i64) {
+        env.spanner()
+            .commit(pb::CommitRequest {
+                session: session.into(),
+                transaction: Some(pb::commit_request::Transaction::SingleUseTransaction(
+                    pb::TransactionOptions {
+                        mode: Some(pb::transaction_options::Mode::ReadWrite(Default::default())),
+                        ..Default::default()
+                    },
+                )),
+                mutations: vec![pb::Mutation {
+                    operation: Some(pb::mutation::Operation::Insert(pb::mutation::Write {
+                        table: "T".into(),
+                        columns: vec!["Id".into()],
+                        values: vec![ListValue {
+                            values: vec![s(&k.to_string())],
+                        }],
+                    })),
+                }],
+                ..Default::default()
+            })
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    #[tokio::test]
+    async fn live_read_sees_commits_promptly_and_stops_when_dropped() {
+        let env = setup().await;
+        DatabaseAdminClient::new(env.channel.clone())
+            .create_database(da::CreateDatabaseRequest {
+                parent: "projects/p/instances/inst".into(),
+                create_statement: "CREATE DATABASE `csdb`".into(),
+                extra_statements: vec![
+                    "CREATE TABLE T (Id INT64 NOT NULL) PRIMARY KEY (Id)".into(),
+                    "CREATE CHANGE STREAM cs FOR ALL".into(),
+                ],
+                ..Default::default()
+            })
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let session = env
+            .spanner()
+            .create_session(pb::CreateSessionRequest {
+                database: CS_DB.into(),
+                session: None,
+            })
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .into_inner()
+            .name;
+        let now = env
+            .spanner()
+            .execute_sql(pb::ExecuteSqlRequest {
+                session: session.clone(),
+                sql: "SELECT FORMAT_TIMESTAMP('%Y-%m-%dT%H:%M:%E6SZ', CURRENT_TIMESTAMP(), 'UTC')"
+                    .into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let start = text(&now.into_inner().rows[0].values[0]);
+
+        // The initial query returns the stream's partitions.
+        let parts = super::sql::run(&env, read(&session, &start, None)).await;
+        let tokens: Vec<String> = parts
+            .iter()
+            .flat_map(|p| p.values.iter())
+            .map(|v| {
+                let [_, _, children] = record(v);
+                let child = list(&children[0]);
+                text(&list(&list(&child[2])[0])[0])
+            })
+            .collect();
+        assert_eq!(tokens.len(), 2, "{parts:?}");
+
+        // Production puts the data in the second partition.
+        let mut stream = env
+            .spanner()
+            .execute_streaming_sql(read(&session, &start, Some(&tokens[1])))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .into_inner();
+        let first = stream.next().await.and_then(Result::ok);
+        assert!(first.is_some_and(|p| p.metadata.is_some()));
+        assert_eq!(spanbolt_sql::change_stream::live_reads(), 1);
+
+        let committed = Instant::now();
+        insert(&env, &session, 7).await;
+        let data = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let p = stream
+                    .next()
+                    .await
+                    .and_then(Result::ok)
+                    .unwrap_or_else(|| panic!("stream ended"));
+                if let Some(v) = p.values.first() {
+                    return record(v)[0].len();
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("no record within 2 s of the commit"));
+        assert_eq!(data, 1);
+        assert!(committed.elapsed() < Duration::from_secs(1));
+
+        // The client goes away: the read stops.
+        drop(stream);
+        let dropped = Instant::now();
+        while spanbolt_sql::change_stream::live_reads() > 0 {
+            assert!(
+                dropped.elapsed() < Duration::from_secs(1),
+                "the read still runs 1 s after the client went away"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
 }

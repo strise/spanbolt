@@ -2473,6 +2473,7 @@ impl<'c> Planner<'c> {
     /// second column to its result schema (`patches/spanner_pg.patch`): the 1-based ordinal.
     fn tvf_scan(&mut self, t: &ResolvedTvfScanProto, outer: &Scope) -> Result<Planned> {
         let name = t.tvf.as_ref().and_then(|f| f.name.as_deref()).unwrap_or("");
+        crate::change_stream::check_nested(self.cat, t)?;
         let arg = match t.argument_list.as_slice() {
             [arg] if name == "pg.jsonb_array_elements" => arg.expr.as_ref(),
             _ => None,

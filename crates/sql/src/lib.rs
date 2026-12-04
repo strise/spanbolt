@@ -7,6 +7,7 @@ mod agg_variance;
 mod analyze;
 mod cast;
 pub mod catalog;
+pub mod change_stream;
 mod dml;
 mod engine;
 mod exec;

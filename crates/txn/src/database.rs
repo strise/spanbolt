@@ -240,17 +240,27 @@ impl Database {
             ts,
             state: Arc::new(state),
         });
-        Database::with_created(clock, version.clone(), version)
+        Database::with_created(clock, version.clone(), version, ts)
     }
 
     /// A database whose only version is `version` (snapshot load), created empty just before it.
     pub fn at_version(clock: Arc<Clock>, version: Arc<Version>) -> Database {
         let created = empty_at(&version, version.ts);
-        Database::with_created(clock, version, created)
+        // The change log isn't saved: it starts now.
+        let loaded = clock.now().max(version.ts);
+        Database::with_created(clock, version, created, loaded)
     }
 
-    fn with_created(clock: Arc<Clock>, version: Arc<Version>, created: Arc<Version>) -> Database {
+    /// `changes_since`: when the change log starts (see [`ChangeLog::since`]).
+    fn with_created(
+        clock: Arc<Clock>,
+        version: Arc<Version>,
+        created: Arc<Version>,
+        changes_since: Timestamp,
+    ) -> Database {
         clock.observe(version.ts);
+        let mut changes = ChangeLog::new(DEFAULT_CHANGE_LOG_BYTES);
+        changes.start_at(changes_since);
         Database {
             clock,
             latest: ArcSwap::new(version.clone()),
@@ -261,19 +271,28 @@ impl Database {
             abort_next: AtomicU32::new(0),
             dropped: AtomicBool::new(false),
             sequences: Arc::new(Sequences::new()),
-            changes: RwLock::new(ChangeLog::new(DEFAULT_CHANGE_LOG_BYTES)),
+            changes: RwLock::new(changes),
         }
     }
 
     /// Sets the byte budget of the change log (`--change-stream-memory-mb`).
     pub fn with_change_log_budget(self, bytes: usize) -> Database {
-        *self.changes.write() = ChangeLog::new(bytes);
+        self.changes.write().set_budget(bytes);
         self
     }
 
     /// The data changes kept for change stream reads.
     pub fn changes(&self) -> &RwLock<ChangeLog> {
         &self.changes
+    }
+
+    /// A timestamp no later commit of this database will be at or before: every commit with a
+    /// timestamp up to it is already in [`Database::changes`]. Commits take their timestamp and
+    /// record their changes under the commit lock, so once it is held no commit is in between,
+    /// and the strong read timestamp it returns is below every later commit's.
+    pub fn change_horizon(&self) -> Timestamp {
+        let _guard = self.commit.lock();
+        self.clock.read_ts()
     }
 
     /// The database's sequence counters.
@@ -306,7 +325,8 @@ impl Database {
     pub fn clone_database(&self) -> Database {
         let latest = self.latest();
         let created = empty_at(&latest, self.clock.now().max(latest.ts));
-        Database::with_created(self.clock.clone(), latest, created)
+        let since = created.ts;
+        Database::with_created(self.clock.clone(), latest, created, since)
             .with_sequences(self.sequences.copy())
             .with_change_log_budget(self.changes.read().budget())
     }
@@ -547,6 +567,7 @@ impl Database {
                 .with_schema_drawing(schema, self.clock.now(), Some(&self.draws()))?;
         self.follow_schema(&latest.state, &state);
         let ts = self.clock.next_commit_ts();
+        self.follow_streams(&latest.state, &state, ts);
         self.publish(&mut log, ts, state, WriteLog::Schema { ddl: None });
         Ok(ts)
     }
@@ -564,6 +585,7 @@ impl Database {
         let (mut state, ddl) = f(&latest.state)?;
         self.follow_schema(&latest.state, &state);
         let ts = self.clock.next_commit_ts();
+        self.follow_streams(&latest.state, &state, ts);
         Arc::make_mut(&mut state.schema).ddl_timestamp = Some(ts.as_micros());
         let ddl = (!ddl.is_empty()).then(|| Arc::from(ddl));
         self.publish(&mut log, ts, state, WriteLog::Schema { ddl });
@@ -575,6 +597,15 @@ impl Database {
         if !Arc::ptr_eq(&before.schema, &after.schema) {
             self.sequences
                 .schema_changed(&before.schema, &after.schema, !after.prod_messages);
+        }
+    }
+
+    /// Notes when a schema change at `ts` created or dropped change streams.
+    fn follow_streams(&self, before: &DbState, after: &DbState, ts: Timestamp) {
+        if !Arc::ptr_eq(&before.schema, &after.schema) {
+            self.changes
+                .write()
+                .streams_changed(&before.schema, &after.schema, ts);
         }
     }
 

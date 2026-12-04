@@ -77,7 +77,7 @@ pub fn statement(
             {
                 return Err(se);
             }
-            let e = unsupported(cat, sequence_signature(cat, text, &params, e));
+            let e = sequence_signature(cat, text, &params, e);
             return Err(if cat.emulator_compat {
                 e
             } else {
@@ -198,28 +198,6 @@ fn sequence_signature(cat: &SqlCatalog, sql: &str, params: &str, e: Error) -> Er
     Error::invalid_argument(format!(
         "No matching signature for function SPANNER:{name}\n Argument types: {types}\n Signature: {name}(SEQUENCE)\n Argument 1: expected SEQUENCE, found {first}{at}"
     ))
-}
-
-/// Spanner SQL the catalog doesn't register, so the analyser reports it as missing: UNIMPLEMENTED
-/// instead of the analyser's INVALID_ARGUMENT, because it is valid on Spanner.
-fn unsupported(cat: &SqlCatalog, e: Error) -> Error {
-    if e.code != Code::InvalidArgument {
-        return e;
-    }
-    // A change stream's READ_<stream> table-valued function.
-    if let Some(rest) = e.message.strip_prefix("Table-valued function not found: ")
-        && let Some(tvf) = rest.split([' ', ';']).next()
-        && tvf
-            .get(..5)
-            .is_some_and(|p| p.eq_ignore_ascii_case("READ_"))
-        && let stream = &tvf[5..]
-        && cat.schema.opaque.iter().any(|o| {
-            o.kind.eq_ignore_ascii_case("CHANGE STREAM") && o.name.eq_ignore_ascii_case(stream)
-        })
-    {
-        return crate::types::unimplemented("Reading a change stream");
-    }
-    e
 }
 
 /// Analyses a stored view's query. Its sequence calls may name the sequence with a string (a

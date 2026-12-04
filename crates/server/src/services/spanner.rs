@@ -616,10 +616,11 @@ impl SpannerService {
         let resume = ResumeToken::decode(&req.resume_token)?;
         let resolved = self.resolve_resumed(&session, req.transaction.as_ref(), resume)?;
         let emu = self.emu.clone();
-        stream::spawn(move |emit| {
+        stream::spawn(move |emit, closed| {
             let mut w = PartialWriter::new(emit)
                 .begun(resolved.begun)
-                .resume(resume, resolved.read_ts);
+                .resume(resume, resolved.read_ts)
+                .watch(closed);
             let stats =
                 emu.sql
                     .execute_sql_into(&session.db, sql_txn(&resolved.reader), &req, &mut w)?;
@@ -640,7 +641,7 @@ impl SpannerService {
         let compat = self.emu.emulator_compat;
         let view = read_view(&resolved.reader, &req, compat)?;
         let precommit_token = read_precommit(&self.emu, &session, &resolved, &req);
-        stream::spawn(move |emit| {
+        stream::spawn(move |emit, _| {
             let mut w = PartialWriter::new(emit)
                 .begun(resolved.begun)
                 .resume(resume, resolved.read_ts);

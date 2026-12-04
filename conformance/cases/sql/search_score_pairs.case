@@ -1,6 +1,8 @@
 # SCORE when the document holds a query bigram more than once, or the query repeats a term (#361):
 # every arrangement of alpha, beta and gamma up to eight words, so the adjacency part of prod's
 # score can be fitted against term frequency, bigram frequency and position.
+# One case, so one database: emulator 1.5.59 crashes when eight of these databases (search index
+# over the same rows) are created and queried at once.
 tags: sql search
 schema:
   CREATE TABLE P (
@@ -53,7 +55,7 @@ insert P cols=Id,Body:
   [41, "alpha alpha alpha alpha alpha alpha alpha alpha"]
   [42, "alpha beta alpha beta alpha beta alpha beta"]
 
-case pairs_alpha_beta
+case pairs
 query:
   SELECT Id, SCORE(Body_Tokens, 'alpha beta') AS s FROM P WHERE SEARCH(Body_Tokens, 'alpha beta') ORDER BY Id
 expect:
@@ -122,8 +124,6 @@ expect@spanner:
   ["39",3.669611930847168]
   ["40",5.440784454345703]
   ["42",5.811778545379639]
-
-case pairs_beta_alpha
 query:
   SELECT Id, SCORE(Body_Tokens, 'beta alpha') AS s FROM P WHERE SEARCH(Body_Tokens, 'beta alpha') ORDER BY Id
 expect:
@@ -192,8 +192,6 @@ expect@spanner:
   ["39",2.9443299770355225]
   ["40",5.027374267578125]
   ["42",5.574248313903809]
-
-case pairs_alpha_alpha
 query:
   SELECT Id, SCORE(Body_Tokens, 'alpha alpha') AS s FROM P WHERE SEARCH(Body_Tokens, 'alpha alpha') ORDER BY Id
 expect:
@@ -284,8 +282,6 @@ expect@spanner:
   ["40",3.991462469100952]
   ["41",7.419060230255127]
   ["42",4.527019023895264]
-
-case pairs_alpha_alpha_alpha
 query:
   SELECT Id, SCORE(Body_Tokens, 'alpha alpha alpha') AS s FROM P WHERE SEARCH(Body_Tokens, 'alpha alpha alpha') ORDER BY Id
 expect:
@@ -376,8 +372,6 @@ expect@spanner:
   ["40",6.088798999786377]
   ["41",12.10601806640625]
   ["42",6.919457912445068]
-
-case pairs_alpha_beta_alpha
 query:
   SELECT Id, SCORE(Body_Tokens, 'alpha beta alpha') AS s FROM P WHERE SEARCH(Body_Tokens, 'alpha beta alpha') ORDER BY Id
 expect:
@@ -446,8 +440,6 @@ expect@spanner:
   ["39",5.006049633026123]
   ["40",8.381678581237793]
   ["42",9.330766677856445]
-
-case pairs_alpha_alpha_beta
 query:
   SELECT Id, SCORE(Body_Tokens, 'alpha alpha beta') AS s FROM P WHERE SEARCH(Body_Tokens, 'alpha alpha beta') ORDER BY Id
 expect:
@@ -516,8 +508,6 @@ expect@spanner:
   ["39",5.006049633026123]
   ["40",7.5874176025390625]
   ["42",8.247917175292969]
-
-case pairs_alpha_beta_gamma
 query:
   SELECT Id, SCORE(Body_Tokens, 'alpha beta gamma') AS s FROM P WHERE SEARCH(Body_Tokens, 'alpha beta gamma') ORDER BY Id
 expect:
@@ -540,8 +530,6 @@ expect@spanner:
   ["37",5.615734100341797]
   ["38",5.756000995635986]
   ["39",6.0328874588012695]
-
-case pairs_phrase_alpha_beta
 query:
   SELECT Id, SCORE(Body_Tokens, '"alpha beta"') AS s FROM P WHERE SEARCH(Body_Tokens, '"alpha beta"') ORDER BY Id
 expect:
@@ -608,8 +596,6 @@ expect@spanner:
   ["39",3.669611930847168]
   ["40",5.440784454345703]
   ["42",5.811778545379639]
-
-case pairs_alpha_beta_beta
 query:
   SELECT Id, SCORE(Body_Tokens, 'alpha beta beta') AS s FROM P WHERE SEARCH(Body_Tokens, 'alpha beta beta') ORDER BY Id
 expect:
@@ -678,8 +664,6 @@ expect@spanner:
   ["39",6.0328874588012695]
   ["40",8.308694839477539]
   ["42",8.247917175292969]
-
-case pairs_alpha_or_beta_and_gamma
 query:
   SELECT Id, SCORE(Body_Tokens, '(alpha OR beta) gamma') AS s FROM P WHERE SEARCH(Body_Tokens, '(alpha OR beta) gamma') ORDER BY Id
 expect:
@@ -695,8 +679,6 @@ expect@spanner:
   ["37",5.006049633026123]
   ["38",5.006049633026123]
   ["39",5.282936096191406]
-
-case pairs_alpha_x
 query:
   SELECT Id, SCORE(Body_Tokens, 'alpha x') AS s FROM P WHERE SEARCH(Body_Tokens, 'alpha x') ORDER BY Id
 expect:
@@ -725,8 +707,6 @@ expect@spanner:
   ["28",3.2661805152893066]
   ["29",2.9443299770355225]
   ["31",2.9443299770355225]
-
-case pairs_x_alpha_alpha
 query:
   SELECT Id, SCORE(Body_Tokens, 'x alpha alpha') AS s FROM P WHERE SEARCH(Body_Tokens, 'x alpha alpha') ORDER BY Id
 expect:

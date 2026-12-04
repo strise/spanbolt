@@ -1,12 +1,1 @@
-{"name":"sql/search_score_pairs/pairs_alpha_alpha","status":"pass"}
-{"name":"sql/search_score_pairs/pairs_alpha_alpha_alpha","status":"pass"}
-{"name":"sql/search_score_pairs/pairs_alpha_alpha_beta","status":"pass"}
-{"name":"sql/search_score_pairs/pairs_alpha_beta","status":"pass"}
-{"name":"sql/search_score_pairs/pairs_alpha_beta_alpha","status":"pass"}
-{"name":"sql/search_score_pairs/pairs_alpha_beta_beta","status":"pass"}
-{"name":"sql/search_score_pairs/pairs_alpha_beta_gamma","status":"pass"}
-{"name":"sql/search_score_pairs/pairs_alpha_or_beta_and_gamma","status":"pass"}
-{"name":"sql/search_score_pairs/pairs_alpha_x","status":"pass"}
-{"name":"sql/search_score_pairs/pairs_beta_alpha","status":"pass"}
-{"name":"sql/search_score_pairs/pairs_phrase_alpha_beta","status":"pass"}
-{"name":"sql/search_score_pairs/pairs_x_alpha_alpha","status":"pass"}
+{"name":"sql/search_score_pairs/pairs","status":"pass"}

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use prost_types::value::Kind;
-use spanbolt_ddl::{DELIVER_TIME_COLUMN, Dialect, PG_DELIVER_TIME_COLUMN, Schema};
+use spanbolt_ddl::{Dialect, PG_DELIVER_TIME_COLUMN, Schema};
 use spanbolt_proto::spanner as pb;
 use spanbolt_sql::{Engine, Options, Txn};
 use spanbolt_storage::pg::PgDdl;
@@ -12,9 +12,7 @@ use spanbolt_storage::{Code, DbState, Error};
 use spanbolt_txn::{Clock, Database, ReadOnlyTxn, ReadWriteTxn};
 
 /// `CREATE TABLE a (k bigint PRIMARY KEY, v text); CREATE QUEUE q (id bigint PRIMARY KEY,
-/// payload bytea NOT NULL); CREATE TABLE b (k bigint PRIMARY KEY)`. The queue is applied as its
-/// GoogleSQL statement with its DeliverTime renamed `deliver_time`, as a PostgreSQL CREATE QUEUE
-/// leaves it.
+/// payload bytea NOT NULL); CREATE TABLE b (k bigint PRIMARY KEY)`.
 fn database() -> Arc<Database> {
     spanbolt_storage::pg::set_pg_ddl(Some(Arc::new(spanbolt_sql::pg_ddl::PgDdl)));
     spanbolt_storage::expr::set_expr_evaluator(Some(Arc::new(
@@ -34,17 +32,15 @@ fn database() -> Arc<Database> {
         &mut schema,
         "CREATE TABLE a (k bigint NOT NULL, v varchar, PRIMARY KEY (k))",
     );
-    let st = spanbolt_ddl::parse_statement(
-        "CREATE QUEUE q (id INT64 NOT NULL, payload BYTES(MAX) NOT NULL) PRIMARY KEY (id)",
-    )
-    .expect("queue parses");
-    schema.apply(&st).expect("queue applies");
-    let q = schema.tables.get_mut("q").expect("queue");
-    let last = q.columns.last_mut().expect("deliver time");
-    assert_eq!(last.name, DELIVER_TIME_COLUMN);
-    last.name = PG_DELIVER_TIME_COLUMN.to_string();
-    PgDdl::after_apply(&spanbolt_sql::pg_ddl::PgDdl, &mut schema, &st);
-    PgDdl::after_batch(&spanbolt_sql::pg_ddl::PgDdl, &mut schema);
+    pg(
+        &mut schema,
+        "CREATE QUEUE q (id bigint NOT NULL, payload bytea NOT NULL, PRIMARY KEY (id))",
+    );
+    let q = schema.tables.get("q").expect("queue");
+    assert_eq!(
+        q.columns.last().expect("deliver time").name,
+        PG_DELIVER_TIME_COLUMN
+    );
     pg(
         &mut schema,
         "CREATE TABLE b (k bigint NOT NULL, PRIMARY KEY (k))",

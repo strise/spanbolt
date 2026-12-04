@@ -1,5 +1,5 @@
-# INSERT ... ON CONFLICT DO NOTHING. DO UPDATE is UNIMPLEMENTED in spanbolt, and so are inserts
-# where two rows share a unique index key: which one Cloud Spanner keeps follows no rule we found.
+# INSERT ... ON CONFLICT DO NOTHING and DO UPDATE. Which row DO NOTHING keeps when rows of one
+# statement share a unique index key: dml_on_conflict_duplicates.case.
 # Neither Spanner nor the emulator takes a null-filtered unique index as the conflict target (N).
 tags: sql dml
 schema:
@@ -440,3 +440,235 @@ expect:
   ["3","u3"]
 expect@spanner:
   same
+
+case do_update_existing_and_new
+dml:
+  INSERT INTO T (K, V) VALUES (1, 'new'), (3, 'three') ON CONFLICT (K) DO UPDATE SET V = excluded.V THEN RETURN K, V
+expect:
+  count: 2
+  columns: K INT64, V STRING
+  ["3","three"]
+  ["1","new"]
+expect@spanner:
+  same
+query:
+  SELECT K, V FROM T ORDER BY K
+expect:
+  columns: K INT64, V STRING
+  ["1","new"]
+  ["2","two"]
+  ["3","three"]
+expect@spanner:
+  same
+
+case do_update_where
+dml:
+  INSERT INTO T (K, V) VALUES (1, 'a'), (2, 'b') ON CONFLICT (K) DO UPDATE SET V = CONCAT(T.V, excluded.V) WHERE T.K = 2
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT K, V FROM T ORDER BY K
+expect:
+  columns: K INT64, V STRING
+  ["1","one"]
+  ["2","twob"]
+expect@spanner:
+  same
+
+case do_update_where_none_then_return
+dml:
+  INSERT INTO T (K, V) VALUES (1, 'a') ON CONFLICT (K) DO UPDATE SET V = excluded.V WHERE T.K < 0 THEN RETURN K, V
+expect:
+  count: 0
+expect@spanner:
+  count: 0
+  columns: K INT64, V STRING
+
+case do_update_unique_target
+dml:
+  INSERT INTO U1 (K, U) VALUES (5, 'u1'), (6, 'u6') ON CONFLICT (U) DO UPDATE SET U = CONCAT(excluded.U, 'x') THEN RETURN K, U
+expect:
+  count: 2
+  columns: K INT64, U STRING
+  ["6","u6"]
+  ["1","u1x"]
+expect@spanner:
+  same
+query:
+  SELECT K, U FROM U1 ORDER BY K
+expect:
+  columns: K INT64, U STRING
+  ["1","u1x"]
+  ["2","u2"]
+  ["6","u6"]
+expect@spanner:
+  same
+
+case do_update_unique_constraint
+dml:
+  INSERT INTO U1 (K, U) VALUES (5, 'u2') ON CONFLICT ON UNIQUE CONSTRAINT U1ByU DO UPDATE SET U = 'z'
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT K, U FROM U1 ORDER BY K
+expect:
+  columns: K INT64, U STRING
+  ["1","u1"]
+  ["2","z"]
+expect@spanner:
+  same
+
+case do_update_unique_target_duplicate_rows
+dml:
+  INSERT INTO U1 (K, U) VALUES (5, 'u1'), (6, 'u1') ON CONFLICT (U) DO UPDATE SET U = 'z'
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot affect a row second time for key: {String("u1")}
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Cannot affect a row second time for key (u1)
+
+case do_update_unique_target_null
+dml:
+  INSERT INTO U1 (K) VALUES (5) ON CONFLICT (U) DO UPDATE SET U = 'z'
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT K, U FROM U1 ORDER BY K
+expect:
+  columns: K INT64, U STRING
+  ["1","u1"]
+  ["2","u2"]
+  ["5",null]
+expect@spanner:
+  same
+
+case do_update_duplicate_rows
+dml:
+  INSERT INTO C (A, B, V) VALUES ('a', 1, 'x'), ('a', 1, 'y') ON CONFLICT (A, B) DO UPDATE SET V = excluded.V
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot affect a row second time for key: {String("a"), Int64(1)}
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Cannot affect a row second time for key (a, 1)
+
+case do_update_duplicate_string_key
+dml:
+  INSERT INTO C (A, B, V) VALUES ("it's", 1, "x"), ("it's", 1, "y") ON CONFLICT (A, B) DO UPDATE SET V = excluded.V
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot affect a row second time for key: {String("it's"), Int64(1)}
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Cannot affect a row second time for key (it's, 1)
+
+case do_update_set_key
+dml:
+  INSERT INTO T (K, V) VALUES (1, 'a') ON CONFLICT (K) DO UPDATE SET K = excluded.K, V = excluded.V
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot modify a primary key column with UPDATE
+expect@spanner:
+  count: 1
+
+case do_update_set_key_other_value
+dml:
+  INSERT INTO T (K, V) VALUES (1, 'a') ON CONFLICT (K) DO UPDATE SET K = excluded.K, V = 'z'
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot modify a primary key column with UPDATE
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Key column K cannot be updated.
+
+case do_update_set_key_reordered
+dml:
+  INSERT INTO T (K, V) VALUES (1, 'a'), (5, 'e') ON CONFLICT (K) DO UPDATE SET V = excluded.V, K = excluded.K THEN RETURN K, V
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot modify a primary key column with UPDATE
+expect@spanner:
+  count: 2
+  columns: K INT64, V STRING
+  ["5","e"]
+  ["1","a"]
+query:
+  SELECT K, V FROM T ORDER BY K
+expect:
+  columns: K INT64, V STRING
+  ["1","one"]
+  ["2","two"]
+expect@spanner:
+  columns: K INT64, V STRING
+  ["1","a"]
+  ["2","two"]
+  ["5","e"]
+
+case do_update_set_key_duplicate_rows
+dml:
+  INSERT INTO T (K, V) VALUES (1, 'a'), (1, 'b') ON CONFLICT (K) DO UPDATE SET K = excluded.K, V = excluded.V
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot affect a row second time for key: {Int64(1)}
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Cannot affect a row second time for key (1)
+
+case do_update_null_filtered_target
+dml:
+  INSERT INTO N (K, U) VALUES (5, 'u1') ON CONFLICT (U) DO UPDATE SET U = 'z'
+expect:
+  error: UNIMPLEMENTED
+  message: Null filtered index as conflict target is not supported: NByU
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: ON CONFLICT clause with null filtering index as conflict target is not supported. Index: NByU
+
+case do_update_no_target
+dml:
+  INSERT INTO T (K, V) VALUES (1, 'a') ON CONFLICT DO UPDATE SET V = excluded.V
+expect:
+  error: INVALID_ARGUMENT
+  message: ON CONFLICT DO UPDATE requires a constraint inference or unique constraint name [at 1:38]
+expect@spanner:
+  same
+
+case do_update_select
+dml:
+  INSERT INTO T (K, V) (SELECT K + 1, U FROM U1) ON CONFLICT (K) DO UPDATE SET V = excluded.V THEN RETURN K, V
+expect:
+  count: 2
+  columns: K INT64, V STRING
+  ["3","u2"]
+  ["2","u1"]
+expect@spanner:
+  same
+
+case then_return_pending_commit_timestamp_update
+dml:
+  UPDATE T SET V = 'x' WHERE K = 1 THEN RETURN PENDING_COMMIT_TIMESTAMP()
+expect:
+  count: 1
+  columns: TIMESTAMP
+  ["0001-01-01T00:00:00Z"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The PENDING_COMMIT_TIMESTAMP() function may only be used as a value for INSERT or UPDATE of an appropriately typed column. It cannot be used in SELECT, or as the input to any other scalar expression.
+
+case then_return_pending_commit_timestamp_insert
+dml:
+  INSERT INTO T (K, V) VALUES (9, 'x') THEN RETURN K, PENDING_COMMIT_TIMESTAMP() AS ts
+expect:
+  count: 1
+  columns: K INT64, ts TIMESTAMP
+  ["9","0001-01-01T00:00:00Z"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The PENDING_COMMIT_TIMESTAMP() function may only be used as a value for INSERT or UPDATE of an appropriately typed column. It cannot be used in SELECT, or as the input to any other scalar expression.

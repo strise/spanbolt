@@ -524,6 +524,12 @@ fn mutation(cat: &Catalog, m: &pb::Mutation, prod_messages: bool) -> Result<Muta
     let write = |kind, w: &pb::mutation::Write| {
         // Production's PG.NUMERIC parser runs before the value decodes.
         if let Some(e) = prod_messages
+            .then(|| convert::prod_hidden_column_error(cat, w))
+            .flatten()
+        {
+            return Err(e);
+        }
+        if let Some(e) = prod_messages
             .then(|| convert::prod_pg_numeric_error(cat, w))
             .flatten()
         {

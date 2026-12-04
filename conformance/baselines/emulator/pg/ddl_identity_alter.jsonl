@@ -1,0 +1,14 @@
+{"name":"pg/ddl_identity_alter/missing_column","status":"pass"}
+{"name":"pg/ddl_identity_alter/missing_table","status":"pass"}
+{"name":"pg/ddl_identity_alter/not_an_identity_column","status":"pass"}
+{"name":"pg/ddl_identity_alter/not_an_identity_column_restart","status":"pass"}
+{"name":"pg/ddl_identity_alter/restart_counter","status":"pass"}
+{"name":"pg/ddl_identity_alter/restart_counter_keeps_skip_range","status":"pass"}
+{"name":"pg/ddl_identity_alter/restart_counter_negative","status":"pass"}
+{"name":"pg/ddl_identity_alter/restart_counter_then_insert","status":"pass"}
+{"name":"pg/ddl_identity_alter/restart_counter_zero","status":"pass"}
+{"name":"pg/ddl_identity_alter/set_no_skip_range","status":"pass"}
+{"name":"pg/ddl_identity_alter/set_skip_range","status":"pass"}
+{"name":"pg/ddl_identity_alter/several_in_one_batch","status":"pass"}
+{"name":"pg/ddl_identity_alter/skip_range_min_above_max","status":"pass"}
+{"name":"pg/ddl_identity_alter/skip_range_negative","status":"pass"}

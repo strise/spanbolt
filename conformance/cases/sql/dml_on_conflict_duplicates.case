@@ -1,0 +1,356 @@
+# INSERT ... ON CONFLICT DO NOTHING where rows of one statement share a key in a unique index: which
+# row each oracle keeps, by VALUES order and by key order, with and without a conflict target.
+tags: sql dml
+schema:
+  CREATE TABLE U1 (
+    K INT64 NOT NULL,
+    U STRING(MAX),
+  ) PRIMARY KEY (K);
+  CREATE UNIQUE INDEX U1ByU ON U1(U);
+  CREATE TABLE M (
+    K INT64 NOT NULL,
+    A STRING(MAX),
+    B STRING(MAX),
+  ) PRIMARY KEY (K);
+  CREATE UNIQUE INDEX MByA ON M(A);
+  CREATE UNIQUE INDEX MByB ON M(B)
+insert U1 cols=K,U:
+  [1, "u1"]
+  [2, "u2"]
+insert M cols=K,A,B:
+  [1, "a1", "b1"]
+
+case target_first_in_key_order
+dml:
+  INSERT INTO U1 (K, U) VALUES (5, 'x'), (6, 'x') ON CONFLICT (U) DO NOTHING
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT K, U FROM U1 ORDER BY K
+expect:
+  columns: K INT64, U STRING
+  ["1","u1"]
+  ["2","u2"]
+  ["5","x"]
+expect@spanner:
+  same
+
+case target_last_in_key_order
+dml:
+  INSERT INTO U1 (K, U) VALUES (6, 'x'), (5, 'x') ON CONFLICT (U) DO NOTHING
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT K, U FROM U1 ORDER BY K
+expect:
+  columns: K INT64, U STRING
+  ["1","u1"]
+  ["2","u2"]
+  ["6","x"]
+expect@spanner:
+  same
+
+case target_three_rows
+dml:
+  INSERT INTO U1 (K, U) VALUES (7, 'x'), (5, 'x'), (6, 'x') ON CONFLICT (U) DO NOTHING
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT K, U FROM U1 ORDER BY K
+expect:
+  columns: K INT64, U STRING
+  ["1","u1"]
+  ["2","u2"]
+  ["7","x"]
+expect@spanner:
+  same
+
+case target_then_return
+dml:
+  INSERT INTO U1 (K, U) VALUES (6, 'x'), (5, 'x') ON CONFLICT (U) DO NOTHING THEN RETURN K, U
+expect:
+  count: 1
+  columns: K INT64, U STRING
+  ["6","x"]
+expect@spanner:
+  same
+
+case target_null_keys
+dml:
+  INSERT INTO U1 (K, U) VALUES (6, NULL), (5, NULL) ON CONFLICT (U) DO NOTHING
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT K, U FROM U1 ORDER BY K
+expect:
+  columns: K INT64, U STRING
+  ["1","u1"]
+  ["2","u2"]
+  ["6",null]
+expect@spanner:
+  same
+
+case target_shares_key_with_existing
+dml:
+  INSERT INTO U1 (K, U) VALUES (6, 'u1'), (5, 'u1') ON CONFLICT (U) DO NOTHING
+expect:
+  count: 0
+expect@spanner:
+  same
+query:
+  SELECT K, U FROM U1 ORDER BY K
+expect:
+  columns: K INT64, U STRING
+  ["1","u1"]
+  ["2","u2"]
+expect@spanner:
+  same
+
+case target_select_descending
+dml:
+  INSERT INTO U1 (K, U) (SELECT K + 10, 'x' FROM U1 ORDER BY K DESC) ON CONFLICT (U) DO NOTHING
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT K, U FROM U1 ORDER BY K
+expect:
+  columns: K INT64, U STRING
+  ["1","u1"]
+  ["2","u2"]
+  ["12","x"]
+expect@spanner:
+  same
+
+case key_target_shared_unique_key
+dml:
+  INSERT INTO U1 (K, U) VALUES (6, 'x'), (5, 'x') ON CONFLICT (K) DO NOTHING
+expect:
+  error: ALREADY_EXISTS
+  message: UNIQUE violation on index U1ByU, duplicate key: {String("x")} in this transaction.
+expect@spanner:
+  error: ALREADY_EXISTS
+  message: UNIQUE violation on index U1ByU. Row [6] in table U1 duplicates key [x] created in this transaction.
+query:
+  SELECT K, U FROM U1 ORDER BY K
+expect:
+  columns: K INT64, U STRING
+  ["1","u1"]
+  ["2","u2"]
+expect@spanner:
+  same
+
+case no_target_first_in_key_order
+dml:
+  INSERT INTO U1 (K, U) VALUES (5, 'x'), (6, 'x') ON CONFLICT DO NOTHING
+expect:
+  error: UNIMPLEMENTED
+  message: ON CONFLICT clause with empty conflict target in INSERT statement is not supported in Emulator
+expect@spanner:
+  count: 1
+query:
+  SELECT K, U FROM U1 ORDER BY K
+expect:
+  columns: K INT64, U STRING
+  ["1","u1"]
+  ["2","u2"]
+expect@spanner:
+  columns: K INT64, U STRING
+  ["1","u1"]
+  ["2","u2"]
+  ["5","x"]
+
+case no_target_last_in_key_order
+dml:
+  INSERT INTO U1 (K, U) VALUES (6, 'x'), (5, 'x') ON CONFLICT DO NOTHING
+expect:
+  error: UNIMPLEMENTED
+  message: ON CONFLICT clause with empty conflict target in INSERT statement is not supported in Emulator
+expect@spanner:
+  count: 1
+query:
+  SELECT K, U FROM U1 ORDER BY K
+expect:
+  columns: K INT64, U STRING
+  ["1","u1"]
+  ["2","u2"]
+expect@spanner:
+  columns: K INT64, U STRING
+  ["1","u1"]
+  ["2","u2"]
+  ["5","x"]
+
+case no_target_then_return
+dml:
+  INSERT INTO U1 (K, U) VALUES (6, 'x'), (5, 'x') ON CONFLICT DO NOTHING THEN RETURN K, U
+expect:
+  error: UNIMPLEMENTED
+  message: ON CONFLICT clause with empty conflict target in INSERT statement is not supported in Emulator
+expect@spanner:
+  count: 1
+  columns: K INT64, U STRING
+  ["5","x"]
+
+case no_target_skipped_row_first
+dml:
+  INSERT INTO U1 (K, U) VALUES (1, 'x'), (3, 'x') ON CONFLICT DO NOTHING
+expect:
+  error: UNIMPLEMENTED
+  message: ON CONFLICT clause with empty conflict target in INSERT statement is not supported in Emulator
+expect@spanner:
+  count: 0
+query:
+  SELECT K, U FROM U1 ORDER BY K
+expect:
+  columns: K INT64, U STRING
+  ["1","u1"]
+  ["2","u2"]
+expect@spanner:
+  same
+
+case no_target_skipped_row_last
+dml:
+  INSERT INTO U1 (K, U) VALUES (3, 'x'), (1, 'x') ON CONFLICT DO NOTHING
+expect:
+  error: UNIMPLEMENTED
+  message: ON CONFLICT clause with empty conflict target in INSERT statement is not supported in Emulator
+expect@spanner:
+  count: 0
+query:
+  SELECT K, U FROM U1 ORDER BY K
+expect:
+  columns: K INT64, U STRING
+  ["1","u1"]
+  ["2","u2"]
+expect@spanner:
+  same
+
+case no_target_skipped_row_on_index
+dml:
+  INSERT INTO U1 (K, U) VALUES (3, 'u1'), (4, 'x'), (5, 'x') ON CONFLICT DO NOTHING
+expect:
+  error: UNIMPLEMENTED
+  message: ON CONFLICT clause with empty conflict target in INSERT statement is not supported in Emulator
+expect@spanner:
+  count: 1
+query:
+  SELECT K, U FROM U1 ORDER BY K
+expect:
+  columns: K INT64, U STRING
+  ["1","u1"]
+  ["2","u2"]
+expect@spanner:
+  columns: K INT64, U STRING
+  ["1","u1"]
+  ["2","u2"]
+  ["4","x"]
+
+case no_target_two_indexes_chain
+dml:
+  INSERT INTO M (K, A, B) VALUES (5, 'a', 'b'), (6, 'a', 'c'), (7, 'd', 'c') ON CONFLICT DO NOTHING
+expect:
+  error: UNIMPLEMENTED
+  message: ON CONFLICT clause with empty conflict target in INSERT statement is not supported in Emulator
+expect@spanner:
+  count: 2
+query:
+  SELECT K, A, B FROM M ORDER BY K
+expect:
+  columns: K INT64, A STRING, B STRING
+  ["1","a1","b1"]
+expect@spanner:
+  columns: K INT64, A STRING, B STRING
+  ["1","a1","b1"]
+  ["5","a","b"]
+  ["7","d","c"]
+
+case no_target_two_indexes_chain_reversed
+dml:
+  INSERT INTO M (K, A, B) VALUES (7, 'd', 'c'), (6, 'a', 'c'), (5, 'a', 'b') ON CONFLICT DO NOTHING
+expect:
+  error: UNIMPLEMENTED
+  message: ON CONFLICT clause with empty conflict target in INSERT statement is not supported in Emulator
+expect@spanner:
+  count: 2
+query:
+  SELECT K, A, B FROM M ORDER BY K
+expect:
+  columns: K INT64, A STRING, B STRING
+  ["1","a1","b1"]
+expect@spanner:
+  columns: K INT64, A STRING, B STRING
+  ["1","a1","b1"]
+  ["5","a","b"]
+  ["7","d","c"]
+
+case target_a_shares_b
+dml:
+  INSERT INTO M (K, A, B) VALUES (5, 'a', 'b'), (6, 'c', 'b') ON CONFLICT (A) DO NOTHING
+expect:
+  error: ALREADY_EXISTS
+  message: UNIQUE violation on index MByB, duplicate key: {String("b")} in this transaction.
+expect@spanner:
+  error: ALREADY_EXISTS
+  message: UNIQUE violation on index MByB. Row [6] in table M duplicates key [b] created in this transaction.
+query:
+  SELECT K, A, B FROM M ORDER BY K
+expect:
+  columns: K INT64, A STRING, B STRING
+  ["1","a1","b1"]
+expect@spanner:
+  same
+
+case insert_shared_key_reversed
+dml:
+  INSERT INTO U1 (K, U) VALUES (6, 'x'), (5, 'x')
+expect:
+  error: ALREADY_EXISTS
+  message: UNIQUE violation on index U1ByU, duplicate key: {String("x")} in this transaction.
+expect@spanner:
+  error: ALREADY_EXISTS
+  message: UNIQUE violation on index U1ByU. Row [6] in table U1 duplicates key [x] created in this transaction.
+
+case batch_shared_key
+batch:
+  INSERT INTO U1 (K, U) VALUES (5, 'x');
+  INSERT INTO U1 (K, U) VALUES (6, 'x');
+expect:
+  counts: [1]
+  error: ALREADY_EXISTS
+  message: UNIQUE violation on index U1ByU, duplicate key: {String("x")} in this transaction.
+expect@spanner:
+  counts: [1]
+  error: ALREADY_EXISTS
+  message: Unique index violation on index U1ByU at index key [x,5]. It conflicts with row [5] in table U1.
+
+case batch_shared_key_reversed
+batch:
+  INSERT INTO U1 (K, U) VALUES (6, 'x');
+  INSERT INTO U1 (K, U) VALUES (5, 'x');
+expect:
+  counts: [1]
+  error: ALREADY_EXISTS
+  message: UNIQUE violation on index U1ByU, duplicate key: {String("x")} in this transaction.
+expect@spanner:
+  counts: [1]
+  error: ALREADY_EXISTS
+  message: Unique index violation on index U1ByU at index key [x,6]. It conflicts with row [6] in table U1.
+
+case insert_three_rows_share_key
+dml:
+  INSERT INTO U1 (K, U) VALUES (7, 'x'), (5, 'x'), (6, 'x')
+expect:
+  error: ALREADY_EXISTS
+  message: UNIQUE violation on index U1ByU, duplicate key: {String("x")} in this transaction.
+expect@spanner:
+  error: ALREADY_EXISTS
+  message: UNIQUE violation on index U1ByU. Row [6] in table U1 duplicates key [x] created in this transaction.

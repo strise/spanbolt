@@ -41,6 +41,20 @@ pub trait ExprEvaluator: Send + Sync {
         Ok(())
     }
 
+    /// The type of the expression index key `expr` (GoogleSQL text) of the index `index` on
+    /// `table`, checked as Cloud Spanner (or, under `--emulator-compat`, the emulator) checks it
+    /// when `CREATE INDEX` declares it. `written` is the key as the statement wrote it.
+    fn expression_index_type(
+        &self,
+        _expr: &str,
+        _table: &TableMeta,
+        _index: &str,
+        _written: &str,
+        _schema: &spanbolt_ddl::Schema,
+    ) -> Result<ColumnType> {
+        Err(no_evaluator("Expression index keys"))
+    }
+
     /// Whether the generated column expression `expr` of `table` can yield different values for
     /// the same row: it calls a function such as `CURRENT_TIMESTAMP()`, directly or through
     /// another generated column it reads.

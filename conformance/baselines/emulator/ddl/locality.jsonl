@@ -18,7 +18,7 @@
 {"name":"ddl/locality/create_plain","status":"pass"}
 {"name":"ddl/locality/create_with_options","status":"pass"}
 {"name":"ddl/locality/drop","status":"pass"}
-{"name":"ddl/locality/drop_after_reference_removed","status":"fail","detail":"line 351:\n  status: expected INTERNAL, got OK"}
+{"name":"ddl/locality/drop_after_reference_removed","status":"pass"}
 {"name":"ddl/locality/drop_if_exists_missing","status":"pass"}
 {"name":"ddl/locality/drop_missing","status":"pass"}
 {"name":"ddl/locality/drop_referenced_by_column","status":"pass"}

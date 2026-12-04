@@ -242,6 +242,23 @@ fn information_schema(cat: &SqlCatalog, it: &InfoTable) -> Result<Vec<Named>> {
     match it.name.as_str() {
         "tables" => tables(cat, &mut out),
         "columns" => columns(cat, &mut out),
+        // A table's options: its locality group.
+        "table_options" => {
+            for t in schema.tables.values() {
+                let Some(g) = &t.locality_group else {
+                    continue;
+                };
+                let (sch, name) = split(&t.name);
+                out.push(named([
+                    ("table_catalog", db()),
+                    ("table_schema", s(sch)),
+                    ("table_name", s(name)),
+                    ("option_name", s("locality_group")),
+                    ("option_type", s("character varying")),
+                    ("option_value", s(g)),
+                ]));
+            }
+        }
         "schemata" => {
             let mut names = vec!["public", "information_schema", "spanner_sys", "pg_catalog"];
             names.extend(schema.schemas.values().map(String::as_str));
@@ -418,6 +435,9 @@ fn information_schema(cat: &SqlCatalog, it: &InfoTable) -> Result<Vec<Named>> {
             for t in schema.tables.values() {
                 let (sch, name) = split(&t.name);
                 for c in &t.columns {
+                    if !compat && c.is_expression_index_key() {
+                        continue;
+                    }
                     let Some((expr, _)) = c.generated.as_ref().and_then(|g| g.expr()) else {
                         continue;
                     };
@@ -708,6 +728,10 @@ fn columns(cat: &SqlCatalog, out: &mut Vec<Named>) {
 fn table_columns(cat: &SqlCatalog, t: &Table, out: &mut Vec<Named>) {
     let (sch, name) = split(&t.name);
     for (pos, c) in t.columns.iter().enumerate() {
+        // Cloud Spanner doesn't list the hidden column of an expression index key.
+        if !cat.emulator_compat && c.is_expression_index_key() {
+            continue;
+        }
         let num = crate::pg_oids::column_number(&cat.schema, cat.emulator_compat, t, &c.name);
         let pos = num.map_or(pos, |n| n as usize - 1);
         let mut r = column_base(sch, name, &c.name, pos);
@@ -754,6 +778,17 @@ fn table_columns(cat: &SqlCatalog, t: &Table, out: &mut Vec<Named>) {
             set(&mut r, "identity_generation", s("BY DEFAULT"));
             if c.generated.as_ref().is_some_and(|g| g.identity_has_kind()) {
                 set(&mut r, "identity_kind", s("BIT_REVERSED_POSITIVE_SEQUENCE"));
+            }
+            if let Some(spanbolt_ddl::Generated::Identity { options }) = &c.generated {
+                let id = crate::pg_ddl::identity_definition(options.as_deref());
+                let text = |n: Option<i64>| n.map_or(Value::Null, |n| s(&n.to_string()));
+                set(
+                    &mut r,
+                    "identity_start_with_counter",
+                    text(id.start_with_counter),
+                );
+                set(&mut r, "identity_skip_range_min", text(id.skip_range_min));
+                set(&mut r, "identity_skip_range_max", text(id.skip_range_max));
             }
         }
         out.push(r);

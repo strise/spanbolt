@@ -168,7 +168,8 @@ archive="$outdir/$stem.tar.gz"
 # Sorted entries, fixed owner and mtime, no macOS metadata: repackaging the same files gives the
 # same archive.
 find "$stage" -exec touch -t 202001010000 {} +
-if tar --version 2>/dev/null | grep -q bsdtar; then owner=(--uid 0 --gid 0); else owner=(--owner 0 --group 0 --numeric-owner); fi
+# Not grep -q: it exits at the match, tar dies of SIGPIPE and pipefail sends bsdtar down the GNU branch.
+if tar --version 2>/dev/null | grep bsdtar >/dev/null; then owner=(--uid 0 --gid 0); else owner=(--owner 0 --group 0 --numeric-owner); fi
 (cd "$stage" && find . -type f | LC_ALL=C sort | sed 's|^\./||' > ../list \
   && COPYFILE_DISABLE=1 tar -cf - "${owner[@]}" -T ../list) | gzip -9n > "$archive"
 sum=$(sha256 "$archive" | cut -d' ' -f1)

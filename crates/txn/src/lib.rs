@@ -1,9 +1,11 @@
 //! Transactions: optimistic concurrency (first committer wins), MVCC versions and the clock.
 
+mod changes;
 mod clock;
 mod database;
 mod transaction;
 
+pub use changes::{ChangeLog, CommitChanges, DEFAULT_CHANGE_LOG_BYTES, RowChange};
 pub use clock::Clock;
 pub use database::{CommitInput, CommitOutcome, Database, ReadSet, TimestampBound, Version};
 pub use transaction::{OpenReadOnlyTxn, ReadOnlyTxn, ReadView, ReadWriteTxn};

@@ -233,9 +233,50 @@ impl IndexMeta {
     }
 }
 
+/// What the schema's change streams track, for capturing changes at commit. A schema without
+/// change streams has none, and its commits capture nothing.
+#[derive(Debug, Clone)]
+pub struct ChangeTracking {
+    /// By table id: whether any change stream tracks the table (some of its columns or all).
+    pub tables: Vec<bool>,
+    /// The longest `retention_period` of the streams: how long changes are kept.
+    pub retention: std::time::Duration,
+}
+
+impl ChangeTracking {
+    pub fn tracks(&self, t: TableId) -> bool {
+        self.tables.get(t).copied().unwrap_or(false)
+    }
+
+    fn build(schema: &Schema, tables: &[TableMeta]) -> Option<ChangeTracking> {
+        let streams = schema.change_streams();
+        if streams.is_empty() {
+            return None;
+        }
+        let tracked: Vec<bool> = tables
+            .iter()
+            .map(|t| {
+                streams
+                    .iter()
+                    .any(|cs| cs.tracked_columns(&t.name).is_some())
+            })
+            .collect();
+        Some(ChangeTracking {
+            tables: tracked,
+            retention: streams
+                .iter()
+                .map(|cs| cs.retention())
+                .max()
+                .unwrap_or_default(),
+        })
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Catalog {
     pub tables: Vec<TableMeta>,
+    /// What change streams track; `None` without change streams.
+    pub change_tracking: Option<Arc<ChangeTracking>>,
     pub indexes: Vec<IndexMeta>,
     pub foreign_keys: Vec<FkMeta>,
     table_ids: HashMap<String, TableId>,
@@ -477,6 +518,7 @@ impl Catalog {
                 cat.add_foreign_key(&t.name, fk)?;
             }
         }
+        cat.change_tracking = ChangeTracking::build(schema, &cat.tables).map(Arc::new);
         Ok(cat)
     }
 

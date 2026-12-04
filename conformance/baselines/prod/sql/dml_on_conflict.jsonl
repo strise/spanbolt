@@ -13,16 +13,34 @@
 {"name":"sql/dml_on_conflict/do_nothing_sees_buffered_insert","status":"pass"}
 {"name":"sql/dml_on_conflict/do_nothing_select","status":"pass"}
 {"name":"sql/dml_on_conflict/do_nothing_then_return","status":"pass"}
-{"name":"sql/dml_on_conflict/do_update_unimplemented","status":"unimplemented","detail":"line 274: UNIMPLEMENTED: INSERT ... ON CONFLICT DO UPDATE is not supported by spanbolt yet."}
+{"name":"sql/dml_on_conflict/do_update_duplicate_rows","status":"pass"}
+{"name":"sql/dml_on_conflict/do_update_duplicate_string_key","status":"pass"}
+{"name":"sql/dml_on_conflict/do_update_existing_and_new","status":"pass"}
+{"name":"sql/dml_on_conflict/do_update_no_target","status":"pass"}
+{"name":"sql/dml_on_conflict/do_update_null_filtered_target","status":"pass"}
+{"name":"sql/dml_on_conflict/do_update_select","status":"pass"}
+{"name":"sql/dml_on_conflict/do_update_set_key","status":"pass"}
+{"name":"sql/dml_on_conflict/do_update_set_key_duplicate_rows","status":"pass"}
+{"name":"sql/dml_on_conflict/do_update_set_key_other_value","status":"pass"}
+{"name":"sql/dml_on_conflict/do_update_set_key_reordered","status":"pass"}
+{"name":"sql/dml_on_conflict/do_update_unimplemented","status":"pass"}
+{"name":"sql/dml_on_conflict/do_update_unique_constraint","status":"pass"}
+{"name":"sql/dml_on_conflict/do_update_unique_target","status":"pass"}
+{"name":"sql/dml_on_conflict/do_update_unique_target_duplicate_rows","status":"pass"}
+{"name":"sql/dml_on_conflict/do_update_unique_target_null","status":"pass"}
+{"name":"sql/dml_on_conflict/do_update_where","status":"pass"}
+{"name":"sql/dml_on_conflict/do_update_where_none_then_return","status":"pass"}
 {"name":"sql/dml_on_conflict/null_filtered_constraint","status":"pass"}
 {"name":"sql/dml_on_conflict/null_filtered_key_target","status":"pass"}
 {"name":"sql/dml_on_conflict/null_filtered_no_target","status":"pass"}
 {"name":"sql/dml_on_conflict/null_filtered_target","status":"pass"}
+{"name":"sql/dml_on_conflict/then_return_pending_commit_timestamp_insert","status":"pass"}
+{"name":"sql/dml_on_conflict/then_return_pending_commit_timestamp_update","status":"pass"}
 {"name":"sql/dml_on_conflict/unique_constraint","status":"pass"}
 {"name":"sql/dml_on_conflict/unique_existing_null_key","status":"pass"}
 {"name":"sql/dml_on_conflict/unique_no_target","status":"pass"}
-{"name":"sql/dml_on_conflict/unique_shared_key_in_statement","status":"unimplemented","detail":"line 373: UNIMPLEMENTED: ON CONFLICT DO NOTHING with two rows that have the same key in unique index U1ByU is not supported by spanbolt yet."}
-{"name":"sql/dml_on_conflict/unique_shared_key_with_skipped_row","status":"unimplemented","detail":"line 390: UNIMPLEMENTED: ON CONFLICT DO NOTHING with two rows that have the same key in unique index U1ByU is not supported by spanbolt yet."}
-{"name":"sql/dml_on_conflict/unique_shared_null_key_in_statement","status":"unimplemented","detail":"line 381: UNIMPLEMENTED: ON CONFLICT DO NOTHING with two rows that have the same key in unique index U1ByU is not supported by spanbolt yet."}
+{"name":"sql/dml_on_conflict/unique_shared_key_in_statement","status":"pass"}
+{"name":"sql/dml_on_conflict/unique_shared_key_with_skipped_row","status":"pass"}
+{"name":"sql/dml_on_conflict/unique_shared_null_key_in_statement","status":"pass"}
 {"name":"sql/dml_on_conflict/unique_target","status":"pass"}
 {"name":"sql/dml_on_conflict/unique_violation_key_target","status":"pass"}

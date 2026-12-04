@@ -325,13 +325,15 @@ fn queue_point_key(
     })
 }
 
-/// A Send as an insert into its queue: the key, the payload and the deliver time, by default the
-/// server's time when the Send arrives. Cloud Spanner (`prod`) replaces a deliver time in the past
+/// A Send as an insert into its queue: the key, the payload and the deliver time, by default
+/// `now`, the server's clock when the Send arrives (before the commit timestamp, as both oracles
+/// have it). Cloud Spanner (`prod`) replaces a deliver time in the past
 /// with that time; the emulator keeps it. `prod` also words errors as
 /// Cloud Spanner does: payload errors name the request's struct field.
 pub fn send(
     cat: &spanbolt_storage::Catalog,
     s: &pb::mutation::Send,
+    now: Timestamp,
     prod: bool,
 ) -> spanbolt_storage::Result<spanbolt_storage::Mutation> {
     use prost_types::value::Kind;
@@ -378,8 +380,6 @@ pub fn send(
     row.push(spanbolt_storage::wire::decode(payload, payload_ty)?);
     let mut columns = tm.pk.clone();
     columns.push(payload_col);
-    // Both read the server's clock when the Send arrives, not the commit timestamp.
-    let now = Timestamp::system_now();
     let deliver_time = match &s.deliver_time {
         Some(dt) => {
             let ts = Timestamp::from_proto(dt)

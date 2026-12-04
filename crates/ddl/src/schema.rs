@@ -709,6 +709,10 @@ pub struct Schema {
     /// The database's instance, `projects/<p>/instances/<i>`, when the server knows it: Cloud
     /// Spanner's errors name it. Set by whoever applies DDL; not printed or kept in snapshots.
     pub instance: Option<String>,
+    /// `--emulator-compat`: how many placements existed when the DDL batch being applied
+    /// started. The emulator registers placement names only then, so the placements a batch
+    /// creates don't clash with names later in that batch. Set by whoever applies DDL.
+    pub batch_placements: Option<usize>,
 }
 
 /// The oids of a PostgreSQL database's schema objects, assigned as DDL applies (by the SQL engine,

@@ -91,6 +91,12 @@ pub fn apply_ddl(
     schema.instance = database
         .rsplit_once("/databases/")
         .map(|(instance, _)| instance.to_string());
+    // The emulator finds a placement's name clash when the next batch starts.
+    if !state.prod_messages && !statements.is_empty() {
+        schema
+            .check_placement_clashes()
+            .map_err(|e| DdlFailure::Schema(0, to_status(e.into())))?;
+    }
     // With rows, each statement's schema and checks, for the data phase.
     let mut steps: Vec<(Schema, Vec<DataCheck>)> = Vec::new();
     for (i, sql) in statements.iter().enumerate() {
@@ -99,11 +105,13 @@ pub fn apply_ddl(
         if has_rows {
             let mut step = schema.clone();
             step.instance = None;
+            step.batch_placements = None;
             steps.push((step, checks));
         }
     }
-    // Only applying DDL needs it; the stored schema stays independent of where it lives.
+    // Only applying DDL needs these; the stored schema stays independent of where it lives.
     schema.instance = None;
+    schema.batch_placements = None;
     if schema.dialect == Dialect::PostgreSql
         && let Ok(pg) = spanbolt_storage::pg::pg_ddl()
     {

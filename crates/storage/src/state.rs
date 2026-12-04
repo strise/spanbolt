@@ -1481,9 +1481,10 @@ impl Writer {
                 if *ignore_not_found {
                     return Ok(());
                 }
-                // The emulator prints the key as its debug string, Cloud Spanner in parentheses.
+                // The emulator prints the key as its debug string, Cloud Spanner in parentheses
+                // with its parts separated by bare commas.
                 let printed = if self.state.prod_messages {
-                    prod_check_key(key, ", ")
+                    prod_check_key(key, ",")
                 } else {
                     let types: Vec<&ColumnType> =
                         tm.pk.iter().map(|&c| &tm.columns[c].ty).collect();

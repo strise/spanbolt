@@ -709,6 +709,10 @@ pub(crate) fn layout_rows(cat: &SqlCatalog, table: &str) -> Result<Vec<Row>> {
         }
         "COLUMN_OPTIONS" => {
             for t in schema.tables.values() {
+                // Cloud Spanner lists no options of a queue's columns; the emulator does.
+                if t.is_queue() && !compat {
+                    continue;
+                }
                 let (sch, name) = split(&t.name);
                 for c in &t.columns {
                     // Production lists every column's locality group: its own, or inherited

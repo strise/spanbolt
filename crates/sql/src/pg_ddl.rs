@@ -2110,15 +2110,6 @@ fn dump(schema: &Schema, form: Form) -> Vec<Pb> {
             out.push(Pb::CreateChangeStream(cs));
         }
     }
-    // The emulator prints its locality groups last, by name alone.
-    if form == Form::Emulator {
-        out.extend(
-            schema
-                .locality_groups
-                .iter()
-                .map(|g| dump_locality_group(g, false)),
-        );
-    }
     let name = schema.database_name.as_deref().unwrap_or_default();
     match form {
         Form::Emulator if !schema.last_options.is_empty() => {
@@ -2147,6 +2138,15 @@ fn dump(schema: &Schema, form: Form) -> Vec<Pb> {
             }
         }
         _ => {}
+    }
+    // The emulator prints its locality groups last (after its ALTER DATABASE), by name alone.
+    if form == Form::Emulator {
+        out.extend(
+            schema
+                .locality_groups
+                .iter()
+                .map(|g| dump_locality_group(g, false)),
+        );
     }
     // The emulator's dump leaves placements out. A snapshot keeps them last: under the
     // emulator's rules one whose name another object took fails every later statement.
@@ -2222,10 +2222,7 @@ pub fn get_ddl(schema: &Schema, emulator_compat: bool, database_id: &str) -> Res
         })
         .collect();
     let mut stmts = Vec::new();
-    let mut groups: Vec<&LocalityGroup> = schema.locality_groups.iter().collect();
-    groups.sort_by(|a, b| a.name.cmp(&b.name));
-    stmts.extend(groups.into_iter().map(|g| dump_locality_group(g, true)));
-    // Placements by name, `instance_partition` first, before the schemas.
+    // Placements by name, `instance_partition` first, then locality groups, before the schemas.
     let mut placements: Vec<&Placement> = schema.placements.iter().collect();
     placements.sort_by(|a, b| a.name.cmp(&b.name));
     stmts.extend(placements.into_iter().map(|p| {
@@ -2235,6 +2232,9 @@ pub fn get_ddl(schema: &Schema, emulator_compat: bool, database_id: &str) -> Res
             .sort_by_key(|o| o.option_name() != "instance_partition");
         Pb::CreatePlacement(d)
     }));
+    let mut groups: Vec<&LocalityGroup> = schema.locality_groups.iter().collect();
+    groups.sort_by(|a, b| a.name.cmp(&b.name));
+    stmts.extend(groups.into_iter().map(|g| dump_locality_group(g, true)));
     for key in schema.production_order(ObjectKind::Schema) {
         if let Some(name) = schema.schemas.get(key) {
             stmts.push(Pb::CreateSchema(pb::CreateSchema {

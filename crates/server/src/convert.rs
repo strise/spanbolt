@@ -325,9 +325,9 @@ fn queue_point_key(
     })
 }
 
-/// A Send as an insert into its queue: the key, the payload and, when given, the deliver time
-/// (else the write's time, DeliverTime's default). Cloud Spanner (`prod`) replaces a deliver time
-/// in the past with the time of the write; the emulator keeps it. `prod` also words errors as
+/// A Send as an insert into its queue: the key, the payload and the deliver time, by default the
+/// server's time when the Send arrives. Cloud Spanner (`prod`) replaces a deliver time in the past
+/// with that time; the emulator keeps it. `prod` also words errors as
 /// Cloud Spanner does: payload errors name the request's struct field.
 pub fn send(
     cat: &spanbolt_storage::Catalog,
@@ -378,14 +378,18 @@ pub fn send(
     row.push(spanbolt_storage::wire::decode(payload, payload_ty)?);
     let mut columns = tm.pk.clone();
     columns.push(payload_col);
-    if let Some(dt) = &s.deliver_time {
-        let ts = Timestamp::from_proto(dt)
-            .ok_or_else(|| Error::invalid_argument("Invalid deliver_time."))?;
-        if !(prod && ts < Timestamp::system_now()) {
-            columns.push(tm.columns.len() - 1);
-            row.push(Value::Timestamp(ts));
+    // Both read the server's clock when the Send arrives, not the commit timestamp.
+    let now = Timestamp::system_now();
+    let deliver_time = match &s.deliver_time {
+        Some(dt) => {
+            let ts = Timestamp::from_proto(dt)
+                .ok_or_else(|| Error::invalid_argument("Invalid deliver_time."))?;
+            if prod && ts < now { now } else { ts }
         }
-    }
+        None => now,
+    };
+    columns.push(tm.columns.len() - 1);
+    row.push(Value::Timestamp(deliver_time));
     Ok(spanbolt_storage::Mutation::Write {
         kind: spanbolt_storage::WriteKind::Insert,
         table: t,

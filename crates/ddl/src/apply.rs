@@ -931,7 +931,7 @@ impl Schema {
     }
 
     fn check_new_name(&self, name: &str, compat: bool) -> R<()> {
-        if self.name_taken(name) {
+        if self.name_taken(name) && !(compat && self.placed_in_this_batch(name)) {
             return Err(self.dup(name, compat));
         }
         if let Some((schema, _)) = name.rsplit_once('.')
@@ -3180,9 +3180,6 @@ impl Schema {
     }
 
     fn apply_inner(&mut self, stmt: &Statement, compat: bool) -> R<()> {
-        if compat {
-            self.check_placement_clashes()?;
-        }
         self.check_locality_refs(stmt, compat)?;
         if compat {
             emulator_unset_locality_group(stmt)?;
@@ -3528,6 +3525,21 @@ impl Schema {
                     };
                 };
                 let name = self.tables[&k].name.clone();
+                // The emulator words it as for a table and names the first view created over
+                // the queue; Cloud Spanner names them all.
+                if let Some(first) = self.views_using(&name).first() {
+                    return Err(pre(if compat {
+                        format!(
+                            "Cannot drop table `{name}` on which there are dependent views: {}.",
+                            first.name
+                        )
+                    } else {
+                        format!(
+                            "Cannot drop QUEUE `{name}` on which there are dependent views: {}.",
+                            self.dependent_views(&name)
+                        )
+                    }));
+                }
                 self.tables.remove(&k);
                 self.drop_order(ObjectKind::Table, &k);
                 self.grants.retain(
@@ -3927,9 +3939,24 @@ impl Schema {
         Ok(())
     }
 
-    /// The emulator doesn't check a new placement's name against other objects, and then fails
-    /// every later statement with the clash.
-    fn check_placement_clashes(&self) -> R<()> {
+    /// Whether `name` is only taken by a placement the current batch created (see
+    /// [`Schema::batch_placements`]).
+    fn placed_in_this_batch(&self, name: &str) -> bool {
+        let Some(start) = self.batch_placements else {
+            return false;
+        };
+        self.taken_spelling_besides_placements(name).is_none()
+            && self.placements[start.min(self.placements.len())..]
+                .iter()
+                .any(|p| p.name.eq_ignore_ascii_case(name))
+    }
+
+    /// The emulator doesn't check a new placement's name against other objects. It registers
+    /// every name again when a DDL batch starts, so each later batch fails with the clash: call
+    /// this before a batch's first statement (`--emulator-compat` only). It also marks where the
+    /// batch's own placements start.
+    pub fn check_placement_clashes(&mut self) -> Result<(), DdlError> {
+        self.batch_placements = Some(self.placements.len());
         for p in &self.placements {
             if self.taken_spelling_besides_placements(&p.name).is_some() {
                 return Err(dup(&p.name));

@@ -134,6 +134,8 @@ void AddSpannerFunctions(googlesql::SimpleCatalog* catalog,
 
   catalog->AddOwnedFunction(
       Scalar("pending_commit_timestamp", {FunctionSignature{ts, {}, nullptr}}));
+  catalog->AddOwnedFunction(Scalar("get_table_column_identity_state",
+                                   {FunctionSignature{i64, {str}, nullptr}}));
   catalog->AddOwnedFunction(Scalar(
       "bit_reverse",
       {FunctionSignature{i64, {{i64, Req("value", false)}, {b, Req("preserve_sign", false)}}, nullptr}}));

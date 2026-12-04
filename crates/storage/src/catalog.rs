@@ -81,6 +81,9 @@ pub struct TableMeta {
     /// In a PostgreSQL database: its schema expressions are spanner_pg's GoogleSQL translation,
     /// which calls `pg.*` functions.
     pub postgresql: bool,
+    /// The database's `default_time_zone`, which its schema expressions read; None when unset
+    /// (America/Los_Angeles).
+    pub time_zone: Option<Arc<str>>,
 }
 
 impl TableMeta {
@@ -420,6 +423,7 @@ impl Catalog {
                 inputs,
                 proto_bundle: bundle.clone().filter(|_| computed),
                 postgresql: schema.dialect == spanbolt_ddl::Dialect::PostgreSql,
+                time_zone: schema.default_time_zone().map(Arc::from),
             });
         }
         for t in schema.tables.values() {

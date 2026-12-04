@@ -1,0 +1,69 @@
+# The database's default_time_zone in TIMESTAMP literals, casts and the time zone dependent
+# functions (#244). It can only be set before the database has tables, so most cases have none.
+
+case default_is_los_angeles
+query:
+  SELECT TIMESTAMP '2024-03-10 01:02:03' AS lit, CAST('2024-03-10 01:02:03' AS TIMESTAMP) AS cast_lit, TIMESTAMP '2024-03-10' AS date_only, TIMESTAMP '2024-03-10 01:02:03+00' AS with_offset
+expect:
+  columns: lit TIMESTAMP, cast_lit TIMESTAMP, date_only TIMESTAMP, with_offset TIMESTAMP
+  ["2024-03-10T09:02:03Z","2024-03-10T09:02:03Z","2024-03-10T08:00:00Z","2024-03-10T01:02:03Z"]
+expect@spanner:
+  same
+
+case literals
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (default_time_zone = 'Asia/Tokyo')
+query:
+  SELECT TIMESTAMP '2024-03-10 01:02:03' AS lit, CAST('2024-03-10 01:02:03' AS TIMESTAMP) AS cast_lit, TIMESTAMP '2024-03-10' AS date_only, TIMESTAMP '2024-03-10 01:02:03+00' AS with_offset
+expect:
+  columns: lit TIMESTAMP, cast_lit TIMESTAMP, date_only TIMESTAMP, with_offset TIMESTAMP
+  ["2024-03-09T16:02:03Z","2024-03-09T16:02:03Z","2024-03-09T15:00:00Z","2024-03-10T01:02:03Z"]
+expect@spanner:
+  same
+
+case runtime_casts
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (default_time_zone = 'Asia/Tokyo')
+query:
+  SELECT CAST(@s AS TIMESTAMP) AS from_param, CAST(DATE '2024-03-10' AS TIMESTAMP) AS from_date, TIMESTAMP(DATE '2024-03-10') AS timestamp_fn, CAST(TIMESTAMP '2024-03-09T20:00:00Z' AS STRING) AS to_string, CAST(TIMESTAMP '2024-03-09T20:00:00Z' AS DATE) AS to_date
+params:
+  @s STRING = "2024-03-10 01:02:03"
+expect:
+  columns: from_param TIMESTAMP, from_date TIMESTAMP, timestamp_fn TIMESTAMP, to_string STRING, to_date DATE
+  ["2024-03-09T16:02:03Z","2024-03-09T15:00:00Z","2024-03-09T15:00:00Z","2024-03-10 05:00:00+09","2024-03-10"]
+expect@spanner:
+  same
+
+case functions
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (default_time_zone = 'Asia/Tokyo')
+query:
+  SELECT EXTRACT(HOUR FROM TIMESTAMP '2024-03-10T09:30:15Z') AS hour, FORMAT_TIMESTAMP('%F %H:%M %Z', TIMESTAMP '2024-03-10T09:30:15Z') AS formatted, TIMESTAMP_TRUNC(TIMESTAMP '2024-03-10T09:30:15Z', DAY) AS trunc, DATE(TIMESTAMP '2024-03-09T20:00:00Z') AS date_of, PARSE_TIMESTAMP('%F %H:%M', '2024-03-10 09:00') AS parsed
+expect:
+  columns: hour INT64, formatted STRING, trunc TIMESTAMP, date_of DATE, parsed TIMESTAMP
+  ["18","2024-03-10 18:30 UTC+9","2024-03-09T15:00:00Z","2024-03-10","2024-03-10T00:00:00Z"]
+expect@spanner:
+  same
+
+case schema_literals
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (default_time_zone = 'Asia/Tokyo')
+ddl:
+  CREATE TABLE T (
+    K INT64,
+    D TIMESTAMP DEFAULT (TIMESTAMP '2024-03-10 01:02:03'),
+    G TIMESTAMP AS (TIMESTAMP '2024-03-10 01:02:03') STORED,
+  ) PRIMARY KEY (K)
+dml:
+  INSERT INTO T (K) VALUES (1)
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT D, G FROM T
+expect:
+  columns: D TIMESTAMP, G TIMESTAMP
+  ["2024-03-09T16:02:03Z","2024-03-09T16:02:03Z"]
+expect@spanner:
+  same

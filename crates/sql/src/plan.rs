@@ -2782,10 +2782,11 @@ impl<'c> Planner<'c> {
                     }));
                 }
                 let production = !self.opts.emulator_compat;
+                let tz = crate::time::database_tz(&self.cat.schema);
                 // Validate the cast pair at plan time where possible.
                 Arc::new(move |cx: &Cx, env: &Env| {
                     let v = x(cx, env)?;
-                    match crate::cast::cast(&v, &from, &to) {
+                    match crate::cast::cast_in(&v, &from, &to, tz) {
                         Ok(r) => Ok(r),
                         Err(e) if safe && e.code != Code::Unimplemented => Ok(Value::Null),
                         Err(e) if production => {

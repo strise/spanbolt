@@ -1068,6 +1068,24 @@ int32_t gsql_catalog_add_property_graph(gsql_catalog* catalog,
   return static_cast<int32_t>(status.code());
 }
 
+int32_t gsql_catalog_set_time_zone(gsql_catalog* catalog, const char* name,
+                                   size_t name_len, gsql_buf* error) {
+  std::string zone_name(name, name_len);
+  absl::TimeZone zone;
+  absl::Status status;
+  if (absl::LoadTimeZone(zone_name, &zone)) {
+    catalog->options.set_default_time_zone(zone);
+  } else {
+    status = absl::InvalidArgumentError(
+        absl::StrCat("unknown time zone ", zone_name));
+  }
+  if (error != nullptr) {
+    *error = status.ok() ? gsql_buf{nullptr, 0}
+                         : CopyBytes(std::string(status.message()));
+  }
+  return static_cast<int32_t>(status.code());
+}
+
 gsql_result gsql_analyze_ddl(const gsql_catalog* catalog, const char* sql,
                              size_t sql_len) {
   absl::StatusOr<std::string> result;

@@ -213,6 +213,18 @@ spanbolt doesn't take the emulator's flags. What each one maps to:
 production disagree and we have recorded both (error messages, full-text search details,
 INFORMATION_SCHEMA views). Use it if your tests assert on the emulator's exact answers.
 
+Two places where it can't match every last digit:
+
+- SIN, COS, TAN, ASIN, ACOS, ATAN and ATAN2 come from glibc's libm in the emulator, which is an ulp
+  off the correctly rounded answer on about 0.2% of inputs. A Linux glibc build of spanbolt (the
+  Docker image, the Linux release binaries) uses the same libm and gives the emulator's digits.
+  macOS and musl builds give the correctly rounded answers there, as production does. glibc's
+  algorithms are LGPL, so spanbolt doesn't carry a copy (#320).
+- The emulator's AVG over FLOAT64, FLOAT32 and INT64 keeps a running mean in extended precision
+  over rows in a scrambled order. spanbolt divides an extended-precision sum by the count. That
+  gives the same edges (a finite sum doesn't overflow, two infinities give NaN) and usually the
+  same last digit, but not always, since the emulator's digits depend on its row order (#263).
+
 ### Row order
 
 A table or index scan without `ORDER BY` returns rows in key order, because tables and indexes are

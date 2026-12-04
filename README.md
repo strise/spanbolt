@@ -90,8 +90,8 @@ suite and the conformance cases exercise.
   from each database's creation, so `Control.SetClock` moves the schedule. A test that needs them
   gone calls `Control.RunRowDeletionPolicies`. A row expires once its policy column is more than
   the policy's days before now, on the commit clock; NULL never expires. Interleaved children and
-  index entries go with it. Change streams record the deletes as a system transaction tagged
-  `RowDeletionPolicy`, which `exclude_ttl_deletes` leaves out. `--emulator-compat` turns the
+  index entries go with it. Change streams record the deletes as ordinary deletes for now, and
+  `exclude_ttl_deletes` doesn't filter them yet (#344). `--emulator-compat` turns the
   schedule off by default, as the emulator never deletes expired rows.
 - Expression index keys (`CREATE INDEX I ON T (LOWER(S))`, PostgreSQL `(lower(s))`) are kept in a
   hidden generated column per key, as in Cloud Spanner. `FORCE_INDEX` uses the index, but

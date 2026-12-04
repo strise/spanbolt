@@ -585,8 +585,8 @@ impl Database {
 
     /// Runs the row deletion policies (TTL): deletes every row whose policy column is older than
     /// the policy's days before now, in one transaction at the next commit timestamp, with
-    /// interleaved children and index entries going as with any delete. Change streams see it as
-    /// a system transaction ([`crate::TxnMarks::ttl`]). Rows whose column is NULL never expire.
+    /// interleaved children and index entries going as with any delete. The change log marks the
+    /// transaction ([`crate::TxnMarks::ttl`]). Rows whose column is NULL never expire.
     /// Returns how many rows the policies matched (cascaded children not counted); with none, no
     /// commit happens.
     ///

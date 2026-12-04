@@ -64,6 +64,13 @@ evaluators included.
     planned as an ArrayScan (`jsonb_object_keys`) the scan gets an `array_offset_column` and
     `ConvertZeroBasedOffsetToOneBasedOrdinal` adds one, as for `unnest`. Without the marker the
     emulator's answers stand.
+  - Cloud Spanner declares `spanner.token(text[])` and `spanner.tokenize_number(double precision,
+    ...)` but maps neither to a GoogleSQL function, so a call says "Postgres function ... is not
+    supported"; the emulator has neither proc ("function ... does not exist"). The catalog
+    textproto adds both signatures (oids 50021 and 50027), so `gen_pg_proc.py` gives them pg_proc
+    entries. `SpanboltCloudSpannerOnlyProc` (`bootstrap_catalog.h`) names them:
+    `FilterEnabledFunctionsAndSignatures` never maps them, and `GetProcsBySchemaAndFuncNames`
+    finds them only under the `SPANBOLT_PRODUCTION` marker, read from the call's catalog adapter.
   - Two generator changes keep PostgreSQL's server code and unused catalog data out of the shim
     (the stripped shim is about 4.4 MB smaller; "What the shim links" below):
     - `Gen_fmgrtab.pl --keep` puts only the builtins in `pg/fmgr_builtins.txt` in fmgr's table.

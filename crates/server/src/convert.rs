@@ -177,14 +177,26 @@ fn prod_value_error(
 /// its parser's error instead, and PG.JSONB values a bare INVALID_ARGUMENT. Only runs on a failed
 /// write.
 /// Production hides an expression index key's generated column: a write naming it finds no
-/// such column.
+/// such column. So it does a TOKENLIST column in a GoogleSQL database; in a PostgreSQL one such a
+/// write fails with INTERNAL.
 pub fn prod_hidden_column_error(
     cat: &spanbolt_storage::Catalog,
     w: &pb::mutation::Write,
+    pg: bool,
 ) -> Option<spanbolt_storage::Error> {
     let tm = cat.table_id(&w.table).map(|t| cat.table(t))?;
     w.columns.iter().find_map(|n| {
         let cm = &tm.columns[tm.column(n)?];
+        if cm.ty == ColumnType::TokenList {
+            return Some(if pg {
+                spanbolt_storage::Error::internal("Internal error encountered.")
+            } else {
+                spanbolt_storage::Error::not_found(format!(
+                    "Column not found in table {}: {n}",
+                    tm.name
+                ))
+            });
+        }
         (cm.expr.is_some() && spanbolt_ddl::expression_index_of(&cm.name).is_some()).then(|| {
             spanbolt_storage::Error::not_found(format!(
                 "Column not found in table {}: {n}",

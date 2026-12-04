@@ -806,34 +806,117 @@ fn alter_table(schema: &Schema, a: &pb::AlterTable) -> Result<AlterTable> {
 
 /// The shim catalog JSON of `tables` (column names, GoogleSQL types, primary keys).
 fn catalog(tables: &[&Table]) -> Result<googlesql_sys::Catalog> {
-    let tables: Vec<serde_json::Value> = tables
+    catalog_of(tables.iter().map(|t| table_entry(&t.name, t)).collect())
+}
+
+/// A table of the catalog for PostgreSQL expressions and views, as `name` (the table's own name
+/// or its synonym).
+fn table_entry(name: &str, t: &Table) -> serde_json::Value {
+    let columns: Vec<serde_json::Value> = t
+        .columns
         .iter()
-        .map(|t| {
-            let columns: Vec<serde_json::Value> = t
-                .columns
-                .iter()
-                .map(|c| {
-                    serde_json::json!({
-                        "name": c.name,
-                        "type": gsql_name(&c.ty),
-                        "hidden": c.hidden,
-                    })
-                })
-                .collect();
-            let pk: Vec<usize> = t
-                .primary_key
-                .iter()
-                .filter_map(|k| t.columns.iter().position(|c| c.name == k.column))
-                .collect();
-            serde_json::json!({"name": t.name, "columns": columns, "primary_key": pk})
+        .map(|c| {
+            serde_json::json!({
+                "name": c.name,
+                "type": gsql_name(&c.ty),
+                "hidden": c.hidden,
+            })
         })
         .collect();
+    let pk: Vec<usize> = t
+        .primary_key
+        .iter()
+        .filter_map(|k| t.columns.iter().position(|c| c.name == k.column))
+        .collect();
+    serde_json::json!({"name": name, "columns": columns, "primary_key": pk})
+}
+
+fn catalog_of(tables: Vec<serde_json::Value>) -> Result<googlesql_sys::Catalog> {
     let json = serde_json::json!({ "tables": tables }).to_string();
     googlesql_sys::Catalog::new(&json).map_err(|e| {
         Error::internal(format!(
             "cannot build the catalog for PostgreSQL expressions: {e}"
         ))
     })
+}
+
+/// The catalog a view's PostgreSQL `query` translates against, built for this call from the
+/// database's state: its tables, the views `query` may read (directly or through other views)
+/// with their output columns, and, under `--emulator-compat`, the tables' synonyms, which Cloud
+/// Spanner doesn't let a view read. The view being defined, `name`, is left out.
+fn view_catalog(
+    schema: &Schema,
+    name: &str,
+    query: &str,
+    production: bool,
+) -> Result<googlesql_sys::Catalog> {
+    let mut entries: Vec<serde_json::Value> = Vec::new();
+    for t in schema.tables.values() {
+        entries.push(table_entry(&t.name, t));
+        if let Some(s) = t.synonym.as_ref().filter(|_| !production) {
+            entries.push(table_entry(s, t));
+        }
+    }
+    // The views whose (last) name part some query on the way spells, in creation order, so each
+    // one's own views come before it.
+    let words = |sql: &str| -> std::collections::HashSet<String> {
+        sql.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .filter(|w| !w.is_empty())
+            .map(str::to_ascii_lowercase)
+            .collect()
+    };
+    let short = |v: &View| {
+        let n = v.name.rsplit('.').next().unwrap_or(&v.name);
+        n.to_ascii_lowercase()
+    };
+    let mut needed: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut pending = vec![query.to_string()];
+    while let Some(sql) = pending.pop() {
+        let w = words(&sql);
+        for v in schema.views.values() {
+            let k = v.name.to_ascii_lowercase();
+            if !v.sql.is_empty()
+                && !v.name.eq_ignore_ascii_case(name)
+                && w.contains(&short(v))
+                && needed.insert(k)
+            {
+                pending.push(v.sql.clone());
+            }
+        }
+    }
+    let views: Vec<&View> = schema
+        .creation_order
+        .iter()
+        .filter(|(k, n)| *k == ObjectKind::View && needed.contains(n))
+        .filter_map(|(_, n)| schema.views.get(n))
+        .collect();
+    for v in views {
+        // A view that no longer analyses is left out, as the query catalog leaves it out.
+        let Ok(q) = crate::analyze::view(&catalog_of(entries.clone())?, &v.sql) else {
+            continue;
+        };
+        let mut columns = Vec::new();
+        for oc in &q.output_column_list {
+            let Some(ty) = oc.column.as_ref().and_then(|c| c.r#type.as_ref()) else {
+                continue;
+            };
+            columns.push(serde_json::json!({
+                "name": oc.name.clone().unwrap_or_default(),
+                "type": gsql_name(&crate::types::from_proto(ty)?),
+                "hidden": false,
+            }));
+        }
+        entries.push(serde_json::json!({"name": v.name, "columns": columns}));
+    }
+    catalog_of(entries)
+}
+
+/// Whether a view's deparsed query has a WITH clause at its top, which neither the emulator nor
+/// Cloud Spanner allows (one in a subquery spanner_pg refuses on its own).
+fn starts_with_with(query: &str) -> bool {
+    let q = query.trim_start().trim_start_matches('(').trim_start();
+    q.get(..4).is_some_and(|w| w.eq_ignore_ascii_case("with"))
+        && q[4..].starts_with(|c: char| c.is_whitespace())
 }
 
 /// Translates the expressions `t` declares that have PostgreSQL text and no GoogleSQL yet, over
@@ -967,18 +1050,25 @@ fn translate_expressions(schema: &Schema, stmt: &mut Statement, production: bool
             if !view.sql.is_empty() {
                 return Ok(());
             }
-            let tables: Vec<&Table> = schema.tables.values().collect();
-            let tr = catalog(&tables)?.pg_translate_view(&text).map_err(|e| {
-                let msg = if production {
-                    production_message(e.message)
-                } else {
-                    e.message
-                };
-                Error::invalid_argument(format!(
-                    "Error analyzing the definition of view `{}`: {msg}",
+            if starts_with_with(&text) {
+                return Err(Error::invalid_argument(format!(
+                    "Error analyzing the definition of view `{}`: WITH clauses are unsupported in view definitions.",
                     view.name
-                ))
-            })?;
+                )));
+            }
+            let tr = view_catalog(schema, &view.name, &text, production)?
+                .pg_translate_view(&text)
+                .map_err(|e| {
+                    let msg = if production {
+                        production_message(e.message)
+                    } else {
+                        e.message
+                    };
+                    Error::invalid_argument(format!(
+                        "Error analyzing the definition of view `{}`: {msg}",
+                        view.name
+                    ))
+                })?;
             // The emulator analyses a view as a read-only query, where nextval is not allowed.
             if !production
                 && crate::seq_calls::as_null_ints(&tr.googlesql, true)
@@ -1712,6 +1802,61 @@ mod tests {
             s.apply(&stmt)
         }
         .map_err(|e| Error::failed_precondition(e.to_string()))
+    }
+
+    #[test]
+    fn views_read_views_and_synonyms_only_under_emulator_compat() {
+        let base = [
+            "CREATE TABLE t (id bigint PRIMARY KEY, name varchar)",
+            "ALTER TABLE t ADD SYNONYM t_syn",
+            "CREATE VIEW v1 SQL SECURITY INVOKER AS SELECT id, name FROM t",
+        ];
+        for compat in [false, true] {
+            let mut s = pg_schema(&base, compat);
+            apply(
+                &mut s,
+                "CREATE VIEW v2 SQL SECURITY INVOKER AS SELECT v1.name FROM v1",
+                compat,
+            )
+            .unwrap();
+            let e = apply(
+                &mut s,
+                "CREATE VIEW v3 SQL SECURITY INVOKER AS SELECT v2.id FROM v2",
+                compat,
+            )
+            .unwrap_err();
+            assert!(e.message.contains("column v2.id does not exist"), "{e:?}");
+            let syn = apply(
+                &mut s,
+                "CREATE VIEW sv SQL SECURITY INVOKER AS SELECT t_syn.id FROM t_syn",
+                compat,
+            );
+            match compat {
+                true => syn.unwrap(),
+                false => assert!(
+                    syn.unwrap_err()
+                        .message
+                        .contains("relation \"t_syn\" does not exist")
+                ),
+            }
+        }
+    }
+
+    #[test]
+    fn a_view_with_a_top_level_with_clause_is_refused() {
+        let mut s = pg_schema(&["CREATE TABLE t (id bigint PRIMARY KEY)"], false);
+        let e = apply(
+            &mut s,
+            "CREATE VIEW v SQL SECURITY INVOKER AS WITH x AS (SELECT id FROM t) SELECT x.id FROM x",
+            false,
+        )
+        .unwrap_err();
+        assert_eq!(
+            e.message,
+            "Error analyzing the definition of view `v`: WITH clauses are unsupported in view definitions."
+        );
+        assert!(!starts_with_with("SELECT withdrawn FROM t"));
+        assert!(starts_with_with("(WITH x AS (SELECT 1) SELECT 1)"));
     }
 
     #[test]

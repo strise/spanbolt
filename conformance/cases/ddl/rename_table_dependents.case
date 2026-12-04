@@ -1,0 +1,104 @@
+# Renaming a table that a view reads, and RENAME WITH SYNONYM on a table that has a synonym: the
+# GoogleSQL side of the PostgreSQL cases in pg/ddl_view_dependencies.case (#280).
+tags: ddl
+schema:
+  CREATE TABLE T (Id INT64 NOT NULL, V INT64) PRIMARY KEY (Id)
+
+case rename_table_under_view
+ddl:
+  CREATE VIEW RV SQL SECURITY INVOKER AS SELECT T.Id FROM T
+ddl:
+  ALTER TABLE T RENAME TO T2
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot alter TABLE `T2`. The new definition causes the definition of VIEW `RV` to become invalid with the following diagnostic message: Table not found: T [at 1:59]
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot rename T. Tables with dependent functions/views cannot be renamed.
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE T (\n  Id INT64 NOT NULL,\n  V INT64,\n) PRIMARY KEY(Id)"
+  "CREATE VIEW RV SQL SECURITY INVOKER AS SELECT T.Id FROM T"
+expect@spanner:
+  same
+
+case rename_table_under_view_with_synonym
+ddl:
+  CREATE VIEW RV SQL SECURITY INVOKER AS SELECT T.Id FROM T
+ddl:
+  ALTER TABLE T RENAME TO T2, ADD SYNONYM T
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot rename T. Tables with dependent functions/views cannot be renamed.
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE T2 (\n  Id INT64 NOT NULL,\n  V INT64,\n  SYNONYM(T),\n) PRIMARY KEY(Id)"
+  "CREATE VIEW RV SQL SECURITY INVOKER AS SELECT T.Id FROM T"
+expect@spanner:
+  statements:
+  "CREATE TABLE T (\n  Id INT64 NOT NULL,\n  V INT64,\n) PRIMARY KEY(Id)"
+  "CREATE VIEW RV SQL SECURITY INVOKER AS SELECT T.Id FROM T"
+
+case rename_table_under_view_on_synonym
+ddl:
+  ALTER TABLE T ADD SYNONYM TS;
+  CREATE VIEW RV SQL SECURITY INVOKER AS SELECT TS.Id FROM TS
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error analyzing the definition of view `RV`: Table not found: TS [at 1:58]
+ddl:
+  ALTER TABLE T RENAME TO T2
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE T2 (\n  Id INT64 NOT NULL,\n  V INT64,\n  SYNONYM(TS),\n) PRIMARY KEY(Id)"
+  "CREATE VIEW RV SQL SECURITY INVOKER AS SELECT TS.Id FROM TS"
+expect@spanner:
+  statements:
+  "CREATE TABLE T2 (\n  Id INT64 NOT NULL,\n  V INT64,\n  SYNONYM(TS),\n) PRIMARY KEY(Id)"
+
+case rename_tables_under_view
+ddl:
+  CREATE VIEW RV SQL SECURITY INVOKER AS SELECT T.Id FROM T
+ddl:
+  RENAME TABLE T TO T2
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot alter TABLE `T2`. The new definition causes the definition of VIEW `RV` to become invalid with the following diagnostic message: Table not found: T [at 1:59]
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot rename T. Tables with dependent functions/views cannot be renamed.
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE T (\n  Id INT64 NOT NULL,\n  V INT64,\n) PRIMARY KEY(Id)"
+  "CREATE VIEW RV SQL SECURITY INVOKER AS SELECT T.Id FROM T"
+expect@spanner:
+  same
+
+case rename_other_table_with_view
+ddl:
+  CREATE TABLE O (Id INT64 NOT NULL) PRIMARY KEY (Id);
+  CREATE VIEW RV SQL SECURITY INVOKER AS SELECT T.Id FROM T
+ddl:
+  ALTER TABLE O RENAME TO O2
+
+case rename_with_synonym_existing_synonym
+ddl:
+  ALTER TABLE T ADD SYNONYM TS
+ddl:
+  ALTER TABLE T RENAME TO T2, ADD SYNONYM T
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot alter synonym T in table T2. The existing synonym must be dropped first.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot add a synonym T2 for T. A synonym already exists for this table.
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE T (\n  Id INT64 NOT NULL,\n  V INT64,\n  SYNONYM(TS),\n) PRIMARY KEY(Id)"
+expect@spanner:
+  same

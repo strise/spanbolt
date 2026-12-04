@@ -268,6 +268,12 @@ impl Engine {
         };
         let mut others = (**schema).clone();
         others.views.remove(key);
+        // Cloud Spanner doesn't let a view read a table by its synonym.
+        if !self.opts.emulator_compat {
+            for t in others.tables.values_mut() {
+                t.synonym = None;
+            }
+        }
         let others = Arc::new(others);
         let storage = Arc::new(spanbolt_storage::Catalog::build(&others)?);
         let cat = self.cache.get(
@@ -283,7 +289,7 @@ impl Engine {
     /// Rejects replacing the view `name` (`before` to `after`) when a view that reads it no
     /// longer analyses or would change an output column's type. Spanner reports the first such
     /// view by name, the emulator the first one created.
-    fn check_dependent_views(
+    pub fn check_dependent_views(
         &self,
         before: &Arc<Schema>,
         after: &Arc<Schema>,
@@ -432,6 +438,7 @@ impl Engine {
             }
             SchemaChange::AlterColumn { table, .. } => (Some(table), None),
             SchemaChange::ReplaceView(v) => (None, Some(v)),
+            SchemaChange::TableNameGone { .. } => return Ok(()),
         };
         let using: Vec<_> = graphs
             .into_iter()
@@ -521,6 +528,9 @@ impl Engine {
         let (table, column, dropped) = match change {
             SchemaChange::DropColumn { table, column } => (table, column, true),
             SchemaChange::AlterColumn { table, column } => (table, column, false),
+            SchemaChange::TableNameGone { table, name } => {
+                return self.check_views_by_name(after, table, name);
+            }
             _ => return Ok(()),
         };
         let compat = self.opts.emulator_compat;
@@ -584,6 +594,34 @@ impl Engine {
             ))),
             None => Ok(()),
         }
+    }
+
+    /// Rejects a change after which the table `table` no longer answers to `name` (a rename, a
+    /// dropped synonym) when a view that reads `name` no longer analyses, with the emulator's
+    /// error naming the first such view created. Cloud Spanner refuses such a rename before it
+    /// applies, and has no view over a synonym.
+    fn check_views_by_name(&self, after: &Arc<Schema>, table: &str, name: &str) -> Result<()> {
+        let compat = self.opts.emulator_compat;
+        let views: Vec<&spanbolt_ddl::View> = after
+            .creation_order
+            .iter()
+            .filter(|(k, _)| *k == spanbolt_ddl::ObjectKind::View)
+            .filter_map(|(_, n)| after.views.get(n))
+            .filter(|v| spanbolt_storage::expr::mentions(&v.sql, name))
+            .collect();
+        for v in views {
+            let e = match self.analyse_view_columns(after, &v.name.to_ascii_lowercase()) {
+                Ok(_) => continue,
+                Err(e) if e.code == spanbolt_storage::Code::Unimplemented => return Err(e),
+                Err(e) => e,
+            };
+            let reason = shift_first_line(&e.message, view_prefix(&v.name, compat).chars().count());
+            return Err(Error::failed_precondition(format!(
+                "Cannot alter TABLE `{table}`. The new definition causes the definition of VIEW `{}` to become invalid with the following diagnostic message: {reason}",
+                v.name
+            )));
+        }
+        Ok(())
     }
 
     /// GoogleSQL catalogs this engine holds (pruned when the next catalog is looked up).

@@ -1170,6 +1170,110 @@ int32_t gsql_catalog_add_change_stream(gsql_catalog* catalog,
   return static_cast<int32_t>(status.code());
 }
 
+namespace {
+
+// A queue's TVFs as the emulator declares them (QueryableQueueReceiveTvf and
+// QueryableQueueRenewLeaseTvf, backend/query/queue/queryable_queue_tvfs.cc):
+// RECEIVE_<queue> returns the queue's columns and the receive columns,
+// RENEWLEASE_<queue> the old and new lease tokens and their expiry.
+absl::Status AddQueue(gsql_catalog& cat, const json& doc) {
+  const bool pg = doc.value("pg", false);
+  const bool optional = doc.value("optional_args", true);
+  auto arg = [&](std::vector<googlesql::FunctionArgumentType>& args,
+                 const char* name, const googlesql::Type* type,
+                 bool can_omit) {
+    auto option = googlesql::FunctionArgumentTypeOptions().set_argument_name(
+        name, googlesql::kPositionalOrNamed);
+    if (can_omit) {
+      option.set_cardinality(googlesql::FunctionArgumentType::OPTIONAL);
+      option.set_default(googlesql::values::Null(type));
+    }
+    args.emplace_back(type, option);
+  };
+  auto add = [&](const std::string& name,
+                 std::vector<googlesql::TVFSchemaColumn> columns,
+                 std::vector<googlesql::FunctionArgumentType> args) {
+    googlesql::TVFRelation schema(std::move(columns));
+    googlesql::FunctionSignature signature(
+        googlesql::FunctionArgumentType::RelationWithSchema(
+            schema, /*extra_relation_input_columns_allowed=*/false),
+        args, /*context_ptr=*/nullptr);
+    cat.tables->AddOwnedTableValuedFunction(
+        name, std::make_unique<googlesql::FixedOutputSchemaTVF>(
+                  std::vector<std::string>{name}, signature, schema));
+  };
+  const googlesql::Type* timestamp = googlesql::types::TimestampType();
+  const googlesql::Type* string = googlesql::types::StringType();
+
+  const std::string receive = doc.value("receive", "");
+  if (!receive.empty()) {
+    std::vector<googlesql::TVFSchemaColumn> columns;
+    if (!doc.contains("columns") || !doc["columns"].is_array()) {
+      return absl::InvalidArgumentError("queue JSON has no columns");
+    }
+    for (const json& c : doc["columns"]) {
+      auto type = ColumnType(c.at("type").get<std::string>());
+      if (!type.ok()) return type.status();
+      columns.emplace_back(c.at("name").get<std::string>(), *type);
+    }
+    columns.emplace_back(pg ? "spanner_lease_expiration_timestamp"
+                            : "SpannerLeaseExpirationTimestamp",
+                         timestamp);
+    columns.emplace_back(pg ? "spanner_lease_token" : "SpannerLeaseToken",
+                         string);
+    columns.emplace_back(
+        pg ? "spanner_last_batch_message" : "SpannerLastBatchMessage",
+        googlesql::types::BoolType());
+    std::vector<googlesql::FunctionArgumentType> args;
+    arg(args, "max_batch_size", googlesql::types::Int64Type(), optional);
+    arg(args, "priority", googlesql::types::Int64Type(), optional);
+    arg(args, "max_duration", string, optional);
+    add(receive, std::move(columns), std::move(args));
+  }
+
+  const std::string renew = doc.value("renew", "");
+  if (!renew.empty()) {
+    const googlesql::Type* tokens = nullptr;
+    absl::Status made = GlobalTypes()->MakeArrayType(string, &tokens);
+    if (!made.ok()) return made;
+    std::vector<googlesql::FunctionArgumentType> args;
+    arg(args, "lease_tokens", tokens, /*can_omit=*/false);
+    add(renew,
+        {googlesql::TVFSchemaColumn(
+             pg ? "spanner_old_lease_token" : "SpannerOldLeaseToken", string),
+         googlesql::TVFSchemaColumn(
+             pg ? "spanner_new_lease_token" : "SpannerNewLeaseToken", string),
+         googlesql::TVFSchemaColumn(pg ? "spanner_lease_expiration_timestamp"
+                                       : "SpannerLeaseExpirationTimestamp",
+                                    timestamp)},
+        std::move(args));
+  }
+  return absl::OkStatus();
+}
+
+}  // namespace
+
+int32_t gsql_catalog_add_queue(gsql_catalog* catalog, const char* json_text,
+                               size_t json_len, gsql_buf* error) {
+  absl::Status status;
+  try {
+    json doc = json::parse(std::string(json_text, json_len), nullptr,
+                           /*allow_exceptions=*/false);
+    if (doc.is_discarded() || !doc.is_object()) {
+      status = absl::InvalidArgumentError("queue JSON is not an object");
+    } else {
+      status = AddQueue(*catalog, doc);
+    }
+  } catch (const std::exception& e) {
+    status = absl::InvalidArgumentError(absl::StrCat("queue JSON: ", e.what()));
+  }
+  if (error != nullptr) {
+    *error = status.ok() ? gsql_buf{nullptr, 0}
+                         : CopyBytes(std::string(status.message()));
+  }
+  return static_cast<int32_t>(status.code());
+}
+
 int32_t gsql_catalog_set_time_zone(gsql_catalog* catalog, const char* name,
                                    size_t name_len, gsql_buf* error) {
   std::string zone_name(name, name_len);

@@ -553,6 +553,8 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
         }),
         // Cloud Spanner rounds these correctly; the emulator answers with glibc's libm, an ulp
         // off on a few inputs in a thousand (`sql/trig_digits.case`), which only a glibc build has.
+        // Other builds keep the correctly rounded answers under --emulator-compat: glibc's
+        // algorithms are LGPL, and the difference is accepted and documented (README, #320).
         "cos" | "sin" | "tan" | "acos" | "asin" | "atan" | "atan2" if all_float(sig) => {
             let glibc = sig.emulator_compat && cfg!(all(target_os = "linux", target_env = "gnu"));
             let (name, f): (&'static str, fn(&[f64]) -> f64) = match (sig.name, glibc) {

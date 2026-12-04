@@ -1,0 +1,78 @@
+# Change stream reads (#278): the timestamps in the start/end error messages, and a start older
+# than the longest retention a change stream can have (30 days). Cloud Spanner prints the
+# timestamps at America/Los_Angeles offsets even in a database whose default_time_zone is
+# Asia/Tokyo (the emulator: +00:00), and answers a start before now - 30 days with its own
+# message, before the stream's one-day retention applies.
+tags: change_streams
+schema:
+  CREATE CHANGE STREAM cs FOR ALL
+
+case end_before_start_default_zone
+query stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => NULL, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$now+5m"
+  @e TIMESTAMP = "$now+1m"
+expect:
+  error: INVALID_ARGUMENT
+  message~: ^If end_timestamp is specified, start_timestamp must be <= end_timestamp\. Received start_timestamp: \d{4}-\d\d-\d\dT[0-9:.]+\+00:00, end_timestamp: \d{4}-\d\d-\d\dT[0-9:.]+\+00:00\.$
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message~: ^If end_timestamp is specified, start_timestamp must be <= end_timestamp\. Received start_timestamp: \d{4}-\d\d-\d\dT[0-9:.]+-0[78]:00, end_timestamp: \d{4}-\d\d-\d\dT[0-9:.]+-0[78]:00\.$
+
+case end_before_start_tokyo
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (default_time_zone = 'Asia/Tokyo')
+query stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => NULL, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$now+5m"
+  @e TIMESTAMP = "$now+1m"
+expect:
+  error: INVALID_ARGUMENT
+  message~: ^If end_timestamp is specified, start_timestamp must be <= end_timestamp\. Received start_timestamp: \d{4}-\d\d-\d\dT[0-9:.]+\+00:00, end_timestamp: \d{4}-\d\d-\d\dT[0-9:.]+\+00:00\.$
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message~: ^If end_timestamp is specified, start_timestamp must be <= end_timestamp\. Received start_timestamp: \d{4}-\d\d-\d\dT[0-9:.]+-0[78]:00, end_timestamp: \d{4}-\d\d-\d\dT[0-9:.]+-0[78]:00\.$
+
+case start_too_old_tokyo
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (default_time_zone = 'Asia/Tokyo')
+query stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => NULL, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$now-48h"
+  @e TIMESTAMP = "$now"
+expect:
+  error: OUT_OF_RANGE
+  message~: ^Specified start_timestamp is too far in the past\. Please specify a start_timestamp within the earliest read timestamp: \d{4}-\d\d-\d\dT[0-9:.]+\+00:00\. Received start_timestamp: \d{4}-\d\d-\d\dT[0-9:.]+\+00:00\.$
+expect@spanner:
+  error: OUT_OF_RANGE
+  message~: ^Specified start_timestamp is too far in the past\. Please specify a start_timestamp greater than or equal to the earliest read timestamp: \d{4}-\d\d-\d\d [0-9:.]+\+00\. Received start_timestamp: \d{4}-\d\d-\d\d [0-9:.]+\+00\.$
+
+case start_too_far_ahead_tokyo
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (default_time_zone = 'Asia/Tokyo')
+query stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => NULL, partition_token => NULL, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$now+20m"
+expect:
+  error: OUT_OF_RANGE
+  message~: ^Specified start_timestamp is too far in the future\. Please specify a start_timestamp within the earliest read timestamp: \d{4}-\d\d-\d\dT[0-9:.]+\+00:00, and the current maximum start timestamp: \d{4}-\d\d-\d\dT[0-9:.]+\+00:00\. Received start_timestamp: \d{4}-\d\d-\d\dT[0-9:.]+\+00:00\.$
+expect@spanner:
+  error: OUT_OF_RANGE
+  message~: ^Specified start_timestamp is too far in the future\. Please specify a start_timestamp within the earliest read timestamp: \d{4}-\d\d-\d\dT[0-9:.]+-0[78]:00, and the current maximum start timestamp: \d{4}-\d\d-\d\dT[0-9:.]+-0[78]:00\. Received start_timestamp: \d{4}-\d\d-\d\dT[0-9:.]+-0[78]:00\.$
+
+case start_beyond_longest_retention
+query stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => NULL, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$now-744h"
+  @e TIMESTAMP = "$now"
+expect:
+  error: OUT_OF_RANGE
+  message~: ^Specified start_timestamp is too far in the past\. Please specify a start_timestamp within the earliest read timestamp: \d{4}-\d\d-\d\dT[0-9:.]+\+00:00\. Received start_timestamp: \d{4}-\d\d-\d\dT[0-9:.]+\+00:00\.$
+expect@spanner:
+  error: OUT_OF_RANGE
+  message~: ^Specified start_timestamp is too far in the past\. Please specify a start_timestamp within the earliest read timestamp: \d{4}-\d\d-\d\dT[0-9:.]+-0[78]:00, and the current maximum start timestamp: \d{4}-\d\d-\d\dT[0-9:.]+-0[78]:00\. Received start_timestamp: \d{4}-\d\d-\d\dT[0-9:.]+-0[78]:00\.$

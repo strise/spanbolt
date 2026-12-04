@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use prost_types::value::Kind;
+use serde_json::json;
 use spanbolt_ddl::{Dialect, Schema, parse_statement};
 use spanbolt_proto::spanner as pb;
 use spanbolt_sql::{Engine, Options, RowSink, Txn};
@@ -449,5 +450,191 @@ fn checks_before_a_read() {
                  the ExecuteStreamingSql API{tail}"
             )
         );
+    }
+}
+
+/// A PostgreSQL database with `ddl` applied.
+fn pg_database(ddl: &[&str]) -> Arc<Database> {
+    spanbolt_storage::pg::set_pg_ddl(Some(Arc::new(spanbolt_sql::pg_ddl::PgDdl)));
+    let mut schema = Schema {
+        dialect: Dialect::PostgreSql,
+        ..Schema::default()
+    };
+    for ddl in ddl {
+        let st = spanbolt_sql::pg_ddl::statement(&schema, ddl, false).expect("ddl translates");
+        schema.apply(&st).expect("ddl applies");
+    }
+    Arc::new(Database::new(
+        Arc::new(Clock::default()),
+        DbState::new(schema).expect("state"),
+    ))
+}
+
+const PG_READ: &str = "SELECT * FROM spanner.read_json_cs($1, $2, $3, 1000, NULL)";
+
+/// A PostgreSQL read with `$1`, `$2` and `$3` bound.
+fn pg_request(
+    sql: &str,
+    start: Option<Timestamp>,
+    end: Option<Timestamp>,
+    token: Option<&str>,
+) -> pb::ExecuteSqlRequest {
+    let mut req = request(sql, start, end, token);
+    for (from, to) in [("s", "p1"), ("e", "p2"), ("t", "p3")] {
+        let v = req.params.as_mut().map(|p| p.fields.remove(from));
+        req.params
+            .as_mut()
+            .map(|p| p.fields.insert(to.into(), v.flatten().unwrap_or_else(null)));
+        let t = req.param_types.remove(from).expect("type");
+        req.param_types.insert(to.into(), t);
+    }
+    req
+}
+
+/// The jsonb records of a PostgreSQL read: each row is one object with one key.
+fn pg_records(rows: &[prost_types::Value]) -> Vec<(String, serde_json::Value)> {
+    rows.iter()
+        .map(|v| {
+            let j: serde_json::Value = serde_json::from_str(&text(v)).expect("jsonb");
+            let obj = j.as_object().expect("object");
+            assert_eq!(obj.len(), 1, "{j}");
+            let (k, v) = obj.iter().next().expect("one key");
+            (k.clone(), v.clone())
+        })
+        .collect()
+}
+
+#[test]
+fn postgresql_records_are_jsonb() {
+    let db = pg_database(&[
+        "CREATE TABLE t (k bigint NOT NULL PRIMARY KEY, v varchar, n bigint)",
+        "CREATE CHANGE STREAM cs FOR ALL",
+    ]);
+    for compat in [false, true] {
+        let e = engine(compat);
+        let k = 1 + compat as i64;
+        let t = commit(
+            &e,
+            &db,
+            &[&format!("INSERT INTO t (k, v) VALUES ({k}, 'a')")],
+        );
+        let initial = pg_records(
+            &stream(&e, &db, &pg_request(PG_READ, Some(t), None, None)).expect("initial"),
+        );
+        assert_eq!(initial.len(), 2);
+        // Production prints timestamps in the database's time zone, the emulator in UTC.
+        let utc = |s: &serde_json::Value| s.as_str().is_some_and(|s| s.ends_with("+00:00"));
+        let mut tokens = Vec::new();
+        for (i, (kind, r)) in initial.iter().enumerate() {
+            assert_eq!(kind, "child_partitions_record");
+            assert_eq!(
+                r["record_sequence"],
+                format!("{:08}", i + usize::from(!compat))
+            );
+            assert_eq!(utc(&r["start_timestamp"]), compat, "{r}");
+            assert_eq!(
+                r["child_partitions"][0]["parent_partition_tokens"],
+                json!([])
+            );
+            tokens.push(
+                r["child_partitions"][0]["token"]
+                    .as_str()
+                    .expect("token")
+                    .to_string(),
+            );
+        }
+        let mut data = Vec::new();
+        for tok in &tokens {
+            let rows = stream(
+                &e,
+                &db,
+                &pg_request(PG_READ, Some(t), Some(later(t)), Some(tok)),
+            )
+            .expect("partition");
+            data.extend(
+                pg_records(&rows)
+                    .into_iter()
+                    .filter(|(k, _)| k == "data_change_record")
+                    .map(|(_, r)| r),
+            );
+        }
+        assert_eq!(data.len(), 1, "{data:?}");
+        let r = &data[0];
+        assert_eq!(utc(&r["commit_timestamp"]), compat, "{r}");
+        assert_eq!(r["record_sequence"], "00000000");
+        assert_eq!(r["is_last_record_in_transaction_in_partition"], true);
+        assert_eq!(r["table_name"], "t");
+        assert_eq!(r["mod_type"], "INSERT");
+        assert_eq!(r["value_capture_type"], "OLD_AND_NEW_VALUES");
+        assert_eq!(r["number_of_records_in_transaction"], 1);
+        assert_eq!(r["number_of_partitions_in_transaction"], 1);
+        assert_eq!(r["transaction_tag"], "");
+        assert_eq!(r["is_system_transaction"], false);
+        assert_eq!(
+            r["column_types"],
+            json!([
+                {"name": "k", "type": {"code": "INT64"}, "is_primary_key": true, "ordinal_position": 1},
+                {"name": "v", "type": {"code": "STRING"}, "is_primary_key": false, "ordinal_position": 2},
+                {"name": "n", "type": {"code": "INT64"}, "is_primary_key": false, "ordinal_position": 3},
+            ])
+        );
+        assert_eq!(
+            r["mods"],
+            json!([{"keys": {"k": k.to_string()}, "new_values": {"n": null, "v": "a"}, "old_values": {}}])
+        );
+    }
+}
+
+#[test]
+fn postgresql_checks() {
+    let db = pg_database(&[
+        "CREATE TABLE t (k bigint NOT NULL PRIMARY KEY)",
+        "CREATE CHANGE STREAM cs FOR ALL",
+    ]);
+    let now = db.clock().now();
+    for compat in [false, true] {
+        let e = engine(compat);
+        let count = PG_READ.replace("SELECT *", "SELECT count(*)");
+        assert_eq!(
+            error(&e, &db, &pg_request(&count, Some(now), None, None)),
+            format!(
+                "Unimplemented: Change stream {} must not be combined with any other SQL \
+                 statements. Change stream records should be read using `select * from \
+                 \"spanner\".\"read_json_cs\"(<args>)`.",
+                if compat { "TVF" } else { "function" }
+            )
+        );
+        let options = PG_READ.replace("NULL)", "ARRAY['x'])");
+        assert_eq!(
+            error(&e, &db, &pg_request(&options, Some(now), None, None)),
+            format!(
+                "{}: read_options must be null.",
+                if compat {
+                    "Unimplemented"
+                } else {
+                    "InvalidArgument"
+                }
+            )
+        );
+        // Production refuses a start beyond its longest retention period in the words of its
+        // future check; the emulator in those of its too-old check.
+        let old = PG_READ.replace("$1", "'2020-01-01T00:00:00Z'");
+        let err = error(&e, &db, &pg_request(&old, None, None, None));
+        assert!(
+            err.starts_with("OutOfRange: Specified start_timestamp is too far in the past."),
+            "{err}"
+        );
+        assert_eq!(
+            err.contains("current maximum start timestamp"),
+            !compat,
+            "{err}"
+        );
+        let ahead = Timestamp::from_nanos(now.as_nanos() + 3_600_000_000_000);
+        let err = error(&e, &db, &pg_request(PG_READ, Some(ahead), None, None));
+        assert!(
+            err.starts_with("OutOfRange: Specified start_timestamp is too far in the future."),
+            "{err}"
+        );
+        assert_eq!(err.ends_with("+00:00."), compat, "{err}");
     }
 }

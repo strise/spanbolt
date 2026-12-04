@@ -509,8 +509,9 @@ fn snapshot_round_trip() {
     assert!(snapshot::read_from(&b"SPANBOLTgarbage"[..]).is_err());
 }
 
-/// Format 3 and 4 files still load. Version 5 only adds value tags (PostgreSQL numeric and jsonb)
-/// that these rows don't use, so a version 5 file with its version set to 4 is a version 4 file.
+/// Format 3, 4 and 5 files still load. Version 6 only adds a PostgreSQL database's oids, and
+/// version 5 value tags (PostgreSQL numeric and jsonb), that this GoogleSQL database doesn't use,
+/// so a version 6 file with its version set to 5 or 4 is a file of that version.
 /// Version 4 only appends the counters to each database, so with its version set to 3 and its one
 /// database's empty counter list cut off it is a version 3 file, whose databases load without
 /// counters.
@@ -530,8 +531,8 @@ fn snapshot_versions_3_and_4_load() {
     let mut buf = Vec::new();
     snapshot::write_to(&mut buf, std::slice::from_ref(&img)).unwrap_or_else(|e| panic!("{e}"));
     let mut data = zstd::decode_all(&buf[8..]).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!((data[0], data.last().copied()), (5, Some(0)));
-    for version in [4, 3] {
+    assert_eq!((data[0], data.last().copied()), (6, Some(0)));
+    for version in [5, 4, 3] {
         data[0] = version;
         if version == 3 {
             data.pop();

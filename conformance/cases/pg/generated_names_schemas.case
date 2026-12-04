@@ -1,0 +1,118 @@
+# Generated foreign key and CHECK names when a table or its referenced table is in a named schema
+# (#253). The fingerprint differs from Cloud Spanner's (see generated_names.case); this file is about
+# the rest of the name: which schema shows in the base and whether the name carries one.
+dialect: postgresql
+tags: information_schema pg_catalog
+schema:
+  CREATE SCHEMA sch1;
+  CREATE TABLE sch1.p (id bigint PRIMARY KEY, v bigint);
+  CREATE TABLE sch1.c (id bigint PRIMARY KEY, pid bigint REFERENCES sch1.p (id));
+  CREATE TABLE p2 (id bigint PRIMARY KEY);
+  CREATE TABLE sch1.c2 (id bigint PRIMARY KEY, pid bigint, FOREIGN KEY (pid) REFERENCES p2 (id));
+  CREATE TABLE c3 (id bigint PRIMARY KEY, pid bigint, FOREIGN KEY (pid) REFERENCES sch1.p (id))
+
+case table_constraints
+query:
+  SELECT constraint_schema, table_name, constraint_name, constraint_type FROM information_schema.table_constraints WHERE constraint_type IN ('FOREIGN KEY', 'CHECK') AND constraint_name NOT LIKE 'CK_IS_NOT_NULL_%' AND table_schema IN ('public', 'sch1') ORDER BY 1, 2, 3
+expect:
+  columns: constraint_schema STRING, table_name STRING, constraint_name STRING, constraint_type STRING
+  ["public","c3","FK_c3_p_7D95726E2B4A3792_1","FOREIGN KEY"]
+  ["sch1","c","FK_c_p_638FF64DC0E45A92_1","FOREIGN KEY"]
+  ["sch1","c2","FK_c2_p2_CC74D70DBF85BAE5_1","FOREIGN KEY"]
+expect@spanner:
+  columns: constraint_schema STRING, table_name STRING, constraint_name STRING, constraint_type STRING
+  ["public","c3","FK_c3_sch1_p_FBE714469A0E02D9_1","FOREIGN KEY"]
+  ["sch1","c","FK_c_sch1_p_3AC042A1EBB913DE_1","FOREIGN KEY"]
+  ["sch1","c2","FK_c2_p2_94B7146B2C51EB61_1","FOREIGN KEY"]
+
+case referential_constraints
+query:
+  SELECT constraint_schema, constraint_name, unique_constraint_schema, unique_constraint_name FROM information_schema.referential_constraints ORDER BY 1, 2
+expect:
+  columns: constraint_schema STRING, constraint_name STRING, unique_constraint_schema STRING, unique_constraint_name STRING
+  ["public","FK_c3_p_7D95726E2B4A3792_1","sch1","PK_p"]
+  ["sch1","FK_c2_p2_CC74D70DBF85BAE5_1","public","PK_p2"]
+  ["sch1","FK_c_p_638FF64DC0E45A92_1","sch1","PK_p"]
+expect@spanner:
+  columns: constraint_schema STRING, constraint_name STRING, unique_constraint_schema STRING, unique_constraint_name STRING
+  ["public","FK_c3_sch1_p_FBE714469A0E02D9_1","sch1","PK_p"]
+  ["sch1","FK_c2_p2_94B7146B2C51EB61_1","public","PK_p2"]
+  ["sch1","FK_c_sch1_p_3AC042A1EBB913DE_1","sch1","PK_p"]
+
+case pg_constraint
+query:
+  SELECT conname, contype FROM pg_catalog.pg_constraint WHERE contype IN ('f', 'c') ORDER BY 1
+expect:
+  columns: conname STRING, contype STRING
+  ["FK_c3_p_7D95726E2B4A3792_1","f"]
+  ["sch1.FK_c2_p2_CC74D70DBF85BAE5_1","f"]
+  ["sch1.FK_c_p_638FF64DC0E45A92_1","f"]
+expect@spanner:
+  columns: conname STRING, contype STRING
+  ["FK_c2_p2_94B7146B2C51EB61_1","f"]
+  ["FK_c3_sch1_p_FBE714469A0E02D9_1","f"]
+  ["FK_c_sch1_p_3AC042A1EBB913DE_1","f"]
+
+case managed_indexes
+query:
+  SELECT table_schema, table_name, index_name FROM information_schema.indexes WHERE spanner_is_managed = 'YES' ORDER BY 1, 2, 3
+expect:
+  columns: table_schema STRING, table_name STRING, index_name STRING
+  ["public","c3","IDX_c3_pid_N_869EA4D3ECA4A9BA"]
+  ["sch1","c","IDX_c_pid_N_857767F5561F86A4"]
+  ["sch1","c2","IDX_c2_pid_N_88EC2737E3712FB7"]
+expect@spanner:
+  columns: table_schema STRING, table_name STRING, index_name STRING
+  ["public","c3","IDX_c3_pid_N_378DAFA17C7202CB"]
+  ["sch1","c","IDX_c_pid_N_BEA79B649175D3AB"]
+  ["sch1","c2","IDX_c2_pid_N_5D25F86FA07769AA"]
+
+case violations
+insert sch1.c cols=id,pid:
+  [1, 5]
+expect:
+  error: FAILED_PRECONDITION
+  message: Foreign key `sch1.FK_c_p_638FF64DC0E45A92_1` constraint violation on table `sch1.c`. Cannot find referenced key `{Int64(5)}` in table `sch1.p`.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Foreign key constraint `FK_c_sch1_p_3AC042A1EBB913DE_1` is violated on table `sch1.c`. Cannot find referenced values in sch1.p(id).
+insert sch1.c2 cols=id,pid:
+  [1, 5]
+expect:
+  error: FAILED_PRECONDITION
+  message: Foreign key `sch1.FK_c2_p2_CC74D70DBF85BAE5_1` constraint violation on table `sch1.c2`. Cannot find referenced key `{Int64(5)}` in table `p2`.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Foreign key constraint `FK_c2_p2_94B7146B2C51EB61_1` is violated on table `sch1.c2`. Cannot find referenced values in p2(id).
+insert c3 cols=id,pid:
+  [1, 5]
+expect:
+  error: FAILED_PRECONDITION
+  message: Foreign key `FK_c3_p_7D95726E2B4A3792_1` constraint violation on table `c3`. Cannot find referenced key `{Int64(5)}` in table `sch1.p`.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Foreign key constraint `FK_c3_sch1_p_FBE714469A0E02D9_1` is violated on table `c3`. Cannot find referenced values in sch1.p(id).
+
+case check_in_named_schema
+ddl:
+  ALTER TABLE sch1.c ADD CHECK (pid > 0)
+expect:
+  error: UNIMPLEMENTED
+  message: not yet supported in named schema: sch1.CK_c_0D6E3A7475763F12_1.
+expect@spanner:
+  ok
+query:
+  SELECT constraint_schema, constraint_name FROM information_schema.check_constraints WHERE constraint_name NOT LIKE 'CK_IS_NOT_NULL_%' ORDER BY 1, 2
+expect:
+  columns: constraint_schema STRING, constraint_name STRING
+expect@spanner:
+  columns: constraint_schema STRING, constraint_name STRING
+  ["sch1","CK_c_47F9D91F8157161C_1"]
+insert sch1.c cols=id,pid:
+  [2, -1]
+expect:
+  error: FAILED_PRECONDITION
+  message: Foreign key `sch1.FK_c_p_638FF64DC0E45A92_1` constraint violation on table `sch1.c`. Cannot find referenced key `{Int64(-1)}` in table `sch1.p`.
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Check constraint `sch1.c`.`CK_c_47F9D91F8157161C_1` is violated for key (2)

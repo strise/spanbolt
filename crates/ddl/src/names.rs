@@ -99,6 +99,22 @@ pub fn check_name(table: &str, taken: impl Fn(&str) -> bool) -> String {
     sequenced_name(&make_base_name("CK", &[table]), taken)
 }
 
+/// Cloud Spanner's base for an unnamed foreign key or CHECK constraint: `prefix_<table>` then, for
+/// a foreign key, `_<referenced table>`, the table without its schema and the referenced table
+/// with it (`FK_c_sch1_p`). The name carries no schema. Its fingerprint differs from the emulator's
+/// (`conformance/cases/pg/generated_names.case`), so [`sequenced_name`] stands in for it.
+pub fn spanner_base_name(prefix: &str, table: &str, ref_table: Option<&str>) -> String {
+    let mut out = format!(
+        "{prefix}_{}",
+        table.rsplit_once('.').map_or(table, |(_, t)| t)
+    );
+    if let Some(r) = ref_table {
+        out.push('_');
+        out.push_str(&r.replace('.', "_"));
+    }
+    out
+}
+
 const K0: u64 = 0xc3a5_c85c_97cb_3127;
 const K1: u64 = 0xb492_b66f_be98_f273;
 const K2: u64 = 0x9ae1_6a3b_2f90_404f;
@@ -319,6 +335,21 @@ mod tests {
             check_name("sch.Items", free),
             "sch.CK_Items_D34EFD3F812532C3_1"
         );
+    }
+
+    // conformance/cases/ddl/generated_names_schemas.case: Cloud Spanner's bases.
+    #[test]
+    fn spanner_bases_keep_the_referenced_schema() {
+        assert_eq!(
+            spanner_base_name("FK", "sch1.c", Some("sch1.p")),
+            "FK_c_sch1_p"
+        );
+        assert_eq!(
+            spanner_base_name("FK", "c3", Some("sch1.p")),
+            "FK_c3_sch1_p"
+        );
+        assert_eq!(spanner_base_name("FK", "sch1.c2", Some("p2")), "FK_c2_p2");
+        assert_eq!(spanner_base_name("CK", "sch1.c", None), "CK_c");
     }
 
     #[test]

@@ -553,6 +553,8 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
         }),
         // Cloud Spanner rounds these correctly; the emulator answers with glibc's libm, an ulp
         // off on a few inputs in a thousand (`sql/trig_digits.case`), which only a glibc build has.
+        // Other builds keep the correctly rounded answers under --emulator-compat: glibc's
+        // algorithms are LGPL, and the difference is accepted and documented (README, #320).
         "cos" | "sin" | "tan" | "acos" | "asin" | "atan" | "atan2" if all_float(sig) => {
             let glibc = sig.emulator_compat && cfg!(all(target_os = "linux", target_env = "gnu"));
             let (name, f): (&'static str, fn(&[f64]) -> f64) = match (sig.name, glibc) {
@@ -582,7 +584,7 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
             if x[0].abs() >= 1.0 {
                 f64::NAN
             } else {
-                x[0].atanh()
+                atanh(x[0])
             }
         }),
         "greatest" => greatest(Ordering::Greater),
@@ -656,6 +658,25 @@ fn ln(x: f64) -> f64 {
     if x <= 0.0 { f64::NAN } else { x.ln() }
 }
 
+/// ATANH as glibc's libm computes it, as both the emulator and Cloud Spanner answer
+/// (`sql/functions/math_134`). `f64::atanh` is Rust's own formula over the platform's log1p, an
+/// ulp off glibc on many inputs. A glibc build calls glibc's atanh; others use the fdlibm port glibc's
+/// descends from.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn atanh(x: f64) -> f64 {
+    unsafe extern "C" {
+        #[link_name = "atanh"]
+        fn libm_atanh(x: f64) -> f64;
+    }
+    // SAFETY: a pure function of a double, from the libm every glibc build links.
+    unsafe { libm_atanh(x) }
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn atanh(x: f64) -> f64 {
+    crate::fdlibm::atanh(x)
+}
+
 /// BIT_REVERSE: the 64 bits in reverse order, or with `keep_sign` the sign bit kept and the other
 /// 63 reversed.
 fn bit_reverse(x: i64, keep_sign: bool) -> i64 {
@@ -668,6 +689,13 @@ fn bit_reverse(x: i64, keep_sign: bool) -> i64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn atanh_follows_glibc() {
+        // Both oracles (sql/functions/math_134); the correctly rounded value ends in 9.
+        assert_eq!(super::atanh(0.5), 0.5493061443340548);
+        assert_eq!(super::atanh(-0.9), -1.4722194895832204);
+    }
+
     #[test]
     fn bit_reverse_matches_the_emulator() {
         use super::bit_reverse;

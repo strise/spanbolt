@@ -1,0 +1,44 @@
+{"name":"pg/search_ddl/drop_index_with_drop_search_index","status":"pass"}
+{"name":"pg/search_ddl/drop_indexed_tokenlist_column","status":"pass"}
+{"name":"pg/search_ddl/drop_search_index","status":"pass"}
+{"name":"pg/search_ddl/drop_search_index_if_exists","status":"pass"}
+{"name":"pg/search_ddl/drop_search_index_missing","status":"pass"}
+{"name":"pg/search_ddl/drop_search_index_with_drop_index","status":"pass"}
+{"name":"pg/search_ddl/drop_source_column","status":"pass"}
+{"name":"pg/search_ddl/drop_source_column_plain_readers","status":"pass"}
+{"name":"pg/search_ddl/drop_source_column_two_readers","status":"pass"}
+{"name":"pg/search_ddl/drop_source_column_two_readers_reversed","status":"pass"}
+{"name":"pg/search_ddl/drop_table_with_search_index","status":"pass"}
+{"name":"pg/search_ddl/get_ddl","status":"pass"}
+{"name":"pg/search_ddl/information_schema_all_clauses","status":"pass"}
+{"name":"pg/search_ddl/information_schema_columns","status":"pass"}
+{"name":"pg/search_ddl/information_schema_index_columns","status":"pass"}
+{"name":"pg/search_ddl/information_schema_index_options","status":"pass"}
+{"name":"pg/search_ddl/information_schema_indexes","status":"pass"}
+{"name":"pg/search_ddl/pg_catalog_attributes","status":"pass"}
+{"name":"pg/search_ddl/pg_catalog_classes","status":"pass"}
+{"name":"pg/search_ddl/pg_catalog_index","status":"pass"}
+{"name":"pg/search_ddl/pg_catalog_tokenlist_type","status":"pass"}
+{"name":"pg/search_ddl/search_index_all_clauses","status":"pass"}
+{"name":"pg/search_ddl/search_index_clauses_with_uid","status":"pass"}
+{"name":"pg/search_ddl/search_index_disable_uid_only","status":"pass"}
+{"name":"pg/search_ddl/search_index_duplicate_name","status":"pass"}
+{"name":"pg/search_ddl/search_index_interleave","status":"pass"}
+{"name":"pg/search_ddl/search_index_interleave_sorted","status":"pass"}
+{"name":"pg/search_ddl/search_index_missing_column","status":"pass"}
+{"name":"pg/search_ddl/search_index_missing_table","status":"pass"}
+{"name":"pg/search_ddl/search_index_on_non_tokenlist","status":"pass"}
+{"name":"pg/search_ddl/search_index_order_by_asc","status":"pass"}
+{"name":"pg/search_ddl/search_index_order_by_nullable","status":"pass"}
+{"name":"pg/search_ddl/search_index_unknown_option","status":"pass"}
+{"name":"pg/search_ddl/select_hidden_tokenlist","status":"fail","detail":"line 502:\n  status: expected OK, got INVALID_ARGUMENT\n  columns:\n    - title_tokens TYPE_CODE_UNSPECIFIED\n    + (none)"}
+{"name":"pg/search_ddl/select_star_skips_hidden","status":"pass"}
+{"name":"pg/search_ddl/token_on_text_array","status":"fail","detail":"line 122:\n  message:\n    - Postgres function token(text[]) is not supported\n    + [ERROR] function spanner.token(text[]) does not exist\\nHint: No function matches the given name and argument types. You might need to add explicit type casts."}
+{"name":"pg/search_ddl/tokenize_on_wrong_type","status":"pass"}
+{"name":"pg/search_ddl/tokenlist_add_column","status":"pass"}
+{"name":"pg/search_ddl/tokenlist_hidden_not_tokenlist","status":"pass"}
+{"name":"pg/search_ddl/tokenlist_more_tokenizers","status":"fail","detail":"line 35:\n  message:\n    - Postgres function tokenize_number(double precision, text, text, double precision, double precision, double precision, bigint, bigint) is not supported\n    + [ERROR] function spanner.tokenize_number(double precision, comparison_type => unknown, min => double precision, max => double precision) does not exist\\nHint: No function matches the given name and argument types. You might need to add explicit type casts."}
+{"name":"pg/search_ddl/tokenlist_not_generated","status":"pass"}
+{"name":"pg/search_ddl/tokenlist_not_hidden","status":"pass"}
+{"name":"pg/search_ddl/tokenlist_virtual","status":"pass"}
+{"name":"pg/search_ddl/write_tokenlist_column","status":"fail","detail":"line 522:\n  status: expected INTERNAL, got FAILED_PRECONDITION"}

@@ -1,0 +1,251 @@
+# jsonb_array_elements over columns of earlier FROM items (#266): PostgreSQL's implicit LATERAL for
+# a function in FROM. Cloud Spanner returns one row per element; the emulator's translator refuses
+# the column reference.
+dialect: postgresql
+schema:
+  CREATE TABLE lat_orders (
+    id bigint NOT NULL,
+    tag character varying,
+    doc jsonb,
+    PRIMARY KEY (id)
+  )
+insert lat_orders cols=id,tag,doc:
+  [10, "a", "{\"lines\": [{\"sku\": \"p1\", \"qty\": 2, \"opts\": [\"red\", \"big\"]}, {\"sku\": \"p2\", \"qty\": 1, \"opts\": []}]}"]
+  [20, "b", "{\"lines\": [{\"sku\": \"p3\", \"qty\": 5, \"opts\": [\"blue\"]}]}"]
+  [30, "c", "{\"lines\": []}"]
+  [40, "lines", "{\"other\": true}"]
+  [50, "e", null]
+  [60, "f", "{\"lines\": [7, \"x\", null, [1, 2]]}"]
+
+case multiple_rows
+query:
+  SELECT o.id, l FROM lat_orders o, jsonb_array_elements(o.doc -> 'lines') l WHERE o.id <= 20 ORDER BY o.id, l ->> 'sku'
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  columns: id INT64, l PG_JSONB
+  ["10","{\"qty\": 2, \"sku\": \"p1\", \"opts\": [\"red\", \"big\"]}"]
+  ["10","{\"qty\": 1, \"sku\": \"p2\", \"opts\": []}"]
+  ["20","{\"qty\": 5, \"sku\": \"p3\", \"opts\": [\"blue\"]}"]
+
+case nested_path
+query:
+  SELECT o.id, e FROM lat_orders o, jsonb_array_elements(o.doc -> 'lines' -> 0 -> 'opts') e ORDER BY o.id, e
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  columns: id INT64, e PG_JSONB
+  ["10","\"big\""]
+  ["10","\"red\""]
+  ["20","\"blue\""]
+
+case nested_path_operator
+query:
+  SELECT o.id, e FROM lat_orders o, jsonb_array_elements(o.doc #> '{lines,0,opts}') e ORDER BY o.id, e
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  columns: id INT64, e PG_JSONB
+  ["10","\"big\""]
+  ["10","\"red\""]
+  ["20","\"blue\""]
+
+case empty_and_null_comma
+query:
+  SELECT o.id, count(*) FROM lat_orders o, jsonb_array_elements(o.doc -> 'lines') l GROUP BY o.id ORDER BY o.id
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  columns: id INT64, count INT64
+  ["10","2"]
+  ["20","1"]
+  ["60","4"]
+
+case empty_and_null_left_join
+query:
+  SELECT o.id, l -> 'sku' FROM lat_orders o LEFT JOIN LATERAL jsonb_array_elements(o.doc -> 'lines') AS l ON true WHERE o.id >= 20 ORDER BY o.id, l -> 'sku'
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  columns: id INT64, ?column? PG_JSONB
+  ["20","\"p3\""]
+  ["30",null]
+  ["40",null]
+  ["50",null]
+  ["60",null]
+  ["60",null]
+  ["60",null]
+  ["60",null]
+
+case where_on_element
+query:
+  SELECT o.id, l ->> 'sku' FROM lat_orders o CROSS JOIN LATERAL jsonb_array_elements(o.doc -> 'lines') AS l WHERE (l ->> 'qty')::bigint >= 2 ORDER BY o.id
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  columns: id INT64, ?column? STRING
+  ["10","p1"]
+  ["20","p3"]
+
+case where_element_equals
+query:
+  SELECT o.id FROM lat_orders o, jsonb_array_elements(o.doc -> 'lines') l WHERE l = '"x"'::jsonb
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  columns: id INT64
+  ["60"]
+
+case on_condition
+query:
+  SELECT o.id, l FROM lat_orders o LEFT JOIN LATERAL jsonb_array_elements(o.doc -> 'lines') AS l ON jsonb_typeof(l) = 'number' WHERE o.id IN (30, 60) ORDER BY o.id
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  columns: id INT64, l PG_JSONB
+  ["30",null]
+  ["60","7"]
+
+case chained
+query:
+  SELECT o.id, l ->> 'sku', opt FROM lat_orders o, jsonb_array_elements(o.doc -> 'lines') l, jsonb_array_elements(l -> 'opts') opt ORDER BY o.id, 2, 3
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  columns: id INT64, ?column? STRING, opt PG_JSONB
+  ["10","p1","\"big\""]
+  ["10","p1","\"red\""]
+  ["20","p3","\"blue\""]
+
+case after_join
+query:
+  SELECT a.id, b.id, e FROM lat_orders a JOIN lat_orders b ON b.id = a.id + 10, jsonb_array_elements(b.doc -> 'lines') e WHERE a.id = 50 ORDER BY e
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  columns: id INT64, id INT64, e PG_JSONB
+  ["50","60","null"]
+  ["50","60","\"x\""]
+  ["50","60","7"]
+  ["50","60","[1, 2]"]
+
+case two_columns
+query:
+  SELECT a.id, b.id, e FROM lat_orders a, lat_orders b, jsonb_array_elements(jsonb_build_array(a.tag, b.tag)) e WHERE a.id = 10 AND b.id = 20 ORDER BY e
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  columns: id INT64, id INT64, e PG_JSONB
+  ["10","20","\"a\""]
+  ["10","20","\"b\""]
+
+case outer_and_lateral
+query:
+  SELECT o.id, (SELECT count(*) FROM lat_orders p, jsonb_array_elements(p.doc -> o.tag) e) FROM lat_orders o WHERE o.id IN (10, 40) ORDER BY o.id
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  columns: id INT64, count INT64
+  ["10","0"]
+  ["40","7"]
+
+case scalar_element
+query:
+  SELECT o.id, e FROM lat_orders o, jsonb_array_elements(o.doc -> 'other') e
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot extract elements from a scalar.
+
+case object_element
+query:
+  SELECT o.id, e FROM lat_orders o, jsonb_array_elements(o.doc) e WHERE o.id = 20
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot extract elements from an object.
+
+case in_subquery_filter
+query:
+  SELECT id FROM lat_orders WHERE id IN (SELECT o.id FROM lat_orders o, jsonb_array_elements(o.doc -> 'lines') l WHERE l ->> 'sku' = 'p3')
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  columns: id INT64
+  ["20"]
+
+case with_ordinality
+query:
+  SELECT o.id, e, n FROM lat_orders o, jsonb_array_elements(o.doc -> 'lines') WITH ORDINALITY AS x(e, n) WHERE o.id = 60 ORDER BY n
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  columns: id INT64, e PG_JSONB, n INT64
+  ["60","7","1"]
+  ["60","\"x\"","2"]
+  ["60","null","3"]
+  ["60","[1, 2]","4"]
+
+case right_join_lateral
+query:
+  SELECT o.id, e FROM lat_orders o RIGHT JOIN LATERAL jsonb_array_elements(o.doc -> 'lines') AS e ON true
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid reference to FROM-clause entry for table "o" Detail: The combining JOIN type must be INNER or LEFT for a LATERAL reference.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid reference to FROM-clause entry for table \"o\"\nDetail: The combining JOIN type must be INNER or LEFT for a LATERAL reference.
+
+case star
+query:
+  SELECT * FROM lat_orders o, jsonb_array_elements(o.doc -> 'lines') e WHERE o.id = 20
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  columns: id INT64, tag STRING, doc PG_JSONB, e PG_JSONB
+  ["20","b","{\"lines\": [{\"qty\": 5, \"sku\": \"p3\", \"opts\": [\"blue\"]}]}","{\"qty\": 5, \"sku\": \"p3\", \"opts\": [\"blue\"]}"]
+
+case dml_delete
+dml:
+  DELETE FROM lat_orders WHERE id IN (SELECT o.id FROM lat_orders o, jsonb_array_elements(o.doc -> 'lines') l WHERE l ->> 'sku' = 'p2')
+expect:
+  error: INVALID_ARGUMENT
+  message: Column reference is unsupported in this context
+expect@spanner:
+  count: 1
+query:
+  SELECT id FROM lat_orders ORDER BY id
+expect:
+  columns: id INT64
+  ["10"]
+  ["20"]
+  ["30"]
+  ["40"]
+  ["50"]
+  ["60"]
+expect@spanner:
+  columns: id INT64
+  ["20"]
+  ["30"]
+  ["40"]
+  ["50"]
+  ["60"]

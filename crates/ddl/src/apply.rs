@@ -1033,7 +1033,7 @@ impl Schema {
     /// and in `taken` (names already given out by the same statement). The emulator's
     /// (`compat`) puts a table's schema in front (`sch.FK_T_R`); Cloud Spanner's has none, keeps
     /// the referenced table's schema in the base ([`names::spanner_base_name`]) and fits a
-    /// PostgreSQL database's names in 63 bytes.
+    /// PostgreSQL database's names in 63 bytes. Both take the emulator's fingerprint.
     fn generated_name(
         &self,
         table: &Table,
@@ -1059,13 +1059,18 @@ impl Schema {
                 if compat {
                     names::foreign_key_name(&table.name, referenced, |n| !free(n))
                 } else {
-                    let base = names::spanner_base_name("FK", &table.name, Some(referenced));
-                    names::sequenced_name_within(&base, max, |n| !free(n))
+                    names::spanner_sequenced_name(
+                        &names::spanner_base_name("FK", &table.name, Some(referenced)),
+                        &names::make_base_name("FK", &[&table.name, referenced]),
+                        max,
+                        |n| !free(n),
+                    )
                 }
             }
             None if compat => names::check_name(&table.name, |n| !free(n)),
-            None => names::sequenced_name_within(
+            None => names::spanner_sequenced_name(
                 &names::spanner_base_name("CK", &table.name, None),
+                &names::make_base_name("CK", &[&table.name]),
                 max,
                 |n| !free(n),
             ),

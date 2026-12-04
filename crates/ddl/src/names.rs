@@ -87,13 +87,24 @@ pub fn make_base_name(prefix: &str, names: &[&str]) -> String {
 /// The emulator's `GenerateSequencedName`: `base_<fingerprint>_<n>` for the first `n` from 1 whose
 /// name `taken` says is free.
 pub fn sequenced_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
-    sequenced_name_within(base, MAX_IDENTIFIER, taken)
+    sequenced_name_with(base, &make_fingerprint(base), MAX_IDENTIFIER, taken)
 }
 
-/// [`sequenced_name`] cut to fit `max` bytes: Cloud Spanner cuts a PostgreSQL database's
-/// generated constraint names to PostgreSQL's 63-byte identifiers, fingerprinting the uncut base.
-pub fn sequenced_name_within(base: &str, max: usize, taken: impl Fn(&str) -> bool) -> String {
-    let fp = make_fingerprint(base);
+/// Cloud Spanner's name for an unnamed constraint: `base` (from [`spanner_base_name`]) with the
+/// fingerprint of `signature`, the emulator's base for the same constraint, and cut to fit `max`
+/// bytes (a PostgreSQL database cuts names to its 63-byte identifiers). Cloud Spanner's own hash
+/// isn't reproducible, so the emulator's stands in for it.
+pub fn spanner_sequenced_name(
+    base: &str,
+    signature: &str,
+    max: usize,
+    taken: impl Fn(&str) -> bool,
+) -> String {
+    sequenced_name_with(base, &make_fingerprint(signature), max, taken)
+}
+
+/// [`sequenced_name`] with fingerprint `fp`, cut to fit `max` bytes.
+fn sequenced_name_with(base: &str, fp: &str, max: usize, taken: impl Fn(&str) -> bool) -> String {
     (1u64..)
         .map(|n| make_name_within(base, &format!("{fp}_{n}"), max))
         .find(|name| !taken(name))
@@ -115,8 +126,7 @@ pub fn check_name(table: &str, taken: impl Fn(&str) -> bool) -> String {
 
 /// Cloud Spanner's base for an unnamed foreign key or CHECK constraint: `prefix_<table>` then, for
 /// a foreign key, `_<referenced table>`, the table without its schema and the referenced table
-/// with it (`FK_c_sch1_p`). The name carries no schema. Its fingerprint differs from the emulator's
-/// (`conformance/cases/pg/generated_names.case`), so [`sequenced_name`] stands in for it.
+/// with it (`FK_c_sch1_p`). The name carries no schema.
 pub fn spanner_base_name(prefix: &str, table: &str, ref_table: Option<&str>) -> String {
     let mut out = format!(
         "{prefix}_{}",
@@ -372,7 +382,7 @@ mod tests {
     fn postgresql_names_fit_63_bytes() {
         let t = "t".repeat(44);
         let base = spanner_base_name("FK", &t, Some("p2"));
-        let name = sequenced_name_within(&base, MAX_PG_IDENTIFIER, |_| false);
+        let name = spanner_sequenced_name(&base, &base, MAX_PG_IDENTIFIER, |_| false);
         assert_eq!(name.len(), MAX_PG_IDENTIFIER);
         assert!(
             name.starts_with(&format!("FK_{}_", "t".repeat(41))),

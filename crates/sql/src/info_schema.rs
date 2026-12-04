@@ -333,7 +333,26 @@ pub(crate) fn layout_rows(cat: &SqlCatalog, table: &str) -> Result<Vec<Row>> {
             for t in schema.tables.values() {
                 let (sch, name) = split(&t.name);
                 for (pos, c) in t.columns.iter().enumerate() {
+                    // Cloud Spanner doesn't list the hidden column of an expression index key.
+                    if !compat && c.is_expression_index_key() {
+                        continue;
+                    }
                     let (generated, expr, stored) = match &c.generated {
+                        // The emulator keeps the key as written, `LOWER(S)` or `(V + 1)`, and
+                        // shows it without a leading `(` and without its last character, as if
+                        // parenthesised: `LOWER(S`, `V + 1`.
+                        Some(spanbolt_ddl::Generated::Expr { expr, stored })
+                            if c.is_expression_index_key() =>
+                        {
+                            let open = expr.strip_prefix('(').unwrap_or(expr);
+                            let inner =
+                                open.get(..open.len().saturating_sub(1)).unwrap_or_default();
+                            (
+                                "ALWAYS",
+                                Some(inner),
+                                Some(if *stored { "YES" } else { "NO" }),
+                            )
+                        }
                         Some(spanbolt_ddl::Generated::Expr { expr, stored }) => (
                             "ALWAYS",
                             Some(expr.as_str()),
@@ -546,13 +565,23 @@ pub(crate) fn layout_rows(cat: &SqlCatalog, table: &str) -> Result<Vec<Row>> {
                     let Some(c) = t.column(&k.column) else {
                         continue;
                     };
-                    out.push(index_col_row(
+                    let mut row = index_col_row(
                         [sch, tname, iname, "INDEX", &c.name],
                         Some((pos + 1, &k.order)),
                         !c.not_null && !ix.null_filtered && !in_filter(&c.name),
                         &column_type(&c.ty, compat),
                         pg,
-                    ));
+                    );
+                    // Production's EXPRESSION: an expression key as written.
+                    if c.is_expression_index_key() {
+                        let written = if pg {
+                            c.origin.as_deref()
+                        } else {
+                            c.generated.as_ref().and_then(|g| g.expr()).map(|(e, _)| e)
+                        };
+                        row.push(opt(written));
+                    }
+                    out.push(row);
                 }
                 for st in &ix.storing {
                     let Some(c) = t.column(st) else { continue };
@@ -652,6 +681,24 @@ pub(crate) fn layout_rows(cat: &SqlCatalog, table: &str) -> Result<Vec<Row>> {
         | "CONSTRAINT_COLUMN_USAGE"
         | "CHECK_CONSTRAINTS"
         | "REFERENTIAL_CONSTRAINTS" => constraints(schema, table, compat, &mut out),
+        "COLUMN_COLUMN_USAGE" => {
+            for t in schema.tables.values() {
+                let (sch, name) = split(&t.name);
+                for c in &t.columns {
+                    if !compat && c.is_expression_index_key() {
+                        continue;
+                    }
+                    let Some((expr, _)) = c.generated.as_ref().and_then(|g| g.expr()) else {
+                        continue;
+                    };
+                    for used in check_columns(t, expr) {
+                        if used != c.name {
+                            out.push(vec![s(""), s(sch), s(name), s(used), s(&c.name)]);
+                        }
+                    }
+                }
+            }
+        }
         "COLUMN_OPTIONS" => {
             for t in schema.tables.values() {
                 let (sch, name) = split(&t.name);

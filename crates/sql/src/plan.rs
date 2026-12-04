@@ -1517,6 +1517,34 @@ impl<'c> Planner<'c> {
         })
     }
 
+    /// Cloud Spanner's SQL can't name the hidden column of an expression index key (the
+    /// analyser prunes a scan's columns to the ones the query reads); the emulator's can.
+    fn reject_expression_key_columns(&self, tid: usize, idx: &[usize]) -> Result<()> {
+        if self.cat.emulator_compat {
+            return Ok(());
+        }
+        let Some(tm) = self.cat.storage.tables.get(tid) else {
+            return Ok(());
+        };
+        let Some(t) = self.cat.schema.table(&tm.name) else {
+            return Ok(());
+        };
+        for &i in idx {
+            if let Some(c) = tm
+                .columns
+                .get(i)
+                .and_then(|c| t.column_exact(&c.name))
+                .filter(|c| c.is_expression_index_key())
+            {
+                return Err(Error::invalid_argument(format!(
+                    "Unrecognized name: {}",
+                    c.name
+                )));
+            }
+        }
+        Ok(())
+    }
+
     fn table_scan(
         &mut self,
         t: &ResolvedTableScanProto,
@@ -1554,6 +1582,7 @@ impl<'c> Planner<'c> {
         }
         match rel {
             Relation::Table(tid) => {
+                self.reject_expression_key_columns(tid, &idx)?;
                 self.relation_scans += 1;
                 let read = self.reads.len();
                 let op = self.base_table(tid, t, &base.hint_list, &layout, &idx, outer, conj)?;
@@ -2053,7 +2082,18 @@ impl<'c> Planner<'c> {
             return Ok(());
         }
         let filtered: Vec<usize> = not_null_ids(conj).into_iter().filter_map(col_of).collect();
-        match im.null_filter.iter().find(|c| !filtered.contains(c)) {
+        // A query can't name an expression key's hidden column; Cloud Spanner uses such an index
+        // without proving the expression non-NULL.
+        let columns = &storage.table(im.table).columns;
+        let expression_key = |c: usize| {
+            columns[c].expr.is_some()
+                && spanbolt_ddl::expression_index_of(&columns[c].name).is_some()
+        };
+        match im
+            .null_filter
+            .iter()
+            .find(|&&c| !filtered.contains(&c) && !expression_key(c))
+        {
             None => Ok(()),
             Some(&c) => Err(Error::invalid_argument(format!(
                 "The index {} cannot be used because it filters nulls that are required to answer the query for column {}.",

@@ -447,8 +447,18 @@ impl DbState {
                 continue;
             };
             let old = self.catalog.table(old_id);
-            let mapping: Vec<Option<usize>> =
-                tm.columns.iter().map(|c| old.column(&c.name)).collect();
+            // A generated column whose expression changed (an expression index dropped and
+            // created again under its name in one batch) is computed afresh, like a new column.
+            let mapping: Vec<Option<usize>> = tm
+                .columns
+                .iter()
+                .enumerate()
+                .map(|(i, c)| {
+                    old.column(&c.name).filter(|&o| {
+                        tm.pk.contains(&i) || c.expr.is_none() || old.columns[o].expr == c.expr
+                    })
+                })
+                .collect();
             let same_layout = mapping.len() == old.columns.len()
                 && mapping.iter().enumerate().all(|(i, m)| *m == Some(i));
             // Columns whose values change representation: STRING <-> BYTES (or arrays of them).

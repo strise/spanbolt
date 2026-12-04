@@ -314,6 +314,11 @@ fn attribute(cat: &SqlCatalog, o: &Oids, out: &mut Vec<Named>) {
             continue;
         };
         for (i, c) in t.columns.iter().enumerate() {
+            // Cloud Spanner doesn't list the hidden column of an expression index key (its
+            // indexes still key on its number).
+            if !cat.emulator_compat && c.is_expression_index_key() {
+                continue;
+            }
             out.push(attribute_row(
                 rel,
                 &c.name,

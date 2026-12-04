@@ -557,14 +557,6 @@ fn unsupported_ddl_is_unimplemented() {
             "ALTER VECTOR INDEX",
         ),
         ("DROP VECTOR INDEX V", "DROP VECTOR INDEX"),
-        (
-            "CREATE INDEX I ON P((JSON_VALUE(j, '$.city')))",
-            "An index key expression",
-        ),
-        (
-            "CREATE INDEX I ON P(s, (LOWER(s)))",
-            "An index key expression",
-        ),
     ] {
         let e = parse_statement(sql).expect_err(sql);
         assert_eq!(
@@ -1543,4 +1535,86 @@ fn reversed_skip_range() {
             .iter()
             .any(|(k, v)| k == "skip_range_min" && v == "1")
     );
+}
+
+#[test]
+fn expression_index_keys() {
+    use spanbolt_ddl::{ColumnType, Statement};
+    let typed = |sql: &str| {
+        let mut stmt = parse_statement(sql).expect(sql);
+        let Statement::CreateIndex { expressions, .. } = &mut stmt else {
+            panic!("not an index: {sql}")
+        };
+        for e in expressions.iter_mut() {
+            e.ty = Some(ColumnType::Int64);
+        }
+        stmt
+    };
+    let stmt = typed("CREATE INDEX E ON G (x, (x + 1), ABS(x))");
+    let Statement::CreateIndex { expressions, .. } = &stmt else {
+        unreachable!()
+    };
+    let keys: Vec<_> = expressions
+        .iter()
+        .map(|e| (e.position, e.expr.as_str()))
+        .collect();
+    assert_eq!(keys, [(1, "(x + 1)"), (2, "ABS(x)")]);
+
+    // Production: the key parts name the hidden columns, GetDatabaseDdl shows the expressions and
+    // DROP INDEX removes the columns.
+    let mut s = base();
+    s.apply(&stmt).unwrap();
+    let g = s.table("G").unwrap();
+    let hidden: Vec<_> = g
+        .columns
+        .iter()
+        .filter(|c| c.is_expression_index_key())
+        .map(|c| c.name.as_str())
+        .collect();
+    assert_eq!(hidden, ["_ExpressionIndex_E_0", "_ExpressionIndex_E_1"]);
+    let ix = s.index("E").unwrap();
+    let key: Vec<_> = ix.key.iter().map(|k| k.column.as_str()).collect();
+    assert_eq!(key, ["x", "_ExpressionIndex_E_0", "_ExpressionIndex_E_1"]);
+    s.apply(&parse_statement("DROP INDEX E").unwrap()).unwrap();
+    assert!(
+        !s.table("G")
+            .unwrap()
+            .columns
+            .iter()
+            .any(|c| c.is_expression_index_key())
+    );
+
+    // The emulator leaves the expressions out of the key and keeps the columns after DROP INDEX.
+    let mut s = base();
+    s.apply_emulator_compat(&stmt).unwrap();
+    let key: Vec<_> = s
+        .index("E")
+        .unwrap()
+        .key
+        .iter()
+        .map(|k| k.column.clone())
+        .collect();
+    assert_eq!(key, ["x"]);
+    s.apply_emulator_compat(&parse_statement("DROP INDEX E").unwrap())
+        .unwrap();
+    assert_eq!(
+        s.table("G")
+            .unwrap()
+            .columns
+            .iter()
+            .filter(|c| c.is_expression_index_key())
+            .count(),
+        2
+    );
+
+    // Without the SQL engine nothing types the expression.
+    let e = base()
+        .apply(&parse_statement("CREATE INDEX I ON G (ABS(x))").unwrap())
+        .expect_err("untyped");
+    assert_eq!(kind(&e).0, "Unimpl");
+    let e = parse_statement("CREATE INDEX I ON G (())").expect_err("empty");
+    assert_eq!(kind(&e).0, "Inv");
+    // GoogleSQL expression keys take no ASC or DESC.
+    let e = parse_statement("CREATE INDEX I ON G (ABS(x) DESC)").expect_err("DESC");
+    assert_eq!(kind(&e).0, "Inv");
 }

@@ -248,6 +248,49 @@ pub struct Index {
     pub locality_group: Option<String>,
 }
 
+/// An expression key of `CREATE INDEX`. Spanner keeps it in a hidden generated column of the
+/// indexed table, named by [`expression_index_column`]; Cloud Spanner keys the index on that
+/// column, the emulator leaves it out of the index key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexExpression {
+    /// The key part of `Index::key` it is.
+    pub position: usize,
+    /// GoogleSQL text: the key as written (`LOWER(S)`, `(V + 1)`), or the translation of a
+    /// PostgreSQL key.
+    pub expr: String,
+    /// A PostgreSQL key's text (`lower(b)`, `v + 1`), kept as the column's `origin`.
+    pub origin: Option<String>,
+    /// The expression's type, which the SQL engine works out before the statement applies.
+    pub ty: Option<ColumnType>,
+}
+
+/// The prefix of the hidden columns that hold expression index keys.
+pub const EXPRESSION_INDEX_PREFIX: &str = "_ExpressionIndex_";
+
+/// The hidden column that holds the `k`th expression key of the index `index` (its name in its
+/// schema).
+pub fn expression_index_column(index: &str, k: usize) -> String {
+    let bare = index.rsplit_once('.').map_or(index, |(_, n)| n);
+    format!("{EXPRESSION_INDEX_PREFIX}{bare}_{k}")
+}
+
+/// The index (its name in its schema) whose expression key the column `column` holds, when its
+/// name is one [`expression_index_column`] makes.
+pub fn expression_index_of(column: &str) -> Option<&str> {
+    let rest = column.strip_prefix(EXPRESSION_INDEX_PREFIX)?;
+    let (index, k) = rest.rsplit_once('_')?;
+    (!index.is_empty() && !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit())).then_some(index)
+}
+
+impl Column {
+    /// Whether this is the hidden generated column of an expression index key.
+    pub fn is_expression_index_key(&self) -> bool {
+        self.hidden
+            && matches!(self.generated, Some(Generated::Expr { .. }))
+            && expression_index_of(&self.name).is_some()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchIndex {
     pub name: String,
@@ -342,6 +385,9 @@ pub enum Statement {
     CreateIndex {
         index: Index,
         if_not_exists: bool,
+        /// The index's expression keys, `ON T(LOWER(S), (V + 1))`; the key part at each one's
+        /// position holds the key as written.
+        expressions: Vec<IndexExpression>,
     },
     DropIndex {
         name: String,

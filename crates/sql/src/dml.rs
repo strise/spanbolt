@@ -46,10 +46,31 @@ struct Skip {
     indexes: Vec<IndexId>,
 }
 
+/// `ON CONFLICT ... DO UPDATE`: a row whose conflict target matches an existing row updates that
+/// row instead, as the emulator runs it (an INSERT of the other rows, then an UPDATE).
+struct Upsert {
+    /// The unique index the conflict target names; `None`: the primary key.
+    index: Option<IndexId>,
+    /// SET items, over the existing row followed by the excluded (proposed) row.
+    sets: Vec<(usize, Val)>,
+    /// Per SET item, the excluded column it copies unchanged (`SET c = excluded.d`): a pending
+    /// commit timestamp there is written as one.
+    copies: Vec<Option<usize>>,
+    filter: Option<Eval>,
+    /// Excluded columns SET values (other than plain copies) and WHERE read.
+    reads: Vec<usize>,
+    /// `--emulator-compat`: the statement sets a key column, which the emulator rejects once a
+    /// row is updated.
+    sets_key: bool,
+    /// The statement is an INSERT OR UPDATE in disguise (`translatable`).
+    translated: bool,
+}
+
 enum Kind {
     Insert {
         mode: WriteKind,
         ignore: Skip,
+        upsert: Option<Box<Upsert>>,
         columns: Vec<usize>,
         source: Source,
     },
@@ -79,6 +100,9 @@ pub struct DmlPlan {
     returning: Option<Returning>,
     /// The statement reads other rows through subqueries (not partitionable).
     has_subquery: bool,
+    /// `--emulator-compat`: an INSERT ... ON CONFLICT the emulator runs as separate statements,
+    /// which returns no row type when RETURNING has no rows.
+    bare_empty_returning: bool,
 }
 
 fn nid(c: &Option<ResolvedColumnProto>) -> i64 {
@@ -159,7 +183,14 @@ fn returning(
             .expr
             .as_ref()
             .ok_or_else(|| Error::internal("returning without expr"))?;
-        exprs.push(p.expr(e, &scope)?);
+        // Cloud Spanner rejects PENDING_COMMIT_TIMESTAMP() in THEN RETURN (as anywhere outside a
+        // written value); the emulator returns its placeholder, the minimum timestamp.
+        if p.opts.emulator_compat && is_pct(e) {
+            let min: Eval = Arc::new(|_: &Cx, _: &Env| Ok(Value::Timestamp(Timestamp::MIN)));
+            exprs.push(min);
+        } else {
+            exprs.push(p.expr(e, &scope)?);
+        }
         ids.push(nid(&cc.column));
     }
     if let Some(a) = &r.action_column {
@@ -178,7 +209,13 @@ fn returning(
                 .position(|&x| x == id)
                 .ok_or_else(|| Error::internal("THEN RETURN column not found"))?,
         );
-        fields.push((oc.name.clone().unwrap_or_default(), col_type(c)?));
+        // Anonymous columns (`$col1`) have no name on the wire.
+        let name = oc
+            .name
+            .clone()
+            .filter(|n| !n.starts_with('$'))
+            .unwrap_or_default();
+        fields.push((name, col_type(c)?));
     }
     Ok((
         Some(Returning {
@@ -218,13 +255,27 @@ fn insert(p: &mut Planner, ins: &ResolvedInsertStmtProto) -> Result<(DmlPlan, Fi
         Some(InsertMode::OrReplace) => (WriteKind::Replace, false),
         _ => (WriteKind::Insert, false),
     };
-    let ignore = match &ins.on_conflict_clause {
-        Some(oc) => on_conflict(p, oc, table, &layout)?,
-        None => Skip {
-            key,
-            indexes: Vec::new(),
-        },
+    let (ignore, upsert) = match &ins.on_conflict_clause {
+        Some(oc) => {
+            let target = on_conflict(p, oc, table, &layout)?;
+            if is_do_update(oc) {
+                let up = upsert(p, ins, oc, ts, table, &layout, &columns, target)?;
+                (Skip::default(), Some(Box::new(up)))
+            } else {
+                (target, None)
+            }
+        }
+        None => (
+            Skip {
+                key,
+                indexes: Vec::new(),
+            },
+            None,
+        ),
     };
+    let bare_empty_returning = p.opts.emulator_compat
+        && ins.on_conflict_clause.is_some()
+        && !upsert.as_ref().is_some_and(|u| u.translated);
     let source = if let Some(q) = &ins.query {
         let planned = p.scan(q, &Scope::TOP)?;
         let ids: Vec<i64> = ins
@@ -256,11 +307,13 @@ fn insert(p: &mut Planner, ins: &ResolvedInsertStmtProto) -> Result<(DmlPlan, Fi
             kind: Kind::Insert {
                 mode,
                 ignore,
+                upsert,
                 columns,
                 source,
             },
             returning: ret,
             has_subquery: false,
+            bare_empty_returning,
         },
         fields,
     ))
@@ -268,6 +321,8 @@ fn insert(p: &mut Planner, ins: &ResolvedInsertStmtProto) -> Result<(DmlPlan, Fi
 
 /// A unique index and the encoded index key (without the primary key suffix) a row would have.
 type IndexKey = (IndexId, Vec<u8>);
+/// Checks pending rows before a DML statement applies (`ReadWriteTxn::apply_dml_checked`).
+type Check<'a> = dyn Fn(&[(TableId, usize)]) -> Result<()> + 'a;
 
 /// The keys each row would have in the unique indexes ON CONFLICT DO NOTHING checks. Two rows
 /// with the same key are UNIMPLEMENTED: which one Cloud Spanner keeps follows no rule we found
@@ -322,22 +377,22 @@ fn conflict_index_keys(
     Ok(out)
 }
 
-/// `ON CONFLICT [target] DO NOTHING`: without a target Cloud Spanner skips rows that clash on
-/// the primary key or any unique index; a target names the primary key or one unique index.
+fn is_do_update(oc: &ResolvedOnConflictClauseProto) -> bool {
+    use googlesql_sys::proto::resolved_on_conflict_clause_enums::ConflictAction;
+    oc.conflict_action
+        .and_then(|a| ConflictAction::try_from(a).ok())
+        == Some(ConflictAction::Update)
+}
+
+/// The conflict target of `ON CONFLICT [target] DO NOTHING | DO UPDATE`: without a target Cloud
+/// Spanner skips rows that clash on the primary key or any unique index; a target names the
+/// primary key or one unique index.
 fn on_conflict(
     p: &Planner,
     oc: &ResolvedOnConflictClauseProto,
     table: TableId,
     layout: &[i64],
 ) -> Result<Skip> {
-    use googlesql_sys::proto::resolved_on_conflict_clause_enums::ConflictAction;
-    if oc
-        .conflict_action
-        .and_then(|a| ConflictAction::try_from(a).ok())
-        != Some(ConflictAction::Nothing)
-    {
-        return Err(unimplemented("INSERT ... ON CONFLICT DO UPDATE"));
-    }
     let storage = &p.cat.storage;
     let tm = storage.table(table);
     let unique: Vec<IndexId> = tm
@@ -362,9 +417,16 @@ fn on_conflict(
     };
     // Neither Spanner nor the emulator takes a null-filtered unique index as the target; Spanner
     // also refuses one named by ON UNIQUE CONSTRAINT, and an empty target when the table has one.
+    // PostgreSQL null-filters every key column of a unique index (NULLs are distinct there), and
+    // `WHERE c IS NOT NULL` filters an index on any column, NOT NULL ones included.
     let null_filtered = |ix: IndexId| -> Result<()> {
         let im = storage.index(ix);
-        if !im.null_filtered {
+        let filtered = p
+            .cat
+            .schema
+            .index(&im.name)
+            .is_some_and(|i| i.filter.is_some());
+        if !im.null_filtered && !filtered {
             return Ok(());
         }
         Err(Error::new(
@@ -449,6 +511,184 @@ fn on_conflict(
         key: false,
         indexes: vec![ix],
     })
+}
+
+/// `ON CONFLICT (key) DO UPDATE SET` every inserted column to its `excluded` value, without a
+/// WHERE: Cloud Spanner runs it as INSERT OR UPDATE (which may "set" the key to itself), and so
+/// does the emulator in a PostgreSQL database.
+fn translatable(ins: &ResolvedInsertStmtProto, oc: &ResolvedOnConflictClauseProto) -> bool {
+    if oc.update_where_expression.is_some()
+        || oc
+            .unique_constraint_name
+            .as_deref()
+            .is_some_and(|n| !n.is_empty())
+        || ins.insert_column_list.len() != oc.update_item_list.len()
+    {
+        return false;
+    }
+    let Some(rs) = &oc.insert_row_scan else {
+        return false;
+    };
+    let name = |c: &ResolvedColumnProto| c.name.clone().unwrap_or_default();
+    oc.update_item_list.iter().all(|item| {
+        let Some(E::ResolvedColumnRefNode(t)) = item.target.as_ref().and_then(|t| t.node.as_ref())
+        else {
+            return false;
+        };
+        let Some(target) = t.column.as_ref() else {
+            return false;
+        };
+        let Some(E::ResolvedColumnRefNode(v)) = item
+            .set_value
+            .as_ref()
+            .and_then(|v| v.value.as_ref())
+            .and_then(|v| v.node.as_ref())
+        else {
+            return false;
+        };
+        ins.insert_column_list
+            .iter()
+            .any(|c| name(c) == name(target))
+            && rs
+                .parent
+                .iter()
+                .flat_map(|b| &b.column_list)
+                .any(|c| name(c) == name(target) && c.column_id == Some(nid(&v.column)))
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn upsert(
+    p: &mut Planner,
+    ins: &ResolvedInsertStmtProto,
+    oc: &ResolvedOnConflictClauseProto,
+    ts: &ResolvedTableScanProto,
+    table: TableId,
+    layout: &[i64],
+    columns: &[usize],
+    target: Skip,
+) -> Result<Upsert> {
+    let index = match (target.key, target.indexes.as_slice()) {
+        (true, []) => None,
+        (false, [ix]) => Some(*ix),
+        _ => {
+            return Err(unimplemented(
+                "ON CONFLICT DO UPDATE without a conflict target",
+            ));
+        }
+    };
+    let tm = p.cat.storage.table(table).clone();
+    let n = layout.len();
+    let compat = p.opts.emulator_compat;
+    let pg = p.cat.schema.dialect == spanbolt_ddl::Dialect::PostgreSql;
+    let translated = index.is_none() && (!compat || pg) && translatable(ins, oc);
+    let excluded: Vec<i64> = match &oc.insert_row_scan {
+        Some(rs) => table_layout(rs, n),
+        None => (0..n).map(|c| -2_000_000 - c as i64).collect(),
+    };
+    let both: Vec<i64> = layout.iter().chain(&excluded).copied().collect();
+    let scope = Scope {
+        cols: &both,
+        up: Some(&Scope::TOP),
+    };
+    let mut exprs: Vec<&AnyResolvedExprProto> = Vec::new();
+    let mut sets = Vec::new();
+    let mut copies = Vec::new();
+    let mut sets_key = false;
+    for item in &oc.update_item_list {
+        if !item.update_item_element_list.is_empty()
+            || !item.delete_list.is_empty()
+            || !item.update_list.is_empty()
+            || !item.insert_list.is_empty()
+        {
+            return Err(unimplemented("Nested UPDATE items"));
+        }
+        let Some(E::ResolvedColumnRefNode(t)) = item.target.as_ref().and_then(|t| t.node.as_ref())
+        else {
+            return Err(unimplemented("ON CONFLICT DO UPDATE of a nested field"));
+        };
+        let col = layout
+            .iter()
+            .position(|&l| l == nid(&t.column))
+            .ok_or_else(|| Error::internal("update target not in table"))?;
+        if tm.is_key_column(col) {
+            if translated {
+                continue;
+            }
+            if !compat {
+                return Err(Error::invalid_argument(format!(
+                    "Key column {} cannot be updated.",
+                    tm.columns[col].name
+                )));
+            }
+            sets_key = true;
+            continue;
+        }
+        let e = item.set_value.as_ref().and_then(|v| v.value.as_ref());
+        let copy = match e.and_then(|e| e.node.as_ref()) {
+            Some(E::ResolvedColumnRefNode(c)) => excluded.iter().position(|&x| x == nid(&c.column)),
+            _ => None,
+        };
+        let val = value(p, item.set_value.as_ref(), &scope)?;
+        if matches!(val, Val::Default) && has_default(p, table, col) {
+            return Err(unimplemented("DEFAULT values in DML"));
+        }
+        if let Some(e) = e
+            && copy.is_none()
+        {
+            exprs.push(e);
+        }
+        if let Some(c) = copy {
+            reads_excluded(&tm, columns, c)?;
+        }
+        sets.push((col, val));
+        copies.push(copy);
+    }
+    let filter = match oc.update_where_expression.as_deref() {
+        Some(w) => {
+            exprs.push(w);
+            Some(p.expr(w, &scope)?)
+        }
+        None => None,
+    };
+    let mut table_reads = crate::plan::columns_read(&exprs, ts, layout);
+    table_reads.sort_unstable();
+    table_reads.dedup();
+    p.reads.push(crate::prepared::ScanRead {
+        table,
+        index: None,
+        columns: table_reads,
+    });
+    let mut reads = match &oc.insert_row_scan {
+        Some(rs) => crate::plan::columns_read(&exprs, rs, &excluded),
+        None => Vec::new(),
+    };
+    reads.sort_unstable();
+    reads.dedup();
+    for &c in &reads {
+        reads_excluded(&tm, columns, c)?;
+    }
+    Ok(Upsert {
+        index,
+        sets,
+        copies,
+        filter,
+        reads,
+        sets_key,
+        translated,
+    })
+}
+
+/// `excluded.c` for a column the INSERT leaves to its DEFAULT or generation: not supported.
+fn reads_excluded(tm: &TableMeta, columns: &[usize], c: usize) -> Result<()> {
+    let cm = &tm.columns[c];
+    if !columns.contains(&c) && (cm.default.is_some() || cm.generated || cm.identity) {
+        return Err(unimplemented(format!(
+            "ON CONFLICT DO UPDATE reading excluded.{}, which the INSERT leaves to its default or generated value",
+            cm.name
+        )));
+    }
+    Ok(())
 }
 
 fn update(p: &mut Planner, up: &ResolvedUpdateStmtProto) -> Result<(DmlPlan, Fields)> {
@@ -539,6 +779,7 @@ fn update(p: &mut Planner, up: &ResolvedUpdateStmtProto) -> Result<(DmlPlan, Fie
             },
             returning: ret,
             has_subquery: false,
+            bare_empty_returning: false,
         },
         fields,
     ))
@@ -563,6 +804,7 @@ fn delete(p: &mut Planner, del: &ResolvedDeleteStmtProto) -> Result<(DmlPlan, Fi
             kind: Kind::Delete { scan },
             returning: ret,
             has_subquery: false,
+            bare_empty_returning: false,
         },
         fields,
     ))
@@ -806,6 +1048,263 @@ fn keyed_rows(
     })
 }
 
+/// `Cannot affect a row second time`: two rows of an ON CONFLICT DO UPDATE (or of the INSERT OR
+/// UPDATE it stands for) with the same conflict target key.
+fn affected_twice(tm: &TableMeta, cols: &[usize], vals: &[Value], prod: bool) -> Error {
+    if prod {
+        let shown: Vec<String> = vals
+            .iter()
+            .map(|v| match v {
+                Value::Null => "NULL".to_string(),
+                Value::String(s) => s.to_string(),
+                other => crate::cast::to_string(other)
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default(),
+            })
+            .collect();
+        return Error::new(
+            Code::OutOfRange,
+            format!(
+                "Cannot affect a row second time for key ({})",
+                shown.join(", ")
+            ),
+        );
+    }
+    let types: Vec<&spanbolt_ddl::ColumnType> = cols.iter().map(|&c| &tm.columns[c].ty).collect();
+    Error::invalid_argument(format!(
+        "Cannot affect a row second time for key: {}",
+        spanbolt_storage::state::key_debug(vals, &types)
+    ))
+}
+
+/// Runs an INSERT ... ON CONFLICT DO UPDATE over its evaluated rows: rows whose conflict target
+/// key exists update that row (when WHERE holds), the others are inserted. Returns the count.
+#[allow(clippy::too_many_arguments)]
+fn run_upsert(
+    cx: &Cx,
+    rw: &ReadWriteTxn,
+    tm: &TableMeta,
+    table: TableId,
+    up: &Upsert,
+    rows: KeyedRows,
+    ts_cells: &[(usize, usize)],
+    check: &Check,
+    partitioned: bool,
+    keys_after: &mut Vec<(Vec<Value>, &'static str)>,
+) -> Result<usize> {
+    let state = cx.state;
+    let n = tm.columns.len();
+    let prod = state.prod_messages;
+    let KeyedRows {
+        columns,
+        rows,
+        keys,
+        defaults,
+    } = rows;
+    let target_cols: Vec<usize> = match up.index {
+        None => tm.pk.clone(),
+        Some(ix) => state.catalog.index(ix).key.clone(),
+    };
+    if let Some(ix) = up.index
+        && let Some(&c) = target_cols.iter().find(|&&c| {
+            let cm = &tm.columns[c];
+            (!columns.contains(&c) || defaults.iter().any(|&(_, i)| columns[i] == c))
+                && (cm.default.is_some() || cm.generated || cm.identity)
+        })
+    {
+        return Err(unimplemented(format!(
+            "ON CONFLICT DO UPDATE on index {} with a default or generated value for column {}",
+            state.catalog.index(ix).name,
+            tm.columns[c].name
+        )));
+    }
+    let mut seen: HashSet<Vec<u8>> = HashSet::new();
+    // (row, the existing row's primary key, the existing row)
+    let mut existing: Vec<(usize, Vec<Value>, Vec<Value>)> = Vec::new();
+    let mut new_rows: Vec<usize> = Vec::new();
+    let mut fulls: Vec<Vec<Value>> = Vec::with_capacity(rows.len());
+    for (r, (row, key)) in rows.iter().zip(&keys).enumerate() {
+        let mut full = vec![Value::Null; n];
+        for (i, &c) in columns.iter().enumerate() {
+            full[c] = row[i].clone();
+        }
+        let vals: Vec<Value> = target_cols.iter().map(|&c| full[c].clone()).collect();
+        let found = match up.index {
+            None => {
+                let enc = encode_key(key, &tm.pk_order)?;
+                let found = state.tables[table]
+                    .get(&enc[..])
+                    .map(|row| (key.clone(), row.to_vec()));
+                if !seen.insert(enc) {
+                    return Err(affected_twice(tm, &target_cols, &vals, prod));
+                }
+                found
+            }
+            Some(ix) => {
+                let im = state.catalog.index(ix);
+                match index_prefix(im, &full)? {
+                    None => None,
+                    Some(pf) => {
+                        let end = prefix_end(&pf);
+                        let entry = state.indexes[ix]
+                            .range::<_, [u8]>((
+                                std::ops::Bound::Included(&pf[..]),
+                                std::ops::Bound::Excluded(&end[..]),
+                            ))
+                            .next()
+                            .map(|(_, e)| e.clone());
+                        if !seen.insert(pf) {
+                            return Err(affected_twice(tm, &target_cols, &vals, prod));
+                        }
+                        match entry {
+                            Some(e) => {
+                                let pk = spanbolt_storage::state::entry_pk(im, tm, &e);
+                                let enc = encode_key(&pk, &tm.pk_order)?;
+                                state.tables[table]
+                                    .get(&enc[..])
+                                    .map(|row| (pk, row.to_vec()))
+                            }
+                            None => None,
+                        }
+                    }
+                }
+            }
+        };
+        match found {
+            Some((pk, old)) => existing.push((r, pk, old)),
+            None => new_rows.push(r),
+        }
+        fulls.push(full);
+    }
+    let mut muts = Vec::new();
+    // New rows: an INSERT, as the statement wrote them.
+    let mut count = 0;
+    if !new_rows.is_empty() {
+        let any_default = new_rows
+            .iter()
+            .any(|r| defaults.iter().any(|(dr, _)| dr == r));
+        let add = |keep: &[usize], rs: &[usize], muts: &mut Vec<Mutation>| {
+            let mut out = Vec::with_capacity(rs.len());
+            let mut cells = Vec::new();
+            for (k, &r) in rs.iter().enumerate() {
+                out.push(keep.iter().map(|&i| rows[r][i].clone()).collect());
+                cells.extend(
+                    ts_cells
+                        .iter()
+                        .filter(|(cr, _)| *cr == r)
+                        .filter_map(|&(_, c)| keep.iter().position(|&x| x == c).map(|p| (k, p))),
+                );
+            }
+            muts.push(Mutation::Write {
+                kind: WriteKind::Insert,
+                table,
+                columns: keep.iter().map(|&i| columns[i]).collect(),
+                rows: out,
+                commit_ts_cells: cells,
+            });
+        };
+        if any_default {
+            // Rows naming DEFAULT omit those columns so storage fills the defaults.
+            for &r in &new_rows {
+                let keep: Vec<usize> = (0..columns.len())
+                    .filter(|&i| !defaults.contains(&(r, i)))
+                    .collect();
+                add(&keep, &[r], &mut muts);
+            }
+        } else {
+            let keep: Vec<usize> = (0..columns.len()).collect();
+            add(&keep, &new_rows, &mut muts);
+        }
+        for &r in &new_rows {
+            keys_after.push((keys[r].clone(), "INSERT"));
+        }
+        count += new_rows.len();
+    }
+    // Existing rows: an UPDATE of the row the conflict target found, over that row followed by
+    // the excluded row.
+    if !existing.is_empty() {
+        let pending_col =
+            |r: usize, c: usize| ts_cells.iter().any(|&(cr, i)| cr == r && columns[i] == c);
+        let mut update_cols: Vec<usize> = tm.pk.clone();
+        update_cols.extend(up.sets.iter().map(|(c, _)| *c));
+        let mut out = Vec::new();
+        let mut cells = Vec::new();
+        for (r, pk, old) in existing {
+            if let Some(&(_, i)) = defaults
+                .iter()
+                .find(|&&(dr, i)| dr == r && up.reads.contains(&columns[i]))
+            {
+                return Err(unimplemented(format!(
+                    "ON CONFLICT DO UPDATE reading excluded.{}, which the INSERT sets to DEFAULT",
+                    tm.columns[columns[i]].name
+                )));
+            }
+            if up.reads.iter().any(|&c| pending_col(r, c)) {
+                return Err(Error::invalid_argument(
+                    crate::plan::PENDING_COMMIT_TIMESTAMP_USE,
+                ));
+            }
+            let mut both = old;
+            both.extend(fulls[r].iter().cloned());
+            let env = Env {
+                row: &both,
+                up: Some(&Env::EMPTY),
+            };
+            if let Some(f) = &up.filter
+                && f(cx, &env)? != Value::Bool(true)
+            {
+                continue;
+            }
+            if up.sets_key {
+                return Err(Error::invalid_argument(
+                    "Cannot modify a primary key column with UPDATE",
+                ));
+            }
+            let k = out.len();
+            let mut row = pk.clone();
+            for ((col, val), copy) in up.sets.iter().zip(&up.copies) {
+                if let Some(c) = copy
+                    && pending_col(r, *c)
+                {
+                    check_commit_ts(tm, *col)?;
+                    cells.push((k, row.len()));
+                    row.push(Value::Null);
+                    continue;
+                }
+                match val {
+                    Val::Expr(e) => row.push(e(cx, &env)?),
+                    Val::Default => row.push(Value::Null),
+                    Val::CommitTs => {
+                        check_commit_ts(tm, *col)?;
+                        cells.push((k, row.len()));
+                        row.push(Value::Null);
+                    }
+                }
+            }
+            keys_after.push((pk, "UPDATE"));
+            out.push(row);
+        }
+        count += out.len();
+        if !out.is_empty() {
+            if prod {
+                check_index_rewrite(&state.catalog, tm, table, &up.sets, &rw.pending_commit_ts())?;
+            }
+            muts.push(Mutation::Write {
+                kind: WriteKind::Update,
+                table,
+                columns: update_cols,
+                rows: out,
+                commit_ts_cells: cells,
+            });
+        }
+    }
+    if !muts.is_empty() {
+        rw.apply_dml_checked(muts, check, !partitioned)?;
+    }
+    Ok(count)
+}
+
 /// What partitioned DML can't run. The emulator returns THEN RETURN rows; Cloud Spanner rejects them.
 pub fn check_partitioned(d: &DmlPlan, emulator_compat: bool) -> Result<()> {
     if let Kind::Insert { .. } = d.kind {
@@ -872,6 +1371,7 @@ pub fn execute(
         Kind::Insert {
             mode,
             ignore,
+            upsert,
             columns,
             source,
         } => {
@@ -909,97 +1409,113 @@ pub fn execute(
                     }
                 }
             }
-            let KeyedRows {
-                columns,
-                rows,
-                keys,
-                defaults,
-            } = keyed_rows(&tm, columns, rows, defaults, now, &cx.seq)?;
-            let columns = &columns;
-            let mut seen: HashSet<Vec<u8>> = HashSet::new();
-            let index_keys =
-                conflict_index_keys(&state, &tm, &ignore.indexes, columns, &rows, &defaults)?;
-            let mut kept_rows = Vec::new();
-            let mut kept_cells = Vec::new();
-            let mut kept_defaults: Vec<Vec<usize>> = Vec::new();
-            for (r, (row, key)) in rows.into_iter().zip(keys).enumerate() {
-                let enc = encode_key(&key, &tm.pk_order)?;
-                let repeated = seen.contains(&enc);
-                let exists = repeated || state.tables[d.table].get(&enc[..]).is_some();
-                if exists && *mode == WriteKind::Insert {
-                    if ignore.key {
+            let keyed = keyed_rows(&tm, columns, rows, defaults, now, &cx.seq)?;
+            if let Some(up) = upsert {
+                count = run_upsert(
+                    &cx,
+                    rw,
+                    &tm,
+                    d.table,
+                    up,
+                    keyed,
+                    &ts_cells,
+                    &check,
+                    partitioned,
+                    &mut keys_after,
+                )?;
+            } else {
+                let KeyedRows {
+                    columns,
+                    rows,
+                    keys,
+                    defaults,
+                } = keyed;
+                let columns = &columns;
+                let mut seen: HashSet<Vec<u8>> = HashSet::new();
+                let index_keys =
+                    conflict_index_keys(&state, &tm, &ignore.indexes, columns, &rows, &defaults)?;
+                let mut kept_rows = Vec::new();
+                let mut kept_cells = Vec::new();
+                let mut kept_defaults: Vec<Vec<usize>> = Vec::new();
+                for (r, (row, key)) in rows.into_iter().zip(keys).enumerate() {
+                    let enc = encode_key(&key, &tm.pk_order)?;
+                    let repeated = seen.contains(&enc);
+                    let exists = repeated || state.tables[d.table].get(&enc[..]).is_some();
+                    if exists && *mode == WriteKind::Insert {
+                        if ignore.key {
+                            continue;
+                        }
+                        return Err(duplicate_key(&tm, &key, repeated, state.prod_messages));
+                    }
+                    if let Some(pfs) = index_keys.get(r)
+                        && pfs.iter().any(|(ix, pf)| {
+                            let end = prefix_end(pf);
+                            state.indexes[*ix]
+                                .range::<_, [u8]>((
+                                    std::ops::Bound::Included(&pf[..]),
+                                    std::ops::Bound::Excluded(&end[..]),
+                                ))
+                                .next()
+                                .is_some()
+                        })
+                    {
                         continue;
                     }
-                    return Err(duplicate_key(&tm, &key, repeated, state.prod_messages));
+                    seen.insert(enc);
+                    let action = if exists { "UPDATE" } else { "INSERT" };
+                    let new_r = kept_rows.len();
+                    kept_cells.extend(
+                        ts_cells
+                            .iter()
+                            .filter(|(cr, _)| *cr == r)
+                            .map(|&(_, c)| (new_r, c)),
+                    );
+                    keys_after.push((key, action));
+                    kept_defaults.push(
+                        defaults
+                            .iter()
+                            .filter(|(dr, _)| *dr == r)
+                            .map(|&(_, c)| c)
+                            .collect(),
+                    );
+                    kept_rows.push(row);
                 }
-                if let Some(pfs) = index_keys.get(r)
-                    && pfs.iter().any(|(ix, pf)| {
-                        let end = prefix_end(pf);
-                        state.indexes[*ix]
-                            .range::<_, [u8]>((
-                                std::ops::Bound::Included(&pf[..]),
-                                std::ops::Bound::Excluded(&end[..]),
-                            ))
-                            .next()
-                            .is_some()
-                    })
-                {
-                    continue;
-                }
-                seen.insert(enc);
-                let action = if exists { "UPDATE" } else { "INSERT" };
-                let new_r = kept_rows.len();
-                kept_cells.extend(
-                    ts_cells
-                        .iter()
-                        .filter(|(cr, _)| *cr == r)
-                        .map(|&(_, c)| (new_r, c)),
-                );
-                keys_after.push((key, action));
-                kept_defaults.push(
-                    defaults
-                        .iter()
-                        .filter(|(dr, _)| *dr == r)
-                        .map(|&(_, c)| c)
-                        .collect(),
-                );
-                kept_rows.push(row);
-            }
-            count = kept_rows.len();
-            if kept_defaults.iter().all(|d| d.is_empty()) {
-                if !kept_rows.is_empty() {
-                    rw.apply_dml_checked(
-                        vec![Mutation::Write {
+                count = kept_rows.len();
+                if kept_defaults.iter().all(|d| d.is_empty()) {
+                    if !kept_rows.is_empty() {
+                        rw.apply_dml_checked(
+                            vec![Mutation::Write {
+                                kind: *mode,
+                                table: d.table,
+                                columns: columns.clone(),
+                                rows: kept_rows,
+                                commit_ts_cells: kept_cells,
+                            }],
+                            &check,
+                            !partitioned,
+                        )?;
+                    }
+                } else {
+                    // Rows naming DEFAULT omit those columns so storage fills the defaults.
+                    let mut muts = Vec::new();
+                    for (r, (row, defs)) in kept_rows.into_iter().zip(kept_defaults).enumerate() {
+                        let keep: Vec<usize> =
+                            (0..columns.len()).filter(|i| !defs.contains(i)).collect();
+                        let cells = kept_cells
+                            .iter()
+                            .filter(|(cr, _)| *cr == r)
+                            .filter_map(|&(_, c)| keep.iter().position(|&k| k == c).map(|p| (0, p)))
+                            .collect();
+                        muts.push(Mutation::Write {
                             kind: *mode,
                             table: d.table,
-                            columns: columns.clone(),
-                            rows: kept_rows,
-                            commit_ts_cells: kept_cells,
-                        }],
-                        &check,
-                        !partitioned,
-                    )?;
+                            columns: keep.iter().map(|&i| columns[i]).collect(),
+                            rows: vec![keep.iter().map(|&i| row[i].clone()).collect()],
+                            commit_ts_cells: cells,
+                        });
+                    }
+                    rw.apply_dml_checked(muts, &check, !partitioned)?;
                 }
-            } else {
-                // Rows naming DEFAULT omit those columns so storage fills the defaults.
-                let mut muts = Vec::new();
-                for (r, (row, defs)) in kept_rows.into_iter().zip(kept_defaults).enumerate() {
-                    let keep: Vec<usize> =
-                        (0..columns.len()).filter(|i| !defs.contains(i)).collect();
-                    let cells = kept_cells
-                        .iter()
-                        .filter(|(cr, _)| *cr == r)
-                        .filter_map(|&(_, c)| keep.iter().position(|&k| k == c).map(|p| (0, p)))
-                        .collect();
-                    muts.push(Mutation::Write {
-                        kind: *mode,
-                        table: d.table,
-                        columns: keep.iter().map(|&i| columns[i]).collect(),
-                        rows: vec![keep.iter().map(|&i| row[i].clone()).collect()],
-                        commit_ts_cells: cells,
-                    });
-                }
-                rw.apply_dml_checked(muts, &check, !partitioned)?;
             }
         }
         Kind::Update {
@@ -1102,13 +1618,18 @@ pub fn execute(
             });
         }
     }
+    let metadata = if out_rows.is_empty() && d.bare_empty_returning {
+        metadata(&[])
+    } else {
+        metadata(&p.fields)
+    };
     let rc = if partitioned {
         pb::result_set_stats::RowCount::RowCountLowerBound(count as i64)
     } else {
         pb::result_set_stats::RowCount::RowCountExact(count as i64)
     };
     Ok(pb::ResultSet {
-        metadata: Some(metadata(&p.fields)),
+        metadata: Some(metadata),
         rows: out_rows,
         stats: Some(pb::ResultSetStats {
             query_plan: None,

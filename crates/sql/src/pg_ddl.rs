@@ -220,7 +220,7 @@ fn map_statement(schema: &Schema, s: Pb, production: bool) -> Result<Statement> 
     Ok(match s {
         Pb::CreateTable(t) => Statement::CreateTable {
             if_not_exists: exists(t.existence_modifier, E::IfNotExists),
-            table: table(&t)?,
+            table: table(&t, production)?,
         },
         Pb::DropTable(t) => Statement::DropTable {
             name: t.table_name().to_string(),
@@ -714,16 +714,49 @@ pub(crate) fn identity_definition(
     id
 }
 
-fn column(c: &pb::ColumnDefinition) -> Result<Column> {
-    if c.column_on_update.is_some() {
-        return Err(unimplemented("ON UPDATE"));
+/// PostgreSQL's spelling of the only ON UPDATE expression Spanner takes.
+const PG_PENDING_COMMIT_TIMESTAMP: &str = "spanner.pending_commit_timestamp()";
+
+/// An ON UPDATE expression: its GoogleSQL translation when the proto carries one (snapshots),
+/// `PENDING_COMMIT_TIMESTAMP()` for `spanner.pending_commit_timestamp()`, else the PostgreSQL
+/// text, which [`translate_table`] translates.
+fn on_update(u: &pb::column_definition::ColumnOnUpdateDefinition) -> String {
+    if let Some(e) = u.expression.as_deref().filter(|e| !e.trim().is_empty()) {
+        return e.to_string();
+    }
+    let text = origin(&u.expression_origin).unwrap_or_default();
+    let squeezed: String = text.split_whitespace().collect();
+    if squeezed.eq_ignore_ascii_case(PG_PENDING_COMMIT_TIMESTAMP) {
+        "PENDING_COMMIT_TIMESTAMP()".to_string()
+    } else {
+        text
+    }
+}
+
+fn on_update_needs_default(column: &str) -> Error {
+    Error::invalid_argument(format!(
+        "Column `{column}` with an ON UPDATE expression must have an identical DEFAULT value expression."
+    ))
+}
+
+fn on_update_does_not_match(column: &str) -> Error {
+    Error::invalid_argument(format!(
+        "The ON UPDATE expression of column `{column}` does not match the DEFAULT value expression."
+    ))
+}
+
+/// `production`: Cloud Spanner keeps a VIRTUAL generated column; the emulator stores every
+/// generated column and prints it as STORED.
+fn column(c: &pb::ColumnDefinition, production: bool) -> Result<Column> {
+    if c.column_on_update.is_some() && c.column_default.is_none() {
+        return Err(on_update_needs_default(c.column_name()));
     }
     let mut col = Column {
         name: c.column_name().to_string(),
         ty: column_type(c)?,
         not_null: c.not_null(),
         default: None,
-        on_update: None,
+        on_update: c.column_on_update.as_ref().map(on_update),
         generated: None,
         allow_commit_timestamp: c
             .set_options
@@ -745,7 +778,7 @@ fn column(c: &pb::ColumnDefinition) -> Result<Column> {
     if let Some(g) = &c.generated_column {
         col.generated = Some(Generated::Expr {
             expr: g.expression().to_string(),
-            stored: g.stored(),
+            stored: g.stored() || !production,
         });
         col.origin = origin(&g.expression_origin);
     }
@@ -822,10 +855,14 @@ fn interleave(i: &pb::InterleaveClause) -> Interleave {
     }
 }
 
-fn table(t: &pb::CreateTable) -> Result<Table> {
+fn table(t: &pb::CreateTable, production: bool) -> Result<Table> {
     Ok(Table {
         name: t.table_name().to_string(),
-        columns: t.column.iter().map(column).collect::<Result<_>>()?,
+        columns: t
+            .column
+            .iter()
+            .map(|c| column(c, production))
+            .collect::<Result<_>>()?,
         primary_key: t.primary_key.iter().map(key_part).collect::<Result<_>>()?,
         interleave: t.interleave_clause.as_ref().map(interleave),
         foreign_keys: t.foreign_key.iter().map(foreign_key).collect(),
@@ -885,6 +922,7 @@ fn alter_table(schema: &Schema, a: &pb::AlterTable, production: bool) -> Result<
                 c.column
                     .as_ref()
                     .ok_or_else(|| Error::internal("ADD COLUMN without a column"))?,
+                production,
             )?,
             if_not_exists: exists(c.existence_modifier, pb::ExistenceModifier::IfNotExists),
         },
@@ -897,9 +935,17 @@ fn alter_table(schema: &Schema, a: &pb::AlterTable, production: bool) -> Result<
             let name = def.column_name();
             match ac.operation {
                 None => {
-                    // ALTER COLUMN c TYPE t: the new type, the rest as it was.
+                    // ALTER COLUMN c TYPE t: the new type, the rest as it was. The type
+                    // `spanner.commit_timestamp` turns the option on; `timestamptz` leaves it.
                     let mut col = existing(name)?;
                     col.ty = column_type(def)?;
+                    if def
+                        .set_options
+                        .iter()
+                        .any(|o| o.option_name() == "commit_timestamp" && o.bool_value())
+                    {
+                        col.allow_commit_timestamp = true;
+                    }
                     AlterTable::AlterColumn { column: col }
                 }
                 Some(_) => match ac.operation() {
@@ -913,6 +959,9 @@ fn alter_table(schema: &Schema, a: &pb::AlterTable, production: bool) -> Result<
                     }
                     AlterColumnOp::DropDefault => {
                         let mut col = existing(name)?;
+                        if col.on_update.is_some() {
+                            return Err(on_update_needs_default(&col.name));
+                        }
                         col.default = None;
                         col.origin = None;
                         AlterTable::AlterColumn { column: col }
@@ -951,9 +1000,26 @@ fn alter_table(schema: &Schema, a: &pb::AlterTable, production: bool) -> Result<
                         });
                         AlterTable::AlterColumn { column: col }
                     }
-                    AlterColumnOp::SetOnUpdate | AlterColumnOp::DropOnUpdate => {
-                        return Err(unimplemented("ON UPDATE"));
+                    AlterColumnOp::SetOnUpdate => {
+                        let col = existing(name)?;
+                        // The emulator compares the statement's ON UPDATE with the DEFAULT the
+                        // statement carries, which an ALTER COLUMN never does.
+                        if !production {
+                            return Err(if col.default.is_some() {
+                                on_update_does_not_match(&col.name)
+                            } else {
+                                on_update_needs_default(&col.name)
+                            });
+                        }
+                        AlterTable::SetColumnOnUpdate {
+                            name: col.name,
+                            on_update: def.column_on_update.as_ref().map(on_update),
+                        }
                     }
+                    AlterColumnOp::DropOnUpdate => AlterTable::SetColumnOnUpdate {
+                        name: existing(name)?.name,
+                        on_update: None,
+                    },
                 },
             }
         }
@@ -1141,13 +1207,13 @@ fn starts_with_with(query: &str) -> bool {
 /// a catalog holding `t` alone (as the emulator does). In `production` a CHECK that doesn't
 /// translate fails with Cloud Spanner's message.
 fn translate_table(t: &mut Table, production: bool) -> Result<()> {
-    let pending = t
-        .columns
+    let pending = t.columns.iter().any(|c| {
+        c.origin.is_some() && column_expr(c).is_some_and(str::is_empty)
+            || c.on_update.as_deref().is_some_and(pending_on_update)
+    }) || t
+        .checks
         .iter()
-        .any(|c| c.origin.is_some() && column_expr(c).is_some_and(str::is_empty))
-        || t.checks
-            .iter()
-            .any(|c| c.origin.is_some() && c.expr.is_empty());
+        .any(|c| c.origin.is_some() && c.expr.is_empty());
     if !pending {
         return Ok(());
     }
@@ -1161,12 +1227,32 @@ fn translate_table(t: &mut Table, production: bool) -> Result<()> {
         if !column_expr(c).is_some_and(str::is_empty) {
             continue;
         }
-        let tr = translate(&text)?;
+        // Cloud Spanner C-escapes a translator error that spans lines (an invalid jsonb literal).
+        let tr = translate(&text).map_err(|e| {
+            if production {
+                Error::new(e.code, production_message(e.message))
+            } else {
+                e
+            }
+        })?;
         match &mut c.generated {
             Some(Generated::Expr { expr, .. }) => *expr = tr.googlesql,
             _ => c.default = Some(tr.googlesql),
         }
         c.origin = Some(tr.pg);
+    }
+    for c in &mut t.columns {
+        if let Some(u) = c.on_update.as_mut().filter(|u| pending_on_update(u)) {
+            *u = translate(u)?.googlesql;
+        }
+        // The emulator wants the ON UPDATE expression to be the DEFAULT's; Cloud Spanner checks
+        // each against PENDING_COMMIT_TIMESTAMP() (`Schema::apply`).
+        if !production
+            && let (Some(u), Some(d)) = (&c.on_update, &c.default)
+            && squeeze(u) != squeeze(d)
+        {
+            return Err(on_update_does_not_match(&c.name));
+        }
     }
     for k in &mut t.checks {
         let Some(text) = k.origin.clone() else {
@@ -1196,6 +1282,19 @@ fn translate_table(t: &mut Table, production: bool) -> Result<()> {
         k.origin = Some(tr.pg);
     }
     Ok(())
+}
+
+/// An ON UPDATE expression still in PostgreSQL text: anything but the translated
+/// `PENDING_COMMIT_TIMESTAMP()`, which [`on_update`] spells out itself.
+fn pending_on_update(u: &str) -> bool {
+    !spanbolt_ddl::is_pending_commit_timestamp(u)
+}
+
+/// `s` without whitespace, upper-cased: how two translated expressions compare.
+fn squeeze(s: &str) -> String {
+    s.split_whitespace()
+        .collect::<String>()
+        .to_ascii_uppercase()
 }
 
 /// The DEFAULT or generated expression of `c`.
@@ -1246,6 +1345,14 @@ fn translate_expressions(schema: &Schema, stmt: &mut Statement, production: bool
                     t.columns[i] = column.clone();
                     translate_table(&mut t, production)?;
                     *column = t.columns.swap_remove(i);
+                }
+                AlterTable::SetColumnOnUpdate {
+                    on_update: Some(u), ..
+                } if pending_on_update(u) => {
+                    *u = catalog(&[&t])?
+                        .pg_translate_expression(&t.name, u)
+                        .map_err(map_error)?
+                        .googlesql;
                 }
                 AlterTable::AddCheck(check) => {
                     for c in &mut t.columns {
@@ -1390,7 +1497,8 @@ fn expression_origin(text: &Option<String>) -> Option<pb::SqlExpressionOrigin> {
     })
 }
 
-fn dump_column(c: &Column) -> pb::ColumnDefinition {
+/// The emulator's dump leaves ON UPDATE and locality groups out; production and snapshots keep them.
+fn dump_column(c: &Column, form: Form) -> pb::ColumnDefinition {
     let mut d = pb::ColumnDefinition {
         column_name: Some(c.name.clone()),
         not_null: Some(c.not_null),
@@ -1407,8 +1515,16 @@ fn dump_column(c: &Column) -> pb::ColumnDefinition {
             ..Default::default()
         });
     }
-    d.set_options
-        .extend(locality_group_set_option(&c.locality_group));
+    if form != Form::Emulator {
+        d.set_options
+            .extend(locality_group_set_option(&c.locality_group));
+    }
+    if let Some(u) = c.on_update.as_ref().filter(|_| form != Form::Emulator) {
+        d.column_on_update = Some(pb::column_definition::ColumnOnUpdateDefinition {
+            expression: Some(u.clone()),
+            expression_origin: expression_origin(&Some(PG_PENDING_COMMIT_TIMESTAMP.to_string())),
+        });
+    }
     match &c.generated {
         Some(Generated::Identity { options }) => {
             d.identity_column = Some(identity_definition(options.as_deref()));
@@ -1455,7 +1571,7 @@ fn dump_table(t: &Table, form: Form) -> pb::CreateTable {
     use pb::foreign_key::Action;
     let mut d = pb::CreateTable {
         table_name: Some(t.name.clone()),
-        column: t.columns.iter().map(dump_column).collect(),
+        column: t.columns.iter().map(|c| dump_column(c, form)).collect(),
         ..Default::default()
     };
     for fk in &t.foreign_keys {
@@ -1526,12 +1642,7 @@ fn dump_table(t: &Table, form: Form) -> pb::CreateTable {
     if let Some(s) = t.synonym.as_ref().filter(|_| form != Form::Emulator) {
         d.synonym = Some(s.clone());
     }
-    if form == Form::Emulator {
-        for c in &mut d.column {
-            c.set_options
-                .retain(|o| o.option_name() != "locality_group");
-        }
-    } else {
+    if form != Form::Emulator {
         d.set_options
             .extend(locality_group_set_option(&t.locality_group));
     }
@@ -1581,7 +1692,24 @@ fn dump_index(i: &Index, form: Form) -> pb::CreateIndex {
     }
 }
 
-fn dump_sequence(s: &Sequence, form: Form) -> pb::CreateSequence {
+/// The database's `default_sequence_kind`, which a sequence created without a kind takes (it
+/// can't be unset once set).
+fn default_sequence_kind(schema: &Schema) -> Option<String> {
+    schema
+        .options
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("default_sequence_kind"))
+        .and_then(|(_, v)| string_literal_value(v))
+}
+
+/// A sequence without a kind of its own takes `default_kind`: the emulator prints it as the
+/// sequence's, Cloud Spanner (`production`) prints the options without it.
+fn dump_sequence(
+    s: &Sequence,
+    form: Form,
+    default_kind: Option<&str>,
+    production: bool,
+) -> pb::CreateSequence {
     let mut d = pb::CreateSequence {
         sequence_name: Some(s.name.clone()),
         ..Default::default()
@@ -1597,15 +1725,18 @@ fn dump_sequence(s: &Sequence, form: Form) -> pb::CreateSequence {
         d.set_options = s.options.iter().map(|(k, v)| set_option(k, v)).collect();
         return d;
     }
-    // The emulator prints a sequence's options only for an explicit kind.
-    let Some(kind) = get("sequence_kind").and_then(string_literal_value) else {
+    // Options are printed only for a sequence of a kind.
+    let explicit = get("sequence_kind").and_then(string_literal_value);
+    let Some(kind) = explicit.as_deref().or(default_kind) else {
         return d;
     };
     if !kind.eq_ignore_ascii_case("bit_reversed_positive") {
         return d;
     }
-    d.set_options
-        .push(set_option_str("sequence_kind", "bit_reversed_positive"));
+    if explicit.is_some() || !production {
+        d.set_options
+            .push(set_option_str("sequence_kind", "bit_reversed_positive"));
+    }
     for k in ["start_with_counter", "skip_range_min", "skip_range_max"] {
         if let Some(v) = get(k) {
             d.set_options.push(set_option(k, v));
@@ -1722,7 +1853,13 @@ fn dump(schema: &Schema, form: Form) -> Vec<Pb> {
     }
     for key in ordered(schema, ObjectKind::Sequence) {
         if let Some(s) = schema.sequences.get(key) {
-            out.push(Pb::CreateSequence(dump_sequence(s, form)));
+            let kind = default_sequence_kind(schema);
+            out.push(Pb::CreateSequence(dump_sequence(
+                s,
+                form,
+                kind.as_deref(),
+                false,
+            )));
         }
     }
     // Tables and indexes name the locality groups a snapshot creates before them.
@@ -1868,7 +2005,13 @@ pub fn get_ddl(schema: &Schema, emulator_compat: bool, database_id: &str) -> Res
     }
     for key in schema.production_order(ObjectKind::Sequence) {
         if let Some(s) = schema.sequences.get(key) {
-            stmts.push(Pb::CreateSequence(dump_sequence(s, Form::Emulator)));
+            let kind = default_sequence_kind(schema);
+            stmts.push(Pb::CreateSequence(dump_sequence(
+                s,
+                Form::Emulator,
+                kind.as_deref(),
+                true,
+            )));
         }
     }
     let mut printed = std::collections::HashSet::new();
@@ -2149,6 +2292,63 @@ mod tests {
             ddl[2].contains("CONSTRAINT fk_parent FOREIGN KEY"),
             "{ddl:#?}"
         );
+    }
+
+    #[test]
+    fn snapshot_keeps_on_update_and_virtual() {
+        let s = pg_schema(
+            &[
+                "CREATE TABLE t (id bigint PRIMARY KEY, a bigint, \
+                 v bigint GENERATED ALWAYS AS (a + 1) VIRTUAL, \
+                 ts spanner.commit_timestamp DEFAULT spanner.pending_commit_timestamp() \
+                 ON UPDATE spanner.pending_commit_timestamp())",
+                "ALTER TABLE t ALTER COLUMN ts DROP ON UPDATE",
+                "ALTER TABLE t ALTER COLUMN ts SET ON UPDATE spanner.pending_commit_timestamp()",
+            ],
+            false,
+        );
+        let loaded = decode_schema(&encode_schema(&s)).unwrap();
+        for schema in [&s, &loaded] {
+            let t = schema.table_exact("t").unwrap();
+            let ts = t.column_exact("ts").unwrap();
+            assert_eq!(ts.on_update.as_deref(), Some("PENDING_COMMIT_TIMESTAMP()"));
+            let ddl = get_ddl(schema, false, "db").unwrap();
+            assert!(
+                ddl[0].contains("GENERATED ALWAYS AS ((a + '1'::bigint)) VIRTUAL"),
+                "{ddl:#?}"
+            );
+            assert!(
+                ddl[0].contains(
+                    "DEFAULT spanner.pending_commit_timestamp() ON UPDATE spanner.pending_commit_timestamp()"
+                ),
+                "{ddl:#?}"
+            );
+            // The emulator's dump leaves the ON UPDATE out.
+            let ddl = get_ddl(schema, true, "db").unwrap();
+            assert!(!ddl[0].contains("ON UPDATE"), "{ddl:#?}");
+        }
+    }
+
+    #[test]
+    fn emulator_stores_virtual_and_refuses_set_on_update() {
+        let mut s = pg_schema(
+            &["CREATE TABLE t (id bigint PRIMARY KEY, a bigint, \
+                 v bigint GENERATED ALWAYS AS (a + 1) VIRTUAL, \
+                 ts spanner.commit_timestamp DEFAULT spanner.pending_commit_timestamp())"],
+            true,
+        );
+        let v = s.table_exact("t").unwrap().column_exact("v").unwrap();
+        assert!(matches!(
+            v.generated,
+            Some(Generated::Expr { stored: true, .. })
+        ));
+        let e = apply(
+            &mut s,
+            "ALTER TABLE t ALTER COLUMN ts SET ON UPDATE spanner.pending_commit_timestamp()",
+            true,
+        )
+        .unwrap_err();
+        assert!(e.message.contains("does not match the DEFAULT"), "{e:?}");
     }
 
     #[test]

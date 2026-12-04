@@ -3752,7 +3752,12 @@ impl Schema {
             if matches!(c.ty, ColumnType::TokenList) {
                 return Err(inv("Queue columns do not support TOKENLIST type.".into()));
             }
-            validate_column(name, c, compat)?;
+            validate_column(
+                name,
+                c,
+                compat,
+                self.dialect == crate::schema::Dialect::PostgreSql,
+            )?;
         }
         // The emulator ignores HIDDEN on a queue's columns.
         if compat {

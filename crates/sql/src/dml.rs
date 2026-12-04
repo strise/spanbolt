@@ -236,6 +236,7 @@ fn insert(p: &mut Planner, ins: &ResolvedInsertStmtProto) -> Result<(DmlPlan, Fi
         .as_ref()
         .ok_or_else(|| Error::internal("insert without table"))?;
     let (_, _, table) = p.dml_scan(ts, None)?;
+    check_queue_insert(p, table, ins)?;
     let ncols = p.cat.storage.table(table).columns.len();
     let layout = table_layout(ts, ncols);
     let columns: Vec<usize> = ins
@@ -392,6 +393,35 @@ fn shadowed(ignore: &Skip, encs: &[Vec<u8>], index_keys: &[Vec<IndexKey>]) -> Ve
         claimed.extend(keys);
     }
     out
+}
+
+/// A queue takes plain INSERTs and INSERT OR IGNORE only: both Spanners refuse ON CONFLICT and
+/// the other insert modes, in that order (the emulator's `query_validator.cc`).
+fn check_queue_insert(p: &Planner, table: TableId, ins: &ResolvedInsertStmtProto) -> Result<()> {
+    use googlesql_sys::proto::resolved_on_conflict_clause_enums::ConflictAction;
+    if !p.cat.storage.table(table).queue {
+        return Ok(());
+    }
+    if let Some(oc) = &ins.on_conflict_clause {
+        let action = match oc
+            .conflict_action
+            .and_then(|a| ConflictAction::try_from(a).ok())
+        {
+            Some(ConflictAction::Update) => "UPDATE",
+            _ => "NOTHING",
+        };
+        return Err(Error::invalid_argument(format!(
+            "On conflict action {action} is not supported on queues."
+        )));
+    }
+    let mode = match ins.insert_mode.and_then(|m| InsertMode::try_from(m).ok()) {
+        Some(InsertMode::OrUpdate) => "OR UPDATE",
+        Some(InsertMode::OrReplace) => "OR REPLACE",
+        _ => return Ok(()),
+    };
+    Err(Error::invalid_argument(format!(
+        "Insert mode {mode} is not supported on queues."
+    )))
 }
 
 fn is_do_update(oc: &ResolvedOnConflictClauseProto) -> bool {
@@ -721,6 +751,13 @@ fn update(p: &mut Planner, up: &ResolvedUpdateStmtProto) -> Result<(DmlPlan, Fie
         .ok_or_else(|| Error::internal("update without table"))?;
     let (scan, layout, table) = p.dml_scan(ts, up.where_expr.as_deref())?;
     let tm = p.cat.storage.table(table).clone();
+    if tm.queue {
+        return Err(Error::invalid_argument(if p.opts.emulator_compat {
+            format!("UPDATE is not supported on Queue {}", tm.name)
+        } else {
+            "DML not supported for queues.".to_string()
+        }));
+    }
     let scope = Scope {
         cols: &layout,
         up: Some(&Scope::TOP),

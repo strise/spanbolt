@@ -953,3 +953,92 @@ fn cell_size_limits() {
         ]
     );
 }
+
+#[test]
+fn queue_mutations() {
+    let mut st = DbState::new(ddl(&[
+        "CREATE TABLE T (K INT64 NOT NULL) PRIMARY KEY (K)",
+        "CREATE QUEUE Q (Id INT64 NOT NULL, Payload BYTES(MAX) NOT NULL) PRIMARY KEY (Id)",
+    ]))
+    .unwrap_or_default();
+    // Writes and deletes name a queue as a missing table; Send and Ack a table as a missing queue.
+    let cols = ["Id".to_string()];
+    let err = Mutation::write(
+        &st.catalog,
+        WriteKind::Insert,
+        "Q",
+        &cols,
+        &[row(vec![s("1")])],
+    )
+    .err()
+    .map(|e| (e.code, e.message));
+    assert_eq!(err, Some((Code::NotFound, "Table not found: Q".into())));
+    let err = spanbolt_storage::lookup_writable(&st.catalog, "Q").err();
+    assert_eq!(err.map(|e| e.code), Some(Code::NotFound));
+    let err = spanbolt_storage::lookup_queue(&st.catalog, "T")
+        .err()
+        .map(|e| (e.code, e.message));
+    assert_eq!(err, Some((Code::NotFound, "Queue not found: T".into())));
+
+    let q = spanbolt_storage::lookup_queue(&st.catalog, "Q").expect("queue");
+    let at = Timestamp {
+        secs: 1_700_000_000,
+        nanos: 0,
+    };
+    let send = Mutation::Write {
+        kind: WriteKind::Insert,
+        table: q,
+        columns: vec![0, 1, 2],
+        rows: vec![vec![
+            Value::Int64(1),
+            Value::Bytes(Arc::from(&b"m"[..])),
+            Value::Timestamp(at),
+        ]],
+        commit_ts_cells: vec![],
+    };
+    let ack = |id: i64, ignore_not_found: bool| Mutation::Ack {
+        table: q,
+        key: vec![Value::Int64(id)],
+        ignore_not_found,
+    };
+    let sent = ok(apply(&st, std::slice::from_ref(&send)));
+    let acked = ok(apply(&sent, &[ack(1, false)]));
+    assert!(acked.tables[q].is_empty());
+    ok(apply(&st, &[ack(1, true)]));
+    let missing = |st: &DbState| {
+        apply(st, &[ack(1, false)])
+            .err()
+            .map(|e| (e.code, e.message))
+    };
+    assert_eq!(
+        missing(&st),
+        Some((Code::NotFound, "Message not found: Q{Int64(1)}".into()))
+    );
+    st.prod_messages = true;
+    assert_eq!(
+        missing(&st),
+        Some((Code::NotFound, "Message not found: Q(1)".into()))
+    );
+    // Cloud Spanner refuses a NULL DeliverTime as an invalid argument.
+    let null_deliver = Mutation::Write {
+        kind: WriteKind::Insert,
+        table: q,
+        columns: vec![0, 1, 2],
+        rows: vec![vec![
+            Value::Int64(2),
+            Value::Bytes(Arc::from(&b"m"[..])),
+            Value::Null,
+        ]],
+        commit_ts_cells: vec![],
+    };
+    let err = apply(&st, &[null_deliver])
+        .err()
+        .map(|e| (e.code, e.message));
+    assert_eq!(
+        err,
+        Some((
+            Code::InvalidArgument,
+            "Request contains an invalid argument.".into()
+        ))
+    );
+}

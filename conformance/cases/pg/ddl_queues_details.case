@@ -1,0 +1,37 @@
+# PostgreSQL queue and placement printing spanbolt first answered by guess (#285).
+dialect: postgresql
+tags: ddl
+schema:
+  CREATE TABLE a (k bigint PRIMARY KEY)
+
+case interleave_no_action
+ddl:
+  CREATE QUEUE q (k bigint, id bigint, payload bytea NOT NULL, PRIMARY KEY (k, id)) INTERLEAVE IN PARENT a ON DELETE NO ACTION
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE a (\n  k bigint NOT NULL,\n  PRIMARY KEY(k)\n)"
+  "CREATE QUEUE q (\n  k bigint NOT NULL,\n  id bigint NOT NULL,\n  payload bytea NOT NULL,\n  PRIMARY KEY(k, id)\n) INTERLEAVE IN PARENT a ON DELETE NO ACTION"
+expect@spanner:
+  same
+
+case placement_order
+ddl:
+  ALTER DATABASE "<dbid>" SET spanner.version_retention_period = '2d';
+  CREATE LOCALITY GROUP lg;
+  CREATE SCHEMA s;
+  CREATE PLACEMENT p WITH (instance_partition = 'default')
+get_ddl
+expect:
+  statements:
+  "CREATE SCHEMA s"
+  "CREATE TABLE a (\n  k bigint NOT NULL,\n  PRIMARY KEY(k)\n)"
+  "ALTER DATABASE <dbid> SET \"spanner.version_retention_period\" = '2d'"
+  "CREATE LOCALITY GROUP lg"
+expect@spanner:
+  statements:
+  "ALTER DATABASE \"<dbid>\" SET \"spanner.version_retention_period\" = '2d'"
+  "CREATE PLACEMENT p\nWITH (instance_partition = 'default')"
+  "CREATE LOCALITY GROUP lg"
+  "CREATE SCHEMA s"
+  "CREATE TABLE a (\n  k bigint NOT NULL,\n  PRIMARY KEY(k)\n)"

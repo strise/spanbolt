@@ -474,16 +474,6 @@ fn information_schema(cat: &SqlCatalog, it: &InfoTable) -> Result<Vec<Named>> {
                 }
             }
         }
-        "placements" => out.push(named([
-            ("placement_name", s("default")),
-            ("is_default", s("YES")),
-        ])),
-        "placement_options" => out.push(named([
-            ("placement_name", s("default")),
-            ("option_name", s("instance_partition")),
-            ("option_type", s("character varying")),
-            ("option_value", s("default")),
-        ])),
         "information_schema_catalog_name" => out.push(named([("catalog_name", db())])),
         "enabled_roles" => {
             for r in spanbolt_ddl::SYSTEM_ROLES
@@ -537,14 +527,18 @@ fn tables(cat: &SqlCatalog, out: &mut Vec<Named>) {
             .row_deletion_policy
             .as_ref()
             .map(|p| format!("INTERVAL '{} DAYS' ON {}", p.days, p.column));
+        let queue = t.is_queue();
         out.push(named([
             ("table_catalog", db()),
             ("table_schema", s(sch)),
             ("table_name", s(name)),
-            ("table_type", s("BASE TABLE")),
+            ("table_type", s(if queue { "QUEUE" } else { "BASE TABLE" })),
             ("parent_table_name", opt(parent)),
             ("on_delete_action", opt(on_delete)),
-            ("spanner_state", s("COMMITTED")),
+            (
+                "spanner_state",
+                if queue { Value::Null } else { s("COMMITTED") },
+            ),
             ("interleave_type", opt(kind)),
             ("row_deletion_policy_expression", opt(rdp.as_deref())),
         ]));
@@ -736,7 +730,7 @@ fn table_columns(cat: &SqlCatalog, t: &Table, out: &mut Vec<Named>) {
         let pos = num.map_or(pos, |n| n as usize - 1);
         let mut r = column_base(sch, name, &c.name, pos);
         let identity = matches!(c.generated, Some(spanbolt_ddl::Generated::Identity { .. }));
-        if c.default.is_some() && !identity {
+        if c.default.is_some() && !identity && !t.is_deliver_time(c) {
             set(&mut r, "column_default", opt(c.origin.as_deref()));
         }
         let (data, mut spanner) = if c.allow_commit_timestamp {
@@ -824,7 +818,7 @@ fn pg_catalog(cat: &SqlCatalog, view: &str) -> Vec<Named> {
     match view {
         "pg_indexes" => {
             let managed = info_schema::managed_index_names(schema);
-            for t in schema.tables.values() {
+            for t in schema.tables.values().filter(|t| !t.is_queue()) {
                 let (sch, name) = split(&t.name);
                 let row = |index: &str| {
                     named([
@@ -911,7 +905,7 @@ fn pg_catalog(cat: &SqlCatalog, view: &str) -> Vec<Named> {
                 ])
             };
             let managed = info_schema::managed_index_names(schema);
-            for t in schema.tables.values() {
+            for t in schema.tables.values().filter(|t| !t.is_queue()) {
                 let (sch, name) = split(&t.name);
                 let indexed = schema
                     .indexes

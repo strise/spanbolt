@@ -1,0 +1,378 @@
+# CREATE/ALTER/DROP QUEUE in a PostgreSQL database (#285).
+# Production limits the queues per instance, so each case keeps to a few.
+dialect: postgresql
+tags: ddl
+schema:
+  CREATE TABLE a (k bigint PRIMARY KEY, v text);
+  CREATE QUEUE q (id bigint PRIMARY KEY, payload bytea NOT NULL)
+
+case create_and_drop
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE a (\n  k bigint NOT NULL,\n  v character varying,\n  PRIMARY KEY(k)\n)"
+  "CREATE QUEUE q (\n  id bigint NOT NULL,\n  payload bytea NOT NULL,\n  PRIMARY KEY(id)\n)"
+expect@spanner:
+  same
+ddl:
+  CREATE QUEUE IF NOT EXISTS q (id bigint PRIMARY KEY, payload text NOT NULL)
+expect:
+  ok
+expect@spanner:
+  same
+ddl:
+  CREATE QUEUE q (id bigint PRIMARY KEY, payload bytea NOT NULL)
+expect:
+  error: FAILED_PRECONDITION
+  message: Duplicate name in schema: q.
+expect@spanner:
+  same
+ddl:
+  CREATE QUEUE a (id bigint PRIMARY KEY, payload bytea NOT NULL)
+expect:
+  error: FAILED_PRECONDITION
+  message: Duplicate name in schema: a.
+expect@spanner:
+  same
+ddl:
+  CREATE QUEUE pg_q (id bigint PRIMARY KEY, payload bytea NOT NULL)
+expect:
+  error: INVALID_ARGUMENT
+  message: 'pg_' is not supported as a prefix for a queue name.
+expect@spanner:
+  same
+ddl:
+  DROP QUEUE q
+expect:
+  ok
+expect@spanner:
+  same
+ddl:
+  DROP QUEUE q
+expect:
+  error: NOT_FOUND
+  message: Queue not found: q
+expect@spanner:
+  same
+ddl:
+  DROP QUEUE IF EXISTS q
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE a (\n  k bigint NOT NULL,\n  v character varying,\n  PRIMARY KEY(k)\n)"
+expect@spanner:
+  same
+
+case columns
+ddl:
+  CREATE QUEUE q2 (id bigint PRIMARY KEY, "Payload" bytea NOT NULL)
+expect:
+  ok
+expect@spanner:
+  same
+ddl:
+  CREATE QUEUE q3 (k1 bigint, k2 varchar(10), payload jsonb NOT NULL, PRIMARY KEY (k1, k2))
+expect:
+  error: INVALID_ARGUMENT
+  message: Queue q3 Payload column must be type BYTES, PROTO, STRING, or JSON.
+expect@spanner:
+  ok
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE a (\n  k bigint NOT NULL,\n  v character varying,\n  PRIMARY KEY(k)\n)"
+  "CREATE QUEUE q (\n  id bigint NOT NULL,\n  payload bytea NOT NULL,\n  PRIMARY KEY(id)\n)"
+  "CREATE QUEUE q2 (\n  id bigint NOT NULL,\n  \"Payload\" bytea NOT NULL,\n  PRIMARY KEY(id)\n)"
+expect@spanner:
+  statements:
+  "CREATE TABLE a (\n  k bigint NOT NULL,\n  v character varying,\n  PRIMARY KEY(k)\n)"
+  "CREATE QUEUE q (\n  id bigint NOT NULL,\n  payload bytea NOT NULL,\n  PRIMARY KEY(id)\n)"
+  "CREATE QUEUE q2 (\n  id bigint NOT NULL,\n  \"Payload\" bytea NOT NULL,\n  PRIMARY KEY(id)\n)"
+  "CREATE QUEUE q3 (\n  k1 bigint NOT NULL,\n  k2 character varying(10) NOT NULL,\n  payload jsonb NOT NULL,\n  PRIMARY KEY(k1, k2)\n)"
+
+case column_errors
+ddl:
+  CREATE QUEUE q2 (id bigint PRIMARY KEY, p bytea NOT NULL)
+expect:
+  error: FAILED_PRECONDITION
+  message: Queues only support PRIMARY KEY columns and a PAYLOAD column that is exactly "Payload" or "payload".
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Queues only support PRIMARY KEY columns and a PAYLOAD column that is exactly "Payload" or "payload".
+ddl:
+  CREATE QUEUE q2 (id bigint PRIMARY KEY, payload bytea)
+expect:
+  error: FAILED_PRECONDITION
+  message: Queue PAYLOAD column must be of type BYTEA NOT NULL, TEXT NOT NULL, VARCHAR NOT NULL, or JSONB NOT NULL.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Queue PAYLOAD column must be of type BYTEA NOT NULL, TEXT NOT NULL, VARCHAR NOT NULL, or JSONB NOT NULL.
+ddl:
+  CREATE QUEUE q2 (id bigint, payload bytea NOT NULL)
+expect:
+  error: FAILED_PRECONDITION
+  message: Queue must have a PRIMARY KEY constraint.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Queue must have a PRIMARY KEY constraint.
+ddl:
+  CREATE QUEUE q2 (id bigint PRIMARY KEY, payload bigint NOT NULL)
+expect:
+  error: FAILED_PRECONDITION
+  message: Queue PAYLOAD column must be of type BYTEA NOT NULL, TEXT NOT NULL, VARCHAR NOT NULL, or JSONB NOT NULL.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Queue PAYLOAD column must be of type BYTEA NOT NULL, TEXT NOT NULL, VARCHAR NOT NULL, or JSONB NOT NULL.
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE a (\n  k bigint NOT NULL,\n  v character varying,\n  PRIMARY KEY(k)\n)"
+  "CREATE QUEUE q (\n  id bigint NOT NULL,\n  payload bytea NOT NULL,\n  PRIMARY KEY(id)\n)"
+expect@spanner:
+  same
+
+case options_ttl
+ddl:
+  CREATE QUEUE q2 (ts timestamptz NOT NULL, payload text NOT NULL, PRIMARY KEY (ts)) TTL INTERVAL '3 days' ON ts WITH (receive_mode = 'PULL', disable_send = false, disable_delivery = true)
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE a (\n  k bigint NOT NULL,\n  v character varying,\n  PRIMARY KEY(k)\n)"
+  "CREATE QUEUE q (\n  id bigint NOT NULL,\n  payload bytea NOT NULL,\n  PRIMARY KEY(id)\n)"
+  "CREATE QUEUE q2 (\n  ts timestamp with time zone NOT NULL,\n  payload character varying NOT NULL,\n  PRIMARY KEY(ts)\n) TTL INTERVAL '3 DAYS' ON ts WITH (\n  receive_mode = 'PULL',\n  disable_send = false,\n  disable_delivery = true\n)"
+expect@spanner:
+  statements:
+  "CREATE TABLE a (\n  k bigint NOT NULL,\n  v character varying,\n  PRIMARY KEY(k)\n)"
+  "CREATE QUEUE q (\n  id bigint NOT NULL,\n  payload bytea NOT NULL,\n  PRIMARY KEY(id)\n)"
+  "CREATE QUEUE q2 (\n  ts timestamp with time zone NOT NULL,\n  payload character varying NOT NULL,\n  PRIMARY KEY(ts)\n) TTL INTERVAL '3 DAYS' ON ts WITH (\n  disable_send = false,\n  disable_delivery = true,\n  receive_mode = 'PULL'\n)"
+ddl:
+  ALTER QUEUE q2 SET OPTIONS (disable_delivery = false, disable_send = true)
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE a (\n  k bigint NOT NULL,\n  v character varying,\n  PRIMARY KEY(k)\n)"
+  "CREATE QUEUE q (\n  id bigint NOT NULL,\n  payload bytea NOT NULL,\n  PRIMARY KEY(id)\n)"
+  "CREATE QUEUE q2 (\n  ts timestamp with time zone NOT NULL,\n  payload character varying NOT NULL,\n  PRIMARY KEY(ts)\n) TTL INTERVAL '3 DAYS' ON ts WITH (\n  receive_mode = 'PULL',\n  disable_send = true,\n  disable_delivery = false\n)"
+expect@spanner:
+  statements:
+  "CREATE TABLE a (\n  k bigint NOT NULL,\n  v character varying,\n  PRIMARY KEY(k)\n)"
+  "CREATE QUEUE q (\n  id bigint NOT NULL,\n  payload bytea NOT NULL,\n  PRIMARY KEY(id)\n)"
+  "CREATE QUEUE q2 (\n  ts timestamp with time zone NOT NULL,\n  payload character varying NOT NULL,\n  PRIMARY KEY(ts)\n) TTL INTERVAL '3 DAYS' ON ts WITH (\n  disable_send = true,\n  disable_delivery = false,\n  receive_mode = 'PULL'\n)"
+ddl:
+  ALTER QUEUE q2 SET OPTIONS (receive_mode = 'PULL')
+expect:
+  error: FAILED_PRECONDITION
+  message: Queue option 'receive_mode' cannot be altered.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Queue option 'receive_mode' cannot be altered.
+ddl:
+  ALTER QUEUE IF EXISTS q2 SET OPTIONS (disable_send = true)
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] syntax error at or near "EXISTS"; failed to parse the DDL statements.
+expect@spanner:
+  same
+ddl:
+  ALTER QUEUE q2 SET (disable_send = true)
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] syntax error at or near "("; failed to parse the DDL statements.
+expect@spanner:
+  same
+ddl:
+  ALTER QUEUE nope SET OPTIONS (disable_send = true)
+expect:
+  error: NOT_FOUND
+  message: Queue not found: nope
+expect@spanner:
+  same
+ddl:
+  CREATE QUEUE q3 (id bigint PRIMARY KEY, payload bytea NOT NULL) WITH (foo = 1)
+expect:
+  error: FAILED_PRECONDITION
+  message: Unsupported option in WITH clause for CREATE QUEUE: foo
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Unsupported option in WITH clause for CREATE QUEUE: foo
+
+case interleave
+ddl:
+  CREATE QUEUE q2 (k bigint, id bigint, payload bytea NOT NULL, PRIMARY KEY (k, id)) INTERLEAVE IN PARENT a
+expect:
+  ok
+expect@spanner:
+  same
+ddl:
+  CREATE QUEUE q3 (k bigint, id bigint, payload bytea NOT NULL, PRIMARY KEY (k, id)) INTERLEAVE IN PARENT a ON DELETE CASCADE
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE a (\n  k bigint NOT NULL,\n  v character varying,\n  PRIMARY KEY(k)\n)"
+  "CREATE QUEUE q (\n  id bigint NOT NULL,\n  payload bytea NOT NULL,\n  PRIMARY KEY(id)\n)"
+  "CREATE QUEUE q2 (\n  k bigint NOT NULL,\n  id bigint NOT NULL,\n  payload bytea NOT NULL,\n  PRIMARY KEY(k, id)\n) INTERLEAVE IN PARENT a ON DELETE NO ACTION"
+  "CREATE QUEUE q3 (\n  k bigint NOT NULL,\n  id bigint NOT NULL,\n  payload bytea NOT NULL,\n  PRIMARY KEY(k, id)\n) INTERLEAVE IN PARENT a ON DELETE CASCADE"
+expect@spanner:
+  statements:
+  "CREATE TABLE a (\n  k bigint NOT NULL,\n  v character varying,\n  PRIMARY KEY(k)\n)"
+  "CREATE QUEUE q2 (\n  k bigint NOT NULL,\n  id bigint NOT NULL,\n  payload bytea NOT NULL,\n  PRIMARY KEY(k, id)\n) INTERLEAVE IN PARENT a"
+  "CREATE QUEUE q3 (\n  k bigint NOT NULL,\n  id bigint NOT NULL,\n  payload bytea NOT NULL,\n  PRIMARY KEY(k, id)\n) INTERLEAVE IN PARENT a ON DELETE CASCADE"
+  "CREATE QUEUE q (\n  id bigint NOT NULL,\n  payload bytea NOT NULL,\n  PRIMARY KEY(id)\n)"
+ddl:
+  DROP TABLE a
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot drop table a with interleaved queues: q2,q3.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot drop table a with interleaved queues: q2, q3.
+
+case information_schema
+query:
+  SELECT table_name, table_type, parent_table_name, on_delete_action, interleave_type, row_deletion_policy_expression FROM information_schema.tables WHERE table_schema = 'public' ORDER BY 1
+expect:
+  columns: table_name STRING, table_type STRING, parent_table_name STRING, on_delete_action STRING, interleave_type STRING, row_deletion_policy_expression STRING
+  ["a","BASE TABLE",null,null,null,null]
+  ["q","QUEUE",null,null,null,null]
+expect@spanner:
+  same
+query:
+  SELECT table_name, column_name, ordinal_position, is_nullable, spanner_type FROM information_schema.columns WHERE table_name = 'q' ORDER BY 3
+expect:
+  columns: table_name STRING, column_name STRING, ordinal_position INT64, is_nullable STRING, spanner_type STRING
+  ["q","deliver_time","1","NO","timestamp with time zone"]
+  ["q","id","2","NO","bigint"]
+  ["q","payload","3","NO","bytea"]
+expect@spanner:
+  columns: table_name STRING, column_name STRING, ordinal_position INT64, is_nullable STRING, spanner_type STRING
+  ["q","deliver_time","1","NO","timestamp with time zone"]
+  ["q","id","9","NO","bigint"]
+  ["q","payload","10","NO","bytea"]
+query:
+  SELECT table_name, index_name, index_type FROM information_schema.indexes WHERE table_schema = 'public' ORDER BY 1, 2
+expect:
+  columns: table_name STRING, index_name STRING, index_type STRING
+  ["a","PRIMARY_KEY","PRIMARY_KEY"]
+  ["q","PRIMARY_KEY","PRIMARY_KEY"]
+expect@spanner:
+  same
+query:
+  SELECT c.relname FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON c.relnamespace = n.oid WHERE n.nspname = 'public' ORDER BY 1
+expect:
+  columns: relname STRING
+  ["PK_a"]
+  ["a"]
+expect@spanner:
+  same
+query:
+  SELECT attname FROM pg_catalog.pg_attribute WHERE attrelid = (SELECT oid FROM pg_catalog.pg_class WHERE relname = 'q')
+expect:
+  columns: attname STRING
+expect@spanner:
+  same
+
+case dml
+dml:
+  INSERT INTO q (id, payload) VALUES (1, 'a'::bytea), (2, 'b'::bytea)
+expect:
+  count: 2
+expect@spanner:
+  same
+dml:
+  UPDATE q SET payload = 'c'::bytea WHERE id = 1
+expect:
+  error: INVALID_ARGUMENT
+  message: UPDATE is not supported on Queue q
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: DML not supported for queues.
+dml:
+  DELETE FROM q WHERE id = 1
+expect:
+  count: 1
+expect@spanner:
+  same
+dml:
+  INSERT INTO q (id, payload) VALUES (2, 'x'::bytea) ON CONFLICT DO NOTHING
+expect:
+  error: INVALID_ARGUMENT
+  message: On conflict action NOTHING is not supported on queues.
+expect@spanner:
+  same
+dml:
+  INSERT INTO q (id, payload, deliver_time) VALUES (3, 'x'::bytea, '2030-01-01T00:00:00Z'::timestamptz) RETURNING id
+expect:
+  count: 1
+  columns: id INT64
+  ["3"]
+expect@spanner:
+  same
+query:
+  SELECT * FROM q WHERE id = 3
+expect:
+  columns: id INT64, payload BYTES, deliver_time TIMESTAMP
+  ["3","eA==","2030-01-01T00:00:00Z"]
+expect@spanner:
+  same
+
+case send_ack
+send q:
+  [[1], "YQ=="]
+expect:
+  ok
+expect@spanner:
+  same
+read q cols=id,payload,deliver_time:
+  all
+expect:
+  columns: id INT64, payload BYTES, DeliverTime TIMESTAMP
+  ["1","YQ==","<now>"]
+expect@spanner:
+  same
+insert q cols=id,payload:
+  [2, "YQ=="]
+expect:
+  error: NOT_FOUND
+  message: Table not found: q
+expect@spanner:
+  same
+ack q:
+  [1]
+expect:
+  ok
+expect@spanner:
+  same
+ack q:
+  [1]
+expect:
+  error: NOT_FOUND
+  message: Message not found: q{Int64(1)}
+expect@spanner:
+  error: NOT_FOUND
+  message: Message not found: q(1)
+
+case receive
+query:
+  SELECT id FROM receive_q()
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] function receive_q() does not exist Hint: No function matches the given name and argument types. You might need to add explicit type casts.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: [ERROR] function receive_q() does not exist\nHint: No function matches the given name and argument types. You might need to add explicit type casts.

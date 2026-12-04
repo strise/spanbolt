@@ -81,6 +81,30 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
                 .map_err(|_| Error::internal("bad pg.jsonb_concat input")),
             _ => Err(Error::internal("bad pg.jsonb_concat input")),
         })),
+        // `#>` and `#>>`: Cloud Spanner's functions, which the emulator lacks (its translator only
+        // emits them in a production translation). A NULL step anywhere in the path is NULL.
+        "pg.jsonb_extract_path" | "pg.jsonb_extract_path_text" => {
+            let as_text = sig.name == "pg.jsonb_extract_path_text";
+            Some(strict(move |a| match a {
+                [Value::PgJsonb(doc), Value::Array(path)] => {
+                    let steps: Option<Vec<&str>> = path
+                        .iter()
+                        .map(|v| match v {
+                            Value::String(s) => Some(&**s),
+                            _ => None,
+                        })
+                        .collect();
+                    Ok(
+                        match steps.and_then(|s| pg_jsonb::extract_path(doc, &s, as_text)) {
+                            Some(v) if as_text => Value::String(v.into()),
+                            Some(v) => Value::PgJsonb(v.into()),
+                            None => Value::Null,
+                        },
+                    )
+                }
+                _ => Err(Error::internal("bad pg.jsonb_extract_path input")),
+            }))
+        }
         // Cloud Spanner folds case per character (Unicode simple case folding); the emulator's
         // evaluator matches bytes and folds ASCII only.
         "pg.ilike" | "pg.not_ilike" if !sig.emulator_compat => {

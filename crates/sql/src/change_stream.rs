@@ -624,7 +624,9 @@ pub fn run(
     };
     let stream = find_stream(call.schema, &read.stream)
         .ok_or_else(|| Error::not_found(format!("Change stream {} not found", read.stream)))?;
-    let now = call.db.clock().now();
+    // On the commit clock: no earlier than any commit timestamp handed out, as the live window's
+    // upper bound ([`Database::change_horizon`]) is (#330).
+    let now = call.db.clock().read_ts();
     let (start, end, heartbeat) = check_values(&args, call, &stream, now)?;
     if compat && let Some(e) = txn_error(call.txn, compat) {
         return Err(e);

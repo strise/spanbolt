@@ -12,6 +12,7 @@ pub enum Code {
     DeadlineExceeded,
     ResourceExhausted,
     Unavailable,
+    PermissionDenied,
 }
 
 /// An error with a gRPC status code and a Spanner-style message.

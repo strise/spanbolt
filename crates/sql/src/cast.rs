@@ -4,6 +4,8 @@ use std::sync::Arc;
 
 use spanbolt_storage::{Date, Error, Numeric, Result, Value};
 
+use chrono_tz::Tz;
+
 use crate::time::{self, DEFAULT_TZ};
 use crate::types::{self, Type};
 use crate::value_ops::out_of_range;
@@ -88,6 +90,11 @@ pub fn numeric_string(n: Numeric) -> String {
 
 /// Text form used by CAST(... AS STRING), CONCAT on casts, FORMAT('%t').
 pub fn to_string(v: &Value) -> Result<Option<String>> {
+    to_string_in(v, DEFAULT_TZ)
+}
+
+/// [`to_string`] with timestamps in `tz` (the database's time zone).
+pub fn to_string_in(v: &Value, tz: Tz) -> Result<Option<String>> {
     Ok(Some(match v {
         Value::Null => return Ok(None),
         Value::Bool(b) => b.to_string(),
@@ -102,7 +109,7 @@ pub fn to_string(v: &Value) -> Result<Option<String>> {
             Err(_) => return Err(out_of_range("Invalid UTF-8 in BYTES to STRING cast")),
         },
         Value::Date(d) => time::format_date(*d),
-        Value::Timestamp(t) => time::format_ts(*t, DEFAULT_TZ),
+        Value::Timestamp(t) => time::format_ts(*t, tz),
         Value::Interval(i) => crate::func_string::interval_text(i),
         Value::Uuid(u) => {
             let mut s = String::new();
@@ -210,8 +217,14 @@ fn bad(kind: &str, s: &str) -> Error {
     out_of_range(format!("Bad {kind} value: {s}"))
 }
 
-/// Casts `v` (of type `from`) to `to`.
+/// Casts `v` (of type `from`) to `to`, reading civil times in America/Los_Angeles.
 pub fn cast(v: &Value, from: &Type, to: &Type) -> Result<Value> {
+    cast_in(v, from, to, DEFAULT_TZ)
+}
+
+/// [`cast`] with civil times (STRING and DATE to and from TIMESTAMP) in `tz`, the database's
+/// `default_time_zone`.
+pub fn cast_in(v: &Value, from: &Type, to: &Type, tz: Tz) -> Result<Value> {
     if v.is_null() {
         return Ok(Value::Null);
     }
@@ -229,7 +242,7 @@ pub fn cast(v: &Value, from: &Type, to: &Type) -> Result<Value> {
             };
             let mut out = Vec::with_capacity(xs.len());
             for x in xs.iter() {
-                out.push(cast(x, fe, te)?);
+                out.push(cast_in(x, fe, te, tz)?);
             }
             Value::Array(Arc::from(out))
         }
@@ -240,11 +253,11 @@ pub fn cast(v: &Value, from: &Type, to: &Type) -> Result<Value> {
             };
             let mut out = Vec::with_capacity(xs.len());
             for ((x, f), (_, t)) in xs.iter().zip(&ff).zip(tf) {
-                out.push(cast(x, f, t)?);
+                out.push(cast_in(x, f, t, tz)?);
             }
             Value::Struct(Arc::from(out))
         }
-        (_, Type::String(_)) => match to_string(v)? {
+        (_, Type::String(_)) => match to_string_in(v, tz)? {
             Some(s) => Value::String(Arc::from(s)),
             None => Value::Null,
         },
@@ -284,7 +297,7 @@ pub fn cast(v: &Value, from: &Type, to: &Type) -> Result<Value> {
             Date::parse(s.trim()).ok_or_else(|| out_of_range(format!("Invalid date: '{s}'")))?,
         ),
         (Value::String(s), Type::Timestamp) => Value::Timestamp(
-            time::parse_ts(s, DEFAULT_TZ)
+            time::parse_ts(s, tz)
                 .ok_or_else(|| out_of_range(format!("Invalid timestamp: '{s}'")))?,
         ),
         (Value::String(s), Type::Interval) => Value::Interval(
@@ -299,10 +312,10 @@ pub fn cast(v: &Value, from: &Type, to: &Type) -> Result<Value> {
             time::naive_date(*d)
                 .and_hms_opt(0, 0, 0)
                 .unwrap_or_default(),
-            DEFAULT_TZ,
+            tz,
         )),
         (Value::Timestamp(t), Type::Date) => {
-            Value::Date(time::from_naive_date(time::local(*t, DEFAULT_TZ).date()))
+            Value::Date(time::from_naive_date(time::local(*t, tz).date()))
         }
         (Value::Uuid(u), Type::Bytes(_)) => Value::Bytes(Arc::from(u.to_be_bytes().to_vec())),
         (Value::Bytes(b), Type::Uuid) => {

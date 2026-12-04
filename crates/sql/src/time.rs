@@ -12,14 +12,13 @@ pub const DEFAULT_TZ: Tz = chrono_tz::America::Los_Angeles;
 /// America/Los_Angeles.
 pub fn default_time_zone(schema: &spanbolt_ddl::Schema) -> String {
     schema
-        .options
-        .iter()
-        .find(|(k, _)| k == "default_time_zone")
-        .and_then(|(_, v)| {
-            let v = v.strip_prefix(['\'', '"'])?;
-            v.strip_suffix(['\'', '"'])
-        })
+        .default_time_zone()
         .map_or_else(|| DEFAULT_TZ.name().to_string(), str::to_string)
+}
+
+/// [`default_time_zone`] as a zone (America/Los_Angeles if it doesn't name one).
+pub fn database_tz(schema: &spanbolt_ddl::Schema) -> Tz {
+    default_time_zone(schema).parse().unwrap_or(DEFAULT_TZ)
 }
 
 /// 0001-01-01T00:00:00Z and 9999-12-31T23:59:59.999999999Z.

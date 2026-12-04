@@ -1,0 +1,322 @@
+# Change stream reads on PostgreSQL databases (spanner.read_json_<stream>), #278. `change_stream`
+# follows the partitions and observes records by shape, the jsonb rows turned into the same rows
+# as GoogleSQL's (crates/conformance/README.md). Writes happen in the cases: on spanbolt a case
+# database is a clone, which starts with no change records.
+tags: change_streams
+dialect: postgresql
+schema:
+  CREATE TABLE t (
+    k bigint NOT NULL PRIMARY KEY,
+    v varchar,
+    n bigint
+  );
+  CREATE TABLE u (
+    a varchar(10) NOT NULL PRIMARY KEY,
+    b bytea,
+    j jsonb,
+    x numeric
+  );
+  CREATE CHANGE STREAM cs FOR ALL
+
+case mutations
+insert t cols=k,v,n save=C1:
+  [1, "a", 10]
+  [2, "b", 20]
+update t cols=k,v:
+  [1, "a2"]
+delete t save=C3:
+  [2]
+change_stream token=p3:
+  SELECT * FROM spanner.read_json_cs($1, $2, $3, 1000, NULL)
+params:
+  @p1 TIMESTAMP = "$C1"
+  @p2 TIMESTAMP = "$C3+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"t","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"10","v":"a"},{}],[{"k":"2"},{"n":"20","v":"b"},{}]]]
+  ["data","t2","x2","00000000",true,"t","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a2"},{"v":"a"}]]]
+  ["data","t3","x3","00000000",true,"t","DELETE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{},{"n":"20","v":"b"}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"t","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"10","v":"a"},{}],[{"k":"2"},{"n":"20","v":"b"},{}]]]
+  ["data","t2","x2","00000000",true,"t","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a2"},{"v":"a"}]]]
+  ["data","t3","x3","00000000",true,"t","DELETE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{},{"n":"20","v":"b"}]]]
+
+case pg_types
+insert u cols=a,b,j,x save=C1:
+  ["x", "AQ==", "{\"b\": [1, 2.5], \"a\": null}", "12.50"]
+change_stream token=p3:
+  SELECT * FROM spanner.read_json_cs($1, $2, $3, 1000, NULL)
+params:
+  @p1 TIMESTAMP = "$C1"
+  @p2 TIMESTAMP = "$C1+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"u","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["a",{"code":"STRING"},true,1],["b",{"code":"BYTES"},false,2],["j",{"code":"JSON","type_annotation":"PG_JSONB"},false,3],["x",{"code":"NUMERIC","type_annotation":"PG_NUMERIC"},false,4]],[[{"a":"x"},{"b":"AQ==","j":"{\"a\": null, \"b\": [1, 2.5]}","x":"12.50"},{}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"u","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["a",{"code":"STRING"},true,1],["b",{"code":"BYTES"},false,2],["j",{"code":"JSON","type_annotation":"PG_JSONB"},false,3],["x",{"code":"NUMERIC","type_annotation":"PG_NUMERIC"},false,4]],[[{"a":"x"},{"b":"AQ==","j":"{\"a\": null, \"b\": [1, 2.5]}","x":"12.50"},{}]]]
+
+case dml
+insert t cols=k save=C0:
+  [100]
+dml:
+  INSERT INTO t (k, v, n) VALUES (1, 'a', 10), (2, 'b', 20)
+expect:
+  count: 2
+expect@spanner:
+  same
+dml:
+  UPDATE t SET n = 21 WHERE k = 2
+expect:
+  count: 1
+expect@spanner:
+  same
+dml:
+  DELETE FROM t WHERE k = 1
+expect:
+  count: 1
+expect@spanner:
+  same
+insert t cols=k save=C9:
+  [101]
+change_stream token=p3:
+  SELECT * FROM spanner.read_json_cs($1, $2, $3, 1000, NULL)
+params:
+  @p1 TIMESTAMP = "$C0"
+  @p2 TIMESTAMP = "$C9+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"t","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"100"},{"n":null,"v":null},{}]]]
+  ["data","t2","x2","00000000",true,"t","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"10","v":"a"},{}],[{"k":"2"},{"n":"20","v":"b"},{}]]]
+  ["data","t3","x3","00000000",true,"t","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{"n":"21","v":"b"},{"n":"20","v":"b"}]]]
+  ["data","t4","x4","00000000",true,"t","DELETE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{},{"n":"10","v":"a"}]]]
+  ["data","t5","x5","00000000",true,"t","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"101"},{"n":null,"v":null},{}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"t","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"100"},{"n":null,"v":null},{}]]]
+  ["data","t2","x2","00000000",true,"t","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"10","v":"a"},{}],[{"k":"2"},{"n":"20","v":"b"},{}]]]
+  ["data","t3","x3","00000000",true,"t","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{"n":"21"},{"n":"20"}]]]
+  ["data","t4","x4","00000000",true,"t","DELETE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{},{"n":"10","v":"a"}]]]
+  ["data","t5","x5","00000000",true,"t","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"101"},{"n":null,"v":null},{}]]]
+
+case multi_table_transaction
+insert t cols=k,v save=C0:
+  [1, "a"]
+begin txn=w
+insert u cols=a txn=w:
+  ["x"]
+insert t cols=k,v,n txn=w:
+  [2, "b", 20]
+update t cols=k,n txn=w:
+  [1, 11]
+commit txn=w save=C1
+change_stream token=p3 any_record_order:
+  SELECT * FROM spanner.read_json_cs($1, $2, $3, 1000, NULL)
+params:
+  @p1 TIMESTAMP = "$C1"
+  @p2 TIMESTAMP = "$C1+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",false,"u","INSERT","OLD_AND_NEW_VALUES",3,1,"",false,[["a",{"code":"STRING"},true,1],["b",{"code":"BYTES"},false,2],["j",{"code":"JSON","type_annotation":"PG_JSONB"},false,3],["x",{"code":"NUMERIC","type_annotation":"PG_NUMERIC"},false,4]],[[{"a":"x"},{"b":null,"j":null,"x":null},{}]]]
+  ["data","t1","x1","00000001",false,"t","UPDATE","OLD_AND_NEW_VALUES",3,1,"",false,[["k",{"code":"INT64"},true,1],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"11"},{"n":null}]]]
+  ["data","t1","x1","00000002",true,"t","INSERT","OLD_AND_NEW_VALUES",3,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{"n":"20","v":"b"},{}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",false,"t","UPDATE","OLD_AND_NEW_VALUES",3,1,"",false,[["k",{"code":"INT64"},true,1],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"11"},{"n":null}]]]
+  ["data","t1","x1","00000001",false,"t","INSERT","OLD_AND_NEW_VALUES",3,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{"n":"20","v":"b"},{}]]]
+  ["data","t1","x1","00000002",true,"u","INSERT","OLD_AND_NEW_VALUES",3,1,"",false,[["a",{"code":"STRING"},true,1],["b",{"code":"BYTES"},false,2],["j",{"code":"JSON","type_annotation":"PG_JSONB"},false,3],["x",{"code":"NUMERIC","type_annotation":"PG_NUMERIC"},false,4]],[[{"a":"x"},{"b":null,"j":null,"x":null},{}]]]
+
+case named_arguments
+insert t cols=k save=C1:
+  [1]
+change_stream token=p3:
+  SELECT * FROM spanner.read_json_cs(start_timestamp => $1, end_timestamp => $2, partition_token => $3, heartbeat_milliseconds => 1000, read_options => NULL)
+params:
+  @p1 TIMESTAMP = "$C1"
+  @p2 TIMESTAMP = "$C1+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"t","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":null,"v":null},{}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"t","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":null,"v":null},{}]]]
+
+case nothing_in_range
+insert t cols=k save=C1:
+  [1]
+change_stream token=p3:
+  SELECT * FROM spanner.read_json_cs($1, $2, $3, 1000, NULL)
+params:
+  @p1 TIMESTAMP = "$C1+1ms"
+  @p2 TIMESTAMP = "$C1+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+
+case execute_sql
+query:
+  SELECT * FROM spanner.read_json_cs($1, NULL, NULL, 1000, NULL)
+params:
+  @p1 TIMESTAMP = "$now"
+expect:
+  error: INVALID_ARGUMENT
+  message: Change stream queries are not supported for the ExecuteSql API. Change stream queries must be strong reads executed via single use transactions using the ExecuteStreamingSql API.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Change stream queries are not supported for the ExecuteSql API. Change stream queries must be strong reads executed via single use transactions using the ExecuteStreamingSql API
+
+case heartbeat_null
+query stream:
+  SELECT * FROM spanner.read_json_cs($1, $1, NULL, NULL, NULL)
+params:
+  @p1 TIMESTAMP = "$now"
+expect:
+  error: INVALID_ARGUMENT
+  message: heartbeat_milliseconds must not be null.
+expect@spanner:
+  same
+
+case heartbeat_too_small
+query stream:
+  SELECT * FROM spanner.read_json_cs($1, $1, NULL, 99, NULL)
+params:
+  @p1 TIMESTAMP = "$now"
+expect:
+  error: OUT_OF_RANGE
+  message: heartbeat_milliseconds must be within min 100 and max 300000. Received heartbeat_milliseconds: 99.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: heartbeat_milliseconds must be within min 100 and max 300000. Received heartbeat_milliseconds: 99.
+
+case end_before_start
+query stream:
+  SELECT * FROM spanner.read_json_cs($1, $2, NULL, 1000, NULL)
+params:
+  @p1 TIMESTAMP = "$now"
+  @p2 TIMESTAMP = "$now-1s"
+expect:
+  error: INVALID_ARGUMENT
+  message~: ^If end_timestamp is specified, start_timestamp must be <= end_timestamp\. Received start_timestamp: .+, end_timestamp: .+\.$
+expect@spanner:
+  same
+
+case start_too_old
+query stream:
+  SELECT * FROM spanner.read_json_cs($1, $2, NULL, 1000, NULL)
+params:
+  @p1 TIMESTAMP = "$now-48h"
+  @p2 TIMESTAMP = "$now"
+expect:
+  error: OUT_OF_RANGE
+  message~: ^Specified start_timestamp is too far in the past\. Please specify a start_timestamp within the earliest read timestamp: \S+\. Received start_timestamp: \S+\.$
+expect@spanner:
+  error: OUT_OF_RANGE
+  message~: ^Specified start_timestamp is too far in the past\. Please specify a start_timestamp greater than or equal to the earliest read timestamp: .+\. Received start_timestamp: .+\.$
+
+case start_too_far_ahead
+query stream:
+  SELECT * FROM spanner.read_json_cs($1, NULL, NULL, 1000, NULL)
+params:
+  @p1 TIMESTAMP = "$now+20m"
+expect:
+  error: OUT_OF_RANGE
+  message~: ^Specified start_timestamp is too far in the future\. Please specify a start_timestamp within the earliest read timestamp: .+, and the current maximum start timestamp: .+\. Received start_timestamp: .+\.$
+expect@spanner:
+  same
+
+case bad_token
+query stream:
+  SELECT * FROM spanner.read_json_cs($1, $1, 'bogus', 1000, NULL)
+params:
+  @p1 TIMESTAMP = "$now"
+expect:
+  error: INVALID_ARGUMENT
+  message: Specified partition_token is invalid, as it does not belong to the Change Stream associated with the TVF. Received partition_token: bogus.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Specified partition_token is invalid. Please provide a partition_token obtained from the ChildPartitionsRecord. Received partition_token: 'bogus'.
+
+case combined_with_other_sql
+query stream:
+  SELECT count(*) FROM spanner.read_json_cs($1, $1, NULL, 1000, NULL)
+params:
+  @p1 TIMESTAMP = "$now"
+expect:
+  error: UNIMPLEMENTED
+  message: Change stream TVF must not be combined with any other SQL statements. Change stream records should be read using `select * from "spanner"."read_json_cs"(<args>)`.
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: Change stream function must not be combined with any other SQL statements. Change stream records should be read using `select * from "spanner"."read_json_cs"(<args>)`.
+
+case unknown_stream
+query stream:
+  SELECT * FROM spanner.read_json_nope($1, $1, NULL, 1000, NULL)
+params:
+  @p1 TIMESTAMP = "$now"
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] function spanner.read_json_nope(timestamp with time zone, timestamp with time zone, unknown, bigint, unknown) does not exist Hint: No function matches the given name and argument types. You might need to add explicit type casts.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: [ERROR] function spanner.read_json_nope(timestamp with time zone, timestamp with time zone, unknown, bigint, unknown) does not exist\nHint: No function matches the given name and argument types. You might need to add explicit type casts.
+
+case literal_timestamps
+query stream:
+  SELECT * FROM spanner.read_json_cs('2020-01-01T00:00:00Z', NULL, NULL, 1000, NULL)
+expect:
+  error: OUT_OF_RANGE
+  message~: ^Specified start_timestamp is too far in the past\. Please specify a start_timestamp within the earliest read timestamp: \S+\. Received start_timestamp: \S+\.$
+expect@spanner:
+  error: OUT_OF_RANGE
+  message~: ^Specified start_timestamp is too far in the past\. Please specify a start_timestamp within the earliest read timestamp: .+, and the current maximum start timestamp: .+\. Received start_timestamp: .+\.$
+
+case read_options
+query stream:
+  SELECT * FROM spanner.read_json_cs($1, $1, NULL, 1000, ARRAY['x'])
+params:
+  @p1 TIMESTAMP = "$now"
+expect:
+  error: UNIMPLEMENTED
+  message: read_options must be null.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: read_options must be null.
+
+case read_write_transaction
+begin txn=rw
+query stream txn=rw:
+  SELECT * FROM spanner.read_json_cs($1, $1, NULL, 1000, NULL)
+params:
+  @p1 TIMESTAMP = "$now"
+expect:
+  error: INVALID_ARGUMENT
+  message: Change stream queries are not supported for multi use transactions. Change stream queries must be strong reads executed via single use transactions using the ExecuteStreamingSql API.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Change stream queries are not supported for multi use transactions. Change stream queries must be strong reads executed via single use transactions using the ExecuteStreamingSql API

@@ -23,7 +23,7 @@ use tonic::{Code, Request, Status};
 
 use crate::case::{Case, Dialect, Step, Verb, WriteKind, split_statements};
 use crate::observe::{DB_ID, Observation};
-use crate::value;
+use crate::{change_stream, value};
 
 const PROJECT: &str = "projects/conformance";
 const INSTANCE: &str = "projects/conformance/instances/conformance";
@@ -31,7 +31,7 @@ const SPANNER_ENDPOINT: &str = "https://spanner.googleapis.com";
 /// Spanner database ids are at most 30 characters; `spanbolt-oracle-YYYYMMDD-` takes 25.
 const ORACLE_PREFIX: &str = "spanbolt-oracle-";
 
-type Chan = InterceptedService<Channel, Auth>;
+pub(crate) type Chan = InterceptedService<Channel, Auth>;
 
 /// Adds `authorization: Bearer <token>` when talking to real Spanner.
 #[derive(Clone, Default)]
@@ -810,7 +810,10 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    fn params(step: &Step) -> Result<(prost_types::Struct, HashMap<String, pb::Type>), String> {
+    fn params(
+        &self,
+        step: &Step,
+    ) -> Result<(prost_types::Struct, HashMap<String, pb::Type>), String> {
         let mut fields = std::collections::BTreeMap::new();
         let mut types = HashMap::new();
         for p in &step.params {
@@ -819,10 +822,52 @@ impl<'a> Ctx<'a> {
                 continue;
             }
             let t = value::parse_type(&p.type_text)?;
-            fields.insert(p.name.clone(), value::json_to_typed(&p.value, &t)?);
+            let resolved = self.saved_timestamp_param(&p.value, &t)?;
+            let v = resolved.as_ref().unwrap_or(&p.value);
+            fields.insert(p.name.clone(), value::json_to_typed(v, &t)?);
             types.insert(p.name.clone(), t);
         }
         Ok((prost_types::Struct { fields }, types))
+    }
+
+    /// A TIMESTAMP parameter written `"$NAME"`, `"$NAME+2s"` or `"$now-1h"`: a timestamp saved
+    /// by `save=NAME` (or the harness's clock), plus or minus a duration.
+    fn saved_timestamp_param(&self, v: &Json, t: &pb::Type) -> Result<Option<Json>, String> {
+        let Some(spec) = v.as_str().and_then(|s| s.strip_prefix('$')) else {
+            return Ok(None);
+        };
+        if t.code != pb::TypeCode::Timestamp as i32 {
+            return Ok(None);
+        }
+        let (name, offset) = match spec.find(['+', '-']) {
+            Some(i) => (&spec[..i], Some(&spec[i..])),
+            None => (spec, None),
+        };
+        let base = if name == "now" {
+            let d = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(|e| e.to_string())?;
+            prost_types::Timestamp {
+                seconds: d.as_secs() as i64,
+                nanos: d.subsec_nanos() as i32,
+            }
+        } else {
+            self.timestamps
+                .get(name)
+                .copied()
+                .ok_or_else(|| format!("unknown saved timestamp `{name}`"))?
+        };
+        let mut nanos = i128::from(base.seconds) * 1_000_000_000 + i128::from(base.nanos);
+        if let Some(off) = offset {
+            let d = parse_duration(&off[1..])?;
+            let d = i128::from(d.seconds) * 1_000_000_000 + i128::from(d.nanos);
+            nanos += if off.starts_with('-') { -d } else { d };
+        }
+        let ts = prost_types::Timestamp {
+            seconds: nanos.div_euclid(1_000_000_000) as i64,
+            nanos: nanos.rem_euclid(1_000_000_000) as i32,
+        };
+        Ok(Some(Json::String(value::timestamp_text(&ts))))
     }
 
     fn sql_request(
@@ -832,7 +877,7 @@ impl<'a> Ctx<'a> {
         selector: Selector,
         seqno: i64,
     ) -> Result<pb::ExecuteSqlRequest, String> {
-        let (params, param_types) = Self::params(step)?;
+        let (params, param_types) = self.params(step)?;
         let query_mode = match step.has_flag("plan") {
             true => pb::execute_sql_request::QueryMode::Plan,
             false => pb::execute_sql_request::QueryMode::Normal,
@@ -924,6 +969,64 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    /// `change_stream [token=NAME]:` runs its SQL with the parameter `NAME` (`t` by default; `p3`
+    /// for PostgreSQL's `$3`) NULL, then once per partition token the results name, recursively,
+    /// each in a single-use strong read-only transaction over `ExecuteStreamingSql`, and observes
+    /// the records (see [`change_stream::observe`]). The first error ends the step.
+    async fn change_stream(&mut self, step: &Step) -> Result<Result<Observation, Status>, String> {
+        let token_param = step
+            .opts
+            .get("token")
+            .map_or("t", String::as_str)
+            .to_string();
+        let string_type = pb::Type {
+            code: pb::TypeCode::String as i32,
+            ..Default::default()
+        };
+        let mut client = self.t.spanner();
+        let mut initial = Vec::new();
+        let mut partitions = Vec::new();
+        let mut queue: std::collections::VecDeque<Option<String>> = [None].into();
+        let mut seen = std::collections::HashSet::new();
+        let mut read = 0;
+        while let Some(token) = queue.pop_front() {
+            if !change_stream::under_limit(read) {
+                return Err(format!("more than {read} partitions"));
+            }
+            read += 1;
+            let selector = Selector::SingleUse(ro_options(
+                topts::read_only::TimestampBound::Strong(true),
+                step,
+            ));
+            let mut req = self.sql_request(step, self.session.clone(), selector, 0)?;
+            let params = req.params.get_or_insert_with(Default::default);
+            params.fields.insert(
+                token_param.clone(),
+                match &token {
+                    Some(t) => value::string(t.clone()),
+                    None => value::null(),
+                },
+            );
+            req.param_types
+                .insert(token_param.clone(), string_type.clone());
+            let rs = match change_stream::streaming(&mut client, req).await {
+                Ok(rs) => rs,
+                Err(s) => return Ok(Err(s)),
+            };
+            let recs = change_stream::records(&rs);
+            for t in change_stream::child_tokens(&recs) {
+                if seen.insert(t.clone()) {
+                    queue.push_back(Some(t));
+                }
+            }
+            match token {
+                None => initial = recs,
+                Some(_) => partitions.extend(recs),
+            }
+        }
+        Ok(Ok(change_stream::observe(&initial, &partitions)))
+    }
+
     /// `compare_ts A B`: `counts: [1]` when saved timestamp A is at least 0.5 s after B,
     /// `[-1]` when at least 0.5 s before, `[0]` when within 0.5 s of it.
     fn compare_ts(&self, step: &Step) -> Result<Observation, String> {
@@ -959,6 +1062,17 @@ impl<'a> Ctx<'a> {
 
     async fn run_inner(&mut self, step: &Step) -> Result<Result<Observation, Status>, String> {
         match &step.verb {
+            Verb::Query if step.has_flag("stream") => {
+                let (session, sel, seqno) = self.read_selector(step)?;
+                let req = self.sql_request(step, session, sel, seqno)?;
+                Self::wait(step).await?;
+                let mut client = self.t.spanner();
+                Ok(change_stream::streaming(&mut client, req).await.map(|rs| {
+                    self.save_read_ts(step, &rs);
+                    sql_obs_of(&rs, true, step)
+                }))
+            }
+            Verb::ChangeStream => self.change_stream(step).await,
             Verb::Query => {
                 let (session, sel, seqno) = self.read_selector(step)?;
                 let req = self.sql_request(step, session, sel, seqno)?;

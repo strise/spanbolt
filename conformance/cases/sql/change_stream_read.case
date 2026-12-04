@@ -1,0 +1,538 @@
+# Change stream reads (READ_<stream>), #278. `change_stream` follows the partitions and observes
+# records by shape: commit timestamps and transaction ids are masked, heartbeats left out
+# (crates/conformance/README.md). Writes happen in the cases, not the prelude: on spanbolt a case
+# database is a clone, which starts with no change records.
+tags: change_streams
+schema:
+  CREATE TABLE T (
+    k INT64 NOT NULL,
+    v STRING(MAX),
+    n INT64,
+  ) PRIMARY KEY (k);
+  CREATE TABLE U (
+    a STRING(10) NOT NULL,
+    b BYTES(MAX),
+  ) PRIMARY KEY (a);
+  CREATE CHANGE STREAM cs FOR ALL
+
+case mutations
+insert T cols=k,v,n save=C1:
+  [1, "a", 10]
+  [2, "b", 20]
+update T cols=k,v:
+  [1, "a2"]
+delete T save=C3:
+  [2]
+change_stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$C1"
+  @e TIMESTAMP = "$C3+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"10","v":"a"},{}],[{"k":"2"},{"n":"20","v":"b"},{}]]]
+  ["data","t2","x2","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a2"},{"v":"a"}]]]
+  ["data","t3","x3","00000000",true,"T","DELETE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{},{"n":"20","v":"b"}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"10","v":"a"},{}],[{"k":"2"},{"n":"20","v":"b"},{}]]]
+  ["data","t2","x2","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a2"},{"v":"a"}]]]
+  ["data","t3","x3","00000000",true,"T","DELETE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{},{"n":"20","v":"b"}]]]
+
+case positional_arguments
+insert T cols=k,v save=C1:
+  [1, "a"]
+change_stream:
+  SELECT ChangeRecord FROM READ_cs(@s, @e, @t, 1000)
+params:
+  @s TIMESTAMP = "$C1"
+  @e TIMESTAMP = "$C1+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":null,"v":"a"},{}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":null,"v":"a"},{}]]]
+
+case star
+insert T cols=k,v save=C1:
+  [1, "a"]
+change_stream:
+  SELECT * FROM READ_cs(@s, @e, @t, 1000)
+params:
+  @s TIMESTAMP = "$C1"
+  @e TIMESTAMP = "$C1+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":null,"v":"a"},{}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":null,"v":"a"},{}]]]
+
+case multi_table_transaction
+insert T cols=k,v save=C0:
+  [1, "a"]
+begin txn=w
+insert U cols=a,b txn=w:
+  ["x", "AQ=="]
+insert T cols=k,v,n txn=w:
+  [2, "b", 20]
+update T cols=k,n txn=w:
+  [1, 11]
+insert T cols=k txn=w:
+  [3]
+commit txn=w save=C1
+change_stream any_record_order:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$C1"
+  @e TIMESTAMP = "$C1+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",false,"U","INSERT","OLD_AND_NEW_VALUES",3,1,"",false,[["a",{"code":"STRING"},true,1],["b",{"code":"BYTES"},false,2]],[[{"a":"x"},{"b":"AQ=="},{}]]]
+  ["data","t1","x1","00000001",false,"T","UPDATE","OLD_AND_NEW_VALUES",3,1,"",false,[["k",{"code":"INT64"},true,1],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"11"},{"n":null}]]]
+  ["data","t1","x1","00000002",true,"T","INSERT","OLD_AND_NEW_VALUES",3,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{"n":"20","v":"b"},{}],[{"k":"3"},{"n":null,"v":null},{}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",false,"T","UPDATE","OLD_AND_NEW_VALUES",3,1,"",false,[["k",{"code":"INT64"},true,1],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"11"},{"n":null}]]]
+  ["data","t1","x1","00000001",false,"T","INSERT","OLD_AND_NEW_VALUES",3,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{"n":"20","v":"b"},{}],[{"k":"3"},{"n":null,"v":null},{}]]]
+  ["data","t1","x1","00000002",true,"U","INSERT","OLD_AND_NEW_VALUES",3,1,"",false,[["a",{"code":"STRING"},true,1],["b",{"code":"BYTES"},false,2]],[[{"a":"x"},{"b":"AQ=="},{}]]]
+
+case old_values_after_a_concurrent_commit
+# The UPDATE's old values are the row as last committed, not as of the transaction's begin: another
+# transaction changed the row in between, and this one only buffers a blind write.
+insert T cols=k,v,n save=C0:
+  [1, "a", 10]
+begin txn=w
+update T cols=k,n save=C1:
+  [1, 11]
+update T cols=k,n txn=w:
+  [1, 12]
+commit txn=w save=C2
+change_stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$C0"
+  @e TIMESTAMP = "$C2+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"10","v":"a"},{}]]]
+  ["data","t2","x2","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"11"},{"n":"10"}]]]
+  ["data","t3","x3","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"12"},{"n":"11"}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"10","v":"a"},{}]]]
+  ["data","t2","x2","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"11"},{"n":"10"}]]]
+  ["data","t3","x3","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"12"},{"n":"11"}]]]
+
+case dml
+insert T cols=k save=C0:
+  [100]
+dml:
+  INSERT INTO T (k, v, n) VALUES (1, 'a', 10), (2, 'b', 20)
+expect:
+  count: 2
+expect@spanner:
+  same
+dml:
+  UPDATE T SET n = 21 WHERE k = 2
+expect:
+  count: 1
+expect@spanner:
+  same
+dml:
+  DELETE FROM T WHERE k = 1
+expect:
+  count: 1
+expect@spanner:
+  same
+insert T cols=k save=C9:
+  [101]
+change_stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$C0"
+  @e TIMESTAMP = "$C9+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"100"},{"n":null,"v":null},{}]]]
+  ["data","t2","x2","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"10","v":"a"},{}],[{"k":"2"},{"n":"20","v":"b"},{}]]]
+  ["data","t3","x3","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{"n":"21","v":"b"},{"n":"20","v":"b"}]]]
+  ["data","t4","x4","00000000",true,"T","DELETE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{},{"n":"10","v":"a"}]]]
+  ["data","t5","x5","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"101"},{"n":null,"v":null},{}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"100"},{"n":null,"v":null},{}]]]
+  ["data","t2","x2","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":"10","v":"a"},{}],[{"k":"2"},{"n":"20","v":"b"},{}]]]
+  ["data","t3","x3","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{"n":"21"},{"n":"20"}]]]
+  ["data","t4","x4","00000000",true,"T","DELETE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{},{"n":"10","v":"a"}]]]
+  ["data","t5","x5","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"101"},{"n":null,"v":null},{}]]]
+
+case replace_and_insert_or_update
+insert T cols=k,v,n save=C0:
+  [1, "a", 10]
+  [2, "b", 20]
+begin txn=w
+insert_or_update T cols=k,v txn=w:
+  [3, "c"]
+  [2, "b2"]
+replace T cols=k,v txn=w:
+  [1, "r"]
+commit txn=w save=C1
+change_stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$C1"
+  @e TIMESTAMP = "$C1+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",false,"T","INSERT","OLD_AND_NEW_VALUES",3,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":null,"v":"r"},{}]]]
+  ["data","t1","x1","00000001",false,"T","UPDATE","OLD_AND_NEW_VALUES",3,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"2"},{"v":"b2"},{"v":"b"}]]]
+  ["data","t1","x1","00000002",true,"T","INSERT","OLD_AND_NEW_VALUES",3,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"3"},{"n":null,"v":"c"},{}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",false,"T","DELETE","OLD_AND_NEW_VALUES",4,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{},{"n":"10","v":"a"}]]]
+  ["data","t1","x1","00000001",false,"T","INSERT","OLD_AND_NEW_VALUES",4,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{"n":null,"v":"r"},{}]]]
+  ["data","t1","x1","00000002",false,"T","UPDATE","OLD_AND_NEW_VALUES",4,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"2"},{"v":"b2"},{"v":"b"}]]]
+  ["data","t1","x1","00000003",true,"T","INSERT","OLD_AND_NEW_VALUES",4,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"3"},{"n":null,"v":"c"},{}]]]
+
+case net_effect_in_one_transaction
+insert T cols=k,v,n save=C0:
+  [1, "a", 10]
+  [2, "b", 20]
+begin txn=w
+insert T cols=k,v txn=w:
+  [3, "c"]
+update T cols=k,v txn=w:
+  [3, "c2"]
+update T cols=k,v txn=w:
+  [1, "a2"]
+delete T txn=w:
+  [1]
+insert T cols=k,v txn=w:
+  [4, "d"]
+delete T txn=w:
+  [4]
+update T cols=k,n txn=w:
+  [2, 21]
+update T cols=k,v txn=w:
+  [2, "b2"]
+commit txn=w save=C1
+change_stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$C1"
+  @e TIMESTAMP = "$C1+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",false,"T","DELETE","OLD_AND_NEW_VALUES",3,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{},{"n":"10","v":"a"}]]]
+  ["data","t1","x1","00000001",false,"T","UPDATE","OLD_AND_NEW_VALUES",3,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{"n":"21","v":"b2"},{"n":"20","v":"b"}]]]
+  ["data","t1","x1","00000002",true,"T","INSERT","OLD_AND_NEW_VALUES",3,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"3"},{"n":null,"v":"c2"},{}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",false,"T","DELETE","OLD_AND_NEW_VALUES",3,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"1"},{},{"n":"10","v":"a"}]]]
+  ["data","t1","x1","00000001",false,"T","UPDATE","OLD_AND_NEW_VALUES",3,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{"n":"21","v":"b2"},{"n":"20","v":"b"}]]]
+  ["data","t1","x1","00000002",true,"T","INSERT","OLD_AND_NEW_VALUES",3,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"3"},{"n":null,"v":"c2"},{}]]]
+
+case update_to_same_value
+insert T cols=k,v,n save=C0:
+  [1, "a", 10]
+update T cols=k,v save=C1:
+  [1, "a"]
+change_stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$C1"
+  @e TIMESTAMP = "$C1+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a"},{"v":"a"}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"T","UPDATE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a"},{"v":"a"}]]]
+
+case range_bounds
+insert T cols=k save=C1:
+  [1]
+insert T cols=k save=C2:
+  [2]
+insert T cols=k save=C3:
+  [3]
+change_stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$C2"
+  @e TIMESTAMP = "$C2"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{"n":null,"v":null},{}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2],["n",{"code":"INT64"},false,3]],[[{"k":"2"},{"n":null,"v":null},{}]]]
+
+case nothing_in_range
+insert T cols=k save=C1:
+  [1]
+change_stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$C1+1ms"
+  @e TIMESTAMP = "$C1+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+
+case execute_sql
+query:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => NULL, partition_token => NULL, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$now"
+expect:
+  error: INVALID_ARGUMENT
+  message: Change stream queries are not supported for the ExecuteSql API. Change stream queries must be strong reads executed via single use transactions using the ExecuteStreamingSql API.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Change stream queries are not supported for the ExecuteSql API. Change stream queries must be strong reads executed via single use transactions using the ExecuteStreamingSql API
+
+case execute_sql_current_timestamp
+query:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => CURRENT_TIMESTAMP(), heartbeat_milliseconds => 1000)
+expect:
+  error: INVALID_ARGUMENT
+  message: Change stream queries are not supported for the ExecuteSql API. Change stream queries must be strong reads executed via single use transactions using the ExecuteStreamingSql API.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid argument of change stream TVF READ_cs. Argument 0 is not a literal or parameter. Implicit type conversions are not supported.
+
+case heartbeat_null
+query stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @s, partition_token => NULL, heartbeat_milliseconds => NULL)
+params:
+  @s TIMESTAMP = "$now"
+expect:
+  error: INVALID_ARGUMENT
+  message: heartbeat_milliseconds must not be null.
+expect@spanner:
+  same
+
+case heartbeat_omitted
+query stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @s)
+params:
+  @s TIMESTAMP = "$now"
+expect:
+  error: INVALID_ARGUMENT
+  message: heartbeat_milliseconds must not be null.
+expect@spanner:
+  same
+
+case heartbeat_too_small
+query stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @s, partition_token => NULL, heartbeat_milliseconds => 99)
+params:
+  @s TIMESTAMP = "$now"
+expect:
+  error: OUT_OF_RANGE
+  message: heartbeat_milliseconds must be within min 100 and max 300000. Received heartbeat_milliseconds: 99.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: heartbeat_milliseconds must be within min 100 and max 300000. Received heartbeat_milliseconds: 99.
+
+case heartbeat_too_large
+query stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @s, partition_token => NULL, heartbeat_milliseconds => 300001)
+params:
+  @s TIMESTAMP = "$now"
+expect:
+  error: OUT_OF_RANGE
+  message: heartbeat_milliseconds must be within min 100 and max 300000. Received heartbeat_milliseconds: 300001.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: heartbeat_milliseconds must be within min 100 and max 300000. Received heartbeat_milliseconds: 300001.
+
+case end_before_start
+query stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => NULL, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$now"
+  @e TIMESTAMP = "$now-1s"
+expect:
+  error: INVALID_ARGUMENT
+  message~: ^If end_timestamp is specified, start_timestamp must be <= end_timestamp\. Received start_timestamp: \S+, end_timestamp: \S+\.$
+expect@spanner:
+  same
+
+case start_too_old
+query stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => NULL, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$now-48h"
+  @e TIMESTAMP = "$now"
+expect:
+  error: OUT_OF_RANGE
+  message~: ^Specified start_timestamp is too far in the past\. Please specify a start_timestamp within the earliest read timestamp: \S+\. Received start_timestamp: \S+\.$
+expect@spanner:
+  error: OUT_OF_RANGE
+  message~: ^Specified start_timestamp is too far in the past\. Please specify a start_timestamp greater than or equal to the earliest read timestamp: \S+ \S+\. Received start_timestamp: \S+ \S+\.$
+
+case start_before_database
+change_stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$now-2h"
+  @e TIMESTAMP = "$now"
+expect:
+  error: OUT_OF_RANGE
+  message~: ^Specified start_timestamp is too far in the past\. Please specify a start_timestamp within the earliest read timestamp: \S+\. Received start_timestamp: \S+\.$
+expect@spanner:
+  error: OUT_OF_RANGE
+  message~: ^Specified start_timestamp is too far in the past\. Please specify a start_timestamp greater than or equal to the earliest read timestamp: \S+ \S+\. Received start_timestamp: \S+ \S+\.$
+
+case start_too_far_ahead
+query stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => NULL, partition_token => NULL, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$now+20m"
+expect:
+  error: OUT_OF_RANGE
+  message~: ^Specified start_timestamp is too far in the future\. Please specify a start_timestamp within the earliest read timestamp: \S+, and the current maximum start timestamp: \S+\. Received start_timestamp: \S+\.$
+expect@spanner:
+  same
+
+case start_null
+query stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => NULL, end_timestamp => NULL, partition_token => NULL, heartbeat_milliseconds => 1000)
+expect:
+  error: INVALID_ARGUMENT
+  message: start_timestamp must not be null.
+expect@spanner:
+  same
+
+case bad_token
+query stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @s, partition_token => 'bogus', heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$now"
+expect:
+  error: INVALID_ARGUMENT
+  message: Specified partition_token is invalid, as it does not belong to the Change Stream associated with the TVF. Received partition_token: bogus.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Specified partition_token is invalid. Please provide a partition_token obtained from the ChildPartitionsRecord. Received partition_token: 'bogus'.
+
+case combined_with_other_sql
+query stream:
+  SELECT COUNT(*) FROM READ_cs(start_timestamp => @s, end_timestamp => @s, partition_token => NULL, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$now"
+expect:
+  error: UNIMPLEMENTED
+  message: Change stream TVF must not be combined with any other SQL statements. Change stream records should be read using `SELECT ChangeRecord FROM READ_cs(<args>)`.
+expect@spanner:
+  same
+
+case other_column_list
+change_stream:
+  SELECT ChangeRecord AS r FROM READ_cs(start_timestamp => @s, end_timestamp => @s, partition_token => @t, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$now"
+expect:
+  error: UNIMPLEMENTED
+  message: Change stream TVF must not be combined with any other SQL statements. Change stream records should be read using `SELECT ChangeRecord FROM READ_cs(<args>)`.
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+
+case unknown_stream
+query stream:
+  SELECT ChangeRecord FROM READ_nope(start_timestamp => @s, end_timestamp => @s, partition_token => NULL, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$now"
+expect:
+  error: INVALID_ARGUMENT
+  message: Table-valued function not found: READ_nope [at 1:26]
+expect@spanner:
+  same
+
+case read_write_transaction
+begin txn=rw
+query stream txn=rw:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @s, partition_token => NULL, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$now"
+expect:
+  error: INVALID_ARGUMENT
+  message: Change stream queries are not supported for multi use transactions. Change stream queries must be strong reads executed via single use transactions using the ExecuteStreamingSql API.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Change stream queries are not supported for multi use transactions. Change stream queries must be strong reads executed via single use transactions using the ExecuteStreamingSql API
+
+case stale_read
+query stream bound=exact_staleness:1s:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @s, partition_token => NULL, heartbeat_milliseconds => 1000)
+params:
+  @s TIMESTAMP = "$now"
+expect:
+  error: INVALID_ARGUMENT
+  message: Change stream queries are not supported for multi use transactions. Change stream queries must be strong reads executed via single use transactions using the ExecuteStreamingSql API.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid concurrency mode for change stream query. Change stream queries must be strong reads executed via single use transactions using the ExecuteStreamingSql API
+
+case read_options
+query stream:
+  SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @s, partition_token => NULL, heartbeat_milliseconds => 1000, read_options => ['x'])
+params:
+  @s TIMESTAMP = "$now"
+expect:
+  error: UNIMPLEMENTED
+  message: read_options must be null.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: read_options must be null.

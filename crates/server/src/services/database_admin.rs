@@ -792,7 +792,7 @@ impl DatabaseAdmin for DatabaseAdminService {
         names::validate_database_id(&id)?;
         self.emu.instance(&req.parent)?;
         let name = format!("{}/databases/{id}", req.parent);
-        let empty = DbState::new(Schema {
+        let mut empty = DbState::new(Schema {
             dialect: if postgresql {
                 Dialect::PostgreSql
             } else {
@@ -801,6 +801,9 @@ impl DatabaseAdmin for DatabaseAdminService {
             ..Schema::default()
         })
         .map_err(to_status)?;
+        // `apply_ddl` takes the DDL rules from the state: `extra_statements` follow the server's
+        // mode, as every later UpdateDatabaseDdl does.
+        empty.prod_messages = !self.emu.emulator_compat;
         let entry = self.emu.add_database(&name, || {
             let state = apply_ddl(
                 &empty,

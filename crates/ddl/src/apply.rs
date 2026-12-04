@@ -1571,8 +1571,10 @@ impl Schema {
                     let is_proto = |t: &ColumnType| {
                         matches!(base_elem(t), ColumnType::Proto(_) | ColumnType::Enum(_))
                     };
-                    // Recorded from Cloud Spanner for PROTO and ENUM columns only.
-                    if !compat && (is_proto(&old.ty) || is_proto(&column.ty)) {
+                    // Recorded from Cloud Spanner for PROTO and ENUM columns, and for any
+                    // column of a PostgreSQL database (`pg/ddl_dump_options.case`).
+                    let pg = self.dialect == crate::schema::Dialect::PostgreSql;
+                    if !compat && (pg || is_proto(&old.ty) || is_proto(&column.ty)) {
                         return Err(inv(format!(
                             "Cannot change type of column {}.{} from {} to {}.",
                             t.name,

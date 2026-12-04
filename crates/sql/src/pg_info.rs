@@ -738,6 +738,12 @@ fn table_columns(cat: &SqlCatalog, t: &Table, out: &mut Vec<Named>) {
             set(&mut r, "is_stored", yes_no(stored));
         }
         if let Some(u) = &c.on_update {
+            // Production shows the PostgreSQL text, the emulator its translation.
+            let u = if cat.emulator_compat {
+                u.as_str()
+            } else {
+                "spanner.pending_commit_timestamp()"
+            };
             set(&mut r, "on_update_expression", s(u));
         }
         set(&mut r, "is_nullable", yes_no(!c.not_null));

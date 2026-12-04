@@ -24,6 +24,11 @@
 //! resends the request with the token gets the rest of the rows from the same snapshot: the server
 //! runs the statement again and skips the rows already sent. Execution is deterministic for a
 //! given snapshot and plan, so the skipped rows are exactly the ones the client has.
+//!
+//! A statement whose rows depend on when it runs, a change stream read, names its own position
+//! instead ([`RowSink::row_at`]): its tokens carry that cursor, and the resumed statement starts
+//! after it ([`RowSink::resumed_at`]), as Cloud Spanner resumes such a read after its last
+//! record (#332).
 
 use std::pin::Pin;
 
@@ -54,19 +59,27 @@ const IN_FLIGHT: usize = 2;
 const MIN_SPLIT: usize = 4 << 10;
 
 const TOKEN_MAGIC: &[u8; 3] = b"sb1";
+/// A token naming a statement's own position (a cursor) rather than a row count.
+const CURSOR_MAGIC: &[u8; 3] = b"sbc";
 
 /// Where a resumed stream restarts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResumeToken {
     /// Rows the client already has.
     pub rows: u64,
     /// The snapshot of a single-use read-only read; `None` inside a transaction, which pins its
     /// own snapshot.
     pub read_ts: Option<Timestamp>,
+    /// The statement's own position after the rows the client has (see the module docs); the
+    /// statement then runs afresh, strong, and starts after it.
+    pub cursor: Option<Vec<u8>>,
 }
 
 impl ResumeToken {
     pub fn encode(&self) -> Vec<u8> {
+        if let Some(c) = &self.cursor {
+            return [CURSOR_MAGIC.as_slice(), c].concat();
+        }
         let mut out = Vec::with_capacity(23);
         out.extend_from_slice(TOKEN_MAGIC);
         out.extend_from_slice(&self.rows.to_be_bytes());
@@ -83,6 +96,13 @@ impl ResumeToken {
             return Ok(None);
         }
         let bad = || Status::invalid_argument("Invalid resume token.");
+        if let Some(c) = b.strip_prefix(CURSOR_MAGIC.as_slice()) {
+            return Ok(Some(ResumeToken {
+                rows: 0,
+                read_ts: None,
+                cursor: Some(c.to_vec()),
+            }));
+        }
         let rest = b.strip_prefix(TOKEN_MAGIC.as_slice()).ok_or_else(bad)?;
         let (rows, rest) = rest.split_first_chunk::<8>().ok_or_else(bad)?;
         let read_ts = match rest.len() {
@@ -98,6 +118,7 @@ impl ResumeToken {
         Ok(Some(ResumeToken {
             rows: u64::from_be_bytes(*rows),
             read_ts,
+            cursor: None,
         }))
     }
 }
@@ -122,6 +143,10 @@ pub struct PartialWriter<'a> {
     rows: u64,
     /// Whether the client went away.
     closed: Option<&'a dyn Fn() -> bool>,
+    /// The cursor the resumed statement starts after.
+    resumed: Option<Vec<u8>>,
+    /// The statement's position after the rows produced so far, when it names one.
+    cursor: Option<Vec<u8>>,
 }
 
 impl<'a> PartialWriter<'a> {
@@ -138,6 +163,8 @@ impl<'a> PartialWriter<'a> {
             skip: 0,
             rows: 0,
             closed: None,
+            resumed: None,
+            cursor: None,
         }
     }
 
@@ -160,7 +187,10 @@ impl<'a> PartialWriter<'a> {
 
     /// Resume after `token`, and stamp later tokens with `read_ts`.
     pub fn resume(mut self, token: Option<ResumeToken>, read_ts: Option<Timestamp>) -> Self {
-        self.skip = token.map_or(0, |t| t.rows);
+        if let Some(t) = token {
+            self.skip = t.rows;
+            self.resumed = t.cursor;
+        }
         self.read_ts = read_ts;
         self
     }
@@ -169,8 +199,34 @@ impl<'a> PartialWriter<'a> {
         ResumeToken {
             rows: self.rows,
             read_ts: self.read_ts,
+            cursor: self.cursor.clone(),
         }
         .encode()
+    }
+
+    /// Adds a row; `cursor`: the statement's position after it.
+    fn add_row(&mut self, values: Vec<Value>, cursor: Option<Vec<u8>>) -> Result<(), Status> {
+        if self.rows < self.skip {
+            self.rows += 1;
+            return Ok(());
+        }
+        // Start a new partial at this row boundary (with a resume token) rather than inside the
+        // row when the row does not fit; only rows larger than a chunk end partials mid-row.
+        let len: usize = values.iter().map(|v| v.encoded_len() + 2).sum();
+        if self.count > 0 && self.size + len > self.chunk {
+            self.send(true)?;
+        }
+        for (i, v) in values.into_iter().enumerate() {
+            self.push(v, i == 0)?;
+        }
+        self.rows += 1;
+        if cursor.is_some() {
+            self.cursor = cursor;
+        }
+        if self.size >= self.chunk {
+            self.send(true)?;
+        }
+        Ok(())
     }
 
     fn send(&mut self, at_row_boundary: bool) -> Result<(), Status> {
@@ -257,24 +313,19 @@ impl RowSink for PartialWriter<'_> {
     }
 
     fn row(&mut self, values: Vec<Value>) -> Result<(), Status> {
-        if self.rows < self.skip {
-            self.rows += 1;
-            return Ok(());
-        }
-        // Start a new partial at this row boundary (with a resume token) rather than inside the
-        // row when the row does not fit; only rows larger than a chunk end partials mid-row.
-        let len: usize = values.iter().map(|v| v.encoded_len() + 2).sum();
-        if self.count > 0 && self.size + len > self.chunk {
-            self.send(true)?;
-        }
-        for (i, v) in values.into_iter().enumerate() {
-            self.push(v, i == 0)?;
-        }
-        self.rows += 1;
-        if self.size >= self.chunk {
-            self.send(true)?;
-        }
-        Ok(())
+        self.add_row(values, None)
+    }
+
+    fn row_at(&mut self, values: Vec<Value>, cursor: Vec<u8>) -> Result<(), Status> {
+        self.add_row(values, Some(cursor))
+    }
+
+    fn resumed_at(&self) -> Option<&[u8]> {
+        self.resumed.as_deref()
+    }
+
+    fn position(&mut self, cursor: Vec<u8>) {
+        self.cursor = Some(cursor);
     }
 
     fn flush(&mut self) -> Result<(), Status> {

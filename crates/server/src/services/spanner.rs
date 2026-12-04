@@ -180,7 +180,7 @@ impl SpannerService {
         &self,
         session: &Session,
         sel: Option<&pb::TransactionSelector>,
-        resume: Option<ResumeToken>,
+        resume: Option<&ResumeToken>,
     ) -> Result<Resolved, Status> {
         use pb::transaction_selector::Selector;
         let pinned = resume.and_then(|t| t.read_ts);
@@ -639,7 +639,7 @@ impl SpannerService {
     ) -> Result<ResultStream<Bytes>, Status> {
         let session = self.data_session(&req.session)?;
         let resume = ResumeToken::decode(&req.resume_token)?;
-        let resolved = self.resolve_resumed(&session, req.transaction.as_ref(), resume)?;
+        let resolved = self.resolve_resumed(&session, req.transaction.as_ref(), resume.as_ref())?;
         let emu = self.emu.clone();
         stream::spawn(move |emit, closed| {
             let mut w = PartialWriter::new(emit)
@@ -661,7 +661,7 @@ impl SpannerService {
     ) -> Result<ResultStream<Bytes>, Status> {
         let session = self.data_session(&req.session)?;
         let resume = ResumeToken::decode(&req.resume_token)?;
-        let resolved = self.resolve_resumed(&session, req.transaction.as_ref(), resume)?;
+        let resolved = self.resolve_resumed(&session, req.transaction.as_ref(), resume.as_ref())?;
         // Errors in the table, index, columns or key set fail the RPC before it streams.
         let compat = self.emu.emulator_compat;
         let view = read_view(&resolved.reader, &req, compat)?;

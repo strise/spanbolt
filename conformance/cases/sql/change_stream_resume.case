@@ -1,0 +1,68 @@
+# Resuming a change stream read from a resume token (#332). `change_stream resume` reads the
+# partitions at the same time, cuts each one at its first heartbeat, commits the `between:`
+# mutations while the partition with data is cut, then resumes every read from the token of its
+# last partial result set. Cloud Spanner resumes right after the last record the token covers, so
+# the observation is what an uncut read gives: each commit once, including the one made while the
+# read was away.
+tags: change_streams
+schema:
+  CREATE TABLE T (
+    k INT64 NOT NULL,
+    v STRING(MAX),
+  ) PRIMARY KEY (k);
+  CREATE CHANGE STREAM cs FOR ALL
+
+case live_read
+insert T cols=k,v save=C1:
+  [1, "a"]
+change_stream resume:
+  SELECT ChangeRecord FROM READ_cs(@s, @e, @t, 100)
+params:
+  @s TIMESTAMP = "$C1"
+  @e TIMESTAMP = "$now+4s"
+between:
+  insert T cols=k,v
+  [2, "b"]
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a"},{}]]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a"},{}]]]
+  ["data","t2","x2","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"2"},{"v":"b"},{}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a"},{}]]]
+  ["data","t2","x2","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"2"},{"v":"b"},{}]]]
+
+case live_read_mutations_in_one_commit
+insert T cols=k,v save=C1:
+  [1, "a"]
+change_stream resume:
+  SELECT ChangeRecord FROM READ_cs(@s, @e, @t, 100)
+params:
+  @s TIMESTAMP = "$C1"
+  @e TIMESTAMP = "$now+4s"
+between:
+  insert T cols=k,v
+  [2, "b"]
+  [3, "c"]
+  delete T
+  [1]
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a"},{}]]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a"},{}]]]
+  ["data","t2","x2","00000000",false,"T","DELETE","OLD_AND_NEW_VALUES",2,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{},{"v":"a"}]]]
+  ["data","t2","x2","00000001",true,"T","INSERT","OLD_AND_NEW_VALUES",2,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"2"},{"v":"b"},{}],[{"k":"3"},{"v":"c"},{}]]]
+expect@spanner:
+  columns: change_records
+  ["child_partitions","00000001",1,[0]]
+  ["child_partitions","00000002",1,[0]]
+  ["data","t1","x1","00000000",true,"T","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{"v":"a"},{}]]]
+  ["data","t2","x2","00000000",false,"T","DELETE","OLD_AND_NEW_VALUES",2,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"1"},{},{"v":"a"}]]]
+  ["data","t2","x2","00000001",true,"T","INSERT","OLD_AND_NEW_VALUES",2,1,"",false,[["k",{"code":"INT64"},true,1],["v",{"code":"STRING"},false,2]],[[{"k":"2"},{"v":"b"},{}],[{"k":"3"},{"v":"c"},{}]]]

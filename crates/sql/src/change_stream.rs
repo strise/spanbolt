@@ -22,6 +22,12 @@
 //! ALTER applies to later commits only. spanbolt runs no row deletion policy, so
 //! `exclude_ttl_deletes` has nothing to exclude.
 //!
+//! A partition query's resume tokens name its position, the commit and how many of its records
+//! were sent, or the timestamp of the last heartbeat ([`Position`]), not a row count: a resumed
+//! read starts right after its last record, so commits made while the client was away come once,
+//! as on Cloud Spanner (#332). The emulator runs a resumed read again from its start, and so
+//! does `--emulator-compat`.
+//!
 //! Both dialects build the same [`Record`]s; GoogleSQL returns each as a `ChangeRecord` STRUCT
 //! array, PostgreSQL as a jsonb object with the same fields ([`Format`]).
 
@@ -687,6 +693,45 @@ pub fn run(
     Ok(None)
 }
 
+/// Where a partition query stands: every record of commits before `ts` was sent, and the first
+/// `done` of commit `ts` (all of them, and nothing after `ts`, with [`Position::ALL`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Position {
+    ts: Timestamp,
+    done: u32,
+}
+
+impl Position {
+    const ALL: u32 = u32::MAX;
+
+    fn encode(self) -> Vec<u8> {
+        let mut b = Vec::with_capacity(16);
+        b.extend_from_slice(&self.ts.secs.to_be_bytes());
+        b.extend_from_slice(&self.ts.nanos.to_be_bytes());
+        b.extend_from_slice(&self.done.to_be_bytes());
+        b
+    }
+
+    fn decode(b: &[u8]) -> Option<Position> {
+        let b: &[u8; 16] = b.try_into().ok()?;
+        let secs = i64::from_be_bytes(b[..8].try_into().ok()?);
+        let nanos = u32::from_be_bytes(b[8..12].try_into().ok()?);
+        let done = u32::from_be_bytes(b[12..].try_into().ok()?);
+        (nanos < 1_000_000_000).then_some(Position {
+            ts: Timestamp { secs, nanos },
+            done,
+        })
+    }
+
+    /// Everything up to and including `ts`.
+    fn through(ts: Timestamp) -> Position {
+        Position {
+            ts,
+            done: Position::ALL,
+        }
+    }
+}
+
 /// A partition query.
 struct Partition<'a> {
     stream: &'a str,
@@ -714,12 +759,32 @@ fn stream_partition(
         data,
         format,
     } = *p;
+    // A resumed read starts after the position its token names; the emulator runs it again from
+    // the start.
+    let resumed = match sink.resumed_at() {
+        None => None,
+        Some(_) if call.compat => None,
+        Some(b) => Some(
+            Position::decode(b).ok_or_else(|| Error::invalid_argument("Invalid resume token."))?,
+        ),
+    };
+    let mut cur = from;
+    // Records of this commit the client already has.
+    let mut skip: Option<Position> = None;
+    if let Some(p) = resumed {
+        if p.done == Position::ALL {
+            cur = cur.max(Timestamp::from_nanos(p.ts.as_nanos() + 1));
+        } else if p.ts >= cur {
+            cur = p.ts;
+            skip = Some(p);
+        }
+    }
     // Start the stream now, so a client waits on records, not on the response.
+    sink.position(Position::through(Timestamp::from_nanos(cur.as_nanos() - 1)).encode());
     sink.flush()?;
     let hb = heartbeat.as_nanos() as i128;
-    let mut cur = from;
     let mut last_emit = started;
-    let mut emitted = false;
+    let mut emitted = resumed.is_some();
     let mut renderer = Renderer::new(stream, call.compat);
     loop {
         if sink.closed() {
@@ -732,8 +797,16 @@ fn stream_partition(
             if data {
                 let commits = call.db.changes().read().between(cur, upper);
                 for c in commits {
-                    for r in renderer.records(&c) {
-                        sink.row(vec![r.render(format)])?;
+                    let sent = match skip.take() {
+                        Some(p) if p.ts == c.ts => p.done as usize,
+                        _ => 0,
+                    };
+                    for (i, r) in renderer.records(&c).into_iter().enumerate().skip(sent) {
+                        let at = Position {
+                            ts: c.ts,
+                            done: u32::try_from(i + 1).unwrap_or(Position::ALL - 1),
+                        };
+                        sink.row_at(vec![r.render(format)], at.encode())?;
                         rows += 1;
                     }
                 }
@@ -741,9 +814,11 @@ fn stream_partition(
             if rows > 0 {
                 last_emit = upper;
                 emitted = true;
+                sink.position(Position::through(upper).encode());
                 sink.flush()?;
             } else if upper.as_nanos() - last_emit.as_nanos() >= hb {
-                sink.row(vec![Record::Heartbeat(upper).render(format)])?;
+                let at = Position::through(upper).encode();
+                sink.row_at(vec![Record::Heartbeat(upper).render(format)], at)?;
                 last_emit = upper;
                 emitted = true;
                 sink.flush()?;
@@ -1380,6 +1455,18 @@ mod tests {
         assert_eq!(Token::decode("bogus"), None);
         assert_eq!(Token::decode(""), None);
         assert_eq!(Token::decode("AAAA"), None);
+    }
+
+    #[test]
+    fn positions_round_trip() {
+        let p = Position {
+            ts: Timestamp::from_micros(1_700_000_000_123_456),
+            done: 3,
+        };
+        assert_eq!(Position::decode(&p.encode()), Some(p));
+        let all = Position::through(p.ts);
+        assert_eq!(Position::decode(&all.encode()), Some(all));
+        assert_eq!(Position::decode(b"short"), None);
     }
 
     #[test]

@@ -1,0 +1,224 @@
+//! Data changes kept per commit for change stream reads (#278).
+//!
+//! A commit to a database with change streams keeps, for every row of a tracked table it changed,
+//! the row before and after and a [`RowNote`]. Records are rendered from these per stream when a
+//! stream is read, against the schema the commit applied to. A database without change streams
+//! keeps nothing and pays one `Option` check per commit.
+//!
+//! Memory is bounded twice: entries older than the longest `retention_period` of the streams are
+//! dropped, and so are the oldest entries once their estimated size passes a byte budget
+//! (`--change-stream-memory-mb`). Production never drops records inside the retention period, so
+//! the budget prune warns; a read that starts before what was dropped fails as too old.
+
+use std::collections::{HashSet, VecDeque};
+use std::sync::Arc;
+use std::time::Duration;
+
+use spanbolt_ddl::Schema;
+use spanbolt_storage::{
+    Catalog, ChangeTracking, DbState, Key, Row, RowNote, RowNotes, TableId, Target, Timestamp,
+    Value,
+};
+
+/// The default byte budget of one database's change log.
+pub const DEFAULT_CHANGE_LOG_BYTES: usize = 256 << 20;
+
+/// One row a commit changed.
+#[derive(Debug, Clone)]
+pub struct RowChange {
+    pub table: TableId,
+    pub key: Key,
+    /// The row as last committed before this commit; `None` if it didn't exist.
+    pub old: Option<Row>,
+    /// The row this commit left; `None` if it deleted it.
+    pub new: Option<Row>,
+    pub note: RowNote,
+}
+
+/// The changes of one commit.
+#[derive(Debug)]
+pub struct CommitChanges {
+    pub ts: Timestamp,
+    /// Numbers the database's commits with changes, from 1: the server transaction id.
+    pub txn: u64,
+    /// The schema and storage catalog the commit applied to.
+    pub schema: Arc<Schema>,
+    pub catalog: Arc<Catalog>,
+    /// By table id, then key.
+    pub rows: Vec<RowChange>,
+    bytes: usize,
+}
+
+/// The changes of a database's recent commits, oldest first.
+#[derive(Debug)]
+pub struct ChangeLog {
+    entries: VecDeque<Arc<CommitChanges>>,
+    bytes: usize,
+    budget: usize,
+    /// The newest commit dropped to stay within the budget while still inside the retention
+    /// period: a read must start after it.
+    pruned: Option<Timestamp>,
+    warned: bool,
+    next_txn: u64,
+}
+
+impl ChangeLog {
+    pub fn new(budget: usize) -> ChangeLog {
+        ChangeLog {
+            entries: VecDeque::new(),
+            bytes: 0,
+            budget,
+            pruned: None,
+            warned: false,
+            next_txn: 1,
+        }
+    }
+
+    pub fn budget(&self) -> usize {
+        self.budget
+    }
+
+    /// Keeps the changes a commit made at `ts` from `before` to `after`, given the keys it wrote
+    /// and its notes, then prunes past `tracking`'s retention and the budget.
+    pub(crate) fn record(
+        &mut self,
+        ts: Timestamp,
+        before: &DbState,
+        after: &DbState,
+        written: &[(Target, Key)],
+        mut notes: RowNotes,
+        tracking: &ChangeTracking,
+    ) {
+        let mut seen: HashSet<(TableId, &Key)> = HashSet::new();
+        let mut rows: Vec<RowChange> = Vec::new();
+        for (target, key) in written {
+            let Target::Table(t) = *target else {
+                continue;
+            };
+            if !tracking.tracks(t) || !seen.insert((t, key)) {
+                continue;
+            }
+            let old = before.tables[t].get(key).cloned();
+            let new = after.tables[t].get(key).cloned();
+            match (&old, &new) {
+                (None, None) => continue,
+                (Some(o), Some(n)) if Arc::ptr_eq(o, n) => continue,
+                _ => {}
+            }
+            let note = notes.remove(&(t, key.clone())).unwrap_or_default();
+            rows.push(RowChange {
+                table: t,
+                key: key.clone(),
+                old,
+                new,
+                note,
+            });
+        }
+        let now = ts;
+        self.prune_retention(now, tracking.retention);
+        if rows.is_empty() {
+            return;
+        }
+        rows.sort_by(|a, b| (a.table, &a.key).cmp(&(b.table, &b.key)));
+        let bytes = rows.iter().map(row_change_bytes).sum::<usize>() + 128;
+        let txn = self.next_txn;
+        self.next_txn += 1;
+        self.entries.push_back(Arc::new(CommitChanges {
+            ts,
+            txn,
+            schema: before.schema.clone(),
+            catalog: before.catalog.clone(),
+            rows,
+            bytes,
+        }));
+        self.bytes += bytes;
+        self.prune_budget();
+    }
+
+    /// Drops what no change stream remains to read (the schema has none now).
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+        self.bytes = 0;
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Estimated bytes of the kept changes.
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    /// The newest commit dropped inside the retention period to stay within the budget, if any:
+    /// a read starting at or before it would miss records and fails as too old.
+    pub fn pruned_until(&self) -> Option<Timestamp> {
+        self.pruned
+    }
+
+    /// The commits with changes at `from..=to`, oldest first.
+    pub fn between(&self, from: Timestamp, to: Timestamp) -> Vec<Arc<CommitChanges>> {
+        let start = self.entries.partition_point(|e| e.ts < from);
+        self.entries
+            .range(start..)
+            .take_while(|e| e.ts <= to)
+            .cloned()
+            .collect()
+    }
+
+    fn prune_retention(&mut self, now: Timestamp, retention: Duration) {
+        let horizon = now.as_nanos() - retention.as_nanos() as i128;
+        while let Some(e) = self.entries.front() {
+            if e.ts.as_nanos() >= horizon {
+                break;
+            }
+            self.bytes -= e.bytes;
+            self.entries.pop_front();
+        }
+    }
+
+    fn prune_budget(&mut self) {
+        while self.bytes > self.budget && self.entries.len() > 1 {
+            let Some(e) = self.entries.pop_front() else {
+                break;
+            };
+            self.bytes -= e.bytes;
+            self.pruned = Some(e.ts);
+            if !self.warned {
+                self.warned = true;
+                eprintln!(
+                    "spanbolt: warning: a database's change stream records passed {} MB \
+                     (--change-stream-memory-mb); dropping the oldest inside their retention \
+                     period, which Cloud Spanner never does. Reads that start at or before {} \
+                     now fail as too old.",
+                    self.budget >> 20,
+                    e.ts.to_rfc3339()
+                );
+            }
+        }
+    }
+}
+
+/// Estimated heap bytes a change pins: its key and both row versions.
+fn row_change_bytes(c: &RowChange) -> usize {
+    let row = |r: &Option<Row>| {
+        r.as_ref()
+            .map_or(0, |r| 16 + r.iter().map(value_bytes).sum::<usize>())
+    };
+    std::mem::size_of::<RowChange>()
+        + 16
+        + c.key.len()
+        + c.note.columns.len() * std::mem::size_of::<usize>()
+        + row(&c.old)
+        + row(&c.new)
+}
+
+fn value_bytes(v: &Value) -> usize {
+    let heap = match v {
+        Value::String(s) | Value::Json(s) | Value::PgJsonb(s) => 16 + s.len(),
+        Value::Bytes(b) | Value::TokenList(b) => 16 + b.len(),
+        Value::Array(vs) | Value::Struct(vs) => 16 + vs.iter().map(value_bytes).sum::<usize>(),
+        _ => 0,
+    };
+    std::mem::size_of::<Value>() + heap
+}

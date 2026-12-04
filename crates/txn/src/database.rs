@@ -11,6 +11,7 @@ use spanbolt_storage::{
     Catalog, DbState, Error, Key, Mutation, Result, Span, Target, Timestamp, Writer,
 };
 
+use crate::changes::{ChangeLog, DEFAULT_CHANGE_LOG_BYTES};
 use crate::clock::Clock;
 use crate::transaction::ReadOnlyTxn;
 
@@ -185,6 +186,8 @@ pub struct Database {
     /// Sequence counters. Outside the versions: values drawn stay used whatever happens to the
     /// transaction that drew them.
     sequences: Arc<Sequences>,
+    /// Data changes for change stream reads; written under the commit lock.
+    changes: RwLock<ChangeLog>,
 }
 
 impl std::fmt::Debug for Database {
@@ -258,7 +261,19 @@ impl Database {
             abort_next: AtomicU32::new(0),
             dropped: AtomicBool::new(false),
             sequences: Arc::new(Sequences::new()),
+            changes: RwLock::new(ChangeLog::new(DEFAULT_CHANGE_LOG_BYTES)),
         }
+    }
+
+    /// Sets the byte budget of the change log (`--change-stream-memory-mb`).
+    pub fn with_change_log_budget(self, bytes: usize) -> Database {
+        *self.changes.write() = ChangeLog::new(bytes);
+        self
+    }
+
+    /// The data changes kept for change stream reads.
+    pub fn changes(&self) -> &RwLock<ChangeLog> {
+        &self.changes
     }
 
     /// The database's sequence counters.
@@ -293,6 +308,7 @@ impl Database {
         let created = empty_at(&latest, self.clock.now().max(latest.ts));
         Database::with_created(self.clock.clone(), latest, created)
             .with_sequences(self.sequences.copy())
+            .with_change_log_budget(self.changes.read().budget())
     }
 
     pub fn mark_dropped(&self) {
@@ -475,13 +491,16 @@ impl Database {
         let replay = Arc::new(std::sync::Mutex::new(input.drawn.iter().copied().collect()));
         let mut w = Writer::new(&latest.state, ts)
             .with_now(self.clock.now())
-            .with_draws(Draws::Replay(self.sequences.clone(), replay));
+            .with_draws(Draws::Replay(self.sequences.clone(), replay))
+            .with_change_notes();
         let (dml, rest) = input
             .mutations
             .split_at(input.dml_ops.min(input.mutations.len()));
+        w.set_notes_dml(true);
         for m in dml {
             w.apply(m)?;
         }
+        w.set_notes_dml(false);
         w.set_draws(Some(self.draws()));
         let before_rest = w.mutation_count();
         for (i, m) in rest.iter().enumerate() {
@@ -491,6 +510,7 @@ impl Database {
         }
         w.check_mutation_limit(before_rest)?;
         let mutation_count = w.mutation_count();
+        let notes = w.take_change_notes();
         let (state, written) = w.finish()?;
         if let Some(start) = since {
             check_writes(&log, start, &written)?;
@@ -498,6 +518,18 @@ impl Database {
         if written.is_empty() {
             // Nothing changed: no new version, but the timestamp is still consumed.
             return Ok(CommitOutcome { ts, mutation_count });
+        }
+        match (&latest.state.catalog.change_tracking, notes) {
+            (Some(tracking), Some(notes)) => {
+                self.changes
+                    .write()
+                    .record(ts, &latest.state, &state, &written, notes, tracking);
+            }
+            _ => {
+                if !self.changes.read().is_empty() {
+                    self.changes.write().clear();
+                }
+            }
         }
         self.publish(&mut log, ts, state, WriteLog::Keys(Arc::from(written)));
         Ok(CommitOutcome { ts, mutation_count })

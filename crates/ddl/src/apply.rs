@@ -3101,6 +3101,15 @@ impl Schema {
         Ok((roles, objects))
     }
 
+    /// The change streams, parsed from their canonical DDL, in creation order.
+    pub fn change_streams(&self) -> Vec<ChangeStream> {
+        self.opaque
+            .iter()
+            .filter(|o| o.kind.eq_ignore_ascii_case("CHANGE STREAM"))
+            .filter_map(|o| ChangeStream::parse(&o.ddl).ok())
+            .collect()
+    }
+
     /// Change streams explicitly tracking `table` (or `column` of it).
     fn streams_tracking(&self, table: &str, column: Option<&str>) -> Vec<String> {
         self.opaque
@@ -3904,7 +3913,7 @@ fn check_name_in_default_schema(name: &str) -> R<()> {
 }
 
 /// Seconds in a change stream `retention_period` (`36h`, `1440m`, `2d`, `86400s`).
-fn duration_secs(v: &str) -> Option<u64> {
+pub(crate) fn duration_secs(v: &str) -> Option<u64> {
     let unit = match v.chars().last()? {
         's' => 1,
         'm' => 60,

@@ -1,0 +1,6 @@
+{"name":"sql/concat_nesting/column_chain","status":"pass"}
+{"name":"sql/concat_nesting/concat_args","status":"pass"}
+{"name":"sql/concat_nesting/concat_calls","status":"pass"}
+{"name":"sql/concat_nesting/mixed","status":"pass"}
+{"name":"sql/concat_nesting/other_types","status":"pass"}
+{"name":"sql/concat_nesting/string_chain","status":"pass"}

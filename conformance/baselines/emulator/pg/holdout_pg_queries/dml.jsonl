@@ -1,0 +1,10 @@
+{"name":"pg/holdout_pg_queries/dml/batch_dml_all_ok","status":"pass"}
+{"name":"pg/holdout_pg_queries/dml/batch_dml_stops_at_error","status":"pass"}
+{"name":"pg/holdout_pg_queries/dml/delete_returning","status":"pass"}
+{"name":"pg/holdout_pg_queries/dml/dml_in_transaction","status":"pass"}
+{"name":"pg/holdout_pg_queries/dml/dml_without_returning","status":"pass"}
+{"name":"pg/holdout_pg_queries/dml/insert_multi_row_and_select","status":"pass"}
+{"name":"pg/holdout_pg_queries/dml/insert_returning_all_types","status":"pass"}
+{"name":"pg/holdout_pg_queries/dml/mutations_then_sql","status":"pass"}
+{"name":"pg/holdout_pg_queries/dml/partitioned_dml","status":"pass"}
+{"name":"pg/holdout_pg_queries/dml/update_returning","status":"pass"}

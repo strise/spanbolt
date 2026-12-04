@@ -1,0 +1,7 @@
+{"name":"values/string/empty","status":"pass"}
+{"name":"values/string/max_len_ok","status":"pass"}
+{"name":"values/string/multibyte_len","status":"pass"}
+{"name":"values/string/multibyte_too_long","status":"pass"}
+{"name":"values/string/newline_tab","status":"pass"}
+{"name":"values/string/too_long","status":"pass"}
+{"name":"values/string/unicode","status":"pass"}

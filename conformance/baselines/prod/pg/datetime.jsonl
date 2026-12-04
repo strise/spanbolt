@@ -1,0 +1,10 @@
+{"name":"pg/datetime/bad_timestamp","status":"pass"}
+{"name":"pg/datetime/cast_to_text","status":"pass"}
+{"name":"pg/datetime/casts","status":"pass"}
+{"name":"pg/datetime/date_arithmetic","status":"pass"}
+{"name":"pg/datetime/date_bin","status":"pass"}
+{"name":"pg/datetime/date_trunc","status":"pass"}
+{"name":"pg/datetime/date_trunc_bad_unit","status":"pass"}
+{"name":"pg/datetime/extract","status":"pass"}
+{"name":"pg/datetime/justify","status":"pass"}
+{"name":"pg/datetime/timestamp_interval_arithmetic","status":"pass"}

@@ -1,0 +1,4 @@
+{"name":"pg/ddl_array_index/bigint_array_key","status":"pass"}
+{"name":"pg/ddl_array_index/jsonb_array_key","status":"pass"}
+{"name":"pg/ddl_array_index/numeric_array_key","status":"pass"}
+{"name":"pg/ddl_array_index/numeric_array_second_key","status":"pass"}

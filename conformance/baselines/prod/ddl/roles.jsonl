@@ -1,0 +1,13 @@
+{"name":"ddl/roles/column_grants","status":"pass"}
+{"name":"ddl/roles/drop_objects_with_grants","status":"pass"}
+{"name":"ddl/roles/drop_role_member_of","status":"pass"}
+{"name":"ddl/roles/drop_role_with_privileges","status":"pass"}
+{"name":"ddl/roles/drop_table_drops_grants","status":"pass"}
+{"name":"ddl/roles/grant_unknown_column","status":"pass"}
+{"name":"ddl/roles/grants_in_ddl","status":"pass"}
+{"name":"ddl/roles/list_roles","status":"pass"}
+{"name":"ddl/roles/list_roles_none","status":"pass"}
+{"name":"ddl/roles/rename_rewrites_grants","status":"pass"}
+{"name":"ddl/roles/role_errors","status":"pass"}
+{"name":"ddl/roles/schema_usage","status":"pass"}
+{"name":"ddl/roles/schema_usage_edges","status":"pass"}

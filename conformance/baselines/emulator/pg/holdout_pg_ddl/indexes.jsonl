@@ -1,0 +1,3 @@
+{"name":"pg/holdout_pg_ddl/indexes/alter_and_drop_index","status":"pass"}
+{"name":"pg/holdout_pg_ddl/indexes/index_errors","status":"pass"}
+{"name":"pg/holdout_pg_ddl/indexes/index_variants","status":"pass"}

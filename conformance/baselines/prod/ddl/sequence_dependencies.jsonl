@@ -1,0 +1,2 @@
+{"name":"ddl/sequence_dependencies/drop_sequence_free_control","status":"pass"}
+{"name":"ddl/sequence_dependencies/drop_sequence_used_by_default","status":"pass"}

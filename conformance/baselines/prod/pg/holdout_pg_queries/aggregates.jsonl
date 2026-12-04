@@ -1,0 +1,6 @@
+{"name":"pg/holdout_pg_queries/aggregates/aggregate_over_left_join","status":"pass"}
+{"name":"pg/holdout_pg_queries/aggregates/derived_tables_and_ctes","status":"pass"}
+{"name":"pg/holdout_pg_queries/aggregates/distinct_case_coalesce","status":"pass"}
+{"name":"pg/holdout_pg_queries/aggregates/group_by_aggregates","status":"pass"}
+{"name":"pg/holdout_pg_queries/aggregates/having_distinct_and_bool_aggregates","status":"pass"}
+{"name":"pg/holdout_pg_queries/aggregates/subqueries","status":"pass"}

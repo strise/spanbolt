@@ -1,0 +1,14 @@
+{"name":"ddl/object_order/foreign_key_placement","status":"pass"}
+{"name":"ddl/object_order/foreign_keys","status":"pass"}
+{"name":"ddl/object_order/foreign_keys_inline_and_deferred","status":"pass"}
+{"name":"ddl/object_order/foreign_keys_to_one_table","status":"pass"}
+{"name":"ddl/object_order/graphs","status":"pass"}
+{"name":"ddl/object_order/interleaved","status":"pass"}
+{"name":"ddl/object_order/interleaved_tree","status":"pass"}
+{"name":"ddl/object_order/locality_groups","status":"pass"}
+{"name":"ddl/object_order/named_schemas","status":"pass"}
+{"name":"ddl/object_order/roles","status":"pass"}
+{"name":"ddl/object_order/sequences","status":"pass"}
+{"name":"ddl/object_order/tables","status":"pass"}
+{"name":"ddl/object_order/view_dependencies","status":"pass"}
+{"name":"ddl/object_order/views","status":"pass"}

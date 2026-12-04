@@ -1,5 +1,6 @@
 //! Differential conformance harness for spanbolt. See `README.md` for the case format.
 
+pub mod baseline;
 pub mod case;
 pub mod deep;
 pub mod observe;

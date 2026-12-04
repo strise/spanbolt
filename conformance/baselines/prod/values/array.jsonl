@@ -1,0 +1,12 @@
+{"name":"values/array/bad_element","status":"pass"}
+{"name":"values/array/bools","status":"pass"}
+{"name":"values/array/bytes","status":"pass"}
+{"name":"values/array/dates","status":"pass"}
+{"name":"values/array/empty","status":"pass"}
+{"name":"values/array/floats_nan","status":"pass"}
+{"name":"values/array/int_with_null","status":"pass"}
+{"name":"values/array/json","status":"pass"}
+{"name":"values/array/null","status":"pass"}
+{"name":"values/array/numeric","status":"pass"}
+{"name":"values/array/strings","status":"pass"}
+{"name":"values/array/timestamps","status":"pass"}

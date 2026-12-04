@@ -1,0 +1,13 @@
+{"name":"ddl/retention/above_seven_days","status":"pass"}
+{"name":"ddl/retention/below_one_hour","status":"pass"}
+{"name":"ddl/retention/compound_duration","status":"pass"}
+{"name":"ddl/retention/default_retention","status":"pass"}
+{"name":"ddl/retention/not_a_string","status":"pass"}
+{"name":"ddl/retention/reset_to_null","status":"pass"}
+{"name":"ddl/retention/set_days","status":"pass"}
+{"name":"ddl/retention/set_hours","status":"pass"}
+{"name":"ddl/retention/set_seconds_kept_as_written","status":"pass"}
+{"name":"ddl/retention/stale_read_within_longer_retention","status":"pass"}
+{"name":"ddl/retention/unparsable","status":"pass"}
+{"name":"ddl/retention/uppercase_unit","status":"pass"}
+{"name":"ddl/retention/zero","status":"pass"}

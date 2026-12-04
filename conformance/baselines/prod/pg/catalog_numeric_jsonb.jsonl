@@ -1,0 +1,4 @@
+{"name":"pg/catalog_numeric_jsonb/attributes","status":"pass"}
+{"name":"pg/catalog_numeric_jsonb/columns","status":"pass"}
+{"name":"pg/catalog_numeric_jsonb/columns_added_later","status":"pass"}
+{"name":"pg/catalog_numeric_jsonb/index_columns","status":"pass"}

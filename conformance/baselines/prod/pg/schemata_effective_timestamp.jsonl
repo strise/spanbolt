@@ -1,0 +1,2 @@
+{"name":"pg/schemata_effective_timestamp/schemata_after_ddl","status":"pass"}
+{"name":"pg/schemata_effective_timestamp/schemata_empty_database","status":"pass"}

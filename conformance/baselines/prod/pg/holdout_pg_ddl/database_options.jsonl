@@ -1,0 +1,4 @@
+{"name":"pg/holdout_pg_ddl/database_options/optimizer_options","status":"pass"}
+{"name":"pg/holdout_pg_ddl/database_options/option_errors","status":"pass"}
+{"name":"pg/holdout_pg_ddl/database_options/reset_and_default_sequence_kind","status":"pass"}
+{"name":"pg/holdout_pg_ddl/database_options/version_retention_period","status":"pass"}

@@ -1,0 +1,3 @@
+{"name":"sql/information_schema_fk_named/fk_onto_named_schema_unique_index","status":"pass"}
+{"name":"sql/information_schema_fk_named/fk_onto_named_schema_unique_index_column_usage","status":"pass"}
+{"name":"sql/information_schema_fk_named/two_keys_onto_one_default_schema_unique_column","status":"pass"}

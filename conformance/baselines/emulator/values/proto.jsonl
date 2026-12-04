@@ -1,0 +1,15 @@
+{"name":"values/proto/enum_array_undefined_value","status":"skipped","detail":"the emulator aborts on an enum number its enum doesn't define"}
+{"name":"values/proto/enum_as_float","status":"pass"}
+{"name":"values/proto/enum_by_name","status":"pass"}
+{"name":"values/proto/enum_index_read","status":"pass"}
+{"name":"values/proto/enum_key","status":"pass"}
+{"name":"values/proto/enum_negative_value","status":"skipped","detail":"the emulator aborts on an enum number its enum doesn't define"}
+{"name":"values/proto/enum_out_of_int32_range","status":"pass"}
+{"name":"values/proto/enum_undefined_value","status":"skipped","detail":"the emulator aborts on an enum number its enum doesn't define"}
+{"name":"values/proto/not_null_columns","status":"pass"}
+{"name":"values/proto/proto_as_number","status":"pass"}
+{"name":"values/proto/proto_invalid_bytes","status":"pass"}
+{"name":"values/proto/proto_not_base64","status":"pass"}
+{"name":"values/proto/proto_wrong_message_bytes","status":"pass"}
+{"name":"values/proto/round_trip","status":"pass"}
+{"name":"values/proto/update_and_replace","status":"pass"}

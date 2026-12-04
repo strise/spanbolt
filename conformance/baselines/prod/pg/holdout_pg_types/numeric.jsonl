@@ -1,0 +1,10 @@
+{"name":"pg/holdout_pg_types/numeric/numeric_array_mutation","status":"pass"}
+{"name":"pg/holdout_pg_types/numeric/numeric_compare_params","status":"pass"}
+{"name":"pg/holdout_pg_types/numeric/numeric_distinct_group_by","status":"pass"}
+{"name":"pg/holdout_pg_types/numeric/numeric_dml","status":"pass"}
+{"name":"pg/holdout_pg_types/numeric/numeric_invalid_mutations","status":"pass"}
+{"name":"pg/holdout_pg_types/numeric/numeric_mutation_round_trip","status":"pass"}
+{"name":"pg/holdout_pg_types/numeric/numeric_order_nan","status":"pass"}
+{"name":"pg/holdout_pg_types/numeric/numeric_param_invalid","status":"pass"}
+{"name":"pg/holdout_pg_types/numeric/numeric_params_and_literals","status":"pass"}
+{"name":"pg/holdout_pg_types/numeric/numeric_unnest_order","status":"pass"}

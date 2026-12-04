@@ -1,0 +1,7 @@
+{"name":"values/date/leap_day","status":"pass"}
+{"name":"values/date/max","status":"pass"}
+{"name":"values/date/min","status":"pass"}
+{"name":"values/date/no_padding","status":"pass"}
+{"name":"values/date/not_leap","status":"pass"}
+{"name":"values/date/timestamp_into_date","status":"pass"}
+{"name":"values/date/year_10000","status":"pass"}

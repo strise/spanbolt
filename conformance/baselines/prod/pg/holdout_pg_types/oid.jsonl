@@ -1,0 +1,3 @@
+{"name":"pg/holdout_pg_types/oid/oid_compare_and_order","status":"pass"}
+{"name":"pg/holdout_pg_types/oid/oid_params","status":"pass"}
+{"name":"pg/holdout_pg_types/oid/oid_params_out_of_range","status":"pass"}

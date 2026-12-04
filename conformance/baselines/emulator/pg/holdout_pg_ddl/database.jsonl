@@ -1,0 +1,2 @@
+{"name":"pg/holdout_pg_ddl/database/fresh_database_is_postgresql","status":"pass"}
+{"name":"pg/holdout_pg_ddl/database/schema_loaded_after_create","status":"pass"}

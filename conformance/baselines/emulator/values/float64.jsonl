@@ -1,0 +1,11 @@
+{"name":"values/float64/bad_string","status":"pass"}
+{"name":"values/float64/inf","status":"pass"}
+{"name":"values/float64/int_string","status":"pass"}
+{"name":"values/float64/max","status":"pass"}
+{"name":"values/float64/min_subnormal","status":"pass"}
+{"name":"values/float64/nan","status":"pass"}
+{"name":"values/float64/neg_inf","status":"pass"}
+{"name":"values/float64/negative_zero","status":"pass"}
+{"name":"values/float64/point_one","status":"pass"}
+{"name":"values/float64/third","status":"pass"}
+{"name":"values/float64/zero","status":"pass"}

@@ -1,0 +1,4 @@
+{"name":"sql/sequences_prelude/cases_do_not_share_counters","status":"pass"}
+{"name":"sql/sequences_prelude/identity_continues_after_prelude","status":"pass"}
+{"name":"sql/sequences_prelude/next_value_continues_after_prelude","status":"pass"}
+{"name":"sql/sequences_prelude/state_continues_after_prelude","status":"pass"}

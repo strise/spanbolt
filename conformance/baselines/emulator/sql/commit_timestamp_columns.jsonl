@@ -1,0 +1,41 @@
+{"name":"sql/commit_timestamp_columns/add_column_default_pending","status":"fail","detail":"line 558:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"<now>\"]"}
+{"name":"sql/commit_timestamp_columns/add_column_not_null_default_pending","status":"pass"}
+{"name":"sql/commit_timestamp_columns/add_column_on_update","status":"fail","detail":"line 259:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"<now>\"]"}
+{"name":"sql/commit_timestamp_columns/alter_column_drop_default_with_on_update","status":"pass"}
+{"name":"sql/commit_timestamp_columns/alter_column_drop_on_update","status":"pass"}
+{"name":"sql/commit_timestamp_columns/alter_column_drop_on_update_none","status":"pass"}
+{"name":"sql/commit_timestamp_columns/alter_column_retype_drops_on_update","status":"pass"}
+{"name":"sql/commit_timestamp_columns/alter_column_retype_with_on_update","status":"pass"}
+{"name":"sql/commit_timestamp_columns/alter_column_set_default_with_on_update","status":"pass"}
+{"name":"sql/commit_timestamp_columns/alter_column_set_on_update","status":"pass"}
+{"name":"sql/commit_timestamp_columns/alter_column_set_on_update_without_default","status":"pass"}
+{"name":"sql/commit_timestamp_columns/default_pending_in_expression","status":"pass"}
+{"name":"sql/commit_timestamp_columns/default_pending_key_column","status":"fail","detail":"line 536:\n  status: expected FAILED_PRECONDITION, got OK\nline 543:\n  rows (unordered): expected 0, got 1\n    + [true,\"1\"]"}
+{"name":"sql/commit_timestamp_columns/default_pending_without_allow_commit_timestamp","status":"pass"}
+{"name":"sql/commit_timestamp_columns/dml_insert_default","status":"pass"}
+{"name":"sql/commit_timestamp_columns/dml_insert_default_keyword","status":"pass"}
+{"name":"sql/commit_timestamp_columns/dml_insert_default_then_return","status":"pass"}
+{"name":"sql/commit_timestamp_columns/dml_insert_default_then_return_pending","status":"pass"}
+{"name":"sql/commit_timestamp_columns/dml_insert_default_then_select","status":"pass"}
+{"name":"sql/commit_timestamp_columns/dml_update_explicit_value","status":"pass"}
+{"name":"sql/commit_timestamp_columns/dml_update_no_rows","status":"pass"}
+{"name":"sql/commit_timestamp_columns/dml_update_on_update","status":"pass"}
+{"name":"sql/commit_timestamp_columns/dml_update_on_update_then_return","status":"pass"}
+{"name":"sql/commit_timestamp_columns/dml_update_on_update_then_select","status":"pass"}
+{"name":"sql/commit_timestamp_columns/get_ddl","status":"pass"}
+{"name":"sql/commit_timestamp_columns/information_schema_columns","status":"pass"}
+{"name":"sql/commit_timestamp_columns/mutation_insert_default","status":"pass"}
+{"name":"sql/commit_timestamp_columns/mutation_insert_or_update_default","status":"pass"}
+{"name":"sql/commit_timestamp_columns/mutation_insert_or_update_on_update","status":"pass"}
+{"name":"sql/commit_timestamp_columns/mutation_replace_default","status":"pass"}
+{"name":"sql/commit_timestamp_columns/mutation_update_explicit_value","status":"pass"}
+{"name":"sql/commit_timestamp_columns/mutation_update_on_update","status":"pass"}
+{"name":"sql/commit_timestamp_columns/on_update_after_options","status":"pass"}
+{"name":"sql/commit_timestamp_columns/on_update_before_default","status":"pass"}
+{"name":"sql/commit_timestamp_columns/on_update_differs_from_default","status":"pass"}
+{"name":"sql/commit_timestamp_columns/on_update_key_column","status":"pass"}
+{"name":"sql/commit_timestamp_columns/on_update_literal","status":"pass"}
+{"name":"sql/commit_timestamp_columns/on_update_lowercase","status":"pass"}
+{"name":"sql/commit_timestamp_columns/on_update_other_expression","status":"pass"}
+{"name":"sql/commit_timestamp_columns/on_update_without_allow_commit_timestamp","status":"pass"}
+{"name":"sql/commit_timestamp_columns/on_update_without_default","status":"pass"}

@@ -1,0 +1,4 @@
+{"name":"sql/emulator_issues/force_index_primary_key","status":"pass"}
+{"name":"sql/emulator_issues/null_array_of_struct","status":"pass"}
+{"name":"sql/emulator_issues/pipe_syntax","status":"pass"}
+{"name":"sql/emulator_issues/with_in_subquery","status":"pass"}

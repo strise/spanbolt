@@ -1,0 +1,8 @@
+{"name":"sql/search_around/chains","status":"pass"}
+{"name":"sql/search_around/default_distance","status":"pass"}
+{"name":"sql/search_around/distance_forms","status":"pass"}
+{"name":"sql/search_around/distance_limit","status":"pass"}
+{"name":"sql/search_around/distances","status":"pass"}
+{"name":"sql/search_around/malformed","status":"pass"}
+{"name":"sql/search_around/phrases","status":"pass"}
+{"name":"sql/search_around/quoted","status":"pass"}

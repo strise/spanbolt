@@ -1,0 +1,9 @@
+{"name":"pg/holdout_pg_catalog/schema_rows/information_schema_columns_public","status":"pass"}
+{"name":"pg/holdout_pg_catalog/schema_rows/information_schema_constraints_public","status":"pass"}
+{"name":"pg/holdout_pg_catalog/schema_rows/information_schema_indexes_public","status":"pass"}
+{"name":"pg/holdout_pg_catalog/schema_rows/information_schema_tables_public","status":"pass"}
+{"name":"pg/holdout_pg_catalog/schema_rows/information_schema_views_and_sequences","status":"pass"}
+{"name":"pg/holdout_pg_catalog/schema_rows/pg_attribute_public","status":"pass"}
+{"name":"pg/holdout_pg_catalog/schema_rows/pg_catalog_views_public","status":"pass"}
+{"name":"pg/holdout_pg_catalog/schema_rows/pg_class_and_namespace_public","status":"pass"}
+{"name":"pg/holdout_pg_catalog/schema_rows/pg_index_and_constraint_public","status":"pass"}

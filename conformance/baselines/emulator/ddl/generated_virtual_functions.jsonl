@@ -1,0 +1,10 @@
+{"name":"ddl/generated_virtual_functions/check_on_virtual_current_timestamp","status":"pass"}
+{"name":"ddl/generated_virtual_functions/default_rand","status":"pass"}
+{"name":"ddl/generated_virtual_functions/index_on_virtual_current_timestamp","status":"pass"}
+{"name":"ddl/generated_virtual_functions/stored_on_virtual_current_timestamp","status":"pass"}
+{"name":"ddl/generated_virtual_functions/virtual_current_date","status":"pass"}
+{"name":"ddl/generated_virtual_functions/virtual_current_timestamp_create_table","status":"pass"}
+{"name":"ddl/generated_virtual_functions/virtual_current_timestamp_read","status":"pass"}
+{"name":"ddl/generated_virtual_functions/virtual_pending_commit_timestamp","status":"pass"}
+{"name":"ddl/generated_virtual_functions/virtual_rand","status":"pass"}
+{"name":"ddl/generated_virtual_functions/virtual_scalar_subquery","status":"pass"}

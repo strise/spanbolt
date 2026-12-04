@@ -1,0 +1,5 @@
+{"name":"pg/holdout_pg_catalog/pgadapter/connect_database_options","status":"pass"}
+{"name":"pg/holdout_pg_catalog/pgadapter/drop_cascade_lookups","status":"pass"}
+{"name":"pg/holdout_pg_catalog/pgadapter/psql_d_table","status":"pass"}
+{"name":"pg/holdout_pg_catalog/pgadapter/psql_di_and_dn","status":"pass"}
+{"name":"pg/holdout_pg_catalog/pgadapter/psql_dt_and_d","status":"pass"}

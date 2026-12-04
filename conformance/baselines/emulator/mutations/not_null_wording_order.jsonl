@@ -1,0 +1,13 @@
+{"name":"mutations/not_null_wording_order/dml_insert_missing_all","status":"pass"}
+{"name":"mutations/not_null_wording_order/dml_insert_nulls_reverse_order","status":"pass"}
+{"name":"mutations/not_null_wording_order/dml_update_nulls","status":"pass"}
+{"name":"mutations/not_null_wording_order/insert_missing_all","status":"pass"}
+{"name":"mutations/not_null_wording_order/insert_missing_first_two","status":"pass"}
+{"name":"mutations/not_null_wording_order/insert_missing_last_two","status":"pass"}
+{"name":"mutations/not_null_wording_order/insert_null_and_missing","status":"pass"}
+{"name":"mutations/not_null_wording_order/insert_nulls_declaration_order","status":"pass"}
+{"name":"mutations/not_null_wording_order/insert_nulls_reverse_order","status":"pass"}
+{"name":"mutations/not_null_wording_order/insert_or_update_missing_all","status":"pass"}
+{"name":"mutations/not_null_wording_order/mixed_case_missing","status":"pass"}
+{"name":"mutations/not_null_wording_order/mixed_case_nulls","status":"pass"}
+{"name":"mutations/not_null_wording_order/replace_missing_all","status":"pass"}

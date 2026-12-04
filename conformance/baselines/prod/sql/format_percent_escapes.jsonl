@@ -1,0 +1,9 @@
+{"name":"sql/format_percent_escapes/escape_between_specs","status":"pass"}
+{"name":"sql/format_percent_escapes/escape_column_pattern","status":"pass"}
+{"name":"sql/format_percent_escapes/escape_empty_table_with_arg","status":"pass"}
+{"name":"sql/format_percent_escapes/escape_flags_all","status":"pass"}
+{"name":"sql/format_percent_escapes/escape_then_plain_escape","status":"pass"}
+{"name":"sql/format_percent_escapes/escape_too_few","status":"pass"}
+{"name":"sql/format_percent_escapes/star_precision","status":"pass"}
+{"name":"sql/format_percent_escapes/star_width","status":"pass"}
+{"name":"sql/format_percent_escapes/star_width_no_arg","status":"pass"}

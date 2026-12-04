@@ -1,8 +1,10 @@
-use std::path::PathBuf;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use spanbolt_conformance::baseline::{self, Baseline, Entry};
 use spanbolt_conformance::case::{self, Case, Corpus, Oracle, SpannerExpect};
 use spanbolt_conformance::record::{Disagreement, Recorder};
 use spanbolt_conformance::report::{self, Report, Status};
@@ -122,6 +124,15 @@ struct CheckArgs {
     /// falls back to `expect:`.
     #[arg(long, value_enum, default_value_t = OracleArg::Emulator)]
     oracle: OracleArg,
+    /// Baseline directory (`conformance/baselines/prod` or `.../emulator`) to compare the run
+    /// with. The exit status then reports regressions only: a case that passed no longer passes,
+    /// or one that was UNIMPLEMENTED now fails, errors, is skipped or is gone.
+    #[arg(long)]
+    baseline: Option<PathBuf>,
+    /// Write the run's statuses into the `--baseline` directory after comparing (a filtered run
+    /// updates only the cases it ran).
+    #[arg(long, requires = "baseline")]
+    update_baseline: bool,
 }
 
 fn main() -> ExitCode {
@@ -279,6 +290,7 @@ async fn record(r: RecordArgs) -> Result<ExitCode, String> {
 }
 
 async fn check(a: CheckArgs) -> Result<ExitCode, String> {
+    let started = unix_now();
     let (corpus, target) = prepare(&a.common).await?;
     let cases = select(&corpus, &a.common);
     let oracle = a.oracle.oracle();
@@ -305,9 +317,72 @@ async fn check(a: CheckArgs) -> Result<ExitCode, String> {
         let j = report.json(&a.common.target, fails_unimpl);
         write(p, &serde_json::to_string_pretty(&j).unwrap_or_default())?;
     }
+    if let Some(dir) = &a.baseline {
+        return check_baseline(&a, dir, &corpus, &report, started);
+    }
     let t = report.totals();
     let failed = t.fail + t.error + if fails_unimpl { t.unimplemented } else { 0 };
     Ok(if failed == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+/// `check --baseline`: compares the run with the baseline, and writes it with `--update-baseline`.
+fn check_baseline(
+    a: &CheckArgs,
+    dir: &Path,
+    corpus: &Corpus,
+    report: &Report,
+    started: i64,
+) -> Result<ExitCode, String> {
+    let run: Vec<Entry> = report
+        .results
+        .iter()
+        .map(|(c, s)| Entry {
+            name: c.name.clone(),
+            status: s.label().to_string(),
+            detail: s
+                .detail()
+                .map(|d| baseline::normalize_detail(d, started, &a.common.target)),
+        })
+        .collect();
+    let base = match baseline::read(dir) {
+        Ok(b) => b,
+        Err(e) if a.update_baseline => {
+            println!("{e}; starting an empty one");
+            Baseline::default()
+        }
+        Err(e) => return Err(e),
+    };
+    let filtered = !a.common.filter.is_empty() || !a.common.tag.is_empty();
+    let selected: HashSet<&str> = run.iter().map(|e| e.name.as_str()).collect();
+    let cmp = baseline::compare(&base, &run, |n| !filtered || selected.contains(n));
+    cmp.print(if a.verbose { usize::MAX } else { 30 });
+    let mut problems = base.problems;
+    if a.update_baseline {
+        let w = baseline::write(dir, corpus, &run)?;
+        println!(
+            "baseline {}: {} files written, {} removed",
+            dir.display(),
+            w.updated,
+            w.removed
+        );
+        problems = baseline::read(dir)?.problems;
+    }
+    for p in problems.iter().take(20) {
+        println!("  BASELINE {p}");
+    }
+    if !problems.is_empty() {
+        println!(
+            "baseline {} is not in canonical form ({} problems): regenerate it with \
+             `GATE_UPDATE_BASELINES=1 scripts/gate.sh` instead of editing or hand-merging it",
+            dir.display(),
+            problems.len()
+        );
+    }
+    Ok(if cmp.regressed.is_empty() && problems.is_empty() {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE

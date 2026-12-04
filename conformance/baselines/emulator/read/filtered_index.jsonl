@@ -1,0 +1,12 @@
+{"name":"read/filtered_index/information_schema","status":"pass"}
+{"name":"read/filtered_index/information_schema_columns","status":"pass"}
+{"name":"read/filtered_index/query_force_index_check_disabled","status":"fail","detail":"line 78:\n  rows (unordered): expected 5, got 2\n    - [\"2\",\"20\",null]\n    - [\"4\",null,null]\n    - [\"5\",\"10\",null]"}
+{"name":"read/filtered_index/query_force_index_is_not_null","status":"pass"}
+{"name":"read/filtered_index/query_force_index_no_filter","status":"fail","detail":"line 60:\n  status: expected OK, got INVALID_ARGUMENT\n  columns:\n    - K INT64, A INT64, B STRING\n    + (none)\n  rows (unordered): expected 5, got 0\n    - [\"2\",\"20\",null]\n    - [\"4\",null,null]\n    - [\"1\",\"10\",\"x\"]\n    - [\"3\",null,\"z\"]\n    - [\"5\",\"10\",null]"}
+{"name":"read/filtered_index/query_no_hint_keeps_null_filter_rows","status":"pass"}
+{"name":"read/filtered_index/query_no_hint_null_key","status":"pass"}
+{"name":"read/filtered_index/read_all","status":"pass"}
+{"name":"read/filtered_index/read_null_key_kept","status":"pass"}
+{"name":"read/filtered_index/read_point","status":"pass"}
+{"name":"read/filtered_index/read_point_null_filter_row","status":"pass"}
+{"name":"read/filtered_index/update_into_and_out_of_filter","status":"pass"}

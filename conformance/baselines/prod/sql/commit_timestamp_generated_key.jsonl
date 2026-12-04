@@ -1,0 +1,3 @@
+{"name":"sql/commit_timestamp_generated_key/dml_insert","status":"pass"}
+{"name":"sql/commit_timestamp_generated_key/mutation_insert","status":"pass"}
+{"name":"sql/commit_timestamp_generated_key/mutation_insert_or_update","status":"pass"}

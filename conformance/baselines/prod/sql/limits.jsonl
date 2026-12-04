@@ -1,0 +1,12 @@
+{"name":"sql/limits/functions_1001","status":"pass"}
+{"name":"sql/limits/group_by_1001","status":"pass"}
+{"name":"sql/limits/in_list_10000","status":"pass"}
+{"name":"sql/limits/in_list_10001","status":"pass"}
+{"name":"sql/limits/joins_20","status":"pass"}
+{"name":"sql/limits/joins_21","status":"pass"}
+{"name":"sql/limits/joins_21_cross","status":"pass"}
+{"name":"sql/limits/nested_subqueries_26","status":"pass"}
+{"name":"sql/limits/parameters_951","status":"pass"}
+{"name":"sql/limits/select_list_501","status":"pass"}
+{"name":"sql/limits/unions_200","status":"pass"}
+{"name":"sql/limits/unions_201","status":"pass"}

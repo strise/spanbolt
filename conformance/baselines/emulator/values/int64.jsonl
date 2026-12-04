@@ -1,0 +1,8 @@
+{"name":"values/int64/bool_into_int","status":"pass"}
+{"name":"values/int64/float_into_int","status":"pass"}
+{"name":"values/int64/max","status":"pass"}
+{"name":"values/int64/min","status":"pass"}
+{"name":"values/int64/not_a_number","status":"pass"}
+{"name":"values/int64/null","status":"pass"}
+{"name":"values/int64/overflow","status":"pass"}
+{"name":"values/int64/zero","status":"pass"}

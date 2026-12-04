@@ -1,0 +1,12 @@
+{"name":"values/numeric/as_number","status":"pass"}
+{"name":"values/numeric/exponent","status":"pass"}
+{"name":"values/numeric/garbage","status":"pass"}
+{"name":"values/numeric/leading_dot","status":"pass"}
+{"name":"values/numeric/max","status":"pass"}
+{"name":"values/numeric/min","status":"pass"}
+{"name":"values/numeric/negative_small","status":"pass"}
+{"name":"values/numeric/overflow","status":"pass"}
+{"name":"values/numeric/plus_sign","status":"pass"}
+{"name":"values/numeric/ten_fraction_digits","status":"pass"}
+{"name":"values/numeric/trailing_zeros","status":"pass"}
+{"name":"values/numeric/zero","status":"pass"}

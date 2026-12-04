@@ -1,0 +1,10 @@
+{"name":"mutations/error_wording/add_check_composite_key","status":"pass"}
+{"name":"mutations/error_wording/check_composite_key","status":"pass"}
+{"name":"mutations/error_wording/check_composite_key_nulls","status":"pass"}
+{"name":"mutations/error_wording/delete_wrong_key_arity_mixed","status":"pass"}
+{"name":"mutations/error_wording/delete_wrong_key_arity_null","status":"pass"}
+{"name":"mutations/error_wording/duplicate_after_insert_or_update_in_txn","status":"pass"}
+{"name":"mutations/error_wording/duplicate_composite_key","status":"pass"}
+{"name":"mutations/error_wording/duplicate_composite_key_nulls","status":"pass"}
+{"name":"mutations/error_wording/insert_delete_insert_in_txn","status":"pass"}
+{"name":"mutations/error_wording/read_wrong_key_arity_too_long","status":"pass"}

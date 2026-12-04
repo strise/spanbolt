@@ -94,6 +94,28 @@ diff -ruN -x _ a/third_party/spanner_pg/bootstrap_catalog/BUILD b/third_party/sp
  
          mv /tmp/bootstrap_catalog_info.h $(location bootstrap_catalog_info.h)
          mv /tmp/bootstrap_catalog_info.c $(location bootstrap_catalog_info.c)
+diff -ruN -x _ a/third_party/spanner_pg/bootstrap_catalog/bootstrap_catalog.h b/third_party/spanner_pg/bootstrap_catalog/bootstrap_catalog.h
+--- a/third_party/spanner_pg/bootstrap_catalog/bootstrap_catalog.h
++++ b/third_party/spanner_pg/bootstrap_catalog/bootstrap_catalog.h
+@@ -47,6 +47,18 @@
+ 
+ namespace postgres_translator {
+ 
++// SPANBOLT: procs Cloud Spanner declares but maps to no GoogleSQL function, so
++// a call to one fails with "Postgres function ... is not supported" (the
++// `spanbolt_cloud_spanner_only` signatures in
++// codegen/emulator_postgresql_catalog.textproto): spanner.token(text[]) and
++// spanner.tokenize_number(double precision, ...). The emulator has neither, so
++// its parser says "function ... does not exist". FilterEnabledFunctionsAndSignatures
++// never maps them, and GetProcsBySchemaAndFuncNames finds them only when the
++// call's language options carry SPANBOLT_PRODUCTION.
++inline bool SpanboltCloudSpannerOnlyProc(Oid oid) {
++  return oid == 50021 || oid == 50027;
++}
++
+ // Makes the PostgreSQL Bootstrap Catalog system catalog objects (types,
+ // functions, etc.) available to Spanner PG, bypassing the need to startup a full
+ // PostgreSQL backend. PgBootstrapCatalog is entirely static and makes use of a
 diff -ruN -x _ a/third_party/spanner_pg/bootstrap_catalog/gen_catalog_info.pl b/third_party/spanner_pg/bootstrap_catalog/gen_catalog_info.pl
 --- a/third_party/spanner_pg/bootstrap_catalog/gen_catalog_info.pl
 +++ b/third_party/spanner_pg/bootstrap_catalog/gen_catalog_info.pl
@@ -118,7 +140,15 @@ diff -ruN -x _ a/third_party/spanner_pg/bootstrap_catalog/gen_catalog_info.pl b/
 diff -ruN -x _ a/third_party/spanner_pg/catalog/BUILD b/third_party/spanner_pg/catalog/BUILD
 --- a/third_party/spanner_pg/catalog/BUILD
 +++ b/third_party/spanner_pg/catalog/BUILD
-@@ -610,9 +610,8 @@
+@@ -100,6 +100,7 @@
+         ":builtin_functions",
+         ":engine_system_catalog",
+         ":type",
++        "//third_party/spanner_pg/bootstrap_catalog",  # SPANBOLT
+         "//third_party/spanner_pg/codegen:postgresql_catalog_cc_proto",
+         "//third_party/spanner_pg/src/backend/catalog:generated_catalog_headers",
+         "//third_party/spanner_pg/src/include:client_include",
+@@ -610,9 +611,8 @@
      hdrs = ["spangres_user_catalog.h"],
      deps = [
          ":engine_user_catalog",
@@ -130,6 +160,30 @@ diff -ruN -x _ a/third_party/spanner_pg/catalog/BUILD b/third_party/spanner_pg/c
          "@com_google_absl//absl/container:flat_hash_set",
          "@com_google_absl//absl/status",
          "@com_google_absl//absl/strings",
+diff -ruN -x _ a/third_party/spanner_pg/catalog/catalog_wrappers.cc b/third_party/spanner_pg/catalog/catalog_wrappers.cc
+--- a/third_party/spanner_pg/catalog/catalog_wrappers.cc
++++ b/third_party/spanner_pg/catalog/catalog_wrappers.cc
+@@ -1383,8 +1383,20 @@
+   // TODO: Migrate filtering to GetProcsByNameFromBootstrapCatalog
+   // once GetProcsByName is deleted.
+   std::vector<const FormData_pg_proc*> matched_procs;
++  // SPANBOLT: Cloud Spanner's unmapped procs exist only in its translation.
++  bool production = false;
++  if (absl::StatusOr<postgres_translator::CatalogAdapter*> adapter =
++          postgres_translator::GetCatalogAdapter();
++      adapter.ok()) {
++    production = (*adapter)->analyzer_options().language()
++                     .GenericEntityTypeSupported("SPANBOLT_PRODUCTION");
++  }
+   for (int i = 0; i < bootstrap_count; ++i) {
+     const FormData_pg_proc* proc = bootstrap_procs[i];
++    if (!production &&
++        postgres_translator::SpanboltCloudSpannerOnlyProc(proc->oid)) {
++      continue;
++    }
+     // weed out candidates based on the namespace_oid
+     if (proc->pronamespace == namespace_oid) {
+       matched_procs.push_back(proc);
 diff -ruN -x _ a/third_party/spanner_pg/catalog/engine_system_catalog.cc b/third_party/spanner_pg/catalog/engine_system_catalog.cc
 --- a/third_party/spanner_pg/catalog/engine_system_catalog.cc
 +++ b/third_party/spanner_pg/catalog/engine_system_catalog.cc
@@ -156,6 +210,26 @@ diff -ruN -x _ a/third_party/spanner_pg/catalog/engine_system_catalog.cc b/third
              // We return the result signature instead of the mapped signature
              // because the Function Signature Matcher fills in the actual types
              // if the original signature had ARG_KIND_EXPR_ANY_1 input or output
+diff -ruN -x _ a/third_party/spanner_pg/catalog/spangres_function_filter.cc b/third_party/spanner_pg/catalog/spangres_function_filter.cc
+--- a/third_party/spanner_pg/catalog/spangres_function_filter.cc
++++ b/third_party/spanner_pg/catalog/spangres_function_filter.cc
+@@ -44,6 +44,7 @@
+ #include "google/protobuf/repeated_ptr_field.h"
+ #include "googlesql/base/ret_check.h"
+ #include "googlesql/base/status_macros.h"
++#include "third_party/spanner_pg/bootstrap_catalog/bootstrap_catalog.h"
+ 
+ namespace postgres_translator {
+ 
+@@ -124,6 +125,8 @@
+       GOOGLESQL_ASSIGN_OR_RETURN(bool is_enabled_in_catalog,
+                        IsEnabledInCatalog(signature.enable_in_catalog()));
+       if (!is_enabled_in_catalog) continue;
++      // SPANBOLT: a pg_proc entry without a mapping, as in Cloud Spanner.
++      if (SpanboltCloudSpannerOnlyProc(signature.oid())) continue;
+ 
+       (*function_proto.add_signatures()) = signature;
+     }
 diff -ruN -x _ a/third_party/spanner_pg/codegen/emulator_postgresql_catalog.textproto b/third_party/spanner_pg/codegen/emulator_postgresql_catalog.textproto
 --- a/third_party/spanner_pg/codegen/emulator_postgresql_catalog.textproto
 +++ b/third_party/spanner_pg/codegen/emulator_postgresql_catalog.textproto
@@ -329,13 +403,10 @@ diff -ruN -x _ a/third_party/spanner_pg/codegen/emulator_postgresql_catalog.text
    mode: SCALAR
  }
  functions {
-@@ -2498,6 +2633,33 @@
-     postgresql_name_paths {
-       name_path: "pg"
-       name_path: "uuid_ne"
-+    }
-+    deprecated: false
-+  }
+@@ -2501,6 +2636,33 @@
+     }
+     deprecated: false
+   }
 +  signatures {
 +    return_type {
 +      oid: 16
@@ -360,9 +431,137 @@ diff -ruN -x _ a/third_party/spanner_pg/codegen/emulator_postgresql_catalog.text
 +    postgresql_name_paths {
 +      name_path: "pg"
 +      name_path: "jsonb_ne"
++    }
++    deprecated: false
++  }
+   mode: SCALAR
+ }
+ functions {
+@@ -11671,6 +11833,26 @@
      }
      deprecated: false
    }
++  signatures {
++    return_type {
++      oid: 50001
++      name: "tokenlist"
++    }
++    arguments {
++      type {
++        oid: 1009
++        name: "_text"
++      }
++      cardinality: REQUIRED
++      named_argument_kind: POSITIONAL_ONLY
++    }
++    oid: 50021
++    postgresql_name_paths {
++      name_path: "spanner"
++      name_path: "token"
++    }
++    deprecated: false
++  }
+   mode: SCALAR
+ }
+ functions {
+@@ -12057,6 +12239,97 @@
+       name_path: "tokenize_number"
+     }
+     deprecated: true
++  }
++  signatures {
++    return_type {
++      oid: 50001
++      name: "tokenlist"
++    }
++    arguments {
++      type {
++        oid: 701
++        name: "float8"
++      }
++      cardinality: REQUIRED
++      named_argument_kind: POSITIONAL_OR_NAMED
++      name: "value"
++    }
++    arguments {
++      type {
++        oid: 25
++        name: "text"
++      }
++      cardinality: OPTIONAL
++      named_argument_kind: NAMED_ONLY
++      name: "comparison_type"
++      default_value: "null::text"
++    }
++    arguments {
++      type {
++        oid: 25
++        name: "text"
++      }
++      cardinality: OPTIONAL
++      named_argument_kind: NAMED_ONLY
++      name: "algorithm"
++      default_value: "null::text"
++    }
++    arguments {
++      type {
++        oid: 701
++        name: "float8"
++      }
++      cardinality: OPTIONAL
++      named_argument_kind: NAMED_ONLY
++      name: "min"
++      default_value: "null::double precision"
++    }
++    arguments {
++      type {
++        oid: 701
++        name: "float8"
++      }
++      cardinality: OPTIONAL
++      named_argument_kind: NAMED_ONLY
++      name: "max"
++      default_value: "null::double precision"
++    }
++    arguments {
++      type {
++        oid: 701
++        name: "float8"
++      }
++      cardinality: OPTIONAL
++      named_argument_kind: NAMED_ONLY
++      name: "granularity"
++      default_value: "null::double precision"
++    }
++    arguments {
++      type {
++        oid: 20
++        name: "int8"
++      }
++      cardinality: OPTIONAL
++      named_argument_kind: NAMED_ONLY
++      name: "tree_base"
++      default_value: "null::bigint"
++    }
++    arguments {
++      type {
++        oid: 20
++        name: "int8"
++      }
++      cardinality: OPTIONAL
++      named_argument_kind: NAMED_ONLY
++      name: "ieee_precision"
++      default_value: "null::bigint"
++    }
++    oid: 50027
++    postgresql_name_paths {
++      name_path: "spanner"
++      name_path: "tokenize_number"
++    }
++    deprecated: false
+   }
+   mode: SCALAR
+ }
 diff -ruN -x _ a/third_party/spanner_pg/codegen/gen_default_values_embed.py b/third_party/spanner_pg/codegen/gen_default_values_embed.py
 --- a/third_party/spanner_pg/codegen/gen_default_values_embed.py
 +++ b/third_party/spanner_pg/codegen/gen_default_values_embed.py

@@ -1,0 +1,5 @@
+{"name":"ddl/view_synonyms/drop_synonym_under_view","status":"pass"}
+{"name":"ddl/view_synonyms/query_synonym_directly","status":"pass"}
+{"name":"ddl/view_synonyms/replace_view_with_synonym","status":"pass"}
+{"name":"ddl/view_synonyms/view_over_synonym","status":"pass"}
+{"name":"ddl/view_synonyms/view_over_synonym_in_join","status":"pass"}

@@ -1,9 +1,10 @@
 // spanbolt: the function lookup behind spanner_pg's builtin function catalog. Ported from the
 // emulator's backend/query/function_catalog.cc (Apache-2.0): GoogleSQL builtins with Spanner's
 // options, Spanner's own functions, function aliases, AI functions, spanner_pg's PostgreSQL
-// functions and TVFs, and the time-zone dependent PostgreSQL functions. Signatures only: spanbolt
-// evaluates the resolved AST itself, so the emulator's evaluators (and the model, sequence and
-// schema plumbing they need) stay out. Not yet: ML.PREDICT TVFs.
+// functions and TVFs, the time-zone dependent PostgreSQL functions, and Cloud Spanner's jsonb
+// path functions (production translations only). Signatures only: spanbolt evaluates the resolved
+// AST itself, so the emulator's evaluators (and the model, sequence and schema plumbing they need)
+// stay out. Not yet: ML.PREDICT TVFs.
 #include "backend/query/function_catalog.h"
 
 #include <memory>
@@ -17,6 +18,7 @@
 #include "googlesql/public/simple_catalog.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/log/check.h"
+#include "absl/status/status.h"
 #include "absl/strings/ascii.h"
 #include "googlesql/public/function_signature.h"
 #include "third_party/spanner_pg/catalog/emulator_functions.h"
@@ -216,6 +218,41 @@ void AddPGTimeZoneFunctions(Functions& f, const std::string& c) {
                                     t::StringType()},
                                    nullptr)},
                 strict));
+}
+
+// Cloud Spanner's jsonb path functions, behind `#>` and `#>>` and called by
+// name too. spanner_pg maps them (oids 3217 and 3940) but the emulator defines
+// no function for the mapping, so it answers "Postgres function ... is not
+// supported". spanbolt evaluates them in Rust. They resolve only in a
+// translation that follows Cloud Spanner (the per-catalog language options
+// carry SPANBOLT_PRODUCTION): EngineSystemCatalog::GetFunctionAndSignature
+// skips a mapped signature whose constraint fails (patches/spanner_pg.patch),
+// so the emulator's answer stands under --emulator-compat.
+void AddPGJsonbPathFunctions(Functions& f, const std::string& c) {
+  namespace t = googlesql::types;
+  const googlesql::Type* jsonb =
+      postgres_translator::spangres::datatypes::GetPgJsonbType();
+  googlesql::FunctionOptions production;
+  production.set_arguments_are_coercible(false);
+  production.set_supports_safe_error_mode(false);
+  production.set_post_resolution_argument_constraint(
+      [](const FunctionSignature&,
+         const std::vector<googlesql::InputArgumentType>&,
+         const googlesql::LanguageOptions& language) -> absl::Status {
+        if (language.GenericEntityTypeSupported("SPANBOLT_PRODUCTION")) {
+          return absl::OkStatus();
+        }
+        return absl::UnimplementedError(
+            "jsonb path functions follow Cloud Spanner only");
+      });
+  Put(f, Scalar("pg.jsonb_extract_path", c,
+                {FunctionSignature(jsonb, {jsonb, t::StringArrayType()},
+                                   nullptr)},
+                production));
+  Put(f, Scalar("pg.jsonb_extract_path_text", c,
+                {FunctionSignature(t::StringType(),
+                                   {jsonb, t::StringArrayType()}, nullptr)},
+                production));
 }
 
 // The emulator's GetSearchFunctions (backend/query/search/search_function_catalog.cc) for a
@@ -445,6 +482,7 @@ Functions* Build(googlesql::TypeFactory* type_factory,
     it->second = std::move(merged);
   }
   AddPGTimeZoneFunctions(*f, catalog_name);
+  AddPGJsonbPathFunctions(*f, catalog_name);
   for (auto& tvf : postgres_translator::GetSpannerPGTVFs(catalog_name)) {
     std::string name = absl::AsciiStrToLower(tvf->FullName());
     f->tvfs[name] = std::move(tvf);

@@ -416,6 +416,29 @@ absl::StatusOr<std::unique_ptr<gsql_table>> BuildTable(
   return out;
 }
 
+// A MultiCatalog that also asks its catalogs for conversions, which
+// googlesql's MultiCatalog leaves to the base Catalog (none found): casts to
+// and from the PostgreSQL extended types come from the PostgreSQL function
+// catalog (`'{"a":1}'::jsonb` in a DEFAULT).
+class ConvertingMultiCatalog : public googlesql::MultiCatalog {
+ public:
+  ConvertingMultiCatalog(absl::string_view name,
+                         const std::vector<googlesql::Catalog*>& catalogs)
+      : MultiCatalog(name, catalogs) {}
+
+  absl::Status FindConversion(const googlesql::Type* from_type,
+                              const googlesql::Type* to_type,
+                              const FindConversionOptions& options,
+                              googlesql::Conversion* conversion) override {
+    for (googlesql::Catalog* catalog : catalogs()) {
+      absl::Status status =
+          catalog->FindConversion(from_type, to_type, options, conversion);
+      if (!absl::IsNotFound(status)) return status;
+    }
+    return ConversionNotFoundError(from_type, to_type, options);
+  }
+};
+
 // A catalog over `tables` (not owned) and the shared builtins for `features`.
 absl::StatusOr<std::unique_ptr<gsql_catalog>> AssembleCatalog(
     const gsql_table* const* tables, size_t n, const json& features,
@@ -448,11 +471,7 @@ absl::StatusOr<std::unique_ptr<gsql_catalog>> AssembleCatalog(
     catalogs.push_back((*base)->pg_functions);
   }
   catalogs.push_back(&(*base)->builtins);
-  std::unique_ptr<googlesql::MultiCatalog> multi;
-  absl::Status status =
-      googlesql::MultiCatalog::Create("spanner", catalogs, &multi);
-  if (!status.ok()) return status;
-  out->catalog = std::move(multi);
+  out->catalog = std::make_unique<ConvertingMultiCatalog>("spanner", catalogs);
   out->builtins = &(*base)->builtins;
   return out;
 }
@@ -1060,6 +1079,24 @@ int32_t gsql_catalog_add_property_graph(gsql_catalog* catalog,
     }
   } catch (const std::exception& e) {
     status = absl::InvalidArgumentError(absl::StrCat("graph JSON: ", e.what()));
+  }
+  if (error != nullptr) {
+    *error = status.ok() ? gsql_buf{nullptr, 0}
+                         : CopyBytes(std::string(status.message()));
+  }
+  return static_cast<int32_t>(status.code());
+}
+
+int32_t gsql_catalog_set_time_zone(gsql_catalog* catalog, const char* name,
+                                   size_t name_len, gsql_buf* error) {
+  std::string zone_name(name, name_len);
+  absl::TimeZone zone;
+  absl::Status status;
+  if (absl::LoadTimeZone(zone_name, &zone)) {
+    catalog->options.set_default_time_zone(zone);
+  } else {
+    status = absl::InvalidArgumentError(
+        absl::StrCat("unknown time zone ", zone_name));
   }
   if (error != nullptr) {
     *error = status.ok() ? gsql_buf{nullptr, 0}

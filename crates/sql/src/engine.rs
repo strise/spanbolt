@@ -1352,6 +1352,7 @@ pub fn rpc_status(e: &Error) -> spanbolt_proto::google::rpc::Status {
         Code::DeadlineExceeded => 4,
         Code::ResourceExhausted => 8,
         Code::Unavailable => 14,
+        Code::PermissionDenied => 7,
     };
     spanbolt_proto::google::rpc::Status {
         code,

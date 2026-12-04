@@ -1227,7 +1227,11 @@ impl<'c> Planner<'c> {
                     .input_scan
                     .as_deref()
                     .ok_or_else(|| Error::internal("project without input"))?;
-                let inp = self.scan(input, outer)?;
+                // Conjuncts over the input's columns pass through (WITH ORDINALITY's +1 over an
+                // UNNEST's offset); those over computed columns stay above.
+                let ids = scan_columns(input);
+                let conj = sc.conj.into_iter().filter(|c| refs_only(c, &ids)).collect();
+                let inp = self.scan_with(input, outer, ScanCtx { conj })?;
                 if p.expr_list.is_empty() {
                     return Ok(inp);
                 }
@@ -2139,7 +2143,9 @@ impl<'c> Planner<'c> {
         } else {
             Vec::new()
         };
-        let left = self.scan_with(ls, outer, ScanCtx { conj: to_left })?;
+        let left_filters: Vec<&AnyResolvedExprProto> =
+            to_left.iter().copied().filter(|c| !volatile(c)).collect();
+        let mut left = self.scan_with(ls, outer, ScanCtx { conj: to_left })?;
         let mut conj = Vec::new();
         if let Some(c) = j.join_expr.as_deref() {
             conjuncts(c, &mut conj);
@@ -2162,6 +2168,24 @@ impl<'c> Planner<'c> {
                 return Err(unimplemented(
                     "RIGHT/FULL JOIN with a correlated right side",
                 ));
+            }
+            // The WHERE conjuncts over the left side filter its rows before the right side runs
+            // for them, as Cloud Spanner does: `FROM t, jsonb_array_elements(t.doc) WHERE t.id
+            // <> 5` never extracts the elements of row 5.
+            if lateral {
+                for c in left_filters {
+                    let pred = self.expr(
+                        c,
+                        &Scope {
+                            cols: &left.layout,
+                            up: Some(outer),
+                        },
+                    )?;
+                    left.op = Box::new(Filter {
+                        input: left.op,
+                        pred,
+                    });
+                }
             }
             let lscope = Scope {
                 cols: &left.layout,
@@ -2436,6 +2460,7 @@ impl<'c> Planner<'c> {
                 input: input.map(|p| p.op),
                 array,
                 with_offset,
+                first_offset: 0,
                 outer: a.is_outer == Some(true),
                 cond,
             }),
@@ -2444,7 +2469,8 @@ impl<'c> Planner<'c> {
     }
 
     /// A table-valued function. spanner_pg has one, `jsonb_array_elements`: an UNNEST of the
-    /// jsonb array's elements, each a jsonb.
+    /// jsonb array's elements, each a jsonb. In a production translation WITH ORDINALITY adds a
+    /// second column to its result schema (`patches/spanner_pg.patch`): the 1-based ordinal.
     fn tvf_scan(&mut self, t: &ResolvedTvfScanProto, outer: &Scope) -> Result<Planned> {
         let name = t.tvf.as_ref().and_then(|f| f.name.as_deref()).unwrap_or("");
         let arg = match t.argument_list.as_slice() {
@@ -2460,7 +2486,17 @@ impl<'c> Planner<'c> {
             },
         )?;
         let columns = t.parent.as_ref().map_or(&[][..], |p| &p.column_list[..]);
-        let element = columns.first().and_then(|c| c.column_id).unwrap_or(-1);
+        // Pruning keeps column_index_list parallel to column_list: 0 is the element, 1 the
+        // ordinality.
+        let column = |index: i64| {
+            columns
+                .iter()
+                .zip(&t.column_index_list)
+                .find(|&(_, &i)| i == index)
+                .and_then(|(c, _)| c.column_id)
+        };
+        let element = column(0).unwrap_or(-1);
+        let ordinality = column(1);
         // The emulator's evaluator insists on its one output column, which a query that reads
         // none of it (`count(*)`) has pruned.
         let pruned = self.opts.emulator_compat && columns.is_empty();
@@ -2500,11 +2536,12 @@ impl<'c> Planner<'c> {
             op: Box::new(Unnest {
                 input: None,
                 array,
-                with_offset: false,
+                with_offset: ordinality.is_some(),
+                first_offset: 1,
                 outer: false,
                 cond: None,
             }),
-            layout: vec![element],
+            layout: std::iter::once(element).chain(ordinality).collect(),
         })
     }
 
@@ -2782,10 +2819,11 @@ impl<'c> Planner<'c> {
                     }));
                 }
                 let production = !self.opts.emulator_compat;
+                let tz = crate::time::database_tz(&self.cat.schema);
                 // Validate the cast pair at plan time where possible.
                 Arc::new(move |cx: &Cx, env: &Env| {
                     let v = x(cx, env)?;
-                    match crate::cast::cast(&v, &from, &to) {
+                    match crate::cast::cast_in(&v, &from, &to, tz) {
                         Ok(r) => Ok(r),
                         Err(e) if safe && e.code != Code::Unimplemented => Ok(Value::Null),
                         Err(e) if production => {
@@ -3343,6 +3381,19 @@ impl<'c> Planner<'c> {
                             e
                         }
                     })
+                })
+            }
+            // PostgreSQL's `spanner.get_table_column_identity_state('[schema.]table.column')`.
+            // Cloud Spanner answers NULL for a NULL argument (the emulator aborts).
+            "get_table_column_identity_state" if args.len() == 1 => {
+                let a0 = args.remove(0);
+                Arc::new(move |cx: &Cx, env: &Env| match a0(cx, env)? {
+                    Value::String(path) => Ok(cx
+                        .seq
+                        .identity_state(&path)?
+                        .map_or(Value::Null, Value::Int64)),
+                    Value::Null => Ok(Value::Null),
+                    _ => Err(Error::internal("column identifier is not a STRING")),
                 })
             }
             _ => {

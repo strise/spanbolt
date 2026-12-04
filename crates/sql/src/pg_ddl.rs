@@ -1144,9 +1144,13 @@ fn alter_table(schema: &Schema, a: &pb::AlterTable, production: bool) -> Result<
     })
 }
 
-/// The shim catalog JSON of `tables` (column names, GoogleSQL types, primary keys).
-fn catalog(tables: &[&Table]) -> Result<googlesql_sys::Catalog> {
-    catalog_of(tables.iter().map(|t| table_entry(&t.name, t)).collect())
+/// The shim catalog JSON of `tables` (column names, GoogleSQL types, primary keys); in
+/// `production` the translator takes Cloud Spanner's mappings (`#>>` in a generated column).
+fn catalog(tables: &[&Table], production: bool) -> Result<googlesql_sys::Catalog> {
+    catalog_of(
+        tables.iter().map(|t| table_entry(&t.name, t)).collect(),
+        production,
+    )
 }
 
 /// A table of the catalog for PostgreSQL expressions and views, as `name` (the table's own name
@@ -1171,8 +1175,13 @@ fn table_entry(name: &str, t: &Table) -> serde_json::Value {
     serde_json::json!({"name": name, "columns": columns, "primary_key": pk})
 }
 
-fn catalog_of(tables: Vec<serde_json::Value>) -> Result<googlesql_sys::Catalog> {
-    let json = serde_json::json!({ "tables": tables }).to_string();
+fn catalog_of(tables: Vec<serde_json::Value>, production: bool) -> Result<googlesql_sys::Catalog> {
+    let features: &[&str] = if production {
+        &["SPANBOLT_PRODUCTION"]
+    } else {
+        &[]
+    };
+    let json = serde_json::json!({ "tables": tables, "extra_features": features }).to_string();
     googlesql_sys::Catalog::new(&json).map_err(|e| {
         Error::internal(format!(
             "cannot build the catalog for PostgreSQL expressions: {e}"
@@ -1232,7 +1241,7 @@ fn view_catalog(
         .collect();
     for v in views {
         // A view that no longer analyses is left out, as the query catalog leaves it out.
-        let Ok(q) = crate::analyze::view(&catalog_of(entries.clone())?, &v.sql) else {
+        let Ok(q) = crate::analyze::view(&catalog_of(entries.clone(), production)?, &v.sql) else {
             continue;
         };
         let mut columns = Vec::new();
@@ -1248,7 +1257,7 @@ fn view_catalog(
         }
         entries.push(serde_json::json!({"name": v.name, "columns": columns}));
     }
-    catalog_of(entries)
+    catalog_of(entries, production)
 }
 
 /// Whether a view's deparsed query has a WITH clause at its top, which neither the emulator nor
@@ -1261,8 +1270,9 @@ fn starts_with_with(query: &str) -> bool {
 
 /// Translates the expressions `t` declares that have PostgreSQL text and no GoogleSQL yet, over
 /// a catalog holding `t` alone (as the emulator does). In `production` a CHECK that doesn't
-/// translate fails with Cloud Spanner's message.
-fn translate_table(t: &mut Table, production: bool) -> Result<()> {
+/// translate fails with Cloud Spanner's message. Timestamp literals fold in `time_zone`
+/// (America/Los_Angeles when None).
+fn translate_table(t: &mut Table, production: bool, time_zone: Option<&str>) -> Result<()> {
     let pending = t.columns.iter().any(|c| {
         c.origin.is_some() && column_expr(c).is_some_and(str::is_empty)
             || c.on_update.as_deref().is_some_and(pending_on_update)
@@ -1273,7 +1283,10 @@ fn translate_table(t: &mut Table, production: bool) -> Result<()> {
     if !pending {
         return Ok(());
     }
-    let cat = catalog(&[t])?;
+    let mut cat = catalog(&[t], production)?;
+    if let Some(tz) = time_zone {
+        cat.set_time_zone(tz).map_err(map_error)?;
+    }
     let name = t.name.clone();
     let translate = |text: &str| cat.pg_translate_expression(&name, text).map_err(map_error);
     for c in &mut t.columns {
@@ -1363,8 +1376,11 @@ fn column_expr(c: &Column) -> Option<&str> {
 }
 
 fn translate_expressions(schema: &Schema, stmt: &mut Statement, production: bool) -> Result<()> {
+    // The emulator folds timestamp literals in the database's time zone; Cloud Spanner in
+    // America/Los_Angeles (`pg/time_zone/database_time_zone_schema_literals`).
+    let tz = schema.default_time_zone().filter(|_| !production);
     match stmt {
-        Statement::CreateTable { table, .. } => translate_table(table, production),
+        Statement::CreateTable { table, .. } => translate_table(table, production, tz),
         Statement::AlterTable {
             table: name,
             action,
@@ -1382,7 +1398,7 @@ fn translate_expressions(schema: &Schema, stmt: &mut Statement, production: bool
                     t.columns.retain(|c| c.name != column.name);
                     t.columns.push(column.clone());
                     t.checks.clear();
-                    translate_table(&mut t, production)?;
+                    translate_table(&mut t, production, tz)?;
                     if let Some(c) = t.columns.pop() {
                         *column = c;
                     }
@@ -1399,13 +1415,13 @@ fn translate_expressions(schema: &Schema, stmt: &mut Statement, production: bool
                         return Ok(());
                     };
                     t.columns[i] = column.clone();
-                    translate_table(&mut t, production)?;
+                    translate_table(&mut t, production, tz)?;
                     *column = t.columns.swap_remove(i);
                 }
                 AlterTable::SetColumnOnUpdate {
                     on_update: Some(u), ..
                 } if pending_on_update(u) => {
-                    *u = catalog(&[&t])?
+                    *u = catalog(&[&t], production)?
                         .pg_translate_expression(&t.name, u)
                         .map_err(map_error)?
                         .googlesql;
@@ -1415,7 +1431,7 @@ fn translate_expressions(schema: &Schema, stmt: &mut Statement, production: bool
                         c.origin = None;
                     }
                     t.checks = vec![check.clone()];
-                    translate_table(&mut t, production)?;
+                    translate_table(&mut t, production, tz)?;
                     if let Some(c) = t.checks.pop() {
                         *check = c;
                     }
@@ -1437,7 +1453,7 @@ fn translate_expressions(schema: &Schema, stmt: &mut Statement, production: bool
                 };
                 let cat = match &mut cat {
                     Some(c) => c,
-                    None => cat.insert(catalog(&[t])?),
+                    None => cat.insert(catalog(&[t], production)?),
                 };
                 let tr = cat
                     .pg_translate_expression(&t.name, &text)

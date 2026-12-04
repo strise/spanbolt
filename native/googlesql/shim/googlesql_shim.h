@@ -96,6 +96,14 @@ int32_t gsql_catalog_add_property_graph(gsql_catalog* catalog,
                                         const char* json, size_t json_len,
                                         gsql_buf* error);
 
+// Sets the time zone `catalog`'s analyses read (call before the catalog is
+// shared): the database's default_time_zone, an IANA name. Timestamp literals
+// without an offset (`TIMESTAMP '2024-01-01 10:00'`, PostgreSQL's
+// `'...'::timestamptz`) are folded in it. America/Los_Angeles until set.
+// Returns an absl::StatusCode (0 = OK) and sets *error otherwise.
+int32_t gsql_catalog_set_time_zone(gsql_catalog* catalog, const char* name,
+                                   size_t name_len, gsql_buf* error);
+
 // Analyses a CREATE [OR REPLACE] PROPERTY GRAPH statement against the
 // catalog's tables. On OK, `proto` holds an AnyResolvedStatementProto with a
 // ResolvedCreatePropertyGraphStmt.

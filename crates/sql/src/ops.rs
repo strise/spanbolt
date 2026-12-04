@@ -513,6 +513,9 @@ pub struct Unnest {
     pub input: Option<BoxOp>,
     pub array: Eval,
     pub with_offset: bool,
+    /// The first element's offset: 0 for GoogleSQL's WITH OFFSET, 1 for PostgreSQL's WITH
+    /// ORDINALITY on a table function.
+    pub first_offset: i64,
     pub outer: bool,
     pub cond: Option<Eval>,
 }
@@ -542,7 +545,7 @@ impl Op for Unnest {
                             row.extend_from_slice(base);
                             row.push(v.clone());
                             if self.with_offset {
-                                row.push(Value::Int64(*i as i64));
+                                row.push(Value::Int64(*i as i64 + self.first_offset));
                             }
                             *i += 1;
                             if let Some(c) = &self.cond {

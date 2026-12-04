@@ -1,0 +1,165 @@
+# Refused ALTER COLUMN ... TYPE changes in a PostgreSQL database (#312). Cloud Spanner words them
+# `Cannot change type of column <table>.<column> from <OLD> to <NEW>.`; the emulator
+# `` Cannot change type of column `<column>` from `<OLD>` to `<NEW>` ``.
+dialect: postgresql
+tags: ddl
+schema:
+  CREATE TABLE t (
+    k bigint PRIMARY KEY,
+    s character varying,
+    i bigint,
+    f double precision,
+    r real,
+    n numeric,
+    ts timestamptz,
+    d date,
+    j jsonb,
+    b bytea,
+    bo boolean,
+    ai bigint[],
+    at text[]
+  )
+
+case varchar_to_bigint
+ddl:
+  ALTER TABLE t ALTER COLUMN s TYPE bigint
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column `s` from `STRING` to `INT64`
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column t.s from STRING to INT64.
+
+case bigint_to_varchar
+ddl:
+  ALTER TABLE t ALTER COLUMN i TYPE character varying
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column `i` from `INT64` to `STRING`
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column t.i from INT64 to STRING.
+
+case bigint_to_double
+ddl:
+  ALTER TABLE t ALTER COLUMN i TYPE double precision
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column `i` from `INT64` to `FLOAT64`
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column t.i from INT64 to FLOAT64.
+
+case double_to_numeric
+ddl:
+  ALTER TABLE t ALTER COLUMN f TYPE numeric
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column `f` from `FLOAT64` to `PG.NUMERIC`
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column t.f from FLOAT64 to PG.NUMERIC.
+
+case numeric_to_double
+ddl:
+  ALTER TABLE t ALTER COLUMN n TYPE double precision
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column `n` from `PG.NUMERIC` to `FLOAT64`
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column t.n from PG.NUMERIC to FLOAT64.
+
+case real_to_double
+ddl:
+  ALTER TABLE t ALTER COLUMN r TYPE double precision
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column `r` from `FLOAT32` to `FLOAT64`
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column t.r from FLOAT32 to FLOAT64.
+
+case timestamptz_to_date
+ddl:
+  ALTER TABLE t ALTER COLUMN ts TYPE date
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column `ts` from `TIMESTAMP` to `DATE`
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column t.ts from TIMESTAMP to DATE.
+
+case jsonb_to_text
+ddl:
+  ALTER TABLE t ALTER COLUMN j TYPE text
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column `j` from `PG.JSONB` to `STRING`
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column t.j from PG.JSONB to STRING.
+
+case bytea_to_bigint
+ddl:
+  ALTER TABLE t ALTER COLUMN b TYPE bigint
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column `b` from `BYTES` to `INT64`
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column t.b from BYTES to INT64.
+
+case boolean_to_text
+ddl:
+  ALTER TABLE t ALTER COLUMN bo TYPE text
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column `bo` from `BOOL` to `STRING`
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column t.bo from BOOL to STRING.
+
+case bigint_array_to_text_array
+ddl:
+  ALTER TABLE t ALTER COLUMN ai TYPE text[]
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column `ai` from `ARRAY<INT64>` to `ARRAY<STRING>`
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column t.ai from to .
+
+case bigint_to_bigint_array
+ddl:
+  ALTER TABLE t ALTER COLUMN i TYPE bigint[]
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column `i` from `INT64` to `ARRAY<INT64>`
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column t.i from INT64 to ARRAY.
+
+case names_folded
+ddl:
+  ALTER TABLE T ALTER COLUMN S TYPE bigint
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column `s` from `STRING` to `INT64`
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column t.s from STRING to INT64.
+
+case named_schema
+ddl:
+  CREATE SCHEMA sch
+ddl:
+  CREATE TABLE sch.u (k bigint PRIMARY KEY, v text)
+ddl:
+  ALTER TABLE sch.u ALTER COLUMN v TYPE boolean
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column `v` from `STRING` to `BOOL`
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column sch.u.v from STRING to BOOL.

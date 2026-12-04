@@ -32,6 +32,8 @@ pub struct Observation {
 
 pub const NOW: &str = "<now>";
 pub const ANY: &str = "<any>";
+/// Stands for the case database's id: the harness names case databases afresh on every run.
+pub const DB_ID: &str = "<dbid>";
 
 impl Observation {
     pub fn from_status(s: &tonic::Status) -> Self {
@@ -111,6 +113,29 @@ impl Observation {
         self
     }
 
+    /// Replaces the case database's id `id` with `<dbid>` wherever the step echoed it (row values,
+    /// the error message, DDL statements), so expectations and baseline details don't carry the
+    /// per-run name the harness generated.
+    pub fn mask_db_id(mut self, id: &str) -> Self {
+        if id.is_empty() {
+            return self;
+        }
+        for row in &mut self.rows {
+            mask_json(row, id);
+        }
+        if let Some(MessageRule::Exact(m)) = &mut self.message
+            && m.contains(id)
+        {
+            *m = m.replace(id, DB_ID);
+        }
+        for s in self.statements.iter_mut().flatten() {
+            if s.contains(id) {
+                *s = s.replace(id, DB_ID);
+            }
+        }
+        self
+    }
+
     /// For `record`: keeps hand-written rules from the previous expectation where they still apply.
     pub fn merge_manual(mut self, old: Option<&Observation>) -> Self {
         let Some(old) = old else { return self };
@@ -132,6 +157,15 @@ impl Observation {
             }
         }
         self
+    }
+}
+
+fn mask_json(v: &mut Json, id: &str) {
+    match v {
+        Json::String(s) if s.contains(id) => *s = s.replace(id, DB_ID),
+        Json::Array(vs) => vs.iter_mut().for_each(|v| mask_json(v, id)),
+        Json::Object(m) => m.values_mut().for_each(|v| mask_json(v, id)),
+        _ => {}
     }
 }
 
@@ -452,6 +486,33 @@ mod tests {
 
     fn j(s: &str) -> Json {
         serde_json::from_str(s).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    #[test]
+    fn mask_db_id_replaces_the_case_database_everywhere() {
+        let id = "k21ub2x1382";
+        let mut obs = rows(&[
+            r#"["k21ub2x1382", "public", ["projects/p/instances/i/databases/k21ub2x1382"], "k2"]"#,
+        ]);
+        obs.message = Some(MessageRule::Exact("Database not found: k21ub2x1382".into()));
+        obs.statements = Some(vec![
+            "ALTER DATABASE `k21ub2x1382` SET OPTIONS (x = 1)".into(),
+        ]);
+        let obs = obs.mask_db_id(id);
+        assert_eq!(
+            obs.rows[0],
+            j(r#"["<dbid>", "public", ["projects/p/instances/i/databases/<dbid>"], "k2"]"#)
+        );
+        assert!(
+            matches!(&obs.message, Some(MessageRule::Exact(m)) if m == "Database not found: <dbid>")
+        );
+        assert_eq!(
+            obs.statements.as_deref(),
+            Some(&["ALTER DATABASE `<dbid>` SET OPTIONS (x = 1)".to_string()][..])
+        );
+        // An empty id (no case database) leaves everything alone.
+        let obs = rows(&[r#"["a"]"#]).mask_db_id("");
+        assert_eq!(obs.rows[0], j(r#"["a"]"#));
     }
 
     fn rows(rs: &[&str]) -> Observation {

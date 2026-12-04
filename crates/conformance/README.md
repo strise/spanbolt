@@ -234,6 +234,9 @@ Comparison rules:
 - Floats compare by exact bits; NaN equals NaN.
 - `"<now>"` matches any TIMESTAMP/DATE (recorded automatically for values within 10 minutes of the
   recording clock, e.g. `CURRENT_TIMESTAMP()` and commit timestamps); `"<any>"` matches any value.
+- The harness names each case database afresh on every run, so `<dbid>` replaces that id wherever a
+  step observes it (row values, messages, `get_ddl` statements), when recording, checking and in
+  baseline details.
   `record` keeps hand-written placeholders and `message: ignore` / `message~:` rules.
 - Messages are compared after normalisation: the emulator's `goo.gle/debugonly` markers and the
   statement echo after `[at L:C]` are removed, and whitespace is collapsed. A step can set

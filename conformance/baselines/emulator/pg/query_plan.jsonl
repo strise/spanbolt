@@ -1,0 +1,9 @@
+{"name":"pg/query_plan/explain_insert","status":"pass"}
+{"name":"pg/query_plan/explain_point_lookup","status":"pass"}
+{"name":"pg/query_plan/profile_aggregate","status":"pass"}
+{"name":"pg/query_plan/profile_delete_returning","status":"pass"}
+{"name":"pg/query_plan/profile_insert","status":"pass"}
+{"name":"pg/query_plan/profile_order_limit","status":"pass"}
+{"name":"pg/query_plan/profile_point_lookup_param","status":"pass"}
+{"name":"pg/query_plan/profile_stream","status":"pass"}
+{"name":"pg/query_plan/profile_update","status":"pass"}

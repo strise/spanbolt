@@ -5,6 +5,10 @@ use spanbolt_storage::Timestamp;
 
 const SYSTEM: i64 = i64::MIN;
 
+/// How far the clock can fall behind the last commit timestamp before `Clock::statement_ts`
+/// takes it as set back on purpose rather than outrun by a burst of commits.
+const SET_BACK_MICROS: i64 = 1_000_000;
+
 /// Commit timestamps: microsecond granularity, strictly increasing across every database.
 /// Tests can freeze the clock; commits still advance by at least 1µs.
 #[derive(Debug)]
@@ -43,7 +47,15 @@ impl Clock {
     /// `CURRENT_TIMESTAMP()` for a statement, and the time DEFAULT (CURRENT_TIMESTAMP()) fills
     /// in: a timestamp of its own on the commit clock, after every commit timestamp and read
     /// timestamp handed out so far, and before every later commit timestamp (#330).
+    ///
+    /// Commits outrun the clock only by the microseconds a burst of them takes. When the clock is
+    /// more than [`SET_BACK_MICROS`] behind them, a test set it back on purpose (Control.SetClock):
+    /// the statement then reads the time it was set to, still before every later commit.
     pub fn statement_ts(&self) -> Timestamp {
+        let now = self.now_micros();
+        if self.last_micros.load(Ordering::Acquire) - now > SET_BACK_MICROS {
+            return Timestamp::from_micros(now);
+        }
         self.next_commit_ts()
     }
 

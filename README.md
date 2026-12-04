@@ -68,8 +68,12 @@ suite and the conformance cases exercise.
   still missing is tracked under #215.
 - Not supported: `APPROX_*` distance functions with `options`, backups, IAM policies, the
   emulator's own command-line flags (see below for what to use instead), change stream reads
-  (`READ_<stream>`), and these DDL statements: queues, placements, user-defined functions and
-  vector indexes.
+  (`READ_<stream>`), and these DDL statements: user-defined functions and vector indexes.
+- Queues (`CREATE/ALTER/DROP QUEUE`) and placements (`CREATE/ALTER/DROP PLACEMENT`), in both
+  dialects. A queue holds rows like a table (queries, the Read API, `INSERT` and `DELETE` DML, and
+  `Send` and `Ack` mutations) but nothing delivers its messages: `RECEIVE_<queue>()` is not
+  supported. A placement is a schema object only; spanbolt's instance has one instance partition,
+  `default` (`--emulator-compat` takes any name, as the emulator does).
 - Expression index keys (`CREATE INDEX I ON T (LOWER(S))`, PostgreSQL `(lower(s))`) are kept in a
   hidden generated column per key, as in Cloud Spanner. `FORCE_INDEX` uses the index, but
   predicates on the expression don't narrow its key range: the scan reads the whole index.

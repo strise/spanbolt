@@ -781,7 +781,7 @@ pub fn index_prefix(im: &IndexMeta, row: &[Value]) -> Result<Option<Vec<u8>>> {
 }
 
 /// The base table's primary key values of an index entry row.
-fn entry_pk(im: &IndexMeta, tm: &TableMeta, entry: &[Value]) -> Vec<Value> {
+pub fn entry_pk(im: &IndexMeta, tm: &TableMeta, entry: &[Value]) -> Vec<Value> {
     tm.pk
         .iter()
         .map(|c| {

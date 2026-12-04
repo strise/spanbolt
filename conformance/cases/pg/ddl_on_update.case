@@ -1,0 +1,254 @@
+# ON UPDATE spanner.pending_commit_timestamp() on PostgreSQL columns (#272): accepted in CREATE
+# TABLE, ADD COLUMN and ALTER COLUMN SET/DROP ON UPDATE, written on every update that leaves the
+# column out, and printed (or not) by GetDatabaseDdl.
+dialect: postgresql
+tags: ddl
+
+case create_table
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, v bigint, ts spanner.commit_timestamp DEFAULT spanner.pending_commit_timestamp() ON UPDATE spanner.pending_commit_timestamp())
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  v bigint,\n  ts spanner.commit_timestamp DEFAULT spanner.pending_commit_timestamp(),\n  PRIMARY KEY(id)\n)"
+expect@spanner:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  v bigint,\n  ts spanner.commit_timestamp DEFAULT spanner.pending_commit_timestamp() ON UPDATE spanner.pending_commit_timestamp(),\n  PRIMARY KEY(id)\n)"
+dml:
+  INSERT INTO t (id, v) VALUES (1, 1)
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT id, v, ts IS NOT NULL AS has_ts FROM t
+expect:
+  columns: id INT64, v INT64, has_ts BOOL
+  ["1","1",true]
+expect@spanner:
+  same
+dml:
+  UPDATE t SET v = 2 WHERE id = 1
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT id, v, ts IS NOT NULL AS has_ts FROM t
+expect:
+  columns: id INT64, v INT64, has_ts BOOL
+  ["1","2",true]
+expect@spanner:
+  same
+
+case on_update_moves_timestamp
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, v bigint, ts spanner.commit_timestamp DEFAULT spanner.pending_commit_timestamp() ON UPDATE spanner.pending_commit_timestamp(), first spanner.commit_timestamp DEFAULT spanner.pending_commit_timestamp())
+dml:
+  INSERT INTO t (id, v) VALUES (1, 1)
+expect:
+  count: 1
+expect@spanner:
+  same
+dml:
+  UPDATE t SET v = 2 WHERE id = 1
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT ts > first AS moved FROM t
+expect:
+  columns: moved BOOL
+  [true]
+expect@spanner:
+  same
+
+case on_update_mutation
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, v bigint, ts spanner.commit_timestamp DEFAULT spanner.pending_commit_timestamp() ON UPDATE spanner.pending_commit_timestamp(), first spanner.commit_timestamp DEFAULT spanner.pending_commit_timestamp())
+insert t cols=id,v:
+  [1, 1]
+expect:
+  ok
+expect@spanner:
+  same
+update t cols=id,v:
+  [1, 2]
+expect:
+  ok
+expect@spanner:
+  same
+query:
+  SELECT ts > first AS moved FROM t
+expect:
+  columns: moved BOOL
+  [true]
+expect@spanner:
+  same
+
+case on_update_before_default
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, ts spanner.commit_timestamp ON UPDATE spanner.pending_commit_timestamp() DEFAULT spanner.pending_commit_timestamp())
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  ts spanner.commit_timestamp DEFAULT spanner.pending_commit_timestamp(),\n  PRIMARY KEY(id)\n)"
+expect@spanner:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  ts spanner.commit_timestamp DEFAULT spanner.pending_commit_timestamp() ON UPDATE spanner.pending_commit_timestamp(),\n  PRIMARY KEY(id)\n)"
+
+case on_update_without_default
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, ts spanner.commit_timestamp ON UPDATE spanner.pending_commit_timestamp())
+expect:
+  error: INVALID_ARGUMENT
+  message: Column `ts` with an ON UPDATE expression must have an identical DEFAULT value expression.
+expect@spanner:
+  same
+
+case on_update_plain_timestamptz
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, ts timestamptz DEFAULT spanner.pending_commit_timestamp() ON UPDATE spanner.pending_commit_timestamp())
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot use default value expression PENDING_COMMIT_TIMESTAMP() on column `ts` without the allow_commit_timestamp column option.
+expect@spanner:
+  same
+
+case on_update_other_expression
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, ts spanner.commit_timestamp DEFAULT spanner.pending_commit_timestamp() ON UPDATE now())
+expect:
+  error: INVALID_ARGUMENT
+  message: The ON UPDATE expression of column `ts` does not match the DEFAULT value expression.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error parsing ON UPDATE expression 'CURRENT_TIMESTAMP()' from column 'ts' in table 't': PENDING_COMMIT_TIMESTAMP() and PENDING_COMMIT_TIMESTAMP_INT64() are the only supported ON UPDATE expressions.
+
+case on_update_key_column
+ddl:
+  CREATE TABLE t (ts spanner.commit_timestamp DEFAULT spanner.pending_commit_timestamp() ON UPDATE spanner.pending_commit_timestamp() PRIMARY KEY, v bigint)
+expect:
+  error: INVALID_ARGUMENT
+  message: Column t.ts with ON UPDATE cannot be a part of or the whole primary key.
+expect@spanner:
+  same
+
+case add_column
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, v bigint)
+ddl:
+  ALTER TABLE t ADD COLUMN ts spanner.commit_timestamp DEFAULT spanner.pending_commit_timestamp() ON UPDATE spanner.pending_commit_timestamp()
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  v bigint,\n  ts spanner.commit_timestamp DEFAULT spanner.pending_commit_timestamp(),\n  PRIMARY KEY(id)\n)"
+expect@spanner:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  v bigint,\n  ts spanner.commit_timestamp DEFAULT spanner.pending_commit_timestamp() ON UPDATE spanner.pending_commit_timestamp(),\n  PRIMARY KEY(id)\n)"
+
+case drop_on_update
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, v bigint, ts spanner.commit_timestamp DEFAULT spanner.pending_commit_timestamp() ON UPDATE spanner.pending_commit_timestamp(), first spanner.commit_timestamp DEFAULT spanner.pending_commit_timestamp())
+ddl:
+  ALTER TABLE t ALTER COLUMN ts DROP ON UPDATE
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  v bigint,\n  ts spanner.commit_timestamp DEFAULT spanner.pending_commit_timestamp(),\n  first spanner.commit_timestamp DEFAULT spanner.pending_commit_timestamp(),\n  PRIMARY KEY(id)\n)"
+expect@spanner:
+  same
+dml:
+  INSERT INTO t (id, v) VALUES (1, 1)
+expect:
+  count: 1
+expect@spanner:
+  same
+dml:
+  UPDATE t SET v = 2 WHERE id = 1
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT ts = first AS kept FROM t
+expect:
+  columns: kept BOOL
+  [true]
+expect@spanner:
+  same
+
+case set_on_update
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, v bigint, ts spanner.commit_timestamp DEFAULT spanner.pending_commit_timestamp(), first spanner.commit_timestamp DEFAULT spanner.pending_commit_timestamp())
+ddl:
+  ALTER TABLE t ALTER COLUMN ts SET ON UPDATE spanner.pending_commit_timestamp()
+expect:
+  error: INVALID_ARGUMENT
+  message: The ON UPDATE expression of column `ts` does not match the DEFAULT value expression.
+expect@spanner:
+  ok
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  v bigint,\n  ts spanner.commit_timestamp DEFAULT spanner.pending_commit_timestamp(),\n  first spanner.commit_timestamp DEFAULT spanner.pending_commit_timestamp(),\n  PRIMARY KEY(id)\n)"
+expect@spanner:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  v bigint,\n  ts spanner.commit_timestamp DEFAULT spanner.pending_commit_timestamp() ON UPDATE spanner.pending_commit_timestamp(),\n  first spanner.commit_timestamp DEFAULT spanner.pending_commit_timestamp(),\n  PRIMARY KEY(id)\n)"
+dml:
+  INSERT INTO t (id, v) VALUES (1, 1)
+expect:
+  count: 1
+expect@spanner:
+  same
+dml:
+  UPDATE t SET v = 2 WHERE id = 1
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT ts > first AS moved FROM t
+expect:
+  columns: moved BOOL
+  [false]
+expect@spanner:
+  columns: moved BOOL
+  [true]
+
+case set_on_update_without_default
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, ts spanner.commit_timestamp)
+ddl:
+  ALTER TABLE t ALTER COLUMN ts SET ON UPDATE spanner.pending_commit_timestamp()
+expect:
+  error: INVALID_ARGUMENT
+  message: Column `ts` with an ON UPDATE expression must have an identical DEFAULT value expression.
+expect@spanner:
+  same
+
+case drop_default_with_on_update
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, ts spanner.commit_timestamp DEFAULT spanner.pending_commit_timestamp() ON UPDATE spanner.pending_commit_timestamp())
+ddl:
+  ALTER TABLE t ALTER COLUMN ts DROP DEFAULT
+expect:
+  error: INVALID_ARGUMENT
+  message: Column `ts` with an ON UPDATE expression must have an identical DEFAULT value expression.
+expect@spanner:
+  same
+
+case information_schema
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, ts spanner.commit_timestamp DEFAULT spanner.pending_commit_timestamp() ON UPDATE spanner.pending_commit_timestamp())
+query:
+  SELECT column_name, column_default, on_update_expression FROM information_schema.columns WHERE table_name = 't' ORDER BY column_name
+expect:
+  columns: column_name STRING, column_default STRING, on_update_expression STRING
+  ["id",null,null]
+  ["ts","spanner.pending_commit_timestamp()","PENDING_COMMIT_TIMESTAMP()"]
+expect@spanner:
+  columns: column_name STRING, column_default STRING, on_update_expression STRING
+  ["id",null,null]
+  ["ts","spanner.pending_commit_timestamp()","spanner.pending_commit_timestamp()"]

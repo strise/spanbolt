@@ -141,7 +141,7 @@ fn assignable(found: &ColumnType, col: &ColumnType) -> bool {
         )
 }
 
-/// GoogleSQL's literal coercions beyond `assignable`: a STRING literal to DATE, TIMESTAMP or an ENUM, and a
+/// GoogleSQL's literal coercions beyond `assignable`: a STRING literal to DATE, TIMESTAMP, UUID or an ENUM, and a
 /// FLOAT64 literal to NUMERIC. Only a literal coerces (`CONCAT('1970-01-01', '')` doesn't),
 /// parentheses around it are fine.
 fn literal_coerces(expr: &str, found: &ColumnType, col: &ColumnType) -> bool {
@@ -150,9 +150,10 @@ fn literal_coerces(expr: &str, found: &ColumnType, col: &ColumnType) -> bool {
         e = inner.trim();
     }
     match (found, col) {
-        (ColumnType::String(_), ColumnType::Date | ColumnType::Timestamp | ColumnType::Enum(_)) => {
-            is_string_literal(e)
-        }
+        (
+            ColumnType::String(_),
+            ColumnType::Date | ColumnType::Timestamp | ColumnType::Uuid | ColumnType::Enum(_),
+        ) => is_string_literal(e),
         (ColumnType::Float64, ColumnType::Numeric) => {
             !e.is_empty()
                 && e.chars()
@@ -460,6 +461,25 @@ impl ExprEvaluator for SchemaExprs {
             Err(e) => return Err(wrap(&e.message)),
         };
         let uses = Uses::of_row_query(&stmt);
+        // PostgreSQL: a stored generated column reads no generated column. The emulator stores
+        // every generated column; Cloud Spanner lets a VIRTUAL one read any.
+        if table.postgresql
+            && let ExprKind::Generated {
+                column,
+                stored: true,
+                ..
+            } = kind
+            && let Some(dep) = uses
+                .columns
+                .iter()
+                .filter_map(|&i| table.columns.get(i))
+                .find(|c| c.expr.is_some())
+        {
+            return Err(Error::invalid_argument(format!(
+                "A generated column \"{column}\" cannot reference another generated column \"{}\".",
+                dep.name
+            )));
+        }
         self.check_uses(table, kind, &uses, &|m| {
             Error::invalid_argument(prefixed(m))
         })?;

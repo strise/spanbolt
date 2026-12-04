@@ -103,17 +103,10 @@ suite and the conformance cases exercise.
   `REPLACE_FIELDS`.
 - Locality groups are validated and stored (DDL, `INFORMATION_SCHEMA.LOCALITY_GROUP_OPTIONS`) but
   don't change where or how data is stored.
-- Unnamed CHECK and FOREIGN KEY constraints get the emulator's generated names in both modes.
-  Cloud Spanner's names end in a different hash that we couldn't reproduce, so errors and
-  `INFORMATION_SCHEMA` that show those names differ from production (#146). In a PostgreSQL
-  database the same goes for the names of managed indexes, and Cloud Spanner leaves a named
-  schema out of a foreign key's generated name where the emulator and spanbolt put it in front
-  (#146, #253).
-- In a PostgreSQL database, `information_schema` and `pg_catalog` list Cloud Spanner's
-  `spanner_sys` views but not `spanner_sys`'s own constraints, and querying a `spanner_sys` view
-  fails. Replaying a snapshot numbers oids statement by statement, where Cloud Spanner numbers a
-  batch at once, so production-mode oids can change after a restore. The oid order of two change
-  streams of the same kind created in one batch wasn't confirmed against production (#253).
+- Generated names for unnamed CHECK and FOREIGN KEY constraints, and for a PostgreSQL database's
+  managed indexes, end in a hash of the rest of the name. spanbolt uses the emulator's hash in
+  both modes. Cloud Spanner's hash is different and we haven't reproduced it, so errors and
+  `INFORMATION_SCHEMA` that show those names differ from production by that hash (#146, #253).
 - In a PostgreSQL database, a query that returns a hidden `spanner.tokenlist` column fails with
   the TOKENLIST error, where Cloud Spanner returns a column of type `TYPE_CODE_UNSPECIFIED`. A
   mutation that writes such a column fails with the generated-column error, where Cloud Spanner

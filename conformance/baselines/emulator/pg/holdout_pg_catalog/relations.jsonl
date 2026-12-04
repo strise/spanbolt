@@ -1,0 +1,8 @@
+{"name":"pg/holdout_pg_catalog/relations/information_schema_columns_of_catalog_views","status":"pass"}
+{"name":"pg/holdout_pg_catalog/relations/information_schema_relations_not_served","status":"pass"}
+{"name":"pg/holdout_pg_catalog/relations/information_schema_shapes_constraints_and_options","status":"pass"}
+{"name":"pg/holdout_pg_catalog/relations/information_schema_shapes_schema_objects","status":"pass"}
+{"name":"pg/holdout_pg_catalog/relations/pg_catalog_shapes_tables","status":"pass"}
+{"name":"pg/holdout_pg_catalog/relations/pg_catalog_shapes_views","status":"pass"}
+{"name":"pg/holdout_pg_catalog/relations/pg_type_builtin_types","status":"pass"}
+{"name":"pg/holdout_pg_catalog/relations/system_relations_listed","status":"pass"}

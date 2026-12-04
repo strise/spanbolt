@@ -1,0 +1,4 @@
+{"name":"pg/ddl_if_exists/alter_sequence_if_exists_missing","status":"pass"}
+{"name":"pg/ddl_if_exists/alter_sequence_if_exists_present","status":"pass"}
+{"name":"pg/ddl_if_exists/drop_schema_if_exists_missing","status":"pass"}
+{"name":"pg/ddl_if_exists/drop_schema_if_exists_present","status":"pass"}

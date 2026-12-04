@@ -1,0 +1,8 @@
+{"name":"pg/holdout_pg_types/jsonb/jsonb_array_mutation","status":"pass"}
+{"name":"pg/holdout_pg_types/jsonb/jsonb_dml","status":"pass"}
+{"name":"pg/holdout_pg_types/jsonb/jsonb_invalid_mutations","status":"pass"}
+{"name":"pg/holdout_pg_types/jsonb/jsonb_normalise_objects","status":"pass"}
+{"name":"pg/holdout_pg_types/jsonb/jsonb_normalise_scalars","status":"pass"}
+{"name":"pg/holdout_pg_types/jsonb/jsonb_order_by","status":"pass"}
+{"name":"pg/holdout_pg_types/jsonb/jsonb_params","status":"pass"}
+{"name":"pg/holdout_pg_types/jsonb/jsonb_sql_null_vs_json_null","status":"pass"}

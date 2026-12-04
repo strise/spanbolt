@@ -1,0 +1,5 @@
+{"name":"sql/bit_reverse/bit_reverse_nulls","status":"pass"}
+{"name":"sql/bit_reverse/bit_reverse_param","status":"pass"}
+{"name":"sql/bit_reverse/bit_reverse_untyped_null_flag","status":"pass"}
+{"name":"sql/bit_reverse/bit_reverse_values","status":"pass"}
+{"name":"sql/bit_reverse/bit_reverse_wrong_type","status":"pass"}

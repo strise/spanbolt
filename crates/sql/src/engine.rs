@@ -714,6 +714,9 @@ impl Engine {
         {
             return Err(e.clone());
         }
+        if let Some(e) = &p.search_error {
+            return Err(e.clone());
+        }
         // Schema expressions (generated TOKENLIST columns) may produce TOKENLIST; queries may not.
         if matches!(p.body, Body::Query { .. })
             && let Some((i, (name, t))) = p
@@ -856,6 +859,7 @@ impl Engine {
                         reads: planner.reads,
                         reads_info_schema: planner.reads_info_schema,
                         needs_optimizer_version: None,
+                        search_error: None,
                         for_update: planner.for_update,
                         draws_sequence: planner.draws_sequence,
                         pg: false,
@@ -895,6 +899,7 @@ impl Engine {
                     reads: planner.reads,
                     reads_info_schema: planner.reads_info_schema,
                     needs_optimizer_version,
+                    search_error: planner.search_error,
                     for_update: planner.for_update,
                     draws_sequence: planner.draws_sequence,
                     pg: cat.schema.dialect == spanbolt_ddl::Dialect::PostgreSql,
@@ -914,6 +919,7 @@ impl Engine {
                     reads: planner.reads,
                     reads_info_schema: planner.reads_info_schema,
                     needs_optimizer_version,
+                    search_error: planner.search_error,
                     for_update: planner.for_update,
                     draws_sequence: planner.draws_sequence,
                     pg: cat.schema.dialect == spanbolt_ddl::Dialect::PostgreSql,

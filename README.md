@@ -138,6 +138,11 @@ suite and the conformance cases exercise.
   comes from Google's query expansion model: two made-up words in the same number of rows score
   differently, and a word scores the same whatever its document frequency, so it can't be computed
   from the data (#160).
+- `TOKENIZE_FULLTEXT` keeps a run of Chinese, Japanese or Korean characters as one token, where
+  Cloud Spanner cuts it into words with Google's own segmenter (`日本語` is `日本, 語`), so a SEARCH
+  for a word inside such a run finds nothing. No permissively licensed segmenter we tried (ICU,
+  Sudachi, jieba, TinySegmenter) matched Cloud Spanner's words; 8 cases fail in production mode
+  (#360).
 - Real Spanner takes locks where spanbolt aborts and lets the client retry. Both are outcomes the
   client libraries already handle, but the timing differs.
 - Tested on macOS (arm64) and in the linux/arm64 image. CI smoke-tests the linux/amd64 image; the

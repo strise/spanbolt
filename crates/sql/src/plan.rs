@@ -240,19 +240,23 @@ pub struct Planner<'c> {
     pub reads: Vec<crate::prepared::ScanRead>,
     /// The statement reads an INFORMATION_SCHEMA table.
     pub reads_info_schema: bool,
-    /// The size Cloud Spanner's search check counts (`optimizer_version_needed`), with
-    /// `with_refs`: table scans and each WITH query's `with_query_cost`. A view counts the scans
-    /// of its query, not itself.
+    /// The table scans Cloud Spanner's search check counts (`optimizer_version_needed`) outside
+    /// WITH queries. A view counts the scans of its query, not itself.
     relation_scans: usize,
-    /// The WITH queries read in a FROM clause outside expression subqueries and outside WITH
-    /// queries; each counts once toward the search check. Cloud Spanner counts a reference in
-    /// an expression subquery (`NOT EXISTS (SELECT 1 FROM w ...)`) not at all, and a second
-    /// reference to the same WITH query sometimes not either, so counting it once never refuses
-    /// what Cloud Spanner accepts.
-    with_refs: std::collections::HashSet<String>,
+    /// The WITH queries, which the search check counts by `with_query_size`.
+    with_queries: Vec<WithQuery>,
+    /// References to each WITH query (lowercase name) outside expression subqueries.
+    with_refs: HashMap<String, usize>,
+    /// The statement has an expression subquery (`EXISTS`, `IN`, scalar, `ARRAY`) outside its
+    /// WITH queries.
+    with_subqueries: bool,
     /// How many expression subqueries (`EXISTS`, `IN`, scalar, `ARRAY`) the scan being planned
     /// is in.
     expr_subquery_depth: usize,
+    /// How many WITH queries the scan being planned is in.
+    with_entry_depth: usize,
+    /// A search function no search index can serve: raised after the size check.
+    pub search_error: Option<Error>,
     /// The statement sets the `optimizer_version` hint.
     optimizer_version_hint: bool,
     /// A table scan has `FOR UPDATE`.
@@ -963,66 +967,45 @@ pub fn hint_bool(hints: &[ResolvedOptionProto], qualifier: &str, name: &str) -> 
         .is_some_and(|v| matches!(v, Value::Bool(true)))
 }
 
-/// What a WITH query adds to the size Cloud Spanner's search check counts, measured with query
-/// plans on Cloud Spanner (`sql/search_with_size.case`): each table or WITH query a join tree
-/// reads counts once however often it is joined (`a JOIN a` is 1, `a JOIN b` is 2), the branches
-/// of a set operation count their sum less one, and expression subqueries count nothing. Where
-/// this differs from Cloud Spanner it counts less (`a JOIN a JOIN b` is 3 there), so spanbolt
-/// accepts rather than refuses.
+/// The table scans of a WITH query, measured with query
+/// plans on Cloud Spanner (`sql/search_with_size.case`): every table scan in its join trees and
+/// set operation branches counts 1 (`a JOIN a` is 2); expression subqueries and references to
+/// other WITH queries count nothing here (`Planner::with_query_size`).
+/// A WITH query, for the search check's size.
+struct WithQuery {
+    name: String,
+    scans: usize,
+    set_operation: bool,
+}
+
 fn with_query_cost(s: &AnyResolvedScanProto) -> usize {
-    fn walk(s: &AnyResolvedScanProto, reads: &mut std::collections::HashSet<String>) -> usize {
-        let input =
-            |x: Option<&AnyResolvedScanProto>, reads: &mut _| x.map_or(0, |x| walk(x, reads));
-        match s.node.as_ref() {
-            Some(S::ResolvedTableScanNode(t)) => {
-                let name = t
-                    .table
-                    .as_ref()
-                    .and_then(|t| t.full_name.as_deref().or(t.name.as_deref()));
-                reads.insert(format!("table {}", name.unwrap_or("").to_ascii_lowercase()));
-                0
-            }
-            Some(S::ResolvedWithRefScanNode(r)) => {
-                let name = r.with_query_name.as_deref().unwrap_or("");
-                reads.insert(format!("with {}", name.to_ascii_lowercase()));
-                0
-            }
-            Some(S::ResolvedJoinScanNode(j)) => {
-                input(j.left_scan.as_deref(), reads) + input(j.right_scan.as_deref(), reads)
-            }
-            Some(S::ResolvedFilterScanNode(x)) => input(x.input_scan.as_deref(), reads),
-            Some(S::ResolvedProjectScanNode(x)) => input(x.input_scan.as_deref(), reads),
-            Some(S::ResolvedOrderByScanNode(x)) => input(x.input_scan.as_deref(), reads),
-            Some(S::ResolvedLimitOffsetScanNode(x)) => input(x.input_scan.as_deref(), reads),
-            Some(S::ResolvedSampleScanNode(x)) => input(x.input_scan.as_deref(), reads),
-            Some(S::ResolvedAggregateScanBaseNode(a)) => match a.node.as_ref() {
-                Some(AggNode::ResolvedAggregateScanNode(x)) => input(
-                    x.parent.as_ref().and_then(|b| b.input_scan.as_deref()),
-                    reads,
-                ),
-                _ => 0,
-            },
-            Some(S::ResolvedSetOperationScanNode(so)) => so
-                .input_item_list
-                .iter()
-                .filter_map(|i| i.scan.as_ref())
-                .map(|s| with_query_cost(s))
-                .sum::<usize>()
-                .saturating_sub(1),
-            Some(S::ResolvedWithScanNode(w)) => {
-                w.with_entry_list
-                    .iter()
-                    .filter_map(|e| e.with_subquery.as_ref())
-                    .map(with_query_cost)
-                    .sum::<usize>()
-                    + input(w.query.as_deref(), reads)
+    let input = |x: Option<&AnyResolvedScanProto>| x.map_or(0, with_query_cost);
+    match s.node.as_ref() {
+        Some(S::ResolvedTableScanNode(_)) => 1,
+        Some(S::ResolvedJoinScanNode(j)) => {
+            input(j.left_scan.as_deref()) + input(j.right_scan.as_deref())
+        }
+        Some(S::ResolvedFilterScanNode(x)) => input(x.input_scan.as_deref()),
+        Some(S::ResolvedProjectScanNode(x)) => input(x.input_scan.as_deref()),
+        Some(S::ResolvedOrderByScanNode(x)) => input(x.input_scan.as_deref()),
+        Some(S::ResolvedLimitOffsetScanNode(x)) => input(x.input_scan.as_deref()),
+        Some(S::ResolvedSampleScanNode(x)) => input(x.input_scan.as_deref()),
+        Some(S::ResolvedAggregateScanBaseNode(a)) => match a.node.as_ref() {
+            Some(AggNode::ResolvedAggregateScanNode(x)) => {
+                input(x.parent.as_ref().and_then(|b| b.input_scan.as_deref()))
             }
             _ => 0,
-        }
+        },
+        Some(S::ResolvedSetOperationScanNode(so)) => so
+            .input_item_list
+            .iter()
+            .filter_map(|i| i.scan.as_deref())
+            .map(with_query_cost)
+            .sum(),
+        // Its own WITH queries count by themselves (`Planner::with_queries`).
+        Some(S::ResolvedWithScanNode(w)) => input(w.query.as_deref()),
+        _ => 0,
     }
-    let mut reads = std::collections::HashSet::new();
-    let nested = walk(s, &mut reads);
-    reads.len() + nested
 }
 
 fn scan_base(s: &AnyResolvedScanProto) -> Option<&ResolvedScanProto> {
@@ -1105,8 +1088,12 @@ impl<'c> Planner<'c> {
             reads: Vec::new(),
             reads_info_schema: false,
             relation_scans: 0,
-            with_refs: Default::default(),
+            with_queries: Vec::new(),
+            with_refs: HashMap::new(),
+            with_subqueries: false,
             expr_subquery_depth: 0,
+            with_entry_depth: 0,
+            search_error: None,
             optimizer_version_hint: false,
             for_update: false,
             draws_sequence: false,
@@ -1131,12 +1118,37 @@ impl<'c> Planner<'c> {
         self.hint_rules.check(node, hints)
     }
 
+    /// What a WITH query adds to the search check's size, measured with query plans on Cloud
+    /// Spanner (`sql/search_with_size.case`): its table scans (`with_query_cost`) and, unless the
+    /// statement has an expression subquery outside its WITH queries, its references in FROM
+    /// clauses outside expression subqueries (in the statement or in other WITH queries). A set
+    /// operation and its references overlap: it counts the larger of its scans and its
+    /// references plus one.
+    fn with_query_size(&self, w: &WithQuery) -> usize {
+        let refs = if self.with_subqueries {
+            0
+        } else {
+            self.with_refs.get(&w.name).copied().unwrap_or(0)
+        };
+        if w.set_operation && refs > 0 {
+            w.scans.max(refs + 1)
+        } else {
+            w.scans + refs
+        }
+    }
+
     /// Cloud Spanner refuses search functions in a statement of 7 or more table scans unless the statement or the request names an optimizer version, whatever the
     /// database default is. The error to raise when the request does not name one either.
     pub fn optimizer_version_needed(&self) -> Option<Error> {
         if self.opts.emulator_compat
             || self.optimizer_version_hint
-            || self.relation_scans + self.with_refs.len() < 7
+            || self.relation_scans
+                + self
+                    .with_queries
+                    .iter()
+                    .map(|w| self.with_query_size(w))
+                    .sum::<usize>()
+                < 7
         {
             return None;
         }
@@ -1455,16 +1467,18 @@ impl<'c> Planner<'c> {
                     return Err(unimplemented("WITH RECURSIVE"));
                 }
                 let mut entries = Vec::new();
-                // A WITH query counts `with_query_cost` toward the search size limit, not the
+                // A WITH query counts `with_query_size` toward the search size limit, not the
                 // scans planned for it.
                 let relation_scans = self.relation_scans;
-                let with_refs = self.with_refs.clone();
                 for e in &w.with_entry_list {
                     let sub = e
                         .with_subquery
                         .as_ref()
                         .ok_or_else(|| Error::internal("with entry without query"))?;
-                    let p = self.scan(sub, outer)?;
+                    self.with_entry_depth += 1;
+                    let p = self.scan(sub, outer);
+                    self.with_entry_depth -= 1;
+                    let p = p?;
                     let pos = positions(&p.layout, &scan_columns(sub))?;
                     entries.push((
                         e.with_query_name.clone().unwrap_or_default(),
@@ -1474,13 +1488,23 @@ impl<'c> Planner<'c> {
                         }) as BoxOp,
                     ));
                 }
-                self.with_refs = with_refs;
-                self.relation_scans = relation_scans
-                    + w.with_entry_list
-                        .iter()
-                        .filter_map(|e| e.with_subquery.as_ref())
-                        .map(with_query_cost)
-                        .sum::<usize>();
+                self.relation_scans = relation_scans;
+                for e in &w.with_entry_list {
+                    if let Some(sub) = e.with_subquery.as_ref() {
+                        self.with_queries.push(WithQuery {
+                            name: e
+                                .with_query_name
+                                .as_deref()
+                                .unwrap_or("")
+                                .to_ascii_lowercase(),
+                            scans: with_query_cost(sub),
+                            set_operation: matches!(
+                                sub.node,
+                                Some(S::ResolvedSetOperationScanNode(_))
+                            ),
+                        });
+                    }
+                }
                 let body = w
                     .query
                     .as_deref()
@@ -1497,7 +1521,7 @@ impl<'c> Planner<'c> {
             S::ResolvedWithRefScanNode(r) => {
                 if self.expr_subquery_depth == 0 {
                     let name = r.with_query_name.as_deref().unwrap_or("");
-                    self.with_refs.insert(name.to_ascii_lowercase());
+                    *self.with_refs.entry(name.to_ascii_lowercase()).or_default() += 1;
                 }
                 Ok(Planned {
                     op: Box::new(WithRef {
@@ -3015,7 +3039,7 @@ impl<'c> Planner<'c> {
     /// Cloud Spanner evaluates SEARCH, SEARCH_SUBSTRING and SEARCH_NGRAMS only through a search
     /// index on the column, and uses a search index only when the WHERE clause fixes every
     /// partition column and implies the index's `WHERE ... IS NOT NULL` filter.
-    fn check_search_index(&self, conj: &[&AnyResolvedExprProto]) -> Result<()> {
+    fn check_search_index(&mut self, conj: &[&AnyResolvedExprProto]) -> Result<()> {
         if self.opts.emulator_compat {
             return Ok(());
         }
@@ -3126,7 +3150,7 @@ impl<'c> Planner<'c> {
     }
 
     fn check_search_column(
-        &self,
+        &mut self,
         name: &str,
         arg: &AnyResolvedExprProto,
         fixed: &std::collections::HashSet<(String, String)>,
@@ -3205,8 +3229,9 @@ impl<'c> Planner<'c> {
                         .iter()
                         .all(|c| not_null.contains(&key(c)) || fixed.contains(&key(c)))
             });
-            if !usable {
-                return Err(not_supported_in_query(name));
+            // Cloud Spanner checks the statement's size first (`optimizer_version_needed`).
+            if !usable && self.search_error.is_none() {
+                self.search_error = Some(not_supported_in_query(name));
             }
         }
         Ok(())
@@ -3631,6 +3656,7 @@ impl<'c> Planner<'c> {
             .as_deref()
             .ok_or_else(|| Error::internal("subquery without scan"))?;
         let correlated = !s.parameter_list.is_empty();
+        self.with_subqueries |= self.with_entry_depth == 0;
         self.expr_subquery_depth += 1;
         let p = self.scan(sub, scope);
         self.expr_subquery_depth -= 1;

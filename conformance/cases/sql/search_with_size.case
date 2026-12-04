@@ -277,3 +277,157 @@ expect:
 expect@spanner:
   columns: id STRING
   ["d1"]
+
+# A set operation joined twice: its references plus one.
+case with_query_union_joined_twice
+query:
+  WITH w AS (SELECT DocId FROM Links WHERE Target = 'a' UNION ALL SELECT id FROM News)
+  SELECT t.id FROM Docs t
+    JOIN w AS w0 ON w0.DocId = t.id
+    JOIN w AS w1 ON w1.DocId = t.id
+    JOIN Links AS l0 ON l0.Owner = t.Owner AND l0.DocId = t.id
+    JOIN Links AS l1 ON l1.Owner = t.Owner AND l1.DocId = t.id
+  WHERE SEARCH(t.Name_Tokens, 'acme')
+expect:
+  columns: id STRING
+  ["d1"]
+expect@spanner:
+  same
+query:
+  WITH w AS (SELECT DocId FROM Links WHERE Target = 'a' UNION ALL SELECT id FROM News)
+  SELECT t.id FROM Docs t
+    JOIN w AS w0 ON w0.DocId = t.id
+    JOIN w AS w1 ON w1.DocId = t.id
+    JOIN Links AS l0 ON l0.Owner = t.Owner AND l0.DocId = t.id
+    JOIN Links AS l1 ON l1.Owner = t.Owner AND l1.DocId = t.id
+    JOIN Links AS l2 ON l2.Owner = t.Owner AND l2.DocId = t.id
+  WHERE SEARCH(t.Name_Tokens, 'acme')
+expect:
+  columns: id STRING
+  ["d1"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SEARCH is only supported in queries with query optimizer version 6 or above.
+
+# Three branches joined twice: the larger of the branches and the references plus one.
+case with_query_union3_joined_twice
+query:
+  WITH w AS (SELECT DocId FROM Links WHERE Target = 'a' UNION ALL SELECT id FROM News UNION ALL SELECT DocId FROM Links WHERE Target = 'b')
+  SELECT t.id FROM Docs t
+    JOIN w AS w0 ON w0.DocId = t.id
+    JOIN w AS w1 ON w1.DocId = t.id
+    JOIN Links AS l0 ON l0.Owner = t.Owner AND l0.DocId = t.id
+    JOIN Links AS l1 ON l1.Owner = t.Owner AND l1.DocId = t.id
+  WHERE SEARCH(t.Name_Tokens, 'acme')
+expect:
+  columns: id STRING
+  ["d1"]
+expect@spanner:
+  same
+query:
+  WITH w AS (SELECT DocId FROM Links WHERE Target = 'a' UNION ALL SELECT id FROM News UNION ALL SELECT DocId FROM Links WHERE Target = 'b')
+  SELECT t.id FROM Docs t
+    JOIN w AS w0 ON w0.DocId = t.id
+    JOIN w AS w1 ON w1.DocId = t.id
+    JOIN Links AS l0 ON l0.Owner = t.Owner AND l0.DocId = t.id
+    JOIN Links AS l1 ON l1.Owner = t.Owner AND l1.DocId = t.id
+    JOIN Links AS l2 ON l2.Owner = t.Owner AND l2.DocId = t.id
+  WHERE SEARCH(t.Name_Tokens, 'acme')
+expect:
+  columns: id STRING
+  ["d1"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SEARCH is only supported in queries with query optimizer version 6 or above.
+
+case with_query_union_joined_three_times
+query:
+  WITH w AS (SELECT DocId FROM Links WHERE Target = 'a' UNION ALL SELECT id FROM News)
+  SELECT t.id FROM Docs t
+    JOIN w AS w0 ON w0.DocId = t.id
+    JOIN w AS w1 ON w1.DocId = t.id
+    JOIN w AS w2 ON w2.DocId = t.id
+    JOIN Links AS l0 ON l0.Owner = t.Owner AND l0.DocId = t.id
+  WHERE SEARCH(t.Name_Tokens, 'acme')
+expect:
+  columns: id STRING
+  ["d1"]
+expect@spanner:
+  same
+query:
+  WITH w AS (SELECT DocId FROM Links WHERE Target = 'a' UNION ALL SELECT id FROM News)
+  SELECT t.id FROM Docs t
+    JOIN w AS w0 ON w0.DocId = t.id
+    JOIN w AS w1 ON w1.DocId = t.id
+    JOIN w AS w2 ON w2.DocId = t.id
+    JOIN Links AS l0 ON l0.Owner = t.Owner AND l0.DocId = t.id
+    JOIN Links AS l1 ON l1.Owner = t.Owner AND l1.DocId = t.id
+  WHERE SEARCH(t.Name_Tokens, 'acme')
+expect:
+  columns: id STRING
+  ["d1"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SEARCH is only supported in queries with query optimizer version 6 or above.
+
+# A set operation read by another WITH query counts that reference.
+case union_read_by_with_query
+query:
+  WITH u AS (SELECT DocId FROM Links WHERE Target = 'a' UNION ALL SELECT id FROM News), w AS (SELECT DocId FROM u)
+  SELECT t.id FROM Docs t
+    JOIN w AS w0 ON w0.DocId = t.id
+    JOIN Links AS l0 ON l0.Owner = t.Owner AND l0.DocId = t.id
+    JOIN Links AS l1 ON l1.Owner = t.Owner AND l1.DocId = t.id
+  WHERE SEARCH(t.Name_Tokens, 'acme')
+expect:
+  columns: id STRING
+  ["d1"]
+expect@spanner:
+  same
+query:
+  WITH u AS (SELECT DocId FROM Links WHERE Target = 'a' UNION ALL SELECT id FROM News), w AS (SELECT DocId FROM u)
+  SELECT t.id FROM Docs t
+    JOIN w AS w0 ON w0.DocId = t.id
+    JOIN Links AS l0 ON l0.Owner = t.Owner AND l0.DocId = t.id
+    JOIN Links AS l1 ON l1.Owner = t.Owner AND l1.DocId = t.id
+    JOIN Links AS l2 ON l2.Owner = t.Owner AND l2.DocId = t.id
+  WHERE SEARCH(t.Name_Tokens, 'acme')
+expect:
+  columns: id STRING
+  ["d1"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SEARCH is only supported in queries with query optimizer version 6 or above.
+
+# With an expression subquery, references count nothing.
+case with_query_union_joined_and_in_subquery
+query:
+  WITH w AS (SELECT DocId FROM Links WHERE Target = 'a' UNION ALL SELECT id FROM News)
+  SELECT t.id FROM Docs t
+    JOIN w AS w0 ON w0.DocId = t.id
+    JOIN Links AS l0 ON l0.Owner = t.Owner AND l0.DocId = t.id
+    JOIN Links AS l1 ON l1.Owner = t.Owner AND l1.DocId = t.id
+    JOIN Links AS l2 ON l2.Owner = t.Owner AND l2.DocId = t.id
+  WHERE SEARCH(t.Name_Tokens, 'acme')
+      AND t.id IN (SELECT DocId FROM w)
+expect:
+  columns: id STRING
+  ["d1"]
+expect@spanner:
+  same
+query:
+  WITH w AS (SELECT DocId FROM Links WHERE Target = 'a' UNION ALL SELECT id FROM News)
+  SELECT t.id FROM Docs t
+    JOIN w AS w0 ON w0.DocId = t.id
+    JOIN Links AS l0 ON l0.Owner = t.Owner AND l0.DocId = t.id
+    JOIN Links AS l1 ON l1.Owner = t.Owner AND l1.DocId = t.id
+    JOIN Links AS l2 ON l2.Owner = t.Owner AND l2.DocId = t.id
+    JOIN Links AS l3 ON l3.Owner = t.Owner AND l3.DocId = t.id
+  WHERE SEARCH(t.Name_Tokens, 'acme')
+      AND t.id IN (SELECT DocId FROM w)
+expect:
+  columns: id STRING
+  ["d1"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SEARCH is only supported in queries with query optimizer version 6 or above.

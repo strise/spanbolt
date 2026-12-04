@@ -1,0 +1,30 @@
+# A case's `schema:` goes to CreateDatabase as `extra_statements` (#350). Those statements follow the
+# same DDL rules as UpdateDatabaseDdl: Cloud Spanner keys an expression index on its expression, the
+# emulator adds the hidden column but leaves the expression out of the key (ddl/expression_index.case).
+tags: ddl
+schema:
+  CREATE TABLE T (
+    A INT64 NOT NULL,
+    S STRING(MAX),
+  ) PRIMARY KEY (A);
+  CREATE INDEX I ON T (LOWER(S))
+
+case extra_statements_expression_index_ddl
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE T (\n  A INT64 NOT NULL,\n  S STRING(MAX),\n  _ExpressionIndex_I_0 STRING(MAX) AS LOWER(S) HIDDEN,\n) PRIMARY KEY(A)"
+  "CREATE INDEX I ON T()"
+expect@spanner:
+  statements:
+  "CREATE TABLE T (\n  A INT64 NOT NULL,\n  S STRING(MAX),\n) PRIMARY KEY(A)"
+  "CREATE INDEX I ON T(LOWER(S))"
+
+case extra_statements_expression_index_columns
+query:
+  SELECT COLUMN_NAME, ORDINAL_POSITION FROM INFORMATION_SCHEMA.INDEX_COLUMNS WHERE INDEX_NAME = 'I' ORDER BY COLUMN_NAME
+expect:
+  columns: COLUMN_NAME STRING, ORDINAL_POSITION INT64
+expect@spanner:
+  columns: COLUMN_NAME STRING, ORDINAL_POSITION INT64
+  ["_ExpressionIndex_I_0","1"]

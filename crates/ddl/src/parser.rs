@@ -1629,6 +1629,18 @@ impl<'a> Parser<'a> {
                 let locality_group = self.locality_options(" in Table Options")?.flatten();
                 return Ok(AlterTable::SetOptions { locality_group });
             }
+            if self.eat_kw("INTERLEAVE") {
+                self.expect_kw("IN")?;
+                let in_parent = self.eat_kw("PARENT");
+                let parent = self.path()?;
+                let on_delete = self.on_delete()?;
+                return Ok(AlterTable::SetInterleave(Interleave {
+                    parent,
+                    on_delete_explicit: on_delete.is_some(),
+                    on_delete: on_delete.unwrap_or(OnDelete::NoAction),
+                    in_parent,
+                }));
+            }
             self.expect_kw("ON")?;
             self.expect_kw("DELETE")?;
             if self.eat_kw("CASCADE") {

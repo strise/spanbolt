@@ -295,6 +295,41 @@ impl DbState {
                 }
                 Ok(())
             }
+            DataCheck::ParentRows { table } => {
+                let Some((t, m)) = rows(table) else {
+                    return Ok(());
+                };
+                let tm = self.catalog.table(t);
+                let Some(parent) = tm.parent else {
+                    return Ok(());
+                };
+                let pm = self.catalog.table(parent);
+                let n = pm.pk.len();
+                let mut buf = Vec::with_capacity(32);
+                for r in m.values() {
+                    buf.clear();
+                    for (&c, &order) in tm.pk[..n].iter().zip(&tm.pk_order[..n]) {
+                        encode_part(&mut buf, &r[c], order)?;
+                    }
+                    if self.tables[parent].get(&buf[..]).is_some() {
+                        continue;
+                    }
+                    let key = if self.prod_messages {
+                        prod_check_key(&pk_values(tm, r), ",")
+                    } else {
+                        // The emulator prints the missing parent key.
+                        let vals: Vec<Value> = tm.pk[..n].iter().map(|&c| r[c].clone()).collect();
+                        let types: Vec<&ColumnType> =
+                            tm.pk[..n].iter().map(|&c| &tm.columns[c].ty).collect();
+                        key_debug(&vals, &types)
+                    };
+                    return Err(Error::failed_precondition(format!(
+                        "Parent-child row existence constraint validation failed for table {} at row key: {key}. To migrate this table from INTERLEAVE IN to INTERLEAVE IN PARENT, all its rows must have existing parent rows in the {} table.",
+                        tm.name, pm.name
+                    )));
+                }
+                Ok(())
+            }
         }
     }
 
@@ -1876,6 +1911,18 @@ impl Writer {
             }
             if child.on_delete == OnDelete::NoAction {
                 let ct = catalog.table(child.table);
+                if self.state.prod_messages
+                    && let Some(row) = self.state.tables[child.table].get(&*keys[0])
+                {
+                    return Err(Error::constraint(
+                        Code::FailedPrecondition,
+                        format!(
+                            "Integrity constraint violation during DELETE/REPLACE. Found child row {} in table {}.",
+                            prod_key(&pk_values(ct, row)),
+                            ct.name
+                        ),
+                    ));
+                }
                 let vals: Vec<Value> = tm.pk.iter().map(|&c| old[c].clone()).collect();
                 let types: Vec<&ColumnType> = tm.pk.iter().map(|&c| &tm.columns[c].ty).collect();
                 return Err(Error::constraint(

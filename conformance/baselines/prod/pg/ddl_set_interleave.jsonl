@@ -1,0 +1,19 @@
+{"name":"pg/ddl_set_interleave/change_parent","status":"pass"}
+{"name":"pg/ddl_set_interleave/create_under_row_deletion_policy","status":"pass"}
+{"name":"pg/ddl_set_interleave/in_parent_to_in","status":"pass"}
+{"name":"pg/ddl_set_interleave/in_parent_to_in_keeps_rows","status":"pass"}
+{"name":"pg/ddl_set_interleave/in_to_in_noop","status":"pass"}
+{"name":"pg/ddl_set_interleave/in_to_in_parent","status":"pass"}
+{"name":"pg/ddl_set_interleave/in_to_in_parent_cascade","status":"pass"}
+{"name":"pg/ddl_set_interleave/in_to_in_parent_keeps_rows","status":"pass"}
+{"name":"pg/ddl_set_interleave/in_to_in_parent_no_action","status":"pass"}
+{"name":"pg/ddl_set_interleave/in_to_in_parent_orphan_rows","status":"pass"}
+{"name":"pg/ddl_set_interleave/in_to_in_parent_then_cascade_in_one_batch","status":"pass"}
+{"name":"pg/ddl_set_interleave/in_with_on_delete","status":"pass"}
+{"name":"pg/ddl_set_interleave/missing_parent","status":"pass"}
+{"name":"pg/ddl_set_interleave/parent_itself","status":"pass"}
+{"name":"pg/ddl_set_interleave/row_deletion_policy_on_parent","status":"pass"}
+{"name":"pg/ddl_set_interleave/row_deletion_policy_on_parent_implicit","status":"skipped","detail":"Cloud Spanner's operation never finishes (stays at 99%)"}
+{"name":"pg/ddl_set_interleave/top_level_bad_key","status":"pass"}
+{"name":"pg/ddl_set_interleave/top_level_in","status":"pass"}
+{"name":"pg/ddl_set_interleave/top_level_in_parent","status":"pass"}

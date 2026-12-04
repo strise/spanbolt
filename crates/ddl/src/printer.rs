@@ -921,6 +921,15 @@ fn alter_table_sql(table: &str, action: &AlterTable) -> String {
         AlterTable::AddCheck(c) => format!("ADD {}", check_sql(c)),
         AlterTable::DropConstraint { name } => format!("DROP CONSTRAINT {}", q(name)),
         AlterTable::SetOnDelete { on_delete, .. } => format!("SET {}", on_delete_sql(on_delete)),
+        AlterTable::SetInterleave(il) if il.in_parent && il.on_delete_explicit => format!(
+            "SET INTERLEAVE IN PARENT {} {}",
+            quote_path(&il.parent),
+            on_delete_sql(&il.on_delete)
+        ),
+        AlterTable::SetInterleave(il) if il.in_parent => {
+            format!("SET INTERLEAVE IN PARENT {}", quote_path(&il.parent))
+        }
+        AlterTable::SetInterleave(il) => format!("SET INTERLEAVE IN {}", quote_path(&il.parent)),
         AlterTable::AddRowDeletionPolicy(r) => format!("ADD {}", rdp_sql(r)),
         AlterTable::ReplaceRowDeletionPolicy(r) => format!("REPLACE {}", rdp_sql(r)),
         AlterTable::DropRowDeletionPolicy => "DROP ROW DELETION POLICY".to_string(),

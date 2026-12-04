@@ -1,0 +1,381 @@
+# GoogleSQL DDL (#274): changing a table's interleaving with ALTER TABLE ... SET INTERLEAVE IN
+# [PARENT] ... [ON DELETE ...], the SET ON DELETE that may follow, the validation (same parent,
+# existing rows, row deletion policies on ancestors) and the rows already in the table. The
+# PostgreSQL form is in pg/ddl_set_interleave.case.
+tags: ddl
+schema:
+  CREATE TABLE p (id INT64 NOT NULL, name STRING(MAX)) PRIMARY KEY (id);
+  CREATE TABLE q (id INT64 NOT NULL) PRIMARY KEY (id);
+  CREATE TABLE c (id INT64 NOT NULL, cid INT64 NOT NULL, v STRING(MAX)) PRIMARY KEY (id, cid), INTERLEAVE IN PARENT p ON DELETE CASCADE;
+  CREATE TABLE ci (id INT64 NOT NULL, cid INT64 NOT NULL, v STRING(MAX)) PRIMARY KEY (id, cid), INTERLEAVE IN p;
+  CREATE TABLE top (id INT64 NOT NULL, cid INT64 NOT NULL) PRIMARY KEY (id, cid);
+  CREATE TABLE bad (x STRING(MAX) NOT NULL, cid INT64 NOT NULL) PRIMARY KEY (x, cid);
+  CREATE TABLE pr (id INT64 NOT NULL, ts TIMESTAMP) PRIMARY KEY (id), ROW DELETION POLICY (OLDER_THAN(ts, INTERVAL 1 DAY));
+  CREATE TABLE cr (id INT64 NOT NULL, cid INT64 NOT NULL) PRIMARY KEY (id, cid), INTERLEAVE IN pr
+
+case in_parent_to_in
+ddl:
+  ALTER TABLE c SET INTERLEAVE IN p
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE p (\n  id INT64 NOT NULL,\n  name STRING(MAX),\n) PRIMARY KEY(id)"
+  "CREATE TABLE q (\n  id INT64 NOT NULL,\n) PRIMARY KEY(id)"
+  "CREATE TABLE c (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n  v STRING(MAX),\n) PRIMARY KEY(id, cid),\n  INTERLEAVE IN p"
+  "CREATE TABLE ci (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n  v STRING(MAX),\n) PRIMARY KEY(id, cid),\n  INTERLEAVE IN p"
+  "CREATE TABLE top (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n) PRIMARY KEY(id, cid)"
+  "CREATE TABLE bad (\n  x STRING(MAX) NOT NULL,\n  cid INT64 NOT NULL,\n) PRIMARY KEY(x, cid)"
+  "CREATE TABLE pr (\n  id INT64 NOT NULL,\n  ts TIMESTAMP,\n) PRIMARY KEY(id), ROW DELETION POLICY (OLDER_THAN(ts, INTERVAL 1 DAY))"
+  "CREATE TABLE cr (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n) PRIMARY KEY(id, cid),\n  INTERLEAVE IN pr"
+expect@spanner:
+  statements:
+  "CREATE TABLE bad (\n  x STRING(MAX) NOT NULL,\n  cid INT64 NOT NULL,\n) PRIMARY KEY(x, cid)"
+  "CREATE TABLE p (\n  id INT64 NOT NULL,\n  name STRING(MAX),\n) PRIMARY KEY(id)"
+  "CREATE TABLE c (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n  v STRING(MAX),\n) PRIMARY KEY(id, cid),\n  INTERLEAVE IN p"
+  "CREATE TABLE ci (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n  v STRING(MAX),\n) PRIMARY KEY(id, cid),\n  INTERLEAVE IN p"
+  "CREATE TABLE pr (\n  id INT64 NOT NULL,\n  ts TIMESTAMP,\n) PRIMARY KEY(id), ROW DELETION POLICY (OLDER_THAN(ts, INTERVAL 1 DAY))"
+  "CREATE TABLE cr (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n) PRIMARY KEY(id, cid),\n  INTERLEAVE IN pr"
+  "CREATE TABLE q (\n  id INT64 NOT NULL,\n) PRIMARY KEY(id)"
+  "CREATE TABLE top (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n) PRIMARY KEY(id, cid)"
+ddl:
+  ALTER TABLE c SET ON DELETE CASCADE
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot SET ON DELETE on an INTERLEAVE IN table c.
+expect@spanner:
+  same
+
+case in_parent_to_in_keeps_rows
+insert p cols=id,name:
+  [1, "a"]
+insert c cols=id,cid,v:
+  [1, 10, "x"]
+  [1, 11, "y"]
+ddl:
+  ALTER TABLE c SET INTERLEAVE IN p
+read c cols=id,cid,v:
+  all
+expect:
+  columns: id INT64, cid INT64, v STRING
+  ["1","10","x"]
+  ["1","11","y"]
+expect@spanner:
+  same
+delete p:
+  [1]
+insert c cols=id,cid,v:
+  [2, 20, "z"]
+query:
+  SELECT id, cid, v FROM c ORDER BY id, cid
+expect:
+  columns: id INT64, cid INT64, v STRING
+  ["1","10","x"]
+  ["1","11","y"]
+  ["2","20","z"]
+expect@spanner:
+  same
+
+case in_to_in_parent
+ddl:
+  ALTER TABLE ci SET INTERLEAVE IN PARENT p
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE p (\n  id INT64 NOT NULL,\n  name STRING(MAX),\n) PRIMARY KEY(id)"
+  "CREATE TABLE q (\n  id INT64 NOT NULL,\n) PRIMARY KEY(id)"
+  "CREATE TABLE c (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n  v STRING(MAX),\n) PRIMARY KEY(id, cid),\n  INTERLEAVE IN PARENT p ON DELETE CASCADE"
+  "CREATE TABLE ci (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n  v STRING(MAX),\n) PRIMARY KEY(id, cid),\n  INTERLEAVE IN PARENT p ON DELETE NO ACTION"
+  "CREATE TABLE top (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n) PRIMARY KEY(id, cid)"
+  "CREATE TABLE bad (\n  x STRING(MAX) NOT NULL,\n  cid INT64 NOT NULL,\n) PRIMARY KEY(x, cid)"
+  "CREATE TABLE pr (\n  id INT64 NOT NULL,\n  ts TIMESTAMP,\n) PRIMARY KEY(id), ROW DELETION POLICY (OLDER_THAN(ts, INTERVAL 1 DAY))"
+  "CREATE TABLE cr (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n) PRIMARY KEY(id, cid),\n  INTERLEAVE IN pr"
+expect@spanner:
+  statements:
+  "CREATE TABLE bad (\n  x STRING(MAX) NOT NULL,\n  cid INT64 NOT NULL,\n) PRIMARY KEY(x, cid)"
+  "CREATE TABLE p (\n  id INT64 NOT NULL,\n  name STRING(MAX),\n) PRIMARY KEY(id)"
+  "CREATE TABLE c (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n  v STRING(MAX),\n) PRIMARY KEY(id, cid),\n  INTERLEAVE IN PARENT p ON DELETE CASCADE"
+  "CREATE TABLE ci (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n  v STRING(MAX),\n) PRIMARY KEY(id, cid),\n  INTERLEAVE IN PARENT p ON DELETE NO ACTION"
+  "CREATE TABLE pr (\n  id INT64 NOT NULL,\n  ts TIMESTAMP,\n) PRIMARY KEY(id), ROW DELETION POLICY (OLDER_THAN(ts, INTERVAL 1 DAY))"
+  "CREATE TABLE cr (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n) PRIMARY KEY(id, cid),\n  INTERLEAVE IN pr"
+  "CREATE TABLE q (\n  id INT64 NOT NULL,\n) PRIMARY KEY(id)"
+  "CREATE TABLE top (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n) PRIMARY KEY(id, cid)"
+ddl:
+  ALTER TABLE ci SET ON DELETE CASCADE
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE p (\n  id INT64 NOT NULL,\n  name STRING(MAX),\n) PRIMARY KEY(id)"
+  "CREATE TABLE q (\n  id INT64 NOT NULL,\n) PRIMARY KEY(id)"
+  "CREATE TABLE c (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n  v STRING(MAX),\n) PRIMARY KEY(id, cid),\n  INTERLEAVE IN PARENT p ON DELETE CASCADE"
+  "CREATE TABLE ci (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n  v STRING(MAX),\n) PRIMARY KEY(id, cid),\n  INTERLEAVE IN PARENT p ON DELETE CASCADE"
+  "CREATE TABLE top (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n) PRIMARY KEY(id, cid)"
+  "CREATE TABLE bad (\n  x STRING(MAX) NOT NULL,\n  cid INT64 NOT NULL,\n) PRIMARY KEY(x, cid)"
+  "CREATE TABLE pr (\n  id INT64 NOT NULL,\n  ts TIMESTAMP,\n) PRIMARY KEY(id), ROW DELETION POLICY (OLDER_THAN(ts, INTERVAL 1 DAY))"
+  "CREATE TABLE cr (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n) PRIMARY KEY(id, cid),\n  INTERLEAVE IN pr"
+expect@spanner:
+  statements:
+  "CREATE TABLE bad (\n  x STRING(MAX) NOT NULL,\n  cid INT64 NOT NULL,\n) PRIMARY KEY(x, cid)"
+  "CREATE TABLE p (\n  id INT64 NOT NULL,\n  name STRING(MAX),\n) PRIMARY KEY(id)"
+  "CREATE TABLE c (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n  v STRING(MAX),\n) PRIMARY KEY(id, cid),\n  INTERLEAVE IN PARENT p ON DELETE CASCADE"
+  "CREATE TABLE ci (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n  v STRING(MAX),\n) PRIMARY KEY(id, cid),\n  INTERLEAVE IN PARENT p ON DELETE CASCADE"
+  "CREATE TABLE pr (\n  id INT64 NOT NULL,\n  ts TIMESTAMP,\n) PRIMARY KEY(id), ROW DELETION POLICY (OLDER_THAN(ts, INTERVAL 1 DAY))"
+  "CREATE TABLE cr (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n) PRIMARY KEY(id, cid),\n  INTERLEAVE IN pr"
+  "CREATE TABLE q (\n  id INT64 NOT NULL,\n) PRIMARY KEY(id)"
+  "CREATE TABLE top (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n) PRIMARY KEY(id, cid)"
+
+case in_to_in_parent_no_action
+ddl:
+  ALTER TABLE ci SET INTERLEAVE IN PARENT p ON DELETE NO ACTION
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE p (\n  id INT64 NOT NULL,\n  name STRING(MAX),\n) PRIMARY KEY(id)"
+  "CREATE TABLE q (\n  id INT64 NOT NULL,\n) PRIMARY KEY(id)"
+  "CREATE TABLE c (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n  v STRING(MAX),\n) PRIMARY KEY(id, cid),\n  INTERLEAVE IN PARENT p ON DELETE CASCADE"
+  "CREATE TABLE ci (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n  v STRING(MAX),\n) PRIMARY KEY(id, cid),\n  INTERLEAVE IN PARENT p ON DELETE NO ACTION"
+  "CREATE TABLE top (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n) PRIMARY KEY(id, cid)"
+  "CREATE TABLE bad (\n  x STRING(MAX) NOT NULL,\n  cid INT64 NOT NULL,\n) PRIMARY KEY(x, cid)"
+  "CREATE TABLE pr (\n  id INT64 NOT NULL,\n  ts TIMESTAMP,\n) PRIMARY KEY(id), ROW DELETION POLICY (OLDER_THAN(ts, INTERVAL 1 DAY))"
+  "CREATE TABLE cr (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n) PRIMARY KEY(id, cid),\n  INTERLEAVE IN pr"
+expect@spanner:
+  statements:
+  "CREATE TABLE bad (\n  x STRING(MAX) NOT NULL,\n  cid INT64 NOT NULL,\n) PRIMARY KEY(x, cid)"
+  "CREATE TABLE p (\n  id INT64 NOT NULL,\n  name STRING(MAX),\n) PRIMARY KEY(id)"
+  "CREATE TABLE c (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n  v STRING(MAX),\n) PRIMARY KEY(id, cid),\n  INTERLEAVE IN PARENT p ON DELETE CASCADE"
+  "CREATE TABLE ci (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n  v STRING(MAX),\n) PRIMARY KEY(id, cid),\n  INTERLEAVE IN PARENT p ON DELETE NO ACTION"
+  "CREATE TABLE pr (\n  id INT64 NOT NULL,\n  ts TIMESTAMP,\n) PRIMARY KEY(id), ROW DELETION POLICY (OLDER_THAN(ts, INTERVAL 1 DAY))"
+  "CREATE TABLE cr (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n) PRIMARY KEY(id, cid),\n  INTERLEAVE IN pr"
+  "CREATE TABLE q (\n  id INT64 NOT NULL,\n) PRIMARY KEY(id)"
+  "CREATE TABLE top (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n) PRIMARY KEY(id, cid)"
+
+case in_to_in_parent_then_cascade_in_one_batch
+ddl:
+  ALTER TABLE ci SET INTERLEAVE IN PARENT p ON DELETE NO ACTION;
+  ALTER TABLE ci SET INTERLEAVE IN PARENT p ON DELETE CASCADE
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE p (\n  id INT64 NOT NULL,\n  name STRING(MAX),\n) PRIMARY KEY(id)"
+  "CREATE TABLE q (\n  id INT64 NOT NULL,\n) PRIMARY KEY(id)"
+  "CREATE TABLE c (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n  v STRING(MAX),\n) PRIMARY KEY(id, cid),\n  INTERLEAVE IN PARENT p ON DELETE CASCADE"
+  "CREATE TABLE ci (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n  v STRING(MAX),\n) PRIMARY KEY(id, cid),\n  INTERLEAVE IN PARENT p ON DELETE CASCADE"
+  "CREATE TABLE top (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n) PRIMARY KEY(id, cid)"
+  "CREATE TABLE bad (\n  x STRING(MAX) NOT NULL,\n  cid INT64 NOT NULL,\n) PRIMARY KEY(x, cid)"
+  "CREATE TABLE pr (\n  id INT64 NOT NULL,\n  ts TIMESTAMP,\n) PRIMARY KEY(id), ROW DELETION POLICY (OLDER_THAN(ts, INTERVAL 1 DAY))"
+  "CREATE TABLE cr (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n) PRIMARY KEY(id, cid),\n  INTERLEAVE IN pr"
+expect@spanner:
+  statements:
+  "CREATE TABLE bad (\n  x STRING(MAX) NOT NULL,\n  cid INT64 NOT NULL,\n) PRIMARY KEY(x, cid)"
+  "CREATE TABLE p (\n  id INT64 NOT NULL,\n  name STRING(MAX),\n) PRIMARY KEY(id)"
+  "CREATE TABLE c (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n  v STRING(MAX),\n) PRIMARY KEY(id, cid),\n  INTERLEAVE IN PARENT p ON DELETE CASCADE"
+  "CREATE TABLE ci (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n  v STRING(MAX),\n) PRIMARY KEY(id, cid),\n  INTERLEAVE IN PARENT p ON DELETE CASCADE"
+  "CREATE TABLE pr (\n  id INT64 NOT NULL,\n  ts TIMESTAMP,\n) PRIMARY KEY(id), ROW DELETION POLICY (OLDER_THAN(ts, INTERVAL 1 DAY))"
+  "CREATE TABLE cr (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n) PRIMARY KEY(id, cid),\n  INTERLEAVE IN pr"
+  "CREATE TABLE q (\n  id INT64 NOT NULL,\n) PRIMARY KEY(id)"
+  "CREATE TABLE top (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n) PRIMARY KEY(id, cid)"
+
+case in_to_in_parent_cascade
+ddl:
+  ALTER TABLE ci SET INTERLEAVE IN PARENT p ON DELETE CASCADE
+expect:
+  error: UNIMPLEMENTED
+  message: Altering the table ci from INTERLEAVE IN to INTERLEAVE IN PARENT ON DELETE CASCADE is not supported. Please migrate the table to INTERLEAVE IN PARENT ON DELETE NO ACTION first, then migrate it to ON DELETE CASCADE.
+expect@spanner:
+  same
+
+case in_to_in_parent_keeps_rows
+insert p cols=id,name:
+  [1, "a"]
+  [2, "b"]
+insert ci cols=id,cid,v:
+  [1, 10, "x"]
+  [1, 11, "y"]
+  [2, 20, "z"]
+ddl:
+  ALTER TABLE ci SET INTERLEAVE IN PARENT p
+read ci cols=id,cid,v:
+  all
+expect:
+  columns: id INT64, cid INT64, v STRING
+  ["1","10","x"]
+  ["1","11","y"]
+  ["2","20","z"]
+expect@spanner:
+  same
+insert ci cols=id,cid,v:
+  [3, 30, "w"]
+expect:
+  error: NOT_FOUND
+  message: Insert failed because key was not found in parent table: Parent Table: p Child Table: ci Key: {Int64(3)}
+expect@spanner:
+  error: NOT_FOUND
+  message: Parent row for row [3,30] in table ci is missing. Row cannot be written.
+delete p:
+  [1]
+expect:
+  error: FAILED_PRECONDITION
+  message: Delete failed because one or more keys exist within the child table: Parent Table: p Child Table: ci Key: {Int64(1)}
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Integrity constraint violation during DELETE/REPLACE. Found child row [1,10] in table ci.
+ddl:
+  ALTER TABLE ci SET ON DELETE CASCADE
+delete p:
+  [1]
+query:
+  SELECT id, cid, v FROM ci ORDER BY id, cid
+expect:
+  columns: id INT64, cid INT64, v STRING
+  ["2","20","z"]
+expect@spanner:
+  same
+
+case in_to_in_parent_orphan_rows
+insert p cols=id,name:
+  [1, "a"]
+insert ci cols=id,cid,v:
+  [1, 10, "x"]
+  [5, 50, "orphan"]
+ddl:
+  ALTER TABLE ci SET INTERLEAVE IN PARENT p
+expect:
+  error: FAILED_PRECONDITION
+  message: Parent-child row existence constraint validation failed for table ci at row key: {Int64(5)}. To migrate this table from INTERLEAVE IN to INTERLEAVE IN PARENT, all its rows must have existing parent rows in the p table.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Parent-child row existence constraint validation failed for table ci at row key: (5,50). To migrate this table from INTERLEAVE IN to INTERLEAVE IN PARENT, all its rows must have existing parent rows in the p table.
+read ci cols=id,cid,v:
+  all
+expect:
+  columns: id INT64, cid INT64, v STRING
+  ["1","10","x"]
+  ["5","50","orphan"]
+expect@spanner:
+  same
+
+case in_to_in_noop
+ddl:
+  ALTER TABLE ci SET INTERLEAVE IN p
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE p (\n  id INT64 NOT NULL,\n  name STRING(MAX),\n) PRIMARY KEY(id)"
+  "CREATE TABLE q (\n  id INT64 NOT NULL,\n) PRIMARY KEY(id)"
+  "CREATE TABLE c (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n  v STRING(MAX),\n) PRIMARY KEY(id, cid),\n  INTERLEAVE IN PARENT p ON DELETE CASCADE"
+  "CREATE TABLE ci (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n  v STRING(MAX),\n) PRIMARY KEY(id, cid),\n  INTERLEAVE IN p"
+  "CREATE TABLE top (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n) PRIMARY KEY(id, cid)"
+  "CREATE TABLE bad (\n  x STRING(MAX) NOT NULL,\n  cid INT64 NOT NULL,\n) PRIMARY KEY(x, cid)"
+  "CREATE TABLE pr (\n  id INT64 NOT NULL,\n  ts TIMESTAMP,\n) PRIMARY KEY(id), ROW DELETION POLICY (OLDER_THAN(ts, INTERVAL 1 DAY))"
+  "CREATE TABLE cr (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n) PRIMARY KEY(id, cid),\n  INTERLEAVE IN pr"
+expect@spanner:
+  statements:
+  "CREATE TABLE bad (\n  x STRING(MAX) NOT NULL,\n  cid INT64 NOT NULL,\n) PRIMARY KEY(x, cid)"
+  "CREATE TABLE p (\n  id INT64 NOT NULL,\n  name STRING(MAX),\n) PRIMARY KEY(id)"
+  "CREATE TABLE c (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n  v STRING(MAX),\n) PRIMARY KEY(id, cid),\n  INTERLEAVE IN PARENT p ON DELETE CASCADE"
+  "CREATE TABLE ci (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n  v STRING(MAX),\n) PRIMARY KEY(id, cid),\n  INTERLEAVE IN p"
+  "CREATE TABLE pr (\n  id INT64 NOT NULL,\n  ts TIMESTAMP,\n) PRIMARY KEY(id), ROW DELETION POLICY (OLDER_THAN(ts, INTERVAL 1 DAY))"
+  "CREATE TABLE cr (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n) PRIMARY KEY(id, cid),\n  INTERLEAVE IN pr"
+  "CREATE TABLE q (\n  id INT64 NOT NULL,\n) PRIMARY KEY(id)"
+  "CREATE TABLE top (\n  id INT64 NOT NULL,\n  cid INT64 NOT NULL,\n) PRIMARY KEY(id, cid)"
+
+case in_with_on_delete
+ddl:
+  ALTER TABLE c SET INTERLEAVE IN p ON DELETE CASCADE
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot SET ON DELETE on an INTERLEAVE IN table c.
+expect@spanner:
+  same
+
+case change_parent
+ddl:
+  ALTER TABLE c SET INTERLEAVE IN PARENT q ON DELETE CASCADE
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change the interleaving table of table c.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot change the interleaving table of table c.
+ddl:
+  ALTER TABLE ci SET INTERLEAVE IN q
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change the interleaving table of table ci.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot change the interleaving table of table ci.
+
+case missing_parent
+ddl:
+  ALTER TABLE c SET INTERLEAVE IN PARENT nosuch
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change the interleaving table of table c.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot change the interleaving table of table c.
+
+case top_level_in_parent
+ddl:
+  ALTER TABLE top SET INTERLEAVE IN PARENT p
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change interleaving behavior of table top.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot change interleaving behavior of table top.
+
+case top_level_in
+ddl:
+  ALTER TABLE top SET INTERLEAVE IN p
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change interleaving behavior of table top.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot change interleaving behavior of table top.
+
+case top_level_bad_key
+ddl:
+  ALTER TABLE bad SET INTERLEAVE IN PARENT p
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change interleaving behavior of table bad.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot change interleaving behavior of table bad.
+
+case parent_itself
+ddl:
+  ALTER TABLE p SET INTERLEAVE IN PARENT p
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change interleaving behavior of table p.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot change interleaving behavior of table p.
+
+case row_deletion_policy_on_parent
+ddl:
+  ALTER TABLE cr SET INTERLEAVE IN PARENT pr
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot create or alter table cr with ON DELETE NO ACTION because there is a row deletion policy on ancestor table pr.
+expect@spanner:
+  same
+ddl:
+  ALTER TABLE cr SET INTERLEAVE IN PARENT pr ON DELETE NO ACTION
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot create or alter table cr with ON DELETE NO ACTION because there is a row deletion policy on ancestor table pr.
+expect@spanner:
+  same
+
+case create_under_row_deletion_policy
+ddl:
+  CREATE TABLE cr2 (id INT64 NOT NULL, cid INT64 NOT NULL) PRIMARY KEY (id, cid), INTERLEAVE IN PARENT pr
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot create or alter table cr2 with ON DELETE NO ACTION because there is a row deletion policy on ancestor table pr.
+expect@spanner:
+  same

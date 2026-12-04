@@ -621,6 +621,9 @@ pub enum DataCheck {
     ForeignKey { table: String, name: String },
     /// Existing rows must satisfy the new check constraint on `table`.
     Check { table: String, name: String },
+    /// Every row of `table`, moving from INTERLEAVE IN to INTERLEAVE IN PARENT, must have its
+    /// parent row.
+    ParentRows { table: String },
 }
 
 impl Schema {
@@ -1021,6 +1024,25 @@ impl Schema {
         }
     }
 
+    /// A table interleaved IN PARENT `parent` with ON DELETE NO ACTION can't have an ancestor
+    /// with a row deletion policy, up to the first INTERLEAVE IN table.
+    fn no_action_under_ttl(&self, tname: &str, parent: &str) -> R<()> {
+        let mut next = self.table_exact(parent);
+        while let Some(a) = next {
+            if a.row_deletion_policy.is_some() {
+                return Err(inv(format!(
+                    "Cannot create or alter table {tname} with ON DELETE NO ACTION because there is a row deletion policy on ancestor table {}.",
+                    a.name
+                )));
+            }
+            next = match &a.interleave {
+                Some(il) if il.in_parent => self.table_exact(&il.parent),
+                _ => None,
+            };
+        }
+        Ok(())
+    }
+
     fn validate_interleave(&self, t: &Table) -> R<()> {
         let Some(il) = &t.interleave else {
             return Ok(());
@@ -1182,6 +1204,13 @@ impl Schema {
             )));
         }
         self.validate_interleave(&t)?;
+        if let Some(il) = t
+            .interleave
+            .as_ref()
+            .filter(|il| il.in_parent && il.on_delete == OnDelete::NoAction)
+        {
+            self.no_action_under_ttl(&t.name, &il.parent)?;
+        }
         let mut names: Vec<String> = Vec::new();
         for i in 0..t.foreign_keys.len() {
             if t.foreign_keys[i].generated_name {
@@ -1961,6 +1990,39 @@ impl Schema {
                     il.on_delete = on_delete.clone();
                     il.on_delete_explicit = *explicit;
                 }
+            }
+            AlterTable::SetInterleave(il) => {
+                // Cloud Spanner answers FAILED_PRECONDITION where the emulator says
+                // INVALID_ARGUMENT.
+                let err = |m: String| if compat { inv(m) } else { pre(m) };
+                let Some(cur) = &t.interleave else {
+                    return Err(err(format!(
+                        "Cannot change interleaving behavior of table {tname}."
+                    )));
+                };
+                if !cur.parent.eq_ignore_ascii_case(&il.parent) {
+                    return Err(err(format!(
+                        "Cannot change the interleaving table of table {tname}."
+                    )));
+                }
+                if !il.in_parent && il.on_delete_explicit {
+                    return Err(inv(format!(
+                        "Cannot SET ON DELETE on an INTERLEAVE IN table {tname}."
+                    )));
+                }
+                if il.in_parent && il.on_delete == OnDelete::NoAction {
+                    self.no_action_under_ttl(&tname, &cur.parent)?;
+                }
+                if !cur.in_parent && il.in_parent && il.on_delete == OnDelete::Cascade {
+                    return Err(DdlError::Unimplemented(format!(
+                        "Altering the table {tname} from INTERLEAVE IN to INTERLEAVE IN PARENT ON DELETE CASCADE is not supported. Please migrate the table to INTERLEAVE IN PARENT ON DELETE NO ACTION first, then migrate it to ON DELETE CASCADE."
+                    )));
+                }
+                let parent = cur.parent.clone();
+                self.table_mut(&k)?.interleave = Some(Interleave {
+                    parent,
+                    ..il.clone()
+                });
             }
             AlterTable::AddRowDeletionPolicy(r) => {
                 if let Some(old) = &t.row_deletion_policy {
@@ -3494,6 +3556,13 @@ impl Schema {
                         table: t.name.clone(),
                         name: c.name.clone(),
                     }),
+                    AlterTable::SetInterleave(il)
+                        if il.in_parent && t.interleave.as_ref().is_some_and(|c| !c.in_parent) =>
+                    {
+                        out.push(DataCheck::ParentRows {
+                            table: t.name.clone(),
+                        })
+                    }
                     _ => {}
                 }
             }

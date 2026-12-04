@@ -135,6 +135,10 @@ pub fn analysis_error(
                 Type::Array(e) => matches!(**e, Type::Float64),
                 _ => false,
             };
+            let array = matches!(types.first(), Some(Type::Array(_)));
+            if array || types.first().is_some_and(float) {
+                return number_shape_error(&options(6)?, array);
+            }
             if types.iter().any(float) {
                 return None;
             }
@@ -164,6 +168,45 @@ pub fn analysis_error(
         }
         _ => None,
     }
+}
+
+/// Cloud Spanner's analysis errors for TOKENIZE_NUMBER over an array or a FLOAT64 value, whose
+/// literal options are `a` (`a[0]` stands for the value): an array indexes for range search only
+/// with `comparison_type => 'equality'`; a FLOAT64 under `auto` or `floatingpoint` is tokenized
+/// as IEEE_FP, which takes none of min, max, granularity and tree_base; under `logtree` or
+/// `prefixtree` it needs a granularity (`search_functions.case`). A comparison type other than
+/// `all` or an unknown algorithm is rejected first, when the function runs.
+fn number_shape_error(a: &[Value], array: bool) -> Option<Error> {
+    if tokens::str_arg(a, 1).is_some_and(|c| !c.eq_ignore_ascii_case("all")) {
+        return None;
+    }
+    let algorithm = tokens::str_arg(a, 2).unwrap_or("auto");
+    let is = |x: &str| algorithm.eq_ignore_ascii_case(x);
+    if !["auto", "logtree", "prefixtree", "floatingpoint"]
+        .iter()
+        .any(|x| is(x))
+    {
+        return None;
+    }
+    if array {
+        return Some(Error::invalid_argument(
+            "Range indexing is not supported for number arrays. Set comparison_type=>'equality' to index this array for equality search.",
+        ));
+    }
+    if is("auto") || is("floatingpoint") {
+        let names = [(3, "min"), (4, "max"), (5, "granularity"), (6, "base")];
+        let (_, name) = names
+            .into_iter()
+            .find(|&(i, _)| tokens::arg(a, i).is_some())?;
+        return Some(Error::invalid_argument(format!(
+            "{name} is not allowed for algorithm IEEE_FP"
+        )));
+    }
+    tokens::arg(a, 5).is_none().then(|| {
+        Error::invalid_argument(
+            "when indexing DOUBLE with logtree or prefixtree algorithm, you must set the 'granularity' argument to a non-null value.",
+        )
+    })
 }
 
 pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
@@ -273,7 +316,62 @@ mod tests {
             Type::Int64,
             Type::Int64,
         ];
-        assert!(analysis_error("tokenize_number", &bounds, &floats).is_none());
+        let float = |args: &[Option<Value>]| {
+            analysis_error("tokenize_number", args, &floats[..args.len()]).map(|e| e.message)
+        };
+        assert_eq!(
+            float(&bounds).as_deref(),
+            Some("min is not allowed for algorithm IEEE_FP")
+        );
+        let tree_base = [
+            none.clone(),
+            null.clone(),
+            s("FloatingPoint"),
+            null.clone(),
+            null.clone(),
+            null.clone(),
+            int(4),
+        ];
+        let floats = vec![Type::Float64; 7];
+        assert_eq!(
+            analysis_error("tokenize_number", &tree_base, &floats)
+                .map(|e| e.message)
+                .as_deref(),
+            Some("base is not allowed for algorithm IEEE_FP")
+        );
+        assert_eq!(
+            float(&[none.clone(), null.clone(), s("logtree"), int(0), int(9)]).as_deref(),
+            Some(
+                "when indexing DOUBLE with logtree or prefixtree algorithm, you must set the 'granularity' argument to a non-null value."
+            )
+        );
+        // Equality mode and unknown algorithms are rejected when the function runs.
+        assert_eq!(
+            float(&[none.clone(), s("equality"), null.clone(), int(0)]),
+            None
+        );
+        assert_eq!(
+            float(&[none.clone(), null.clone(), s("magic"), int(0)]),
+            None
+        );
+        assert_eq!(
+            float(&[none.clone(), null.clone(), null.clone(), null.clone()]),
+            None
+        );
+        let arrays = [Type::Array(Box::new(Type::Int64))];
+        assert!(
+            analysis_error("tokenize_number", &[none.clone()], &arrays)
+                .is_some_and(|e| e.message.starts_with("Range indexing is not supported"))
+        );
+        assert_eq!(
+            analysis_error(
+                "tokenize_number",
+                &[none.clone(), s("equality")],
+                &[arrays[0].clone(), Type::String(None)]
+            )
+            .map(|e| e.message),
+            None
+        );
 
         let ngrams = |max, min| {
             analysis_error("tokenize_ngrams", &[None, int(max), int(min)], &ints[..3])

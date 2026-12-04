@@ -621,6 +621,173 @@ expect@spanner:
   error: INVALID_ARGUMENT
   message: min is not allowed for algorithm IEEE_FP
 
+case tokenize_number_float_min
+query:
+  SELECT TOKENIZE_NUMBER(1.5, min => 0.0) IS NULL AS a
+expect:
+  columns: a BOOL
+  [false]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: min is not allowed for algorithm IEEE_FP
+
+case tokenize_number_float_max
+query:
+  SELECT TOKENIZE_NUMBER(1.5, max => 1.0) IS NULL AS a
+expect:
+  columns: a BOOL
+  [false]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: max is not allowed for algorithm IEEE_FP
+
+case tokenize_number_float_granularity_only
+query:
+  SELECT TOKENIZE_NUMBER(1.5, granularity => 1.0) IS NULL AS a
+expect:
+  columns: a BOOL
+  [false]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: granularity is not allowed for algorithm IEEE_FP
+
+case tokenize_number_float_tree_base
+query:
+  SELECT TOKENIZE_NUMBER(1.5, tree_base => 4) IS NULL AS a
+expect:
+  columns: a BOOL
+  [false]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: base is not allowed for algorithm IEEE_FP
+
+case tokenize_number_float_auto_min
+query:
+  SELECT TOKENIZE_NUMBER(1.5, algorithm => 'AUTO', min => 0.0, max => 10.0) IS NULL AS a
+expect:
+  columns: a BOOL
+  [false]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: min is not allowed for algorithm IEEE_FP
+
+case tokenize_number_float_logtree_min
+query:
+  SELECT TOKENIZE_NUMBER(1.5, algorithm => 'logtree', min => 0.0, max => 10.0) IS NULL AS a
+expect:
+  columns: a BOOL
+  [false]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: when indexing DOUBLE with logtree or prefixtree algorithm, you must set the 'granularity' argument to a non-null value.
+
+case tokenize_number_float_floatingpoint_min
+query:
+  SELECT TOKENIZE_NUMBER(1.5, algorithm => 'floatingpoint', min => 0.0) IS NULL AS a
+expect:
+  columns: a BOOL
+  [false]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: min is not allowed for algorithm IEEE_FP
+
+case tokenize_number_float_array_min
+query:
+  SELECT TOKENIZE_NUMBER([1.5, 2.5], min => 0.0, max => 10.0) IS NULL AS a
+expect:
+  columns: a BOOL
+  [false]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Range indexing is not supported for number arrays. Set comparison_type=>'equality' to index this array for equality search.
+
+case tokenize_number_float_null_min
+query:
+  SELECT TOKENIZE_NUMBER(1.5, min => CAST(NULL AS FLOAT64)) IS NULL AS a
+expect:
+  columns: a BOOL
+  [false]
+expect@spanner:
+  same
+
+case tokenize_number_float_equality_min
+query:
+  SELECT TOKENIZE_NUMBER(1.5, comparison_type => 'equality', min => 0.0) IS NULL AS a
+expect:
+  columns: a BOOL
+  [false]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: min, max, granularity, tree_base, precision, and algorithm arguments are not allowed in equality comparison mode (because they would not affect the generated tokenlist).
+
+case tokenize_number_float_column_min
+query:
+  SELECT TOKENIZE_NUMBER(Ratio, min => 0.0, max => 10.0) IS NULL AS a FROM Docs WHERE Id < 0
+expect:
+  columns: a BOOL
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: min is not allowed for algorithm IEEE_FP
+
+case tokenize_number_float_nonliteral_min
+query:
+  SELECT TOKENIZE_NUMBER(1.5, min => m, max => 10.0) IS NULL AS a FROM (SELECT 0.0 AS m)
+expect:
+  error: INVALID_ARGUMENT
+  message: Argument 'min' to SPANNER:TOKENIZE_NUMBER must be a literal or query parameter [at 1:29]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Argument \'min\' to SPANNER:TOKENIZE_NUMBER must be a literal or query parameter [at 1:29]
+
+case tokenize_number_float_bad_algorithm_min
+query:
+  SELECT TOKENIZE_NUMBER(1.5, algorithm => 'magic', min => 0.0) IS NULL AS a
+expect:
+  error: INVALID_ARGUMENT
+  message: TOKENIZE_NUMBER: Algorithm is not supported: 'magic'; supported algorithms are: 'auto', 'logtree', 'prefixtree', 'floatingpoint' (floatingpoint is supported only for floating point types)
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: unsupported algorithm 'magic'; supported algorithms are 'auto', 'logtree', 'prefixtree', or 'floatingpoint' (floatingpoint is supported only for floating point types)
+
+case tokenize_number_float_array_plain
+query:
+  SELECT TOKENIZE_NUMBER([1.5, 2.5]) IS NULL AS a
+expect:
+  columns: a BOOL
+  [false]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Range indexing is not supported for number arrays. Set comparison_type=>'equality' to index this array for equality search.
+
+case tokenize_number_int_array_plain
+query:
+  SELECT TOKENIZE_NUMBER([1, 2]) IS NULL AS a
+expect:
+  columns: a BOOL
+  [false]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Range indexing is not supported for number arrays. Set comparison_type=>'equality' to index this array for equality search.
+
+case tokenize_number_int_array_min
+query:
+  SELECT TOKENIZE_NUMBER([1, 2], min => 0, max => 10) IS NULL AS a
+expect:
+  columns: a BOOL
+  [false]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Range indexing is not supported for number arrays. Set comparison_type=>'equality' to index this array for equality search.
+
+case tokenize_number_float_array_column
+query:
+  SELECT TOKENIZE_NUMBER([Ratio], min => 0.0, max => 10.0) IS NULL AS a FROM Docs WHERE Id < 0
+expect:
+  columns: a BOOL
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Range indexing is not supported for number arrays. Set comparison_type=>'equality' to index this array for equality search.
+
 case tokenize_number_fp_on_int
 query:
   SELECT TOKENIZE_NUMBER(5, algorithm => 'floatingpoint') IS NULL AS a

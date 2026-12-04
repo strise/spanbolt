@@ -73,6 +73,56 @@ pub fn array_elements(s: &str) -> Result<Vec<String>, NotAnArray> {
     }
 }
 
+/// PostgreSQL's `jsonb_get_element` (`utils/adt/jsonfuncs.c`), behind `#>` / `jsonb_extract_path`
+/// (`as_text` false: the element's normalised text) and `#>>` / `jsonb_extract_path_text` (`as_text`
+/// true: a string element unquoted, a JSON null as SQL NULL). Each step is an object key, or in an
+/// array an index as `strtol` reads it (leading whitespace and a sign allowed, nothing after it,
+/// within `int`), negative counting from the end. A missing key or element, a step into a scalar
+/// or a bad index is NULL (`None`); an empty path is the whole document. Cloud Spanner answers
+/// the same (`conformance/cases/pg/jsonb_path.case`).
+pub fn extract_path(doc: &str, path: &[&str], as_text: bool) -> Option<String> {
+    let root = parse(doc).ok()?;
+    let mut node = &root;
+    for step in path {
+        node = match node {
+            Node::Object(members) => members.get(&Key((*step).to_owned()))?,
+            Node::Array(items) => {
+                let i = array_index(step)?;
+                let len = i64::try_from(items.len()).ok()?;
+                let i = if i < 0 { len + i } else { i };
+                items.get(usize::try_from(i).ok()?)?
+            }
+            _ => return None,
+        };
+    }
+    match node {
+        Node::String(s) if as_text => Some(s.clone()),
+        Node::Null if as_text => None,
+        n => Some(n.text()),
+    }
+}
+
+/// An array index as PostgreSQL's `strtoint` reads it, or `None` where `jsonb_get_element` gives
+/// up: no digits, anything after them, beyond `int`, or `INT_MIN` (which it can't negate).
+fn array_index(step: &str) -> Option<i64> {
+    let s = step.trim_start_matches([' ', '\t', '\n', '\u{b}', '\u{c}', '\r']);
+    let (negative, digits) = match s.as_bytes().first() {
+        Some(b'-') => (true, &s[1..]),
+        Some(b'+') => (false, &s[1..]),
+        _ => (false, s),
+    };
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let magnitude: i64 = digits
+        .trim_start_matches('0')
+        .parse()
+        .ok()
+        .or_else(|| digits.bytes().all(|b| b == b'0').then_some(0))?;
+    let i = if negative { -magnitude } else { magnitude };
+    (i > i64::from(i32::MIN) && i <= i64::from(i32::MAX)).then_some(i)
+}
+
 /// PostgreSQL's `jsonb || jsonb`: two objects merge, the right one's value winning a shared key;
 /// anything else is the elements of both, left first, an object or a scalar counting as a
 /// one-element array.
@@ -534,6 +584,68 @@ impl Parser<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Recorded from production (`conformance/cases/pg/jsonb_path.case`).
+    #[test]
+    fn extracts_paths() {
+        let obj = r#"{"a": {"b": [10, {"c": "x"}, null]}, "n": null, "s": "str", "num": 1.50, "arr": [1, [2, 3]], "1": "one", "": "empty"}"#;
+        let arr = r#"[1, [2, 3], {"k": "v"}]"#;
+        let get = |doc: &str, path: &str, text: bool| {
+            let steps: Vec<&str> = if path.is_empty() {
+                vec![]
+            } else {
+                path.split(',').collect()
+            };
+            extract_path(doc, &steps, text)
+        };
+        for (doc, path, text, want) in [
+            (obj, "a,b,1", false, Some(r#"{"c": "x"}"#)),
+            (obj, "a,b,1,c", true, Some("x")),
+            (obj, "a,b", false, Some(r#"[10, {"c": "x"}, null]"#)),
+            (arr, "1,0", false, Some("2")),
+            (arr, "2,k", true, Some("v")),
+            (arr, "-1", false, Some(r#"{"k": "v"}"#)),
+            (arr, "-3", false, Some("1")),
+            (arr, "-4", false, None),
+            (arr, "1,-1", true, Some("3")),
+            (arr, " 1", false, Some("[2, 3]")),
+            (arr, "+1", false, Some("[2, 3]")),
+            (arr, "1 ", false, None),
+            (arr, "01", false, Some("[2, 3]")),
+            (arr, "1.0", false, None),
+            (arr, "0x1", false, None),
+            (arr, "3", false, None),
+            (arr, "2147483647", false, None),
+            (arr, "2147483648", false, None),
+            (arr, "-2147483648", false, None),
+            (obj, "1", false, Some(r#""one""#)),
+            (obj, "a,b,x", false, None),
+            (obj, "s,x", false, None),
+            (obj, "a,b,0,x", false, None),
+            (obj, "n,x", false, None),
+            (obj, "n", true, None),
+            (obj, "n", false, Some("null")),
+            (obj, "num", true, Some("1.50")),
+            (obj, "arr", true, Some("[1, [2, 3]]")),
+            (obj, "arr,0", true, Some("1")),
+            (r#""scalar""#, "", true, Some("scalar")),
+            (r#""scalar""#, "", false, Some(r#""scalar""#)),
+            ("null", "", true, None),
+            ("null", "", false, Some("null")),
+            ("7", "0", false, None),
+            ("[]", "-1", false, None),
+        ] {
+            assert_eq!(
+                get(doc, path, text).as_deref(),
+                want,
+                "{doc} path {path:?} text {text}"
+            );
+        }
+        assert_eq!(extract_path(obj, &[""], true).as_deref(), Some("empty"));
+        let whole = normalize(obj).ok();
+        assert_eq!(extract_path(obj, &[], true), whole);
+        assert_eq!(extract_path(obj, &[], false), whole);
+    }
 
     /// Recorded from production (`conformance/cases/pg/function_fidelity.case`).
     #[test]

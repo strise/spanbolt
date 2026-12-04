@@ -89,6 +89,54 @@ fn pg_extended_types_translate() {
         .expect("parameters of extended types");
 }
 
+/// Cloud Spanner's `#>` / `#>>` and WITH ORDINALITY on a function in FROM, only with the
+/// production marker; the emulator refuses both.
+#[test]
+fn jsonb_path_and_ordinality_only_in_production() {
+    let statements = [
+        (
+            "SELECT doc #> '{a,b}', doc #>> '{a}' FROM prices",
+            "Postgres function jsonb_extract_path(jsonb, text[]) is not supported",
+        ),
+        (
+            "SELECT e, n FROM jsonb_array_elements('[1, 2]') WITH ORDINALITY AS x(e, n)",
+            "Column reference is unsupported in this context",
+        ),
+        (
+            "SELECT p.id, n FROM prices p, jsonb_array_elements(p.doc) WITH ORDINALITY AS x(e, n)",
+            "Column reference is unsupported in this context",
+        ),
+        (
+            r#"SELECT k, n FROM jsonb_object_keys('{"a": 1}') WITH ORDINALITY AS x(k, n)"#,
+            "Column reference is unsupported in this context",
+        ),
+    ];
+    let mut doc: serde_json::Value = serde_json::from_str(CATALOG).unwrap();
+    doc["extra_features"] = serde_json::json!(["SPANBOLT_PRODUCTION"]);
+    let production = Catalog::new(&doc.to_string()).expect("catalog");
+    let emulator = catalog();
+    for (sql, refused) in statements {
+        production
+            .analyze_pg(sql, "")
+            .unwrap_or_else(|e| panic!("{sql}: {e}"));
+        let err = emulator.analyze_pg(sql, "").unwrap_err();
+        assert_eq!(err.message, refused, "{sql}");
+    }
+}
+
+/// Casts to the extended types in a PostgreSQL schema expression's GoogleSQL analysis (a DEFAULT
+/// of `'{"a":1}'::jsonb`), found through the catalog's PostgreSQL function catalog.
+#[test]
+fn casts_to_extended_types_in_googlesql_analysis() {
+    let catalog = Catalog::new(r#"{"extra_features":["SPANBOLT_POSTGRESQL"]}"#).expect("catalog");
+    catalog
+        .analyze(
+            r#"SELECT CAST('{"a": 1}' AS PG.JSONB), CAST('1.5' AS PG.NUMERIC)"#,
+            "{}",
+        )
+        .expect("casts to PG.JSONB and PG.NUMERIC");
+}
+
 #[test]
 fn ddl_translates_to_the_emulators_proto() {
     let statement = pg::translate_ddl(

@@ -804,8 +804,9 @@ fn alter_table(schema: &Schema, a: &pb::AlterTable) -> Result<AlterTable> {
     })
 }
 
-/// The shim catalog JSON of `tables` (column names, GoogleSQL types, primary keys).
-fn catalog(tables: &[&Table]) -> Result<googlesql_sys::Catalog> {
+/// The shim catalog JSON of `tables` (column names, GoogleSQL types, primary keys); in
+/// `production` the translator takes Cloud Spanner's mappings (`#>>` in a generated column).
+fn catalog(tables: &[&Table], production: bool) -> Result<googlesql_sys::Catalog> {
     let tables: Vec<serde_json::Value> = tables
         .iter()
         .map(|t| {
@@ -828,7 +829,12 @@ fn catalog(tables: &[&Table]) -> Result<googlesql_sys::Catalog> {
             serde_json::json!({"name": t.name, "columns": columns, "primary_key": pk})
         })
         .collect();
-    let json = serde_json::json!({ "tables": tables }).to_string();
+    let features: &[&str] = if production {
+        &["SPANBOLT_PRODUCTION"]
+    } else {
+        &[]
+    };
+    let json = serde_json::json!({ "tables": tables, "extra_features": features }).to_string();
     googlesql_sys::Catalog::new(&json).map_err(|e| {
         Error::internal(format!(
             "cannot build the catalog for PostgreSQL expressions: {e}"
@@ -850,7 +856,7 @@ fn translate_table(t: &mut Table, production: bool) -> Result<()> {
     if !pending {
         return Ok(());
     }
-    let cat = catalog(&[t])?;
+    let cat = catalog(&[t], production)?;
     let name = t.name.clone();
     let translate = |text: &str| cat.pg_translate_expression(&name, text).map_err(map_error);
     for c in &mut t.columns {
@@ -968,17 +974,19 @@ fn translate_expressions(schema: &Schema, stmt: &mut Statement, production: bool
                 return Ok(());
             }
             let tables: Vec<&Table> = schema.tables.values().collect();
-            let tr = catalog(&tables)?.pg_translate_view(&text).map_err(|e| {
-                let msg = if production {
-                    production_message(e.message)
-                } else {
-                    e.message
-                };
-                Error::invalid_argument(format!(
-                    "Error analyzing the definition of view `{}`: {msg}",
-                    view.name
-                ))
-            })?;
+            let tr = catalog(&tables, production)?
+                .pg_translate_view(&text)
+                .map_err(|e| {
+                    let msg = if production {
+                        production_message(e.message)
+                    } else {
+                        e.message
+                    };
+                    Error::invalid_argument(format!(
+                        "Error analyzing the definition of view `{}`: {msg}",
+                        view.name
+                    ))
+                })?;
             // The emulator analyses a view as a read-only query, where nextval is not allowed.
             if !production
                 && crate::seq_calls::as_null_ints(&tr.googlesql, true)

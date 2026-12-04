@@ -275,6 +275,109 @@ fn table_sql_ordered(t: &Table, fks: &[&ForeignKey], production: bool, emulator:
     s
 }
 
+/// The order production's GetDatabaseDdl lists a queue's options in.
+const QUEUE_OPTION_ORDER: &[&str] = &[
+    "disable_send",
+    "disable_delivery",
+    "receive_mode",
+    "per_placement_tvf",
+    "pubsub_topic",
+];
+
+/// `CREATE QUEUE` without its DeliverTime column. With `production`, as production's
+/// GetDatabaseDdl prints it: the options in a fixed order, one per line; else as the emulator
+/// does, in the order they were set.
+pub(crate) fn queue_sql(t: &Table, production: bool) -> String {
+    let mut s = format!("CREATE QUEUE {} (\n", quote_path(&t.name));
+    for c in t.ddl_columns() {
+        s.push_str(&format!("  {},\n", column_sql_in(c, production, false)));
+    }
+    s.push_str(&format!(") PRIMARY KEY({})", key_sql(&t.primary_key)));
+    if let Some(il) = &t.interleave {
+        s.push_str(",\n  INTERLEAVE IN ");
+        if il.in_parent {
+            s.push_str(&format!(
+                "PARENT {} {}",
+                quote_path(&il.parent),
+                on_delete_sql(&il.on_delete)
+            ));
+        } else {
+            s.push_str(&quote_path(&il.parent));
+        }
+    }
+    if let Some(r) = &t.row_deletion_policy {
+        s.push_str(", ");
+        s.push_str(&rdp_sql(r));
+    }
+    let mut opts: Vec<&(String, String)> = t
+        .queue
+        .iter()
+        .flatten()
+        .filter(|(_, v)| v != "NULL")
+        .collect();
+    if opts.is_empty() {
+        return s;
+    }
+    if production {
+        opts.sort_by_key(|(k, _)| {
+            QUEUE_OPTION_ORDER
+                .iter()
+                .position(|o| o.eq_ignore_ascii_case(k))
+                .unwrap_or(usize::MAX)
+        });
+        let body: Vec<String> = opts.iter().map(|(k, v)| format!("  {k} = {v}")).collect();
+        s.push_str(&format!(", OPTIONS (\n{}\n)", body.join(",\n")));
+    } else {
+        let body: Vec<String> = opts.iter().map(|(k, v)| format!("{k} = {v}")).collect();
+        s.push_str(&format!(", OPTIONS ( {} )", body.join(", ")));
+    }
+    s
+}
+
+/// `CREATE PLACEMENT`. With `production`, as production's GetDatabaseDdl prints it: the options
+/// one per line, `instance_partition` first, NULLs left out; else as the emulator does, the
+/// option list as last written, NULLs included.
+pub(crate) fn placement_sql(p: &Placement, production: bool) -> String {
+    let mut s = format!("CREATE PLACEMENT {}", quote_ident(&p.name));
+    if production {
+        let mut opts: Vec<&(String, String)> =
+            p.options.iter().filter(|(_, v)| v != "NULL").collect();
+        opts.sort_by_key(|(k, _)| !k.eq_ignore_ascii_case("instance_partition"));
+        if !opts.is_empty() {
+            let body: Vec<String> = opts.iter().map(|(k, v)| format!("  {k} = {v}")).collect();
+            s.push_str(&format!(" OPTIONS (\n{}\n)", body.join(",\n")));
+        }
+    } else if !p.options.is_empty() {
+        s.push_str(&format!(" OPTIONS ( {} )", options_inline(&p.options)));
+    }
+    s
+}
+
+/// A placement as snapshots store it: statements that parse with production's grammar and give
+/// back the same placement under `--emulator-compat`. An option list an `ALTER PLACEMENT` left
+/// without `instance_partition` (which `CREATE PLACEMENT` needs) is restored by an ALTER.
+fn placement_snapshot_sql(p: &Placement) -> Vec<String> {
+    let has_partition = p
+        .options
+        .iter()
+        .any(|(k, _)| k.eq_ignore_ascii_case("instance_partition"));
+    if has_partition {
+        return vec![placement_sql(p, false)];
+    }
+    let mut out = vec![format!(
+        "CREATE PLACEMENT {} OPTIONS ( instance_partition = 'default' )",
+        quote_ident(&p.name)
+    )];
+    if !p.options.is_empty() {
+        out.push(format!(
+            "ALTER PLACEMENT {} SET OPTIONS ( {} )",
+            quote_ident(&p.name),
+            options_inline(&p.options)
+        ));
+    }
+    out
+}
+
 pub(crate) fn index_sql(i: &Index) -> String {
     let mut s = String::from("CREATE ");
     if i.unique {
@@ -475,6 +578,12 @@ impl Schema {
     /// streams and CHECK constraints in production's form, else in creation order and the
     /// emulator's form.
     fn objects_ddl(&self, out: &mut Vec<String>, access: bool, production: bool) {
+        if production {
+            // Production lists placements first, by name.
+            let mut placements: Vec<&Placement> = self.placements.iter().collect();
+            placements.sort_by(|a, b| a.name.cmp(&b.name));
+            out.extend(placements.into_iter().map(|p| placement_sql(p, true)));
+        }
         if let Some(bundle) = &self.proto_bundle {
             out.push(proto_bundle_sql(bundle));
         }
@@ -509,6 +618,16 @@ impl Schema {
                 }
             }
         }
+        if !production {
+            // The emulator lists placements after the schemas, in creation order.
+            for p in &self.placements {
+                if access {
+                    out.extend(placement_snapshot_sql(p));
+                } else {
+                    out.push(placement_sql(p, false));
+                }
+            }
+        }
         for key in ordered(ObjectKind::Sequence) {
             if let Some(seq) = self.sequences.get(key) {
                 out.push(sequence_sql_ordered(seq, production));
@@ -517,11 +636,18 @@ impl Schema {
         if production {
             self.tables_ddl_production(out, access);
         } else {
-            for key in ordered(ObjectKind::Table) {
-                if let Some(t) = self.tables.get(key) {
+            // Tables, then queues, each in creation order.
+            let keys = ordered(ObjectKind::Table);
+            for key in &keys {
+                if let Some(t) = self.tables.get(*key).filter(|t| !t.is_queue()) {
                     let fks: Vec<&ForeignKey> = t.foreign_keys.iter().collect();
                     out.push(table_sql_ordered(t, &fks, false, !access));
                     self.table_tail_ddl(t, out, access, false);
+                }
+            }
+            for key in &keys {
+                if let Some(t) = self.tables.get(*key).filter(|t| t.is_queue()) {
+                    out.push(queue_sql(t, false));
                 }
             }
         }
@@ -675,8 +801,9 @@ impl Schema {
     /// keys to tables listed before it (or to itself) stay in its `CREATE TABLE`, by name; the
     /// others become `ALTER TABLE ... ADD` right after the referenced table's `CREATE TABLE`, by
     /// constraint name (`conformance/cases/ddl/object_order.case`).
-    /// The tables in production's GetDatabaseDdl order: top-level tables by name, each followed
-    /// by its interleaved children (depth first, by name).
+    /// The tables in production's GetDatabaseDdl order: top-level tables by name, then top-level
+    /// queues by name, each followed by its interleaved children (tables and queues, depth first,
+    /// by name).
     pub fn production_table_order(&self) -> Vec<&Table> {
         let mut children: std::collections::HashMap<String, Vec<&Table>> =
             std::collections::HashMap::new();
@@ -690,7 +817,7 @@ impl Schema {
                 _ => roots.push(t),
             }
         }
-        roots.sort_by(|a, b| a.name.cmp(&b.name));
+        roots.sort_by(|a, b| (a.is_queue(), &a.name).cmp(&(b.is_queue(), &b.name)));
         for c in children.values_mut() {
             c.sort_by(|a, b| a.name.cmp(&b.name));
         }
@@ -711,6 +838,10 @@ impl Schema {
         let mut deferred: std::collections::HashMap<String, Vec<(&Table, &ForeignKey)>> =
             std::collections::HashMap::new();
         for t in self.production_table_order() {
+            if t.is_queue() {
+                out.push(queue_sql(t, true));
+                continue;
+            }
             let lower = t.name.to_ascii_lowercase();
             printed.insert(lower.clone());
             let mut inline = Vec::new();
@@ -1143,6 +1274,70 @@ pub fn print_statement(stmt: &Statement) -> String {
             crate::parser::quote_ident(name),
             options_paren(options)
         ),
+        Statement::CreateQueue {
+            table,
+            if_not_exists: ine,
+        } => {
+            let s = queue_sql(table, false);
+            if *ine {
+                s.replacen("CREATE QUEUE ", "CREATE QUEUE IF NOT EXISTS ", 1)
+            } else {
+                s
+            }
+        }
+        Statement::AlterQueue { name, action } => {
+            let body = match action {
+                AlterQueue::SetOptions(o) => format!("SET {}", options_paren(o)),
+                AlterQueue::SetOnDelete { on_delete, .. } => {
+                    format!("SET {}", on_delete_sql(on_delete))
+                }
+                AlterQueue::SetInterleave(il) if il.in_parent && il.on_delete_explicit => format!(
+                    "SET INTERLEAVE IN PARENT {} {}",
+                    quote_path(&il.parent),
+                    on_delete_sql(&il.on_delete)
+                ),
+                AlterQueue::SetInterleave(il) if il.in_parent => {
+                    format!("SET INTERLEAVE IN PARENT {}", quote_path(&il.parent))
+                }
+                AlterQueue::SetInterleave(il) => {
+                    format!("SET INTERLEAVE IN {}", quote_path(&il.parent))
+                }
+                AlterQueue::AddRowDeletionPolicy(r) => format!("ADD {}", rdp_sql(r)),
+                AlterQueue::ReplaceRowDeletionPolicy(r) => format!("REPLACE {}", rdp_sql(r)),
+                AlterQueue::DropRowDeletionPolicy => "DROP ROW DELETION POLICY".to_string(),
+            };
+            format!("ALTER QUEUE {} {body}", quote_path(name))
+        }
+        Statement::DropQueue {
+            name,
+            if_exists: ie,
+        } => format!("DROP QUEUE {}{}", if_exists(*ie), quote_path(name)),
+        Statement::CreatePlacement {
+            placement,
+            if_not_exists: ine,
+        } => {
+            let s = placement_sql(placement, false);
+            if *ine {
+                s.replacen("CREATE PLACEMENT ", "CREATE PLACEMENT IF NOT EXISTS ", 1)
+            } else {
+                s
+            }
+        }
+        Statement::AlterPlacement {
+            name,
+            options,
+            if_exists: ie,
+        } => {
+            let mut s = format!("ALTER PLACEMENT {}{}", if_exists(*ie), quote_path(name));
+            if !options.is_empty() {
+                s.push_str(&format!(" SET {}", options_paren(options)));
+            }
+            s
+        }
+        Statement::DropPlacement {
+            name,
+            if_exists: ie,
+        } => format!("DROP PLACEMENT {}{}", if_exists(*ie), quote_path(name)),
         Statement::Opaque { object, drop } => {
             if *drop {
                 format!(

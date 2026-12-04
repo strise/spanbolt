@@ -75,9 +75,12 @@ impl DdlFailure {
 /// Nothing is applied on failure.
 /// `now` is `CURRENT_TIMESTAMP()` for the DEFAULT values backfilled into existing rows.
 /// `descriptors` is the request's `proto_descriptors`, for its proto bundle statements. Backfilled
-/// DEFAULTs and identity columns draw sequence values from `draws`.
+/// DEFAULTs and identity columns draw sequence values from `draws`. `database` is the database's
+/// name (`projects/p/instances/i/databases/d`), whose instance some of Cloud Spanner's errors
+/// name.
 pub fn apply_ddl(
     state: &DbState,
+    database: &str,
     statements: &[String],
     descriptors: &Arc<Vec<u8>>,
     now: Timestamp,
@@ -85,15 +88,22 @@ pub fn apply_ddl(
 ) -> Result<DbState, DdlFailure> {
     let has_rows = state.row_count() > 0;
     let mut schema = (*state.schema).clone();
+    schema.instance = database
+        .rsplit_once("/databases/")
+        .map(|(instance, _)| instance.to_string());
     // With rows, each statement's schema and checks, for the data phase.
     let mut steps: Vec<(Schema, Vec<DataCheck>)> = Vec::new();
     for (i, sql) in statements.iter().enumerate() {
         let checks = apply_schema(&mut schema, sql, descriptors, !state.prod_messages)
             .map_err(|e| DdlFailure::Schema(i, e))?;
         if has_rows {
-            steps.push((schema.clone(), checks));
+            let mut step = schema.clone();
+            step.instance = None;
+            steps.push((step, checks));
         }
     }
+    // Only applying DDL needs it; the stored schema stays independent of where it lives.
+    schema.instance = None;
     if schema.dialect == Dialect::PostgreSql
         && let Ok(pg) = spanbolt_storage::pg::pg_ddl()
     {
@@ -786,6 +796,7 @@ impl DatabaseAdmin for DatabaseAdminService {
         let entry = self.emu.add_database(&name, || {
             let state = apply_ddl(
                 &empty,
+                &name,
                 &req.extra_statements,
                 &Arc::new(req.proto_descriptors.clone()),
                 self.emu.clock.now(),
@@ -902,18 +913,24 @@ impl DatabaseAdmin for DatabaseAdminService {
         let descriptors = Arc::new(req.proto_descriptors.clone());
         let draws = entry.db.draws();
         let result = entry.db.update_state(|s| {
-            let (mut keep, mut status) =
-                match apply_ddl(s, &req.statements, &descriptors, now, Some(&draws)) {
-                    Ok(next) => return Ok((next, req.statements.join("; "))),
-                    Err(DdlFailure::Schema(_, e))
-                        if compat || e.code() == tonic::Code::Unimplemented =>
-                    {
-                        let err = spanbolt_storage::Error::new(code_of(&e), e.message());
-                        schema_error = Some(e);
-                        return Err(err);
-                    }
-                    Err(DdlFailure::Schema(i, e) | DdlFailure::Data(i, e)) => (i, e),
-                };
+            let (mut keep, mut status) = match apply_ddl(
+                s,
+                &entry.name,
+                &req.statements,
+                &descriptors,
+                now,
+                Some(&draws),
+            ) {
+                Ok(next) => return Ok((next, req.statements.join("; "))),
+                Err(DdlFailure::Schema(_, e))
+                    if compat || e.code() == tonic::Code::Unimplemented =>
+                {
+                    let err = spanbolt_storage::Error::new(code_of(&e), e.message());
+                    schema_error = Some(e);
+                    return Err(err);
+                }
+                Err(DdlFailure::Schema(i, e) | DdlFailure::Data(i, e)) => (i, e),
+            };
             // The statements before the failing one. A schema failure is found before the rows
             // are checked, so they can still fail on the rows of an earlier statement: then that
             // one is the error, and fewer statements are kept.
@@ -921,7 +938,14 @@ impl DatabaseAdmin for DatabaseAdminService {
                 if keep == 0 {
                     break None;
                 }
-                match apply_ddl(s, &req.statements[..keep], &descriptors, now, Some(&draws)) {
+                match apply_ddl(
+                    s,
+                    &entry.name,
+                    &req.statements[..keep],
+                    &descriptors,
+                    now,
+                    Some(&draws),
+                ) {
                     Ok(next) => break Some(next),
                     Err(DdlFailure::Schema(i, e) | DdlFailure::Data(i, e)) => {
                         keep = i;

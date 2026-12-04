@@ -875,6 +875,7 @@ fn table(t: &pb::CreateTable, production: bool) -> Result<Table> {
             .transpose()?,
         synonym: t.synonym.clone().filter(|s| !s.is_empty()),
         locality_group: locality_group_option(&t.set_options)?.flatten(),
+        queue: None,
     })
 }
 

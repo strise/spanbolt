@@ -218,9 +218,72 @@ pub struct Table {
     pub synonym: Option<String>,
     /// `OPTIONS (locality_group = '...')`.
     pub locality_group: Option<String>,
+    /// `Some` marks a queue (`CREATE QUEUE`): its options as (name, SQL literal text), in the
+    /// order the emulator keeps them (CREATE order; `ALTER QUEUE ... SET OPTIONS` replaces a value
+    /// in place, appends new names and removes the ones set to NULL). A queue's last column is
+    /// [`DELIVER_TIME_COLUMN`], which DDL doesn't see (see [`Table::ddl_columns`]).
+    pub queue: Option<Vec<(String, String)>>,
+}
+
+/// The column every queue has after its declared ones: when a message becomes deliverable.
+/// TIMESTAMP NOT NULL, defaulting to the time of the write. GetDatabaseDdl leaves it out and DDL
+/// can't refer to it; the SQL engine, the Read API and Send see it. A PostgreSQL database's queues
+/// name it `deliver_time`.
+pub const DELIVER_TIME_COLUMN: &str = "DeliverTime";
+/// [`DELIVER_TIME_COLUMN`] in a PostgreSQL database.
+pub const PG_DELIVER_TIME_COLUMN: &str = "deliver_time";
+
+/// The `DEFAULT` of a queue's [`DELIVER_TIME_COLUMN`]: a write that leaves it out gets the time
+/// of the write.
+pub const DELIVER_TIME_DEFAULT: &str = "CURRENT_TIMESTAMP()";
+
+/// A queue's [`DELIVER_TIME_COLUMN`] as stored: `name` is its spelling in the database's dialect.
+pub fn deliver_time_column(name: &str) -> Column {
+    Column {
+        name: name.to_string(),
+        ty: ColumnType::Timestamp,
+        not_null: true,
+        default: Some(DELIVER_TIME_DEFAULT.to_string()),
+        on_update: None,
+        generated: None,
+        allow_commit_timestamp: false,
+        hidden: false,
+        vector_length: None,
+        locality_group: None,
+        origin: None,
+    }
 }
 
 impl Table {
+    /// Whether this is a queue rather than a table.
+    pub fn is_queue(&self) -> bool {
+        self.queue.is_some()
+    }
+
+    /// A queue's DeliverTime column (always its last); `None` for a table, and for a queue as
+    /// `CREATE QUEUE` declares it (applying the statement adds the column). Declared columns
+    /// can't have a DEFAULT.
+    pub fn deliver_time(&self) -> Option<&Column> {
+        self.queue.as_ref()?;
+        self.columns.last().filter(|c| {
+            c.default.as_deref() == Some(DELIVER_TIME_DEFAULT)
+                && (c.name == DELIVER_TIME_COLUMN || c.name == PG_DELIVER_TIME_COLUMN)
+        })
+    }
+
+    /// Whether `c` is this queue's DeliverTime column.
+    pub fn is_deliver_time(&self, c: &Column) -> bool {
+        self.deliver_time().is_some_and(|d| d.name == c.name)
+    }
+
+    /// The columns DDL sees: all of a table's, a queue's without DeliverTime.
+    pub fn ddl_columns(&self) -> &[Column] {
+        match self.deliver_time() {
+            Some(_) => &self.columns[..self.columns.len() - 1],
+            None => &self.columns,
+        }
+    }
+
     pub fn column(&self, name: &str) -> Option<&Column> {
         self.columns
             .iter()
@@ -329,6 +392,31 @@ pub struct LocalityGroup {
 
 /// The locality group every database has.
 pub const DEFAULT_LOCALITY_GROUP: &str = "default";
+
+/// A placement (`CREATE PLACEMENT`). Every database also has the `default` placement, which
+/// isn't stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placement {
+    pub name: String,
+    /// `instance_partition` and `default_leader` as SQL literal text, as last written: CREATE's
+    /// list, then the whole list of the last `ALTER PLACEMENT ... SET OPTIONS`, NULLs included
+    /// (the emulator keeps and prints it so).
+    pub options: Vec<(String, String)>,
+}
+
+/// The placement every database has.
+pub const DEFAULT_PLACEMENT: &str = "default";
+
+impl Placement {
+    /// The value of the option `name` as SQL literal text; `None` when unset or NULL.
+    pub fn option(&self, name: &str) -> Option<&str> {
+        self.options
+            .iter()
+            .rev()
+            .find(|(k, v)| k.eq_ignore_ascii_case(name) && v != "NULL")
+            .map(|(_, v)| v.as_str())
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sequence {
@@ -453,6 +541,35 @@ pub enum Statement {
         name: String,
         if_exists: bool,
     },
+    /// `CREATE QUEUE`: `table` holds the declared columns (no DeliverTime yet) and `queue` the
+    /// options.
+    CreateQueue {
+        table: Table,
+        if_not_exists: bool,
+    },
+    AlterQueue {
+        name: String,
+        action: AlterQueue,
+    },
+    DropQueue {
+        name: String,
+        if_exists: bool,
+    },
+    /// Option values are SQL literal text.
+    CreatePlacement {
+        placement: Placement,
+        if_not_exists: bool,
+    },
+    /// `ALTER PLACEMENT [IF EXISTS] p [SET OPTIONS (...)]`.
+    AlterPlacement {
+        name: String,
+        options: Vec<(String, String)>,
+        if_exists: bool,
+    },
+    DropPlacement {
+        name: String,
+        if_exists: bool,
+    },
     /// CHANGE STREAM, ROLE, GRANT, REVOKE, PROPERTY GRAPH, MODEL, ...
     Opaque {
         object: OpaqueObject,
@@ -519,6 +636,21 @@ pub enum AlterTable {
     },
 }
 
+/// The forms of `ALTER QUEUE`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AlterQueue {
+    /// Option values are SQL literal text; NULL removes an option.
+    SetOptions(Vec<(String, String)>),
+    SetOnDelete {
+        on_delete: OnDelete,
+        explicit: bool,
+    },
+    SetInterleave(Interleave),
+    AddRowDeletionPolicy(RowDeletionPolicy),
+    ReplaceRowDeletionPolicy(RowDeletionPolicy),
+    DropRowDeletionPolicy,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AlterSearchIndex {
     AddColumn(String),
@@ -560,7 +692,8 @@ pub struct Schema {
     pub ddl_timestamp: Option<i64>,
     /// Database name as written in the last `ALTER DATABASE`.
     pub database_name: Option<String>,
-    /// Creation order of schemas, sequences, tables and views (lowercase keys); drives `to_ddl`.
+    /// Creation order of schemas, sequences, tables (queues included) and views (lowercase keys);
+    /// drives `to_ddl`.
     pub creation_order: Vec<(ObjectKind, String)>,
     /// Fine-grained access control privileges, one per role, object and privilege (and column),
     /// in grant order. Roles are `ROLE` objects in `opaque`.
@@ -571,6 +704,11 @@ pub struct Schema {
     pub last_options: Vec<(String, String)>,
     /// PostgreSQL databases: the oids `pg_catalog` shows for schema objects.
     pub pg_oids: PgOids,
+    /// Placements other than `default`, in creation order.
+    pub placements: Vec<Placement>,
+    /// The database's instance, `projects/<p>/instances/<i>`, when the server knows it: Cloud
+    /// Spanner's errors name it. Set by whoever applies DDL; not printed or kept in snapshots.
+    pub instance: Option<String>,
 }
 
 /// The oids of a PostgreSQL database's schema objects, assigned as DDL applies (by the SQL engine,
@@ -671,8 +809,21 @@ pub enum ObjectKind {
 }
 
 impl Schema {
+    /// The table or queue `name` (case-insensitive).
     pub fn table(&self, name: &str) -> Option<&Table> {
         self.tables.get(&name.to_ascii_lowercase())
+    }
+
+    /// The queue `name` (case-insensitive).
+    pub fn queue(&self, name: &str) -> Option<&Table> {
+        self.table(name).filter(|t| t.is_queue())
+    }
+
+    /// The placement `name` (case-insensitive), `default` excluded.
+    pub fn placement(&self, name: &str) -> Option<&Placement> {
+        self.placements
+            .iter()
+            .find(|p| p.name.eq_ignore_ascii_case(name))
     }
 
     pub fn index(&self, name: &str) -> Option<&Index> {

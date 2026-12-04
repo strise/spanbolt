@@ -1571,8 +1571,10 @@ impl Schema {
                     let is_proto = |t: &ColumnType| {
                         matches!(base_elem(t), ColumnType::Proto(_) | ColumnType::Enum(_))
                     };
-                    // Recorded from Cloud Spanner for PROTO and ENUM columns only.
-                    if !compat && (is_proto(&old.ty) || is_proto(&column.ty)) {
+                    // Recorded from Cloud Spanner for PROTO and ENUM columns, and for any
+                    // column of a PostgreSQL database (`pg/ddl_dump_options.case`).
+                    let pg = self.dialect == crate::schema::Dialect::PostgreSql;
+                    if !compat && (pg || is_proto(&old.ty) || is_proto(&column.ty)) {
                         return Err(inv(format!(
                             "Cannot change type of column {}.{} from {} to {}.",
                             t.name,
@@ -1936,10 +1938,16 @@ impl Schema {
                 self.rename_table(&k, to, compat)?;
             }
             AlterTable::RenameWithSynonym { to, synonym } => {
-                if let Some(s) = &t.synonym {
-                    return Err(inv(format!(
-                        "Cannot add a synonym to table {tname} because the table already has a synonym {s}."
-                    )));
+                if t.synonym.is_some() {
+                    return Err(if compat {
+                        inv(format!(
+                            "Cannot alter synonym {synonym} in table {to}. The existing synonym must be dropped first."
+                        ))
+                    } else {
+                        pre(format!(
+                            "Cannot add a synonym {to} for {tname}. A synonym already exists for this table."
+                        ))
+                    });
                 }
                 if !synonym.eq_ignore_ascii_case(&tname) && self.name_taken(synonym) {
                     return Err(self.dup(synonym, compat));
@@ -1974,6 +1982,13 @@ impl Schema {
     /// Renames a table and every reference to it; returns the new key.
     fn rename_table(&mut self, k: &str, to: &str, compat: bool) -> R<String> {
         let old_name = self.tables[k].name.clone();
+        // Cloud Spanner refuses to rename a table a view reads, even keeping the old name as a
+        // synonym. The emulator renames it and then checks the views again (the server's job).
+        if !compat && !self.views_using(&old_name).is_empty() {
+            return Err(pre(format!(
+                "Cannot rename {old_name}. Tables with dependent functions/views cannot be renamed."
+            )));
+        }
         let synonym_is_target = self.tables[k]
             .synonym
             .as_deref()

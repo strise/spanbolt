@@ -1,0 +1,165 @@
+# DEFAULT expressions with jsonb and uuid literals on PostgreSQL columns (#281): the literal is a
+# text constant the column type casts, as in PostgreSQL.
+dialect: postgresql
+tags: ddl
+
+case jsonb_default
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, j jsonb DEFAULT '{"a":1}'::jsonb)
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  j jsonb DEFAULT '{\"a\": 1}'::jsonb,\n  PRIMARY KEY(id)\n)"
+expect@spanner:
+  same
+dml:
+  INSERT INTO t (id) VALUES (1)
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT id, j FROM t
+expect:
+  columns: id INT64, j PG_JSONB
+  ["1","{\"a\": 1}"]
+expect@spanner:
+  same
+
+case jsonb_default_untyped
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, j jsonb DEFAULT '{"b": [1, 2]}')
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the default value of column `t`.`j`: Expected type PG.JSONB; found STRING [at 1:1]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error parsing default value expression \'\'{\"b\": [1, 2]}\'\' from column \'j\' in table \'t\': Expected type PG.JSONB; found STRING [at 1:1]
+
+case jsonb_array_default
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, ja jsonb[] DEFAULT ARRAY['1'::jsonb])
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  ja jsonb[] DEFAULT ARRAY['1'::jsonb],\n  PRIMARY KEY(id)\n)"
+expect@spanner:
+  same
+dml:
+  INSERT INTO t (id) VALUES (1)
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT id, ja FROM t
+expect:
+  columns: id INT64, ja ARRAY<PG_JSONB>
+  ["1",["1"]]
+expect@spanner:
+  same
+
+case jsonb_default_invalid
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, j jsonb DEFAULT '{"a":'::jsonb)
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid input syntax for type json Detail: The input string ended unexpectedly. Context Message: JSON data, line 1: {"a":
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid input syntax for type json\nDetail: The input string ended unexpectedly.\nContext Message: JSON data, line 1: {\"a\":
+
+case uuid_default
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, u uuid DEFAULT '00000000-0000-0000-0000-000000000001')
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  u uuid DEFAULT '00000000-0000-0000-0000-000000000001'::text,\n  PRIMARY KEY(id)\n)"
+expect@spanner:
+  same
+dml:
+  INSERT INTO t (id) VALUES (1)
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT id, u FROM t
+expect:
+  columns: id INT64, u UUID
+  ["1","00000000-0000-0000-0000-000000000001"]
+expect@spanner:
+  same
+
+case uuid_default_cast
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, u uuid DEFAULT '00000000-0000-0000-0000-000000000002'::uuid)
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  u uuid DEFAULT '00000000-0000-0000-0000-000000000002'::uuid,\n  PRIMARY KEY(id)\n)"
+expect@spanner:
+  same
+dml:
+  INSERT INTO t (id) VALUES (1)
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT id, u FROM t
+expect:
+  columns: id INT64, u UUID
+  ["1","00000000-0000-0000-0000-000000000002"]
+expect@spanner:
+  same
+
+case uuid_default_invalid
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, u uuid DEFAULT 'not-a-uuid')
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the default value of column `t`.`u`: Could not cast literal "not-a-uuid" to type UUID [at 1:1]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Error parsing default value expression \'\"not-a-uuid\"\' from column \'u\' in table \'t\': Could not cast literal \"not-a-uuid\" to type UUID [at 1:1]
+
+case add_column_jsonb_default
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY)
+dml:
+  INSERT INTO t (id) VALUES (1)
+expect:
+  count: 1
+expect@spanner:
+  same
+ddl:
+  ALTER TABLE t ADD COLUMN j jsonb DEFAULT '[true]'::jsonb
+expect:
+  ok
+expect@spanner:
+  same
+query:
+  SELECT id, j FROM t
+expect:
+  columns: id INT64, j PG_JSONB
+  ["1","[true]"]
+expect@spanner:
+  same
+
+case set_default_uuid
+ddl:
+  CREATE TABLE t (id bigint PRIMARY KEY, u uuid)
+ddl:
+  ALTER TABLE t ALTER COLUMN u SET DEFAULT '00000000-0000-0000-0000-000000000003'
+expect:
+  ok
+expect@spanner:
+  same
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE t (\n  id bigint NOT NULL,\n  u uuid DEFAULT '00000000-0000-0000-0000-000000000003'::text,\n  PRIMARY KEY(id)\n)"
+expect@spanner:
+  same

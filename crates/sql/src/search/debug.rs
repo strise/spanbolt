@@ -469,6 +469,12 @@ fn ngrams(body: &[&[u8]], max: i64) -> Vec<Item> {
     let mut short: Vec<Vec<u8>> = Vec::new();
     let mut out: Vec<Item> = Vec::new();
     for v in values(body) {
+        // Production's text of a value too short for any n-gram isn't a token.
+        let v: Vec<&[u8]> = v
+            .iter()
+            .copied()
+            .filter(|t| t.first() != Some(&VALUE))
+            .collect();
         if v.is_empty() {
             continue;
         }

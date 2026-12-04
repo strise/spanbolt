@@ -756,7 +756,10 @@ impl Engine {
         if let Some(p) = cat.cached(&key) {
             return Ok(p);
         }
-        let p = Arc::new(self.plan(cat, sql, &key.1, check_sequences)?);
+        let p = Arc::new(
+            self.plan(cat, sql, &key.1, check_sequences)
+                .map_err(|e| aggregator_position(sql, e))?,
+        );
         cat.store(key, p.clone());
         Ok(p)
     }
@@ -1981,4 +1984,19 @@ fn graph_reads_column(g: &crate::graph::GraphDef, table: &str, column: &str) -> 
             .flatten()
             .any(|r| over(&g.nodes[r.node]) && named(&g.nodes[r.node], &r.node_columns))
     })
+}
+
+/// Adds the `[at line:column]` of the `array_aggregator` argument to Cloud Spanner's error for a
+/// non-literal one (the planner has no positions).
+fn aggregator_position(sql: &str, mut e: Error) -> Error {
+    if e.message != crate::plan::AGGREGATOR_NOT_LITERAL {
+        return e;
+    }
+    if let Some(i) = sql.to_ascii_lowercase().find("array_aggregator") {
+        let before = &sql[..i];
+        let line = before.matches('\n').count() + 1;
+        let col = before.rsplit('\n').next().map_or(0, |l| l.chars().count()) + 1;
+        e.message = format!("{} [at {line}:{col}]", e.message);
+    }
+    e
 }

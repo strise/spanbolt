@@ -1029,6 +1029,9 @@ impl<'a> Ctx<'a> {
         let mut client = self.t.spanner();
         let mut initial = Vec::new();
         let mut partitions = Vec::new();
+        if step.has_flag("resume") {
+            return self.change_stream_resumed(step).await;
+        }
         let mut queue: std::collections::VecDeque<Option<String>> = [None].into();
         let mut seen = std::collections::HashSet::new();
         let mut read = 0;
@@ -1066,6 +1069,95 @@ impl<'a> Ctx<'a> {
                 None => initial = recs,
                 Some(_) => partitions.extend(recs),
             }
+        }
+        Ok(Ok(change_stream::observe(&initial, &partitions)))
+    }
+
+    /// The request of a `change_stream` step for `token` (the initial query without one).
+    fn change_stream_request(
+        &self,
+        step: &Step,
+        token: Option<&str>,
+    ) -> Result<pb::ExecuteSqlRequest, String> {
+        let token_param = step.opts.get("token").map_or("t", String::as_str);
+        let selector = Selector::SingleUse(ro_options(
+            topts::read_only::TimestampBound::Strong(true),
+            step,
+        ));
+        let mut req = self.sql_request(step, self.session.clone(), selector, 0)?;
+        req.params
+            .get_or_insert_with(Default::default)
+            .fields
+            .insert(
+                token_param.to_string(),
+                token.map_or_else(value::null, |t| value::string(t.to_string())),
+            );
+        req.param_types.insert(
+            token_param.to_string(),
+            pb::Type {
+                code: pb::TypeCode::String as i32,
+                ..Default::default()
+            },
+        );
+        Ok(req)
+    }
+
+    /// `change_stream resume:` reads the partitions at the same time, each cut once and resumed
+    /// from its resume token ([`change_stream::read_with_cut`]), committing the step's `between:`
+    /// mutations while the partition that carries data is cut. A faithful resume observes what a
+    /// read without the cut would: every record once.
+    async fn change_stream_resumed(
+        &mut self,
+        step: &Step,
+    ) -> Result<Result<Observation, Status>, String> {
+        let between = crate::case::mutation_groups(&step.between)?
+            .concat()
+            .iter()
+            .map(mutation)
+            .collect::<Result<Vec<_>, _>>()?;
+        let between = std::sync::Arc::new(tokio::sync::Mutex::new(Some(between)));
+        let req = self.change_stream_request(step, None)?;
+        let rs = match change_stream::streaming(&mut self.t.spanner(), req).await {
+            Ok(rs) => rs,
+            Err(s) => return Ok(Err(s)),
+        };
+        let initial = change_stream::records(&rs);
+        let mut seen = std::collections::HashSet::new();
+        let mut wave: Vec<String> = change_stream::child_tokens(&initial);
+        let mut partitions = Vec::new();
+        let mut committed = false;
+        let mut read = 0;
+        while !wave.is_empty() {
+            read += wave.len();
+            if !change_stream::under_limit(read) {
+                return Err(format!("more than {read} partitions"));
+            }
+            let mut tasks = Vec::new();
+            for t in wave.drain(..) {
+                seen.insert(t.clone());
+                let req = self.change_stream_request(step, Some(&t))?;
+                tasks.push(tokio::spawn(change_stream::read_with_cut(
+                    self.t.spanner(),
+                    req,
+                    between.clone(),
+                )));
+            }
+            for task in tasks {
+                let (recs, c) = match task.await.map_err(|e| e.to_string())? {
+                    Ok(r) => r,
+                    Err(s) => return Ok(Err(s)),
+                };
+                committed |= c;
+                for t in change_stream::child_tokens(&recs) {
+                    if !seen.contains(&t) && !wave.contains(&t) {
+                        wave.push(t);
+                    }
+                }
+                partitions.extend(recs);
+            }
+        }
+        if !step.between.is_empty() && !committed {
+            return Err("change_stream resume: no read was cut after a data change record".into());
         }
         Ok(Ok(change_stream::observe(&initial, &partitions)))
     }

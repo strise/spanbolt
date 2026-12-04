@@ -81,6 +81,9 @@ pub struct Step {
     pub insert_at: usize,
     /// `ddl protos` / `ddl protos=NAME`: the `proto_descriptors` sent with the statements.
     pub descriptors: Option<Arc<Vec<u8>>>,
+    /// `between:` after a `change_stream resume` step: the mutations committed while a read is
+    /// cut, one group in `batch_write`'s form.
+    pub between: Vec<String>,
 }
 
 /// A recorded real-Spanner outcome.
@@ -463,6 +466,18 @@ pub fn parse(text: &str, rel: &str, file: usize) -> Result<Vec<Case>, String> {
             step.insert_at = b.end;
             continue;
         }
+        if b.header == "between:" {
+            let step = steps
+                .last_mut()
+                .filter(|s| s.verb == Verb::ChangeStream && s.has_flag("resume"))
+                .ok_or_else(|| {
+                    at("between: needs a `change_stream resume` step before it".into())
+                })?;
+            mutation_groups(&b.body).map_err(at)?;
+            step.between = b.body.clone();
+            step.insert_at = b.end;
+            continue;
+        }
         if b.header == "expect:" {
             if in_prelude {
                 return Err(at("expect: in the prelude".into()));
@@ -658,6 +673,7 @@ fn parse_step(b: &Block) -> Result<Step, String> {
         expect_spanner_span: None,
         insert_at: b.end,
         descriptors: None,
+        between: Vec::new(),
     })
 }
 
@@ -1039,6 +1055,22 @@ query:
             Some("spanner rejects this")
         );
         assert_eq!(cases[1].skip_for(Oracle::Emulator), None);
+    }
+
+    #[test]
+    fn between_attaches_to_a_resumed_change_stream_only() {
+        let text = "\
+case a
+change_stream resume:
+  SELECT ChangeRecord FROM READ_cs(@s, NULL, @t, 100)
+between:
+  insert T cols=k
+  [2]
+";
+        let cases = parse(text, "sql/cs", 0).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(cases[0].steps[0].between, ["insert T cols=k", "[2]"]);
+        let unresumed = text.replace(" resume:", ":");
+        assert!(parse(&unresumed, "sql/cs", 0).is_err());
     }
 
     #[test]

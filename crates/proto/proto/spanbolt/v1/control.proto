@@ -16,6 +16,11 @@ service Control {
   rpc SetClock(SetClockRequest) returns (SetClockResponse);
   // Make the next `count` commits on a database fail with ABORTED.
   rpc InjectAbort(InjectAbortRequest) returns (InjectAbortResponse);
+  // Run a database's row deletion policies (TTL) now: delete every row whose policy column is
+  // older than the policy allows, on the server's clock (see SetClock), in one transaction that
+  // change streams record as a TTL delete. Cloud Spanner does this in the background, typically
+  // within 72 hours; spanbolt does it on a schedule (`--row-deletion-interval`) and here.
+  rpc RunRowDeletionPolicies(RunRowDeletionPoliciesRequest) returns (RunRowDeletionPoliciesResponse);
 }
 
 message CloneDatabaseRequest {
@@ -59,3 +64,13 @@ message InjectAbortRequest {
 }
 
 message InjectAbortResponse {}
+
+message RunRowDeletionPoliciesRequest {
+  // projects/<p>/instances/<i>/databases/<d>
+  string database = 1;
+}
+
+message RunRowDeletionPoliciesResponse {
+  // Rows the policies deleted, not counting interleaved children deleted with them.
+  uint64 deleted_rows = 1;
+}

@@ -155,6 +155,10 @@ pub struct Emulator {
     pub emulator_compat: bool,
     /// Byte budget of each database's change stream records (`--change-stream-memory-mb`).
     pub change_log_bytes: usize,
+    /// How often each database runs its row deletion policies (`--row-deletion-interval`), counted
+    /// on the commit clock from the database's creation; `None` never runs them on a schedule
+    /// (`Control.RunRowDeletionPolicies` still does).
+    pub row_deletion_interval: Option<Duration>,
 }
 
 /// The most operations kept; past it the oldest go first. Every spanbolt operation is done when it
@@ -242,6 +246,11 @@ impl Operations {
 /// Transactions idle this long are dropped by the sweeper.
 pub const TXN_IDLE: Duration = Duration::from_secs(3600);
 
+/// How often each database runs its row deletion policies by default. Cloud Spanner deletes
+/// expired rows in the background, typically within 72 hours; once an hour keeps a short test's
+/// databases (and every conformance case's) from ever seeing a sweep they didn't ask for.
+pub const DEFAULT_ROW_DELETION_INTERVAL: Duration = Duration::from_secs(3600);
+
 /// Regular sessions unused this long expire, like the emulator's and Cloud Spanner's.
 pub const SESSION_IDLE: Duration = Duration::from_secs(3600);
 
@@ -271,6 +280,7 @@ impl Emulator {
             sql,
             emulator_compat: false,
             change_log_bytes: spanbolt_txn::DEFAULT_CHANGE_LOG_BYTES,
+            row_deletion_interval: Some(DEFAULT_ROW_DELETION_INTERVAL),
         }
     }
 
@@ -608,6 +618,36 @@ impl Emulator {
             }
             keep
         });
+    }
+
+    /// Runs the row deletion policies of every database they are due in
+    /// (`row_deletion_interval` since they last ran, on the commit clock). Returns the rows deleted.
+    pub fn run_due_row_deletions(&self) -> usize {
+        let Some(interval) = self.row_deletion_interval else {
+            return 0;
+        };
+        let now = self.clock.write_horizon();
+        let dbs: Vec<Arc<DatabaseEntry>> = self
+            .instances
+            .read()
+            .values()
+            .flat_map(|i| i.databases.read().values().cloned().collect::<Vec<_>>())
+            .collect();
+        let mut deleted = 0;
+        for d in dbs {
+            if !d.db.row_deletion_due(now, interval) {
+                continue;
+            }
+            match d.db.delete_expired() {
+                Ok(n) => deleted += n,
+                Err(e) if d.db.is_dropped() => drop(e),
+                Err(e) => eprintln!(
+                    "spanbolt: warning: row deletion policies of {} failed: {}",
+                    d.name, e.message
+                ),
+            }
+        }
+        deleted
     }
 
     /// Entry counts of the registries (soak tests).

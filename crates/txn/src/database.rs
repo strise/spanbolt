@@ -1,6 +1,6 @@
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 use std::time::Duration;
 
 use arc_swap::ArcSwap;
@@ -8,7 +8,7 @@ use parking_lot::{Mutex, RwLock};
 use spanbolt_ddl::Schema;
 use spanbolt_storage::sequence::{Draws, Sequences};
 use spanbolt_storage::{
-    Catalog, DbState, Error, Key, Mutation, Result, Span, Target, Timestamp, Writer,
+    Catalog, DbState, Error, Key, KeySet, Mutation, Result, Span, Target, Timestamp, Value, Writer,
 };
 
 use crate::changes::{ChangeLog, DEFAULT_CHANGE_LOG_BYTES};
@@ -190,6 +190,9 @@ pub struct Database {
     sequences: Arc<Sequences>,
     /// Data changes for change stream reads; written under the commit lock.
     changes: RwLock<ChangeLog>,
+    /// When row deletion policies last ran (microseconds on the commit clock): the database's
+    /// creation, clone or load until they first do.
+    ttl_ran: AtomicI64,
 }
 
 impl std::fmt::Debug for Database {
@@ -275,6 +278,7 @@ impl Database {
             dropped: AtomicBool::new(false),
             sequences: Arc::new(Sequences::new()),
             changes: RwLock::new(changes),
+            ttl_ran: AtomicI64::new(changes_since.as_micros()),
         }
     }
 
@@ -565,6 +569,74 @@ impl Database {
         Ok(CommitOutcome { ts, mutation_count })
     }
 
+    /// Whether row deletion policies are due at `now`: `interval` has passed since they last ran,
+    /// or since the database was created, cloned or loaded. Marks them run when they are, so of
+    /// callers racing on the same `now` only one gets `true`.
+    pub fn row_deletion_due(&self, now: Timestamp, interval: Duration) -> bool {
+        let now = now.as_micros();
+        let interval = i64::try_from(interval.as_micros()).unwrap_or(i64::MAX);
+        let last = self.ttl_ran.load(Ordering::Acquire);
+        now.saturating_sub(last) >= interval
+            && self
+                .ttl_ran
+                .compare_exchange(last, now, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+    }
+
+    /// Runs the row deletion policies (TTL): deletes every row whose policy column is older than
+    /// the policy's days before now, in one transaction at the next commit timestamp, with
+    /// interleaved children and index entries going as with any delete. Change streams see it as
+    /// a system transaction ([`crate::TxnMarks::ttl`]). Rows whose column is NULL never expire.
+    /// Returns how many rows the policies matched (cascaded children not counted); with none, no
+    /// commit happens.
+    ///
+    /// "Now" is the commit clock: the latest time a write may hold before its commit timestamp
+    /// (#330), so a test that freezes the clock with `SetClock` decides exactly what expires.
+    pub fn delete_expired(&self) -> Result<usize> {
+        let mut log = self.commit.lock();
+        if self.is_dropped() {
+            return Err(Error::not_found("Database not found"));
+        }
+        let latest = self.latest();
+        let now = self.clock.write_horizon();
+        self.ttl_ran.fetch_max(now.as_micros(), Ordering::AcqRel);
+        let mutations = expired_rows(&latest.state, now);
+        let matched: usize = mutations
+            .iter()
+            .map(|m| match m {
+                Mutation::Delete { keys, .. } => keys.keys.len(),
+                _ => 0,
+            })
+            .sum();
+        if matched == 0 {
+            return Ok(0);
+        }
+        let ts = self.clock.next_commit_ts();
+        let mut w = Writer::new(&latest.state, ts).with_change_notes();
+        for m in &mutations {
+            w.apply(m)?;
+        }
+        let notes = w.take_change_notes();
+        let (state, written) = w.finish()?;
+        if let (Some(tracking), Some(notes)) = (&latest.state.catalog.change_tracking, notes) {
+            let marks = crate::TxnMarks {
+                ttl: true,
+                ..Default::default()
+            };
+            self.changes.write().record(
+                ts,
+                &latest.state,
+                &state,
+                &written,
+                notes,
+                tracking,
+                marks,
+            );
+        }
+        self.publish(&mut log, ts, state, WriteLog::Keys(Arc::from(written)));
+        Ok(matched)
+    }
+
     /// Replaces the schema, migrating data. Waits for in-flight commits; aborts open
     /// read-write transactions that started earlier when they commit.
     pub fn update_schema(&self, f: impl FnOnce(&DbState) -> Result<Schema>) -> Result<Timestamp> {
@@ -644,6 +716,41 @@ impl Database {
             log.truncated = true;
         }
     }
+}
+
+/// A delete per table with a row deletion policy, of the rows it expires at `now`: those whose
+/// policy column is before `now` minus the policy's days.
+fn expired_rows(state: &DbState, now: Timestamp) -> Vec<Mutation> {
+    let mut out = Vec::new();
+    for t in state.schema.tables.values() {
+        let Some(policy) = &t.row_deletion_policy else {
+            continue;
+        };
+        let Some(id) = state.catalog.table_id(&t.name) else {
+            continue;
+        };
+        let tm = state.catalog.table(id);
+        let Some(col) = tm.column(&policy.column) else {
+            continue;
+        };
+        let age = i128::from(policy.days).saturating_mul(86_400_000_000_000);
+        let horizon = now.as_nanos().saturating_sub(age);
+        let keys: Vec<Vec<Value>> = state.tables[id]
+            .values()
+            .filter(|row| matches!(&row[col], Value::Timestamp(ts) if ts.as_nanos() < horizon))
+            .map(|row| tm.pk.iter().map(|&c| row[c].clone()).collect())
+            .collect();
+        if !keys.is_empty() {
+            out.push(Mutation::Delete {
+                table: id,
+                keys: KeySet {
+                    keys,
+                    ..KeySet::default()
+                },
+            });
+        }
+    }
+    out
 }
 
 /// Aborts when a commit since `read_ts` wrote a key in `reads` (or changed the schema, or fell

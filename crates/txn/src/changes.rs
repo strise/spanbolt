@@ -30,6 +30,9 @@ pub struct TxnMarks {
     pub exclude_from_change_streams: bool,
     /// A partitioned DML transaction (production tags its records).
     pub partitioned_dml: bool,
+    /// A row deletion policy's deletes (TTL): a system transaction, which streams with
+    /// `exclude_ttl_deletes` skip.
+    pub ttl: bool,
 }
 
 /// One row a commit changed.

@@ -18,6 +18,7 @@
 #include "googlesql/resolved_ast/resolved_ast.h"
 #include "googlesql/resolved_ast/resolved_ast.pb.h"
 #include "nlohmann/json.hpp"
+#include "third_party/spanner_pg/datatypes/extended/conversion_finder.h"
 #include "third_party/spanner_pg/datatypes/extended/pg_jsonb_type.h"
 #include "third_party/spanner_pg/datatypes/extended/pg_numeric_type.h"
 #include "third_party/spanner_pg/datatypes/extended/pg_oid_type.h"
@@ -572,6 +573,19 @@ class EmulatorFunctions : public googlesql::Catalog {
     *type = ExtendedType(absl::AsciiStrToUpper(absl::StrJoin(path, ".")));
     if (*type != nullptr) return absl::OkStatus();
     return TypeNotFoundError(path);
+  }
+
+  // Casts to and from the extended types (`'{"a":1}'::jsonb` in a DEFAULT), as
+  // the emulator's backend/query/catalog.cc finds them.
+  absl::Status FindConversion(const googlesql::Type* from_type,
+                              const googlesql::Type* to_type,
+                              const FindConversionOptions& options,
+                              googlesql::Conversion* conversion) override {
+    GOOGLESQL_ASSIGN_OR_RETURN(
+        *conversion,
+        postgres_translator::spangres::datatypes::FindExtendedTypeConversion(
+            from_type, to_type, options));
+    return absl::OkStatus();
   }
 
  private:

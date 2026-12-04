@@ -96,6 +96,30 @@ int32_t gsql_catalog_add_property_graph(gsql_catalog* catalog,
                                         const char* json, size_t json_len,
                                         gsql_buf* error);
 
+// Sets the time zone `catalog`'s analyses read (call before the catalog is
+// shared): the database's default_time_zone, an IANA name. Timestamp literals
+// without an offset (`TIMESTAMP '2024-01-01 10:00'`, PostgreSQL's
+// `'...'::timestamptz`) are folded in it. America/Los_Angeles until set.
+// Returns an absl::StatusCode (0 = OK) and sets *error otherwise.
+int32_t gsql_catalog_set_time_zone(gsql_catalog* catalog, const char* name,
+                                   size_t name_len, gsql_buf* error);
+
+// Adds a change stream's read function to `catalog` (call before the catalog
+// is shared), as the Cloud Spanner emulator declares it: `name` is the
+// function's name, READ_<stream> for GoogleSQL or read_json_<stream> for the
+// PostgreSQL dialect (`is_pg`), which spanner_pg looks up by that bare name
+// for `spanner.read_json_<stream>`. It returns one column, ChangeRecord: an
+// ARRAY<STRUCT<data_change_record ..., heartbeat_record ...,
+// child_partitions_record ...>> (with JSON in it) for GoogleSQL, a jsonb for
+// PostgreSQL. Its arguments, positional or named and each optional with a
+// NULL default: start_timestamp TIMESTAMP, end_timestamp TIMESTAMP,
+// partition_token STRING, heartbeat_milliseconds INT64,
+// read_options ARRAY<STRING>. Returns an absl::StatusCode (0 = OK) and sets
+// *error otherwise.
+int32_t gsql_catalog_add_change_stream(gsql_catalog* catalog,
+                                       const char* name, size_t name_len,
+                                       int32_t is_pg, gsql_buf* error);
+
 // Analyses a CREATE [OR REPLACE] PROPERTY GRAPH statement against the
 // catalog's tables. On OK, `proto` holds an AnyResolvedStatementProto with a
 // ResolvedCreatePropertyGraphStmt.

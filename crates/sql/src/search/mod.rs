@@ -61,6 +61,7 @@ pub(crate) fn cache_sizes() -> (usize, usize) {
 
 use crate::func::{ScalarFn, Sig, f};
 use crate::types::Type;
+use spanbolt_storage::{Error, Value};
 
 /// Functions that need `allow_search_indexes_in_transaction` in a read-write transaction and are
 /// rejected in partitioned queries (the emulator's `CheckSearchFunctionsAreAllowed`), and in a
@@ -212,7 +213,16 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
         }),
         "snippet" => {
             let cache = eval::SnippetCache::default();
-            f(move |_, a| eval::snippet(a, emu, &cache))
+            // PostgreSQL's spanner.snippet returns jsonb: Cloud Spanner keeps the JSON text as
+            // SNIPPET writes it, the emulator gives jsonb's own text form.
+            let jsonb = matches!(sig.ret, Type::PgJsonb);
+            f(move |_, a| match eval::snippet(a, emu, &cache)? {
+                Value::Json(j) if jsonb && emu => spanbolt_storage::pg_jsonb::normalize(&j)
+                    .map(|n| Value::PgJsonb(n.into()))
+                    .map_err(|_| Error::internal("SNIPPET produced invalid JSON")),
+                Value::Json(j) if jsonb => Ok(Value::PgJsonb(j)),
+                v => Ok(v),
+            })
         }
         _ => return None,
     })

@@ -274,7 +274,7 @@ fn too_many_columns(t: &Table) -> R<()> {
     Ok(())
 }
 
-fn validate_column(table: &str, c: &Column, compat: bool) -> R<()> {
+fn validate_column(table: &str, c: &Column, compat: bool, pg: bool) -> R<()> {
     fn check_len(table: &str, c: &Column, ty: &ColumnType) -> R<()> {
         let (n, max) = match ty {
             ColumnType::String(Some(n)) => (*n, MAX_STRING_LEN),
@@ -370,8 +370,14 @@ fn validate_column(table: &str, c: &Column, compat: bool) -> R<()> {
     }
     check_virtual_not_null(table, c)?;
     if c.ty == ColumnType::TokenList && !c.hidden {
+        // Recorded in PostgreSQL databases: Cloud Spanner names ARRAY<TOKENLIST> too.
+        let ty = if pg && !compat {
+            "TOKENLIST or ARRAY<TOKENLIST>"
+        } else {
+            "TOKENLIST"
+        };
         return Err(inv(format!(
-            "TOKENLIST column {table}.{} must be HIDDEN.",
+            "{ty} column {table}.{} must be HIDDEN.",
             c.name
         )));
     }
@@ -1135,7 +1141,12 @@ impl Schema {
                 return Err(dup_column(&t.name, &o.name, &c.name, compat));
             }
             check_column_name(&t.name, &c.name, compat)?;
-            validate_column(&t.name, c, compat)?;
+            validate_column(
+                &t.name,
+                c,
+                compat,
+                self.dialect == crate::schema::Dialect::PostgreSql,
+            )?;
             self.check_identity_kind(c)?;
         }
         check_generated_cycles(&t)?;
@@ -1508,7 +1519,12 @@ impl Schema {
                     return Err(dup_column(&tname, &old.name, &column.name, compat));
                 }
                 check_column_name(&tname, &column.name, compat)?;
-                validate_column(&tname, column, compat)?;
+                validate_column(
+                    &tname,
+                    column,
+                    compat,
+                    self.dialect == crate::schema::Dialect::PostgreSql,
+                )?;
                 self.check_identity_kind(column)?;
                 if column.generated.is_some() {
                     let mut next = t.clone();
@@ -1633,7 +1649,14 @@ impl Schema {
                         backquoted(&fks)
                     )));
                 }
-                if let Some((g, _)) = generated_readers(t, name).next() {
+                // Cloud Spanner names the reader first by name in a PostgreSQL database (recorded
+                // there); the emulator the first in column order.
+                let reader = if !compat && self.dialect == crate::schema::Dialect::PostgreSql {
+                    generated_readers(t, name).min_by_key(|(g, _)| g.to_ascii_lowercase())
+                } else {
+                    generated_readers(t, name).next()
+                };
+                if let Some((g, _)) = reader {
                     return Err(pre(format!(
                         "Cannot drop column `{cname}` from table `{tname}` because it is referenced by generated column `{g}`."
                     )));
@@ -1749,7 +1772,12 @@ impl Schema {
                 if !new.allow_commit_timestamp && new.ty == ColumnType::Timestamp {
                     new.allow_commit_timestamp = old.allow_commit_timestamp;
                 }
-                validate_column(&tname, &new, compat)?;
+                validate_column(
+                    &tname,
+                    &new,
+                    compat,
+                    self.dialect == crate::schema::Dialect::PostgreSql,
+                )?;
                 let is_key = t
                     .primary_key
                     .iter()
@@ -2546,28 +2574,105 @@ impl Schema {
                         c.name
                     )));
                 }
-                // The emulator calls FLOAT32 FLOAT here.
-                Some(c) if c.ty != ColumnType::Int64 => {
+                // The emulator refuses a type that can't be a key column (it calls FLOAT32
+                // FLOAT) before its validator asks for NOT NULL (unless the index filters the
+                // column's NULLs) and then for an integer.
+                Some(c) => {
                     let ty = match c.ty {
                         ColumnType::Float32 => "FLOAT".to_string(),
                         _ => base_type(&c.ty).to_string(),
                     };
-                    return Err(inv(format!(
-                        "Search index {n} ordered by column {} with invalid type {ty}",
-                        c.name
-                    )));
+                    let invalid = || {
+                        inv(format!(
+                            "Search index {n} ordered by column {} with invalid type {ty}",
+                            c.name
+                        ))
+                    };
+                    let key_type = !matches!(
+                        c.ty,
+                        ColumnType::Float32
+                            | ColumnType::Json
+                            | ColumnType::Array(_)
+                            | ColumnType::PgNumeric
+                            | ColumnType::PgJsonb
+                    );
+                    if !key_type {
+                        return Err(invalid());
+                    }
+                    let null_filtered = index.filter.as_deref().is_some_and(|f| {
+                        crate::parser::null_filter_columns(f)
+                            .is_ok_and(|cols| cols.iter().any(|x| x.eq_ignore_ascii_case(&c.name)))
+                    });
+                    if !c.not_null && !null_filtered {
+                        return Err(inv(format!(
+                            "Column {} in search index {n} must be NOT NULL.",
+                            c.name
+                        )));
+                    }
+                    if c.ty != ColumnType::Int64 {
+                        return Err(invalid());
+                    }
                 }
-                Some(c) if !c.not_null => {
-                    return Err(inv(format!(
-                        "Column {} in search index {n} must be NOT NULL.",
-                        c.name
-                    )));
-                }
-                _ => {}
             }
         }
+        if self.dialect == crate::schema::Dialect::PostgreSql {
+            self.check_pg_search_index(index, compat)?;
+        }
+        let t = &self.tables[&tk];
         self.check_index_counts(n, &t.name)?;
         self.search_indexes.insert(key(&index.name), index.clone());
+        Ok(())
+    }
+
+    /// What Cloud Spanner and the emulator refuse in a PostgreSQL database's search index (the
+    /// GoogleSQL dialect's answers haven't been recorded). Cloud Spanner refuses
+    /// `disable_automatic_uid_column` for now, and a uniformly sharded index (no
+    /// `sort_order_sharding`) interleaved in a top-level table. The emulator keys the index on its
+    /// token columns, so interleaving compares the first of them with the parent's key.
+    fn check_pg_search_index(&self, index: &SearchIndex, compat: bool) -> R<()> {
+        let n = &index.name;
+        let option = |name: &str| {
+            index
+                .options
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                .is_some_and(|(_, v)| v.eq_ignore_ascii_case("true"))
+        };
+        if !compat && option("disable_automatic_uid_column") {
+            return Err(DdlError::Unimplemented(format!(
+                "Spanner team apologizes for the inconvenience! Setting `disable_automatic_uid_column` on search index {n} is temporarily unsupported due to potential issues. It will come back soon!"
+            )));
+        }
+        let Some(parent) = index
+            .interleave_in
+            .as_deref()
+            .and_then(|p| self.resolve_table(p))
+        else {
+            return Ok(());
+        };
+        if compat {
+            if let (Some(pk), Some(first)) = (
+                parent.primary_key.first(),
+                index.columns.first().and_then(|c| {
+                    self.resolve_table(&index.table)
+                        .and_then(|t| t.column_exact(c))
+                }),
+            ) && let Some(pc) = parent.column(&pk.column)
+                && pc.ty != first.ty
+            {
+                return Err(pre(format!(
+                    "Index {n} references parent key column {} with incorrect type {} (should be {}).",
+                    pc.name,
+                    base_type(&first.ty),
+                    base_type(&pc.ty)
+                )));
+            }
+        } else if parent.interleave.is_none() && !option("sort_order_sharding") {
+            return Err(pre(format!(
+                "Uniform sharding search index {n} is not allowed to interleave in top level table {}.",
+                parent.name
+            )));
+        }
         Ok(())
     }
 
@@ -3297,6 +3402,12 @@ impl Schema {
                                 && i.key.iter().any(|p| p.column == c.name))
                         });
                     }
+                } else if (compat || self.dialect == crate::schema::Dialect::PostgreSql)
+                    && self.search_indexes.get(&k).is_some_and(|i| i.name == *name)
+                {
+                    // The emulator keeps search indexes with the others, so DROP INDEX finds them;
+                    // so does Cloud Spanner in a PostgreSQL database.
+                    self.search_indexes.remove(&k);
                 } else if !if_exists {
                     return Err(DdlError::NotFound(format!("Index not found: {name}")));
                 }

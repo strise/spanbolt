@@ -1,0 +1,169 @@
+# FLOAT32 columns as primary key and index key columns (#284).
+tags: ddl
+schema:
+  CREATE TABLE G (
+    K INT64 NOT NULL,
+    A FLOAT32,
+    B FLOAT64,
+    C ARRAY<FLOAT32>,
+  ) PRIMARY KEY (K)
+
+case primary_key
+ddl:
+  CREATE TABLE F (
+    Id FLOAT32 NOT NULL,
+  ) PRIMARY KEY (Id)
+expect:
+  error: INVALID_ARGUMENT
+  message: Column F.Id has type FLOAT32, but is part of the primary key.
+expect@spanner:
+  same
+
+case primary_key_second_part
+ddl:
+  CREATE TABLE F (
+    K INT64 NOT NULL,
+    Id FLOAT32,
+  ) PRIMARY KEY (K, Id)
+expect:
+  error: INVALID_ARGUMENT
+  message: Column F.Id has type FLOAT32, but is part of the primary key.
+expect@spanner:
+  same
+
+case primary_key_float64_ok
+ddl:
+  CREATE TABLE F (
+    Id FLOAT64 NOT NULL,
+  ) PRIMARY KEY (Id)
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE G (\n  K INT64 NOT NULL,\n  A FLOAT32,\n  B FLOAT64,\n  C ARRAY<FLOAT32>,\n) PRIMARY KEY(K)"
+  "CREATE TABLE F (\n  Id FLOAT64 NOT NULL,\n) PRIMARY KEY(Id)"
+expect@spanner:
+  statements:
+  "CREATE TABLE F (\n  Id FLOAT64 NOT NULL,\n) PRIMARY KEY(Id)"
+  "CREATE TABLE G (\n  K INT64 NOT NULL,\n  A FLOAT32,\n  B FLOAT64,\n  C ARRAY<FLOAT32>,\n) PRIMARY KEY(K)"
+
+case index_key
+ddl:
+  CREATE INDEX GI ON G (A)
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot reference FLOAT32 A in the creation of index GI.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Index GI is defined on a column of unsupported type FLOAT32.
+
+case index_key_desc_second
+ddl:
+  CREATE INDEX GI ON G (B, A DESC)
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot reference FLOAT32 A in the creation of index GI.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Index GI is defined on a column of unsupported type FLOAT32.
+
+case unique_index_key
+ddl:
+  CREATE UNIQUE NULL_FILTERED INDEX GI ON G (A)
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot reference FLOAT32 A in the creation of index GI.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Index GI is defined on a column of unsupported type FLOAT32.
+
+case index_storing
+ddl:
+  CREATE INDEX GI ON G (B) STORING (A)
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE G (\n  K INT64 NOT NULL,\n  A FLOAT32,\n  B FLOAT64,\n  C ARRAY<FLOAT32>,\n) PRIMARY KEY(K)"
+  "CREATE INDEX GI ON G(B) STORING (A)"
+expect@spanner:
+  same
+
+case index_float64_ok
+ddl:
+  CREATE INDEX GI ON G (B)
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE G (\n  K INT64 NOT NULL,\n  A FLOAT32,\n  B FLOAT64,\n  C ARRAY<FLOAT32>,\n) PRIMARY KEY(K)"
+  "CREATE INDEX GI ON G(B)"
+expect@spanner:
+  same
+
+case alter_column_type_to_float32_in_key
+ddl:
+  CREATE INDEX GI ON G (B)
+ddl:
+  ALTER TABLE G ALTER COLUMN B FLOAT32
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column `B` from `FLOAT64` to `FLOAT32`
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column G.B from FLOAT64 to FLOAT32.
+
+case alter_key_column_type_to_float32
+ddl:
+  CREATE TABLE F (
+    Id FLOAT64 NOT NULL,
+  ) PRIMARY KEY (Id)
+ddl:
+  ALTER TABLE F ALTER COLUMN Id FLOAT32 NOT NULL
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot change type of column `Id` from `FLOAT64` to `FLOAT32`
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Column F.Id has type FLOAT32, but is part of the primary key.
+
+case interleaved_child_key
+ddl:
+  CREATE TABLE P (
+    Id FLOAT64 NOT NULL,
+  ) PRIMARY KEY (Id);
+  CREATE TABLE Ch (
+    Id FLOAT64 NOT NULL,
+    X FLOAT32 NOT NULL,
+  ) PRIMARY KEY (Id, X),
+    INTERLEAVE IN PARENT P
+expect:
+  error: INVALID_ARGUMENT
+  message: Column Ch.X has type FLOAT32, but is part of the primary key.
+expect@spanner:
+  same
+
+case search_index_order_by
+ddl:
+  CREATE TABLE S (
+    K INT64 NOT NULL,
+    F FLOAT32,
+    T STRING(MAX),
+    Tok TOKENLIST AS (TOKENIZE_FULLTEXT(T)) HIDDEN,
+  ) PRIMARY KEY (K);
+  CREATE SEARCH INDEX SI ON S (Tok) ORDER BY F
+expect:
+  error: INVALID_ARGUMENT
+  message: Search index SI ordered by column F with invalid type FLOAT
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Column F in search index SI has invalid column type. Only integer type is supported in ORDER BY clause.
+
+case read_by_float32_value
+insert G cols=K,A:
+  [1, 1.5]
+  [2, 2.5]
+query:
+  SELECT K FROM G WHERE A = 1.5
+expect:
+  columns: K INT64
+  ["1"]
+expect@spanner:
+  same

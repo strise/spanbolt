@@ -790,8 +790,13 @@ pub(crate) fn layout_rows(cat: &SqlCatalog, table: &str) -> Result<Vec<Row>> {
                     if v.eq_ignore_ascii_case("NULL") {
                         continue;
                     }
-                    // The emulator lists its two string options only.
-                    if compat && k != "retention_period" && k != "value_capture_type" {
+                    // The emulator lists its string options only.
+                    if compat
+                        && !matches!(
+                            k.as_str(),
+                            "retention_period" | "value_capture_type" | "partition_mode"
+                        )
+                    {
                         continue;
                     }
                     let (ty, val) = option_value(v);

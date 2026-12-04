@@ -25,7 +25,7 @@ cargo run --release -p spanbolt-conformance -- check --target 127.0.0.1:19220 \
 # check only
 #   --unimplemented fail    count UNIMPLEMENTED as a failure (default: skip; always reported separately)
 #   -v                      print every diff and every UNIMPLEMENTED case, not just the first 40 failures
-#   --baseline <dir>        compare with a baseline (below); the exit status then reports regressions only
+#   --baseline <dir>        compare with a baseline (below); the exit status then reports regressions and cases the baseline lacks
 #   --update-baseline       write the run's statuses into --baseline after comparing
 ```
 
@@ -87,8 +87,10 @@ one file per case file: the cases of `conformance/cases/sql/json.case` are in
 
 `check --baseline <dir>` fails when a case that passes in the baseline no longer passes, or one
 that is UNIMPLEMENTED there now fails, errors, is skipped or is gone: spanbolt may only implement it
-(pass) or keep refusing it. Newly passing and new cases are reported, not judged. With `--filter` or
-`--tag` only the selected cases are compared. Totals per tag are computed from the run and printed
+(pass) or keep refusing it. Newly passing cases are reported, not judged. A case the baseline
+doesn't list fails the run (`MISSING FROM BASELINE`), unless `--update-baseline` is writing it:
+add cases together with a baseline refresh, so that one failing from the start can't land
+unnoticed. With `--filter` or `--tag` only the selected cases are compared. Totals per tag are computed from the run and printed
 (and written by `--json`); nothing derived is committed.
 
 `--update-baseline` writes the run back: it rewrites the files of the case files it ran, keeps the

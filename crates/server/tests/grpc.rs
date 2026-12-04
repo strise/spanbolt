@@ -1443,3 +1443,123 @@ async fn emulator_compat_rounds_json_numbers_in_mutations() {
         r#"{"x":69.83048461999999}"#
     );
 }
+
+/// Row deletion policies (#333): on demand with `Control.RunRowDeletionPolicies`, and on the
+/// schedule once the clock passes the interval.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn row_deletion_policies_run_on_demand_and_on_schedule() {
+    let env = setup().await;
+    let op = env
+        .admin()
+        .update_database_ddl(da::UpdateDatabaseDdlRequest {
+            database: DB.into(),
+            statements: vec![
+                "ALTER TABLE Accounts ADD COLUMN Ts TIMESTAMP".into(),
+                "ALTER TABLE Accounts ADD ROW DELETION POLICY (OLDER_THAN(Ts, INTERVAL 1 DAY))"
+                    .into(),
+            ],
+            ..Default::default()
+        })
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .into_inner();
+    assert!(matches!(op.result, Some(operation::Result::Response(_))));
+    // The clock is frozen at the current second.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    let at = |secs: i64| spanbolt_storage::Timestamp::from_micros(secs * 1_000_000).to_rfc3339();
+    env.control()
+        .set_clock(ctl::SetClockRequest {
+            clock: Some(ctl::set_clock_request::Clock::Timestamp(
+                prost_types::Timestamp {
+                    seconds: now,
+                    nanos: 0,
+                },
+            )),
+        })
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let session = env.session(DB).await;
+    let mut sp = env.spanner();
+    sp.commit(pb::CommitRequest {
+        session: session.clone(),
+        transaction: single_use_rw(),
+        mutations: vec![upsert(
+            "Accounts",
+            &["Id", "Ts"],
+            vec![
+                row(&["1", "2020-01-01T00:00:00Z"]),
+                row(&["2", &at(now - 12 * 3600)]),
+                row(&["3", &at(now)]),
+            ],
+        )],
+        ..Default::default()
+    })
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    let ids = |sp: &mut SpannerClient<Channel>| {
+        let mut sp = sp.clone();
+        let req = read_req(
+            &session,
+            Some(pb::KeySet {
+                all: true,
+                ..Default::default()
+            }),
+        );
+        async move {
+            let rs = sp
+                .read(req)
+                .await
+                .unwrap_or_else(|e| panic!("{e}"))
+                .into_inner();
+            rows(&rs)
+                .into_iter()
+                .map(|r| r[0].clone())
+                .collect::<Vec<_>>()
+        }
+    };
+    let deleted = env
+        .control()
+        .run_row_deletion_policies(ctl::RunRowDeletionPoliciesRequest {
+            database: DB.into(),
+        })
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .into_inner()
+        .deleted_rows;
+    assert_eq!(deleted, 1);
+    assert_eq!(ids(&mut sp).await, ["2", "3"]);
+
+    // Half a day on, the schedule (an hour) is due and row 2 has expired.
+    env.control()
+        .set_clock(ctl::SetClockRequest {
+            clock: Some(ctl::set_clock_request::Clock::Timestamp(
+                prost_types::Timestamp {
+                    seconds: now + 12 * 3600 + 60,
+                    nanos: 0,
+                },
+            )),
+        })
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let mut left = Vec::new();
+    for _ in 0..50 {
+        left = ids(&mut sp).await;
+        if left == ["3"] {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(left, ["3"]);
+    let missing = env
+        .control()
+        .run_row_deletion_policies(ctl::RunRowDeletionPoliciesRequest {
+            database: "projects/p/instances/inst/databases/nope".into(),
+        })
+        .await
+        .map(|_| Code::Ok)
+        .unwrap_or_else(|e| e.code());
+    assert_eq!(missing, Code::NotFound);
+    drop(env.server);
+}

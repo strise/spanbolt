@@ -7,7 +7,7 @@
 {"name":"mutations/cell_sizes/string_array_four_elements_at_char_limit","status":"pass"}
 {"name":"mutations/cell_sizes/string_array_two_byte_elements","status":"pass"}
 {"name":"mutations/cell_sizes/string_max_at_char_limit","status":"pass"}
-{"name":"mutations/cell_sizes/string_max_four_byte_at_char_limit","status":"fail","detail":"line 50:\n  status: expected RESOURCE_EXHAUSTED, got OK\n  count: expected None, got Some(1)"}
+{"name":"mutations/cell_sizes/string_max_four_byte_at_char_limit","status":"pass"}
 {"name":"mutations/cell_sizes/string_max_over_char_limit","status":"pass"}
 {"name":"mutations/cell_sizes/string_max_two_byte_at_char_limit","status":"pass"}
 {"name":"mutations/cell_sizes/string_max_two_byte_over_char_limit","status":"pass"}

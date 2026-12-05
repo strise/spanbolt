@@ -1,0 +1,663 @@
+# Cloud Spanner's limit on one written row ("Row is too large.", RESOURCE_EXHAUSTED): the key and
+# the columns a write names count against 10 MiB, not the stored row, so updating one column of
+# a full row fits. Each pair puts a BYTES(MAX) cell B of 10 MiB less N bytes next to another value
+# where the row just fits and one byte over: with an INT64 key 1, B alone fits at 10 MiB less 7.
+# The emulator has no such limit.
+tags: mutations
+schema:
+  CREATE TABLE T (
+    K INT64 NOT NULL,
+    B BYTES(MAX),
+    I INT64,
+    F BOOL,
+    D FLOAT64,
+    F32 FLOAT32,
+    S STRING(MAX),
+    J JSON,
+    DT DATE,
+    TS TIMESTAMP,
+    N NUMERIC,
+    AI ARRAY<INT64>,
+    AS1 ARRAY<STRING(MAX)>,
+    AF ARRAY<FLOAT64>,
+    AD ARRAY<DATE>,
+  ) PRIMARY KEY (K)
+
+case bytes_fits
+dml:
+  INSERT INTO T (K, B) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1017))) AS BYTES))
+expect:
+  count: 1
+expect@spanner:
+  same
+
+case bytes_over
+dml:
+  INSERT INTO T (K, B) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1018))) AS BYTES))
+expect:
+  count: 1
+expect@spanner:
+  error: RESOURCE_EXHAUSTED
+  message: Row is too large.
+
+case null_column_fits
+dml:
+  INSERT INTO T (K, B, I) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1017))) AS BYTES), NULL)
+expect:
+  count: 1
+expect@spanner:
+  same
+
+case null_column_over
+dml:
+  INSERT INTO T (K, B, I) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1018))) AS BYTES), NULL)
+expect:
+  count: 1
+expect@spanner:
+  error: RESOURCE_EXHAUSTED
+  message: Row is too large.
+
+case int64_small_fits
+dml:
+  INSERT INTO T (K, B, I) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1015))) AS BYTES), 5)
+expect:
+  count: 1
+expect@spanner:
+  same
+
+case int64_small_over
+dml:
+  INSERT INTO T (K, B, I) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1016))) AS BYTES), 5)
+expect:
+  count: 1
+expect@spanner:
+  error: RESOURCE_EXHAUSTED
+  message: Row is too large.
+
+case int64_300_fits
+dml:
+  INSERT INTO T (K, B, I) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1014))) AS BYTES), 300)
+expect:
+  count: 1
+expect@spanner:
+  same
+
+case int64_300_over
+dml:
+  INSERT INTO T (K, B, I) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1015))) AS BYTES), 300)
+expect:
+  count: 1
+expect@spanner:
+  error: RESOURCE_EXHAUSTED
+  message: Row is too large.
+
+case int64_negative_fits
+dml:
+  INSERT INTO T (K, B, I) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1006))) AS BYTES), -1)
+expect:
+  count: 1
+expect@spanner:
+  same
+
+case int64_negative_over
+dml:
+  INSERT INTO T (K, B, I) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1007))) AS BYTES), -1)
+expect:
+  count: 1
+expect@spanner:
+  error: RESOURCE_EXHAUSTED
+  message: Row is too large.
+
+case int64_max_fits
+dml:
+  INSERT INTO T (K, B, I) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1007))) AS BYTES), 9223372036854775807)
+expect:
+  count: 1
+expect@spanner:
+  same
+
+case int64_max_over
+dml:
+  INSERT INTO T (K, B, I) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1008))) AS BYTES), 9223372036854775807)
+expect:
+  count: 1
+expect@spanner:
+  error: RESOURCE_EXHAUSTED
+  message: Row is too large.
+
+case bool_fits
+dml:
+  INSERT INTO T (K, B, F) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1015))) AS BYTES), TRUE)
+expect:
+  count: 1
+expect@spanner:
+  same
+
+case bool_over
+dml:
+  INSERT INTO T (K, B, F) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1016))) AS BYTES), TRUE)
+expect:
+  count: 1
+expect@spanner:
+  error: RESOURCE_EXHAUSTED
+  message: Row is too large.
+
+case float64_fits
+dml:
+  INSERT INTO T (K, B, D) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1008))) AS BYTES), 1.5)
+expect:
+  count: 1
+expect@spanner:
+  same
+
+case float64_over
+dml:
+  INSERT INTO T (K, B, D) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1009))) AS BYTES), 1.5)
+expect:
+  count: 1
+expect@spanner:
+  error: RESOURCE_EXHAUSTED
+  message: Row is too large.
+
+case float32_fits
+dml:
+  INSERT INTO T (K, B, F32) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1008))) AS BYTES), CAST(1.5 AS FLOAT32))
+expect:
+  count: 1
+expect@spanner:
+  same
+
+case float32_over
+dml:
+  INSERT INTO T (K, B, F32) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1009))) AS BYTES), CAST(1.5 AS FLOAT32))
+expect:
+  count: 1
+expect@spanner:
+  error: RESOURCE_EXHAUSTED
+  message: Row is too large.
+
+case string_fits
+dml:
+  INSERT INTO T (K, B, S) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1013))) AS BYTES), 'ab')
+expect:
+  count: 1
+expect@spanner:
+  same
+
+case string_over
+dml:
+  INSERT INTO T (K, B, S) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1014))) AS BYTES), 'ab')
+expect:
+  count: 1
+expect@spanner:
+  error: RESOURCE_EXHAUSTED
+  message: Row is too large.
+
+case string_two_byte_fits
+dml:
+  INSERT INTO T (K, B, S) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1013))) AS BYTES), 'é')
+expect:
+  count: 1
+expect@spanner:
+  same
+
+case string_two_byte_over
+dml:
+  INSERT INTO T (K, B, S) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1014))) AS BYTES), 'é')
+expect:
+  count: 1
+expect@spanner:
+  error: RESOURCE_EXHAUSTED
+  message: Row is too large.
+
+case string_empty_fits
+dml:
+  INSERT INTO T (K, B, S) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1015))) AS BYTES), '')
+expect:
+  count: 1
+expect@spanner:
+  same
+
+case string_empty_over
+dml:
+  INSERT INTO T (K, B, S) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1016))) AS BYTES), '')
+expect:
+  count: 1
+expect@spanner:
+  error: RESOURCE_EXHAUSTED
+  message: Row is too large.
+
+case json_fits
+dml:
+  INSERT INTO T (K, B, J) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1008))) AS BYTES), JSON '{"a":1}')
+expect:
+  count: 1
+expect@spanner:
+  same
+
+case json_over
+dml:
+  INSERT INTO T (K, B, J) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1009))) AS BYTES), JSON '{"a":1}')
+expect:
+  count: 1
+expect@spanner:
+  error: RESOURCE_EXHAUSTED
+  message: Row is too large.
+
+case date_fits
+dml:
+  INSERT INTO T (K, B, DT) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1013))) AS BYTES), DATE '2020-01-01')
+expect:
+  count: 1
+expect@spanner:
+  same
+
+case date_over
+dml:
+  INSERT INTO T (K, B, DT) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1014))) AS BYTES), DATE '2020-01-01')
+expect:
+  count: 1
+expect@spanner:
+  error: RESOURCE_EXHAUSTED
+  message: Row is too large.
+
+case timestamp_fits
+dml:
+  INSERT INTO T (K, B, TS) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1009))) AS BYTES), TIMESTAMP '2020-01-01T00:00:00Z')
+expect:
+  count: 1
+expect@spanner:
+  same
+
+case timestamp_over
+dml:
+  INSERT INTO T (K, B, TS) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1010))) AS BYTES), TIMESTAMP '2020-01-01T00:00:00Z')
+expect:
+  count: 1
+expect@spanner:
+  error: RESOURCE_EXHAUSTED
+  message: Row is too large.
+
+case numeric_one_fits
+dml:
+  INSERT INTO T (K, B, N) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1009))) AS BYTES), NUMERIC '1')
+expect:
+  count: 1
+expect@spanner:
+  same
+
+case numeric_one_over
+dml:
+  INSERT INTO T (K, B, N) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1010))) AS BYTES), NUMERIC '1')
+expect:
+  count: 1
+expect@spanner:
+  error: RESOURCE_EXHAUSTED
+  message: Row is too large.
+
+case numeric_fraction_fits
+dml:
+  INSERT INTO T (K, B, N) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1005))) AS BYTES), NUMERIC '1.5')
+expect:
+  count: 1
+expect@spanner:
+  same
+
+case numeric_fraction_over
+dml:
+  INSERT INTO T (K, B, N) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1006))) AS BYTES), NUMERIC '1.5')
+expect:
+  count: 1
+expect@spanner:
+  error: RESOURCE_EXHAUSTED
+  message: Row is too large.
+
+case numeric_long_fits
+dml:
+  INSERT INTO T (K, B, N) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1001))) AS BYTES), NUMERIC '12345678901234567890')
+expect:
+  count: 1
+expect@spanner:
+  same
+
+case numeric_long_over
+dml:
+  INSERT INTO T (K, B, N) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1002))) AS BYTES), NUMERIC '12345678901234567890')
+expect:
+  count: 1
+expect@spanner:
+  error: RESOURCE_EXHAUSTED
+  message: Row is too large.
+
+case array_int64_small_fits
+dml:
+  INSERT INTO T (K, B, AI) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1013))) AS BYTES), [1, 2])
+expect:
+  count: 1
+expect@spanner:
+  same
+
+case array_int64_small_over
+dml:
+  INSERT INTO T (K, B, AI) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1014))) AS BYTES), [1, 2])
+expect:
+  count: 1
+expect@spanner:
+  error: RESOURCE_EXHAUSTED
+  message: Row is too large.
+
+case array_int64_128_fits
+dml:
+  INSERT INTO T (K, B, AI) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1014))) AS BYTES), [128])
+expect:
+  count: 1
+expect@spanner:
+  same
+
+case array_int64_128_over
+dml:
+  INSERT INTO T (K, B, AI) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1015))) AS BYTES), [128])
+expect:
+  count: 1
+expect@spanner:
+  error: RESOURCE_EXHAUSTED
+  message: Row is too large.
+
+case array_int64_300_fits
+dml:
+  INSERT INTO T (K, B, AI) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1005))) AS BYTES), [300, 300])
+expect:
+  count: 1
+expect@spanner:
+  same
+
+case array_int64_300_over
+dml:
+  INSERT INTO T (K, B, AI) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1006))) AS BYTES), [300, 300])
+expect:
+  count: 1
+expect@spanner:
+  error: RESOURCE_EXHAUSTED
+  message: Row is too large.
+
+case array_int64_negative_fits
+dml:
+  INSERT INTO T (K, B, AI) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1006))) AS BYTES), [-1])
+expect:
+  count: 1
+expect@spanner:
+  same
+
+case array_int64_negative_over
+dml:
+  INSERT INTO T (K, B, AI) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1007))) AS BYTES), [-1])
+expect:
+  count: 1
+expect@spanner:
+  error: RESOURCE_EXHAUSTED
+  message: Row is too large.
+
+case array_empty_fits
+dml:
+  INSERT INTO T (K, B, AI) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1015))) AS BYTES), [])
+expect:
+  count: 1
+expect@spanner:
+  same
+
+case array_empty_over
+dml:
+  INSERT INTO T (K, B, AI) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1016))) AS BYTES), [])
+expect:
+  count: 1
+expect@spanner:
+  error: RESOURCE_EXHAUSTED
+  message: Row is too large.
+
+case array_string_fits
+dml:
+  INSERT INTO T (K, B, AS1) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1010))) AS BYTES), ['ab', 'c'])
+expect:
+  count: 1
+expect@spanner:
+  same
+
+case array_string_over
+dml:
+  INSERT INTO T (K, B, AS1) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1011))) AS BYTES), ['ab', 'c'])
+expect:
+  count: 1
+expect@spanner:
+  error: RESOURCE_EXHAUSTED
+  message: Row is too large.
+
+case array_string_null_fits
+dml:
+  INSERT INTO T (K, B, AS1) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1011))) AS BYTES), ['ab', NULL])
+expect:
+  count: 1
+expect@spanner:
+  same
+
+case array_string_null_over
+dml:
+  INSERT INTO T (K, B, AS1) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1012))) AS BYTES), ['ab', NULL])
+expect:
+  count: 1
+expect@spanner:
+  error: RESOURCE_EXHAUSTED
+  message: Row is too large.
+
+case array_float64_fits
+dml:
+  INSERT INTO T (K, B, AF) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1006))) AS BYTES), [1.5])
+expect:
+  count: 1
+expect@spanner:
+  same
+
+case array_float64_over
+dml:
+  INSERT INTO T (K, B, AF) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1007))) AS BYTES), [1.5])
+expect:
+  count: 1
+expect@spanner:
+  error: RESOURCE_EXHAUSTED
+  message: Row is too large.
+
+case array_date_fits
+dml:
+  INSERT INTO T (K, B, AD) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1010))) AS BYTES), [DATE '2020-01-01'])
+expect:
+  count: 1
+expect@spanner:
+  same
+
+case array_date_over
+dml:
+  INSERT INTO T (K, B, AD) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1011))) AS BYTES), [DATE '2020-01-01'])
+expect:
+  count: 1
+expect@spanner:
+  error: RESOURCE_EXHAUSTED
+  message: Row is too large.
+
+case update_mutation_of_full_row
+dml:
+  INSERT INTO T (K, B) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1017))) AS BYTES))
+expect:
+  count: 1
+expect@spanner:
+  same
+update T cols=K,I:
+  [1, 5]
+query:
+  SELECT K, I FROM T
+expect:
+  columns: K INT64, I INT64
+  ["1","5"]
+expect@spanner:
+  same
+
+case insert_or_update_mutation_of_full_row
+dml:
+  INSERT INTO T (K, B) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1017))) AS BYTES))
+expect:
+  count: 1
+expect@spanner:
+  same
+insert_or_update T cols=K,F:
+  [1, true]
+query:
+  SELECT K, F FROM T
+expect:
+  columns: K INT64, F BOOL
+  ["1",true]
+expect@spanner:
+  same
+
+case dml_update_of_full_row
+dml:
+  INSERT INTO T (K, B) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1017))) AS BYTES))
+expect:
+  count: 1
+expect@spanner:
+  same
+dml:
+  UPDATE T SET S = 'abc' WHERE K = 1
+expect:
+  count: 1
+expect@spanner:
+  same
+query:
+  SELECT K, S FROM T
+expect:
+  columns: K INT64, S STRING
+  ["1","abc"]
+expect@spanner:
+  same
+
+case dml_update_rewriting_cell
+dml:
+  INSERT INTO T (K, B, I) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1015))) AS BYTES), 5)
+expect:
+  count: 1
+expect@spanner:
+  same
+dml:
+  UPDATE T SET B = B, I = 300 WHERE K = 1
+expect:
+  count: 1
+expect@spanner:
+  error: RESOURCE_EXHAUSTED
+  message: Row is too large.
+query:
+  SELECT K, I FROM T
+expect:
+  columns: K INT64, I INT64
+  ["1","300"]
+expect@spanner:
+  columns: K INT64, I INT64
+  ["1","5"]
+
+case over_leaves_no_row
+dml:
+  INSERT INTO T (K, B) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1018))) AS BYTES))
+expect:
+  count: 1
+expect@spanner:
+  error: RESOURCE_EXHAUSTED
+  message: Row is too large.
+query:
+  SELECT COUNT(*) FROM T
+expect:
+  columns: INT64
+  ["1"]
+expect@spanner:
+  columns: INT64
+  ["0"]
+
+case in_transaction
+begin txn=t
+dml txn=t:
+  INSERT INTO T (K, B, F) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1016))) AS BYTES), TRUE)
+expect:
+  count: 1
+expect@spanner:
+  error: RESOURCE_EXHAUSTED
+  message: Row is too large.
+dml txn=t:
+  INSERT INTO T (K, I) VALUES (2, 1)
+expect:
+  count: 1
+expect@spanner:
+  same
+commit txn=t
+query:
+  SELECT K FROM T
+expect:
+  columns: K INT64
+  ["2"]
+  ["1"]
+expect@spanner:
+  same
+
+case in_transaction_two_rows
+begin txn=t
+dml txn=t:
+  INSERT INTO T (K, B) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1018))) AS BYTES)), (2, NULL)
+expect:
+  count: 2
+expect@spanner:
+  error: RESOURCE_EXHAUSTED
+  message: Row is too large.
+commit txn=t
+query:
+  SELECT K, B IS NULL FROM T
+expect:
+  columns: K INT64, BOOL
+  ["1",false]
+  ["2",true]
+expect@spanner:
+  same
+
+case in_transaction_second_row_over
+begin txn=t
+dml txn=t:
+  INSERT INTO T (K, B) VALUES (1, NULL), (2, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1018))) AS BYTES)), (3, NULL)
+expect:
+  count: 3
+expect@spanner:
+  error: RESOURCE_EXHAUSTED
+  message: Row is too large.
+commit txn=t
+query:
+  SELECT K FROM T
+expect:
+  columns: K INT64
+  ["2"]
+  ["1"]
+  ["3"]
+expect@spanner:
+  same
+
+case in_transaction_then_mutation
+begin txn=t
+dml txn=t:
+  INSERT INTO T (K, B) VALUES (1, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1018))) AS BYTES))
+expect:
+  count: 1
+expect@spanner:
+  error: RESOURCE_EXHAUSTED
+  message: Row is too large.
+insert T cols=K,I txn=t:
+  [2, 1]
+commit txn=t
+query:
+  SELECT K FROM T
+expect:
+  columns: K INT64
+  ["2"]
+  ["1"]
+expect@spanner:
+  same

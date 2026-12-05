@@ -463,6 +463,12 @@ pub fn parse_error(s: &str) -> Option<String> {
     parse(s).err().map(|e| e.to_string())
 }
 
+/// Why Cloud Spanner's JSON type rejects `s`: it doesn't parse, or holds a number the type can't
+/// hold exactly (`69.83048462`), in GoogleSQL's words; `None` when it is a valid JSON value.
+pub fn strict_parse_error(s: &str) -> Option<String> {
+    parse(s).and_then(|j| canonical(j, Wide::Exact)).err()
+}
+
 /// Parses a stored JSON value (always valid).
 fn load(v: &Value) -> Result<J> {
     match v {
@@ -1611,7 +1617,10 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
             }
             query_array(a, is_json, false)
         }),
-        "parse_json" if is_text(first) => strict(|a| {
+        "parse_json" if is_text(first) => f(|cx, a| {
+            if a.iter().any(Value::is_null) {
+                return Ok(Value::Null);
+            }
             let Value::String(s) = &a[0] else {
                 return Ok(Value::Null);
             };
@@ -1623,9 +1632,13 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
             else {
                 return Ok(Value::Null);
             };
-            let j = parse(s)
-                .and_then(|j| canonical(j, wide))
-                .map_err(|e| out_of_range(format!("Invalid input to PARSE_JSON: {e}")))?;
+            let j = parse(s).and_then(|j| canonical(j, wide)).map_err(|e| {
+                match cx.cat.emulator_compat {
+                    true => out_of_range(format!("Invalid input to PARSE_JSON: {e}")),
+                    // Cloud Spanner reports the parser's message alone.
+                    false => out_of_range(e),
+                }
+            })?;
             Ok(json_value(&j))
         }),
         "to_json" | "safe_to_json" => {

@@ -954,6 +954,10 @@ struct Run {
 
 /// Cloud Spanner's tokens of an HTML document.
 pub fn tokenize(html: &str) -> Vec<HtmlToken> {
+    tokenize_with(html, &MODEL)
+}
+
+fn tokenize_with(html: &str, model: &FontModel) -> Vec<HtmlToken> {
     let pieces = parse(html);
     // Words keep the style of their first character; runs of words in one style are tokenized
     // together.
@@ -1006,7 +1010,7 @@ pub fn tokenize(html: &str) -> Vec<HtmlToken> {
             }
         }
     }
-    let sizes = font_sizes(&letters);
+    let sizes = font_sizes(&letters, model);
     let mut out: Vec<HtmlToken> = Vec::new();
     for (gap, runs) in segments {
         let mut gap = gap;
@@ -1033,57 +1037,72 @@ pub fn tokenize(html: &str) -> Vec<HtmlToken> {
     out
 }
 
-/// Fitted constants of the relative font size (`font_sizes`).
-const CENTER: f64 = 3.097;
-const SPREAD: f64 = 3.29;
-const LEVEL_OFFSET: f64 = 0.2;
+/// The fitted constants of production's relative font size (`font_sizes`, dec_c5b8a661).
+#[derive(Debug, Clone, Copy)]
+struct FontModel {
+    /// Each HTML font size's value, 1 to 7.
+    level: [f64; 7],
+    /// The least value of text in `h1` to `h6`.
+    heading: [f64; 6],
+    bold: f64,
+    italic: f64,
+    link: f64,
+    /// Taken off monospace and `sup`/`sub` text.
+    small: f64,
+    /// The ratio of a style's value to the document's mean at which `font_size` reaches 1 to 6.
+    ratio: [f64; 6],
+}
+
+const MODEL: FontModel = FontModel {
+    level: [1.1952, 2.2352, 3.2, 4.2, 5.2, 6.2, 7.0848],
+    heading: [5.568, 4.5, 4.4, 3.44, 3.3871, 3.4],
+    bold: 1.004,
+    italic: 0.6,
+    link: 0.6,
+    small: 0.6,
+    ratio: [0.3626, 0.6746, 0.9705, 1.2744, 1.5847, 1.8749],
+};
 
 /// A style's size on the scale `font_sizes` averages.
-fn size_value(s: &Style) -> f64 {
-    let mut v = s.level as f64 + LEVEL_OFFSET;
+fn size_value(s: &Style, m: &FontModel) -> f64 {
+    let mut v = m.level[(s.level.clamp(1, 7) - 1) as usize];
     if s.heading > 0 {
-        v = v.max([6.0, 5.0, 4.4, 4.0, 3.6, 3.4][(s.heading - 1) as usize]);
+        v = v.max(m.heading[(s.heading - 1) as usize]);
     }
     if s.bold {
-        v += 1.0;
+        v += m.bold;
     }
     if s.italic {
-        v += 0.6;
+        v += m.italic;
     }
     if s.link {
-        v += 0.6;
+        v += m.link;
     }
     if s.mono || s.script {
-        v -= 0.6;
+        v -= m.small;
     }
     v.max(0.1)
 }
 
-/// Each style's `font_size`: production's sizes are relative to the letter-weighted mean `m` of
-/// the document's sizes, `floor(CENTER + SPREAD * (v - m) / m)` clamped to 0..=6. Fitted to the
-/// recorded documents (one or two sizes, varying the share of each); production's exact rule
-/// isn't known.
-fn font_sizes(letters: &[(Style, usize)]) -> Vec<(Style, u8)> {
+/// Each style's `font_size`: production's sizes are relative to the letter-weighted mean of the
+/// document's sizes, by thresholds on a style's ratio to it. Production's exact rule isn't known:
+/// no single mean fits every probe, so `MODEL` is fitted to 1,648 Cloud Spanner documents (the
+/// recorded `sql/search_html` cases weighted to pass) and stays an accepted difference
+/// (dec_c5b8a661, #383): it misses some sizes of `sql/search_html_font_grid`.
+fn font_sizes(letters: &[(Style, usize)], m: &FontModel) -> Vec<(Style, u8)> {
     let total: usize = letters.iter().map(|(_, n)| n).sum();
-    let mean = if total == 0 {
-        None
-    } else {
-        Some(
-            letters
-                .iter()
-                .map(|(s, n)| size_value(s) * *n as f64)
-                .sum::<f64>()
-                / total as f64,
-        )
-    };
+    let mean = (total > 0).then(|| {
+        letters
+            .iter()
+            .map(|(s, n)| size_value(s, m) * *n as f64)
+            .sum::<f64>()
+            / total as f64
+    });
     letters
         .iter()
         .map(|(s, _)| {
-            let f = match mean {
-                Some(m) => (CENTER + SPREAD * (size_value(s) - m) / m).floor(),
-                None => CENTER.floor(),
-            };
-            (*s, f.clamp(0.0, 6.0) as u8)
+            let r = mean.map_or(1.0, |mean| size_value(s, m) / mean);
+            (*s, m.ratio.iter().filter(|&&t| r >= t).count() as u8)
         })
         .collect()
 }

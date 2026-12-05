@@ -67,9 +67,10 @@ suite and the conformance cases exercise.
   PGAdapter connects and `psql` works through it (`\d` included; the image smoke test runs both),
   and go-sql-spanner's emulator tests pass, `TestPostgreSQL` among them (CI runs them). What is
   still missing is tracked under #215.
-- Not supported: `APPROX_*` distance functions with `options`, backups, IAM policies, the
-  emulator's own command-line flags (see below for what to use instead), and these DDL
-  statements: user-defined functions and vector indexes.
+- Not supported: backups, IAM policies, the emulator's own command-line flags (see below for
+  what to use instead), and these DDL statements: user-defined functions and vector indexes.
+  Without vector indexes, `APPROX_*` distance functions run only on the base table
+  (`FORCE_INDEX=_BASE_TABLE`), and give Cloud Spanner's errors otherwise.
 - Queues (`CREATE/ALTER/DROP QUEUE`) and placements (`CREATE/ALTER/DROP PLACEMENT`), in both
   dialects. A queue holds rows like a table (queries, the Read API, `INSERT` and `DELETE` DML, and
   `Send` and `Ack` mutations) but nothing delivers its messages: `RECEIVE_<queue>()` is not
@@ -103,10 +104,6 @@ suite and the conformance cases exercise.
   `REPLACE_FIELDS`.
 - Locality groups are validated and stored (DDL, `INFORMATION_SCHEMA.LOCALITY_GROUP_OPTIONS`) but
   don't change where or how data is stored.
-- Generated names for unnamed CHECK and FOREIGN KEY constraints, and for a PostgreSQL database's
-  managed indexes, end in a hash of the rest of the name. spanbolt uses the emulator's hash in
-  both modes. Cloud Spanner's hash is different and we haven't reproduced it, so errors and
-  `INFORMATION_SCHEMA` that show those names differ from production by that hash (#146, #377).
 - Identity columns count one value at a time, as the emulator does. Cloud Spanner reserves counter
   values in blocks, so after a few inserts PostgreSQL's `spanner.get_table_column_identity_state`
   answers about 3000 there, where spanbolt and the emulator answer the next counter value (4 after
@@ -129,8 +126,8 @@ suite and the conformance cases exercise.
 - `TOKENIZE_FULLTEXT` keeps a run of Chinese, Japanese or Korean characters as one token, where
   Cloud Spanner cuts it into words with Google's own segmenter (`日本語` is `日本, 語`), so a SEARCH
   for a word inside such a run finds nothing. No permissively licensed segmenter we tried (ICU,
-  Sudachi, jieba, TinySegmenter) matched Cloud Spanner's words; 8 cases fail in production mode
-  (#360).
+  Sudachi, jieba, TinySegmenter, lindera with IPADIC, ko-dic or the jieba dictionary) matched
+  Cloud Spanner's words; 8 cases fail in production mode (#391).
 - `TOKENIZE_FULLTEXT(..., content_type => 'text/html')` reads the markup as Cloud Spanner does,
   but three things can differ, in production mode only. `--emulator-compat` tokenizes HTML as
   plain text, as emulator 1.5.59 does. The three, all tracked in #383:
@@ -139,6 +136,14 @@ suite and the conformance cases exercise.
   - A `SCORE` that depends on `font_size` can differ, since it weights each hit by its size.
   - `SNIPPET` source offsets after some entities (`&eacute;`) can differ, and so can highlights
     across a tag that joins the snippet text (`fox<span>brown</span>`).
+- `PartitionQuery` returns one partition for every query it accepts. Which queries it accepts is
+  judged from the query's shape. In production mode that judgement is fitted to the cases recorded
+  on Cloud Spanner, not to a published rule: scans, filters, indexes, joins, subqueries, views,
+  WITH, aggregation, ORDER BY, LIMIT and set operations, in both dialects
+  (`sql/partition_query_*`, `pg/partition_query_partitionable`). Shapes outside them are inferred.
+  Those cases ran on empty databases. With data, Cloud Spanner may choose a non-covering index
+  for a filter and then refuse the query, where spanbolt accepts it (#402). `--emulator-compat`
+  ports the emulator's check.
 - Real Spanner takes locks where spanbolt aborts and lets the client retry. Both are outcomes the
   client libraries already handle, but the timing differs.
 - Tested on macOS (arm64) and in the linux/arm64 image. CI smoke-tests the linux/amd64 image; the
@@ -224,7 +229,9 @@ spanbolt doesn't take the emulator's flags. What each one maps to:
 
 `--emulator-compat` is more than the null-filtered check: it follows the emulator wherever it and
 production disagree and we have recorded both (error messages, full-text search details,
-INFORMATION_SCHEMA views). Use it if your tests assert on the emulator's exact answers.
+INFORMATION_SCHEMA views). Generated names of unnamed CHECK and FOREIGN KEY constraints and of
+managed indexes, for example, end in Cloud Spanner's hash by default and in the emulator's with
+`--emulator-compat`. Use it if your tests assert on the emulator's exact answers.
 
 Two places where it can't match every last digit:
 

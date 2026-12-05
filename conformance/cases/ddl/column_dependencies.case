@@ -193,3 +193,168 @@ expect:
   ok
 expect@spanner:
   same
+
+case drop_fk_column_not_null
+schema:
+  CREATE TABLE P (
+    PK INT64 NOT NULL,
+    R STRING(100) NOT NULL,
+  ) PRIMARY KEY (PK);
+  CREATE TABLE T (
+    K INT64 NOT NULL,
+    FkIn STRING(100) NOT NULL,
+    CONSTRAINT FkIn FOREIGN KEY (FkIn) REFERENCES P (R),
+  ) PRIMARY KEY (K)
+ddl:
+  ALTER TABLE T DROP COLUMN FkIn
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot drop column `FkIn` from table `T`. It is used by one or more foreign keys: `FkIn`. You must drop the foreign keys before dropping the column.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot drop column FkIn from table T because it is used by index IDX_T_FkIn_3D9A3F111A477702.
+ddl:
+  ALTER TABLE P DROP COLUMN R
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot drop column `R` from table `P`. It is used by one or more foreign keys: `FkIn`. You must drop the foreign keys before dropping the column.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot drop column R from table P because it is used by index IDX_P_R_U_C2EAF52FA91FD990.
+
+case drop_fk_multi_column
+schema:
+  CREATE TABLE P (
+    PK INT64 NOT NULL,
+    X INT64,
+    Y INT64,
+  ) PRIMARY KEY (PK);
+  CREATE TABLE T (
+    K INT64 NOT NULL,
+    A INT64,
+    B INT64,
+    CONSTRAINT Fk FOREIGN KEY (B, A) REFERENCES P (Y, X),
+  ) PRIMARY KEY (K)
+ddl:
+  ALTER TABLE T DROP COLUMN A
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot drop column `A` from table `T`. It is used by one or more foreign keys: `Fk`. You must drop the foreign keys before dropping the column.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot drop column A from table T because it is used by index IDX_T_A_B_N_76836C5641C23DEC.
+ddl:
+  ALTER TABLE P DROP COLUMN Y
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot drop column `Y` from table `P`. It is used by one or more foreign keys: `Fk`. You must drop the foreign keys before dropping the column.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot drop column Y from table P because it is used by index IDX_P_X_Y_U_2EB2662825AF6335.
+
+case drop_fk_column_also_indexed
+schema:
+  CREATE TABLE P (
+    PK INT64 NOT NULL,
+    R STRING(100),
+  ) PRIMARY KEY (PK);
+  CREATE TABLE T (
+    K INT64 NOT NULL,
+    FkIn STRING(100),
+    CONSTRAINT FkIn FOREIGN KEY (FkIn) REFERENCES P (R),
+  ) PRIMARY KEY (K);
+  CREATE INDEX TByFkIn ON T (FkIn);
+  CREATE UNIQUE INDEX PByR ON P (R)
+ddl:
+  ALTER TABLE T DROP COLUMN FkIn
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot drop column `FkIn` from table `T`. It is used by one or more foreign keys: `FkIn`. You must drop the foreign keys before dropping the column.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot drop column FkIn from table T because it is used by index IDX_T_FkIn_N_183D16949FB201BF.
+ddl:
+  ALTER TABLE P DROP COLUMN R
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot drop column `R` from table `P`. It is used by one or more foreign keys: `FkIn`. You must drop the foreign keys before dropping the column.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot drop column R from table P because it is used by index IDX_P_R_U_C2EAF52FA91FD990.
+
+case drop_unenforced_fk_column
+schema:
+  CREATE TABLE P (
+    PK INT64 NOT NULL,
+    R STRING(100),
+  ) PRIMARY KEY (PK);
+  CREATE TABLE T (
+    K INT64 NOT NULL,
+    FkIn STRING(100),
+    CONSTRAINT FkIn FOREIGN KEY (FkIn) REFERENCES P (R) NOT ENFORCED,
+  ) PRIMARY KEY (K)
+ddl:
+  ALTER TABLE T DROP COLUMN FkIn
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot drop column `FkIn` from table `T`. It is used by one or more foreign keys: `FkIn`. You must drop the foreign keys before dropping the column.
+expect@spanner:
+  same
+ddl:
+  ALTER TABLE P DROP COLUMN R
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot drop column `R` from table `P`. It is used by one or more foreign keys: `FkIn`. You must drop the foreign keys before dropping the column.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot drop column R from table P because it is used by index IDX_P_R_U_C2EAF52FA91FD990.
+
+case drop_fk_referencing_pk_column
+schema:
+  CREATE TABLE P (
+    PK INT64 NOT NULL,
+  ) PRIMARY KEY (PK);
+  CREATE TABLE T (
+    K INT64 NOT NULL,
+    FkIn INT64,
+    CONSTRAINT FkIn FOREIGN KEY (FkIn) REFERENCES P (PK),
+  ) PRIMARY KEY (K)
+ddl:
+  ALTER TABLE T DROP COLUMN FkIn
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot drop column `FkIn` from table `T`. It is used by one or more foreign keys: `FkIn`. You must drop the foreign keys before dropping the column.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot drop column FkIn from table T because it is used by index IDX_T_FkIn_N_183D16949FB201BF.
+
+case drop_fk_column_pg
+dialect: postgresql
+schema:
+  CREATE TABLE p (
+    pk bigint NOT NULL,
+    r varchar(100),
+    PRIMARY KEY (pk)
+  );
+  CREATE TABLE t (
+    k bigint NOT NULL,
+    fkin varchar(100),
+    PRIMARY KEY (k),
+    CONSTRAINT fkin FOREIGN KEY (fkin) REFERENCES p (r)
+  )
+ddl:
+  ALTER TABLE t DROP COLUMN fkin
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot drop column `fkin` from table `t`. It is used by one or more foreign keys: `fkin`. You must drop the foreign keys before dropping the column.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot drop column fkin from table t because it is used by index IDX_t_fkin_N_B867F742785FD526.
+ddl:
+  ALTER TABLE p DROP COLUMN r
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot drop column `r` from table `p`. It is used by one or more foreign keys: `fkin`. You must drop the foreign keys before dropping the column.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot drop column r from table p because it is used by index IDX_p_r_U_9A39066CD2F39D9F.

@@ -1,0 +1,3 @@
+{"name":"sql/partition_query_statistics/range_filters_on_empty_table","status":"pass"}
+{"name":"sql/partition_query_statistics/range_filters_with_data","status":"pass"}
+{"name":"sql/partition_query_statistics/unforced_index_filters_with_data","status":"pass"}

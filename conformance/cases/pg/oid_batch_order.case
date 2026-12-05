@@ -1,0 +1,225 @@
+# The oids Cloud Spanner gives the objects one DDL batch creates in a PostgreSQL database (#253):
+# tables and change streams in statement order, a change stream then its read_json_ function;
+# indexes, sequences, views and schemas after the next change stream or at the end of the batch; an
+# index on a table older than the batch's latest change stream in place. 37 batches recorded this
+# way are checked in crates/sql/src/pg_oids.rs; these are a few of them.
+dialect: postgresql
+tags: pg_catalog
+schema:
+  CREATE TABLE p1 (id bigint PRIMARY KEY, v bigint);
+  CREATE TABLE p2 (id bigint PRIMARY KEY, v bigint)
+
+# Same-kind change streams take oids in statement order, interleaved with the tables around them.
+case streams_and_tables_in_statement_order
+ddl:
+  CREATE CHANGE STREAM x;
+  CREATE TABLE a (id bigint PRIMARY KEY, v bigint);
+  CREATE CHANGE STREAM y FOR a;
+  CREATE CHANGE STREAM z FOR ALL;
+  CREATE TABLE b (id bigint PRIMARY KEY, v bigint);
+  CREATE CHANGE STREAM w
+query:
+  SELECT c.oid, c.relname, c.relkind FROM pg_catalog.pg_class c WHERE c.oid >= 100000 AND substr(c.relname, 1, 4) <> 'IDX_' AND substr(c.relname, 1, 3) <> 'PK_' ORDER BY c.oid
+expect:
+  columns: oid PG_OID, relname STRING, relkind STRING
+  ["100000","p1","r"]
+  ["100003","p2","r"]
+  ["100008","a","r"]
+  ["100015","b","r"]
+expect@spanner:
+  same
+query:
+  SELECT p.oid, p.proname FROM pg_catalog.pg_proc p WHERE p.oid >= 100000 ORDER BY p.oid
+expect:
+  columns: oid PG_OID, proname STRING
+  ["100007","read_json_x"]
+  ["100012","read_json_y"]
+  ["100014","read_json_z"]
+  ["100019","read_json_w"]
+expect@spanner:
+  same
+query:
+  SELECT n.oid, n.nspname FROM pg_catalog.pg_namespace n WHERE n.oid >= 100000 ORDER BY n.oid
+expect:
+  columns: oid PG_OID, nspname STRING
+expect@spanner:
+  same
+
+# Indexes, sequences, views and schemas wait for the next change stream, or the end of the batch.
+case objects_wait_for_the_next_stream
+ddl:
+  CREATE TABLE a (id bigint PRIMARY KEY, v bigint);
+  CREATE CHANGE STREAM s_first;
+  CREATE INDEX ia ON a (v);
+  CREATE SEQUENCE sq BIT_REVERSED_POSITIVE;
+  CREATE VIEW vw SQL SECURITY INVOKER AS SELECT 1 AS x;
+  CREATE SCHEMA sc;
+  CREATE TABLE t (id bigint PRIMARY KEY, v bigint);
+  CREATE CHANGE STREAM s_none;
+  CREATE TABLE z (id bigint PRIMARY KEY, v bigint);
+  CREATE INDEX iz ON z (v)
+query:
+  SELECT c.oid, c.relname, c.relkind FROM pg_catalog.pg_class c WHERE c.oid >= 100000 AND substr(c.relname, 1, 4) <> 'IDX_' AND substr(c.relname, 1, 3) <> 'PK_' ORDER BY c.oid
+expect:
+  columns: oid PG_OID, relname STRING, relkind STRING
+  ["100000","p1","r"]
+  ["100003","p2","r"]
+  ["100006","a","r"]
+  ["100011","ia","i"]
+  ["100012","sq","S"]
+  ["100013","vw","v"]
+  ["100015","t","r"]
+  ["100020","z","r"]
+  ["100023","iz","i"]
+expect@spanner:
+  columns: oid PG_OID, relname STRING, relkind STRING
+  ["100000","p1","r"]
+  ["100003","p2","r"]
+  ["100006","a","r"]
+  ["100011","ia","i"]
+  ["100012","t","r"]
+  ["100017","sq","S"]
+  ["100018","vw","v"]
+  ["100020","z","r"]
+  ["100023","iz","i"]
+query:
+  SELECT p.oid, p.proname FROM pg_catalog.pg_proc p WHERE p.oid >= 100000 ORDER BY p.oid
+expect:
+  columns: oid PG_OID, proname STRING
+  ["100010","read_json_s_first"]
+  ["100019","read_json_s_none"]
+expect@spanner:
+  columns: oid PG_OID, proname STRING
+  ["100010","read_json_s_first"]
+  ["100016","read_json_s_none"]
+query:
+  SELECT n.oid, n.nspname FROM pg_catalog.pg_namespace n WHERE n.oid >= 100000 ORDER BY n.oid
+expect:
+  columns: oid PG_OID, nspname STRING
+  ["100014","sc"]
+expect@spanner:
+  columns: oid PG_OID, nspname STRING
+  ["100019","sc"]
+
+# An index on a table created before the batch's latest change stream, or before the batch, numbers in place.
+case index_on_an_older_table
+ddl:
+  CREATE TABLE t1 (id bigint PRIMARY KEY, v bigint);
+  CREATE SEQUENCE q1 BIT_REVERSED_POSITIVE;
+  CREATE INDEX i1 ON p2 (v);
+  CREATE INDEX i2 ON p1 (v);
+  CREATE CHANGE STREAM s1;
+  CREATE INDEX i3 ON p1 (v);
+  CREATE INDEX i4 ON p2 (v);
+  CREATE SCHEMA n1;
+  CREATE TABLE t2 (id bigint PRIMARY KEY, v bigint);
+  CREATE INDEX i5 ON t2 (v)
+query:
+  SELECT c.oid, c.relname, c.relkind FROM pg_catalog.pg_class c WHERE c.oid >= 100000 AND substr(c.relname, 1, 4) <> 'IDX_' AND substr(c.relname, 1, 3) <> 'PK_' ORDER BY c.oid
+expect:
+  columns: oid PG_OID, relname STRING, relkind STRING
+  ["100000","p1","r"]
+  ["100003","p2","r"]
+  ["100006","t1","r"]
+  ["100009","q1","S"]
+  ["100010","i1","i"]
+  ["100011","i2","i"]
+  ["100014","i3","i"]
+  ["100015","i4","i"]
+  ["100017","t2","r"]
+  ["100020","i5","i"]
+expect@spanner:
+  columns: oid PG_OID, relname STRING, relkind STRING
+  ["100000","p1","r"]
+  ["100003","p2","r"]
+  ["100006","t1","r"]
+  ["100009","i1","i"]
+  ["100010","q1","S"]
+  ["100011","i2","i"]
+  ["100014","i3","i"]
+  ["100015","i4","i"]
+  ["100016","t2","r"]
+  ["100019","i5","i"]
+query:
+  SELECT p.oid, p.proname FROM pg_catalog.pg_proc p WHERE p.oid >= 100000 ORDER BY p.oid
+expect:
+  columns: oid PG_OID, proname STRING
+  ["100013","read_json_s1"]
+expect@spanner:
+  same
+query:
+  SELECT n.oid, n.nspname FROM pg_catalog.pg_namespace n WHERE n.oid >= 100000 ORDER BY n.oid
+expect:
+  columns: oid PG_OID, nspname STRING
+  ["100016","n1"]
+expect@spanner:
+  columns: oid PG_OID, nspname STRING
+  ["100020","n1"]
+
+# A longer batch.
+case mixed
+ddl:
+  CREATE CHANGE STREAM s1;
+  CREATE TABLE t1 (id bigint PRIMARY KEY, v bigint);
+  CREATE SCHEMA n1;
+  CREATE CHANGE STREAM s2;
+  CREATE INDEX i1 ON t1 (v);
+  CREATE CHANGE STREAM s3;
+  CREATE CHANGE STREAM s4;
+  CREATE TABLE t2 (id bigint PRIMARY KEY, v bigint);
+  CREATE SEQUENCE q1 BIT_REVERSED_POSITIVE;
+  CREATE TABLE t3 (id bigint PRIMARY KEY, v bigint);
+  CREATE SEQUENCE q2 BIT_REVERSED_POSITIVE;
+  CREATE INDEX i2 ON t1 (v);
+  CREATE VIEW v1 SQL SECURITY INVOKER AS SELECT 1 AS x;
+  CREATE INDEX i3 ON t2 (v)
+query:
+  SELECT c.oid, c.relname, c.relkind FROM pg_catalog.pg_class c WHERE c.oid >= 100000 AND substr(c.relname, 1, 4) <> 'IDX_' AND substr(c.relname, 1, 3) <> 'PK_' ORDER BY c.oid
+expect:
+  columns: oid PG_OID, relname STRING, relkind STRING
+  ["100000","p1","r"]
+  ["100003","p2","r"]
+  ["100008","t1","r"]
+  ["100014","i1","i"]
+  ["100019","t2","r"]
+  ["100022","q1","S"]
+  ["100023","t3","r"]
+  ["100026","q2","S"]
+  ["100027","i2","i"]
+  ["100028","v1","v"]
+  ["100029","i3","i"]
+expect@spanner:
+  columns: oid PG_OID, relname STRING, relkind STRING
+  ["100000","p1","r"]
+  ["100003","p2","r"]
+  ["100008","t1","r"]
+  ["100014","i1","i"]
+  ["100019","t2","r"]
+  ["100022","t3","r"]
+  ["100025","i2","i"]
+  ["100026","q1","S"]
+  ["100027","q2","S"]
+  ["100028","i3","i"]
+  ["100029","v1","v"]
+query:
+  SELECT p.oid, p.proname FROM pg_catalog.pg_proc p WHERE p.oid >= 100000 ORDER BY p.oid
+expect:
+  columns: oid PG_OID, proname STRING
+  ["100007","read_json_s1"]
+  ["100013","read_json_s2"]
+  ["100016","read_json_s3"]
+  ["100018","read_json_s4"]
+expect@spanner:
+  columns: oid PG_OID, proname STRING
+  ["100007","read_json_s1"]
+  ["100012","read_json_s2"]
+  ["100016","read_json_s3"]
+  ["100018","read_json_s4"]
+query:
+  SELECT n.oid, n.nspname FROM pg_catalog.pg_namespace n WHERE n.oid >= 100000 ORDER BY n.oid
+expect:
+  columns: oid PG_OID, nspname STRING
+  ["100011","n1"]
+expect@spanner:
+  columns: oid PG_OID, nspname STRING
+  ["100013","n1"]

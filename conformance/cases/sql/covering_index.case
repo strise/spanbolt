@@ -1,0 +1,402 @@
+# Which index Cloud Spanner scans when nothing narrows a scan (#345): the narrowest index whose
+# entries hold every column the query reads and every row it keeps, when it is narrower than the
+# table's rows; equal widths go to the index whose name sorts first, an ORDER BY on the primary key
+# keeps the table, and a NULL_FILTERED index on a nullable column only serves a query that filters
+# its NULLs out. A scan joined to another (an ON condition, a WHERE over both sides, or an
+# EXISTS or IN subquery) reads the table; a CROSS JOIN or UNION ALL alone doesn't. The emulator always scans the table (its plans are `No query plan`).
+tags: sql plan
+schema:
+  CREATE TABLE Singers (
+    SingerId INT64 NOT NULL,
+    Name STRING(MAX),
+    Age INT64,
+  ) PRIMARY KEY (SingerId);
+  CREATE INDEX SingersByName ON Singers(Name);
+  CREATE TABLE Others (OtherId INT64 NOT NULL, SingerId INT64, Name STRING(MAX), X INT64) PRIMARY KEY (OtherId);
+  CREATE INDEX OthersByName ON Others(Name);
+  CREATE TABLE Pairs (K INT64 NOT NULL, A INT64) PRIMARY KEY (K);
+  CREATE INDEX PairsByA ON Pairs(A);
+  CREATE TABLE NullFiltered (K INT64 NOT NULL, A INT64, B INT64) PRIMARY KEY (K);
+  CREATE NULL_FILTERED INDEX NullFilteredByA ON NullFiltered(A);
+  CREATE TABLE NullFilteredNotNull (K INT64 NOT NULL, A INT64 NOT NULL, B INT64) PRIMARY KEY (K);
+  CREATE NULL_FILTERED INDEX NullFilteredNotNullByA ON NullFilteredNotNull(A);
+  CREATE TABLE Stored (K INT64 NOT NULL, A INT64, B INT64, C INT64) PRIMARY KEY (K);
+  CREATE INDEX StoredByA ON Stored(A) STORING (B);
+  CREATE TABLE DateInt (K INT64 NOT NULL, D DATE, I INT64) PRIMARY KEY (K);
+  CREATE INDEX ByInt ON DateInt(I);
+  CREATE INDEX ZByDate ON DateInt(D);
+  CREATE TABLE IntString (K INT64 NOT NULL, I INT64, S STRING(MAX)) PRIMARY KEY (K);
+  CREATE INDEX ByString ON IntString(S);
+  CREATE INDEX ZByInt ON IntString(I);
+  CREATE TABLE StringTimestamp (K INT64 NOT NULL, S STRING(10), T TIMESTAMP) PRIMARY KEY (K);
+  CREATE INDEX ByTimestamp ON StringTimestamp(T);
+  CREATE INDEX ZByString ON StringTimestamp(S);
+  CREATE TABLE TimestampNumeric (K INT64 NOT NULL, T TIMESTAMP, N NUMERIC) PRIMARY KEY (K);
+  CREATE INDEX ByNumeric ON TimestampNumeric(N);
+  CREATE INDEX ZByTimestamp ON TimestampNumeric(T);
+  CREATE TABLE BoolDate (K INT64 NOT NULL, B BOOL, D DATE) PRIMARY KEY (K);
+  CREATE INDEX ByDate ON BoolDate(D);
+  CREATE INDEX ZByBool ON BoolDate(B);
+  CREATE TABLE Tie (K INT64 NOT NULL, Z INT64, F FLOAT64) PRIMARY KEY (K);
+  CREATE INDEX TieByZ ON Tie(Z);
+  CREATE INDEX TieByF ON Tie(F);
+  CREATE TABLE OneTwo (K INT64 NOT NULL, A INT64, B INT64, C STRING(MAX)) PRIMARY KEY (K);
+  CREATE INDEX ByAB ON OneTwo(A, B);
+  CREATE INDEX ZByC ON OneTwo(C)
+insert Singers cols=SingerId,Name,Age:
+  [1, "Marc", 30]
+  [2, "Catalina", 41]
+  [3, "Alice", 25]
+insert Others cols=OtherId,SingerId,Name,X:
+  [10, 1, "Marc", 1]
+  [11, 3, "Alice", 2]
+
+case count_star
+query explain:
+  SELECT COUNT(*) FROM Singers
+expect:
+  columns: INT64
+  plan: No query plan
+expect@spanner:
+  columns: INT64
+  plan: relational; scans: SingersByName IndexScan
+
+case select_key
+query explain:
+  SELECT SingerId FROM Singers
+expect:
+  columns: SingerId INT64
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64
+  plan: relational; scans: SingersByName IndexScan
+
+case select_covered
+query explain:
+  SELECT SingerId, Name FROM Singers
+expect:
+  columns: SingerId INT64, Name STRING
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64, Name STRING
+  plan: relational; scans: SingersByName IndexScan
+
+case select_uncovered
+query explain:
+  SELECT Age FROM Singers
+expect:
+  columns: Age INT64
+  plan: No query plan
+expect@spanner:
+  columns: Age INT64
+  plan: relational; scans: Singers TableScan
+
+case max_covered
+query explain:
+  SELECT MAX(Name) FROM Singers
+expect:
+  columns: STRING
+  plan: No query plan
+expect@spanner:
+  columns: STRING
+  plan: relational; scans: SingersByName IndexScan
+
+case limit
+query explain:
+  SELECT SingerId FROM Singers LIMIT 1
+expect:
+  columns: SingerId INT64
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64
+  plan: relational; scans: SingersByName IndexScan
+
+case filter_covered
+query explain:
+  SELECT SingerId FROM Singers WHERE LENGTH(Name) > 4
+expect:
+  columns: SingerId INT64
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64
+  plan: relational; scans: SingersByName IndexScan
+
+case filter_uncovered
+query explain:
+  SELECT SingerId FROM Singers WHERE Age > 26
+expect:
+  columns: SingerId INT64
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64
+  plan: relational; scans: Singers TableScan
+
+case order_by_key
+query explain:
+  SELECT SingerId FROM Singers ORDER BY SingerId
+expect:
+  columns: SingerId INT64
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64
+  plan: relational; scans: Singers TableScan
+
+case order_by_key_desc
+query explain:
+  SELECT SingerId FROM Singers ORDER BY SingerId DESC
+expect:
+  columns: SingerId INT64
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64
+  plan: relational; scans: SingersByName IndexScan
+
+case order_by_covered
+query explain:
+  SELECT SingerId FROM Singers ORDER BY Name
+expect:
+  columns: SingerId INT64
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64
+  plan: relational; scans: SingersByName IndexScan
+
+case base_table_hint
+query explain:
+  SELECT SingerId FROM Singers@{FORCE_INDEX=_BASE_TABLE}
+expect:
+  columns: SingerId INT64
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64
+  plan: relational; scans: Singers TableScan
+
+case subquery
+query explain:
+  SELECT (SELECT COUNT(*) FROM Singers) AS n
+expect:
+  columns: n INT64
+  plan: No query plan
+expect@spanner:
+  columns: n INT64
+  plan: relational; scans: SingersByName IndexScan
+
+case as_wide_as_table
+query explain:
+  SELECT COUNT(*) FROM Pairs
+expect:
+  columns: INT64
+  plan: No query plan
+expect@spanner:
+  columns: INT64
+  plan: relational; scans: Pairs TableScan
+
+case null_filtered_nullable
+query explain:
+  SELECT COUNT(*) FROM NullFiltered
+expect:
+  columns: INT64
+  plan: No query plan
+expect@spanner:
+  columns: INT64
+  plan: relational; scans: NullFiltered TableScan
+
+case null_filtered_is_not_null
+query explain:
+  SELECT COUNT(*) FROM NullFiltered WHERE A IS NOT NULL
+expect:
+  columns: INT64
+  plan: No query plan
+expect@spanner:
+  columns: INT64
+  plan: relational; scans: NullFilteredByA IndexScan
+
+case null_filtered_not_null_column
+query explain:
+  SELECT COUNT(*) FROM NullFilteredNotNull
+expect:
+  columns: INT64
+  plan: No query plan
+expect@spanner:
+  columns: INT64
+  plan: relational; scans: NullFilteredNotNullByA IndexScan
+
+case storing_covered
+query explain:
+  SELECT K, B FROM Stored
+expect:
+  columns: K INT64, B INT64
+  plan: No query plan
+expect@spanner:
+  columns: K INT64, B INT64
+  plan: relational; scans: StoredByA IndexScan
+
+case storing_uncovered
+query explain:
+  SELECT K, C FROM Stored
+expect:
+  columns: K INT64, C INT64
+  plan: No query plan
+expect@spanner:
+  columns: K INT64, C INT64
+  plan: relational; scans: Stored TableScan
+
+case narrower_type_wins
+query explain:
+  SELECT COUNT(*) FROM DateInt
+expect:
+  columns: INT64
+  plan: No query plan
+expect@spanner:
+  columns: INT64
+  plan: relational; scans: ZByDate IndexScan
+
+case int_beats_string
+query explain:
+  SELECT COUNT(*) FROM IntString
+expect:
+  columns: INT64
+  plan: No query plan
+expect@spanner:
+  columns: INT64
+  plan: relational; scans: ZByInt IndexScan
+
+case string_beats_timestamp
+query explain:
+  SELECT COUNT(*) FROM StringTimestamp
+expect:
+  columns: INT64
+  plan: No query plan
+expect@spanner:
+  columns: INT64
+  plan: relational; scans: ZByString IndexScan
+
+case timestamp_beats_numeric
+query explain:
+  SELECT COUNT(*) FROM TimestampNumeric
+expect:
+  columns: INT64
+  plan: No query plan
+expect@spanner:
+  columns: INT64
+  plan: relational; scans: ZByTimestamp IndexScan
+
+case bool_beats_date
+query explain:
+  SELECT COUNT(*) FROM BoolDate
+expect:
+  columns: INT64
+  plan: No query plan
+expect@spanner:
+  columns: INT64
+  plan: relational; scans: ZByBool IndexScan
+
+case tie_goes_to_first_name
+query explain:
+  SELECT COUNT(*) FROM Tie
+expect:
+  columns: INT64
+  plan: No query plan
+expect@spanner:
+  columns: INT64
+  plan: relational; scans: TieByF IndexScan
+
+case one_column_beats_two
+query explain:
+  SELECT COUNT(*) FROM OneTwo
+expect:
+  columns: INT64
+  plan: No query plan
+expect@spanner:
+  columns: INT64
+  plan: relational; scans: ZByC IndexScan
+
+case join_on_key
+query explain:
+  SELECT s.Name, o.X FROM Singers s JOIN Others o ON s.SingerId = o.SingerId
+expect:
+  columns: Name STRING, X INT64
+  plan: No query plan
+expect@spanner:
+  columns: Name STRING, X INT64
+  plan: relational; scans: Others TableScan, Singers TableScan
+
+case join_on_covered_column
+query explain:
+  SELECT s.SingerId, o.OtherId FROM Singers s JOIN Others o ON s.Name = o.Name
+expect:
+  columns: SingerId INT64, OtherId INT64
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64, OtherId INT64
+  plan: relational; scans: OthersByName IndexScan, Singers TableScan
+
+case join_in_where
+query explain:
+  SELECT s.SingerId, o.OtherId FROM Singers s, Others o WHERE s.Name = o.Name
+expect:
+  columns: SingerId INT64, OtherId INT64
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64, OtherId INT64
+  plan: relational; scans: OthersByName IndexScan, Singers TableScan
+
+case left_join
+query explain:
+  SELECT s.SingerId FROM Singers s LEFT JOIN Others o ON s.Name = o.Name
+expect:
+  columns: SingerId INT64
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64
+  plan: relational; scans: OthersByName IndexScan, Singers TableScan
+
+case cross_join
+query explain:
+  SELECT s.SingerId, o.OtherId FROM Singers s CROSS JOIN Others o
+expect:
+  columns: SingerId INT64, OtherId INT64
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64, OtherId INT64
+  plan: relational; scans: OthersByName IndexScan, SingersByName IndexScan
+
+case exists_subquery
+query explain:
+  SELECT s.Name FROM Singers s WHERE EXISTS (SELECT 1 FROM Others o WHERE o.Name = s.Name)
+expect:
+  columns: Name STRING
+  plan: No query plan
+expect@spanner:
+  columns: Name STRING
+  plan: relational; scans: OthersByName IndexScan, Singers TableScan
+
+case in_subquery
+query explain:
+  SELECT s.Name FROM Singers s WHERE s.SingerId IN (SELECT SingerId FROM Others)
+expect:
+  columns: Name STRING
+  plan: No query plan
+expect@spanner:
+  columns: Name STRING
+  plan: relational; scans: Others TableScan, Singers TableScan
+
+case union_all
+query explain:
+  SELECT Name FROM Singers UNION ALL SELECT Name FROM Others
+expect:
+  columns: Name STRING
+  plan: No query plan
+expect@spanner:
+  columns: Name STRING
+  plan: relational; scans: OthersByName IndexScan, SingersByName IndexScan
+
+case unordered_rows_follow_the_index
+skip@emulator: the emulator scans the table, in an order of its own
+query ordered:
+  SELECT SingerId, Name FROM Singers
+expect@spanner:
+  columns: SingerId INT64, Name STRING
+  ["3","Alice"]
+  ["2","Catalina"]
+  ["1","Marc"]

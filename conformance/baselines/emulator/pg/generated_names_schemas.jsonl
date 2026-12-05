@@ -1,0 +1,7 @@
+{"name":"pg/generated_names_schemas/check_in_named_schema","status":"pass"}
+{"name":"pg/generated_names_schemas/long_table_names","status":"pass"}
+{"name":"pg/generated_names_schemas/managed_indexes","status":"pass"}
+{"name":"pg/generated_names_schemas/pg_constraint","status":"pass"}
+{"name":"pg/generated_names_schemas/referential_constraints","status":"pass"}
+{"name":"pg/generated_names_schemas/table_constraints","status":"pass"}
+{"name":"pg/generated_names_schemas/violations","status":"pass"}

@@ -105,8 +105,9 @@
 {"name":"sql/approx_distance/two_columns","status":"pass"}
 {"name":"sql/approx_distance/two_literals_limit","status":"pass"}
 {"name":"sql/approx_distance/two_order_items","status":"pass"}
-{"name":"sql/approx_distance/two_unclaimed","status":"pass"}
+{"name":"sql/approx_distance/two_unclaimed","status":"skipped","detail":"the emulator names either call, at random from run to run (two_unclaimed_same_function runs on both)"}
 {"name":"sql/approx_distance/two_unclaimed_options","status":"pass"}
+{"name":"sql/approx_distance/two_unclaimed_same_function","status":"pass"}
 {"name":"sql/approx_distance/unclaimed_then_claimed_bad_options","status":"pass"}
 {"name":"sql/approx_distance/union_two_claimed","status":"pass"}
 {"name":"sql/approx_distance/vector_from_column_expression","status":"pass"}

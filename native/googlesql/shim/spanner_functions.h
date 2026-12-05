@@ -8,7 +8,8 @@ namespace spanbolt {
 
 // Registers Spanner-only scalar functions (signatures only; Rust evaluates).
 // `production` picks Cloud Spanner's signatures where they differ from the
-// emulator's, and adds DEBUG_TOKENLIST, which only Cloud Spanner has.
+// emulator's, and adds DEBUG_TOKENLIST, which only Cloud Spanner has, and the
+// APPROX_ distance signatures over spanner.ApproxDistanceOptions.
 void AddSpannerFunctions(googlesql::SimpleCatalog* catalog,
                          googlesql::TypeFactory* types, bool production);
 

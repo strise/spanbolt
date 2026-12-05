@@ -3,7 +3,7 @@
 //! bundle's descriptors give them meaning: field access, `NEW`, `REPLACE_FIELDS`, casts.
 
 mod text;
-mod wire;
+pub(crate) mod wire;
 
 use std::borrow::Cow;
 use std::sync::Arc;

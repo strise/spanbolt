@@ -138,7 +138,10 @@ fn prod_analyzer_error(mut e: Error) -> Error {
     } else if !has_location(&e.message) {
         return e;
     }
-    e.message = spanbolt_storage::wire::c_escape_bytes(e.message.as_bytes());
+    // Cut after escaping (`approx_distance.case`: long signature mismatch lists).
+    e.message = crate::func_pg::spanner_message(spanbolt_storage::wire::c_escape_bytes(
+        e.message.as_bytes(),
+    ));
     e
 }
 

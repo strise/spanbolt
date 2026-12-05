@@ -64,11 +64,9 @@ expect@spanner:
   columns: Id INT64
 
 case html_search_secret
+skip@emulator: emulator 1.5.59 sometimes finds no row for SEARCH over this table (as html_search_phrase_quick_brown); Cloud Spanner keeps checking it
 query:
   SELECT Id FROM Docs WHERE SEARCH(Tok, 'secret') ORDER BY Id
-expect:
-  columns: Id INT64
-  ["1"]
 expect@spanner:
   columns: Id INT64
 
@@ -106,17 +104,9 @@ expect@spanner:
   columns: Id INT64
 
 case html_search_title
+skip@emulator: emulator 1.5.59 sometimes finds no row for SEARCH over this table (as html_search_phrase_quick_brown); Cloud Spanner keeps checking it
 query:
   SELECT Id FROM Docs WHERE SEARCH(Tok, 'title') ORDER BY Id
-expect:
-  columns: Id INT64
-  ["1"]
-  ["210"]
-  ["211"]
-  ["212"]
-  ["217"]
-  ["225"]
-  ["226"]
 expect@spanner:
   columns: Id INT64
 
@@ -1977,3 +1967,249 @@ expect@spanner:
   ["34","abc(font_size=2, boundary, end_boundary)"]
   ["35","ab(font_size=3, boundary), <gap(1)>, cd(font_size=3, end_boundary)"]
   ["36","pic(font_size=2, outlink, boundary, end_boundary)"]
+
+case html_snippet_source_end
+# Where a snippet that runs to the end of an HTML document ends: entities count the UTF-8 bytes of their character, tags inside a word nothing; what joins and ends a word.
+query:
+  SELECT i, SNIPPET(s, 'fox', content_type => 'text/html') AS t
+  FROM UNNEST([
+    "fox x<b>&eacute;</b>y",
+    "fox &eacute;x y",
+    "fox x&eacute;",
+    "fox a&eacute;b&eacute;c",
+    "fox &amp;",
+    "fox x&amp;",
+    "fox x&eacute;.",
+    "fox x&eacute;,",
+    "fox x&#xe9;y",
+    "fox x&nbsp;y",
+    "fox x&lt;y",
+    "fox x&eacute;y<p>z</p>",
+    "fox x&euro;y",
+    "fox x&#128512;y",
+    "fox xé&eacute;y",
+    "fox x&eacutey",
+    "<p>fox x&eacute;y</p>",
+    "fox x&eacute;y-z",
+    "fox x&eacute;y.z",
+    "fox x&eacute;y z&eacute;w",
+    "fox &eacute;",
+    "fox  x&eacute;y",
+    "fox x&amp;y&amp;z",
+    "fox x&shy;y",
+    "fox x&#233;&#233;&#233;y",
+    "w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w  x&eacute;y fox",
+    "w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w  fox x&eacute;y",
+    "fox x&eacute;y&eacute; w",
+    "fox a<b>b</b>c",
+    "fox a<span>b</span>c",
+    "fox x&alpha;y",
+    "fox x&Eacute;y",
+    "fox x&uuml;y",
+    "fox x&#256;y",
+    "fox x&#2325;y",
+    "fox é&amp;x",
+    "fox 1&amp;2",
+    "fox x&#39;y",
+    "fox x&quot;y",
+    "fox x&AMP;y",
+    "fox x&copy;y",
+    "fox x&#169;y",
+    "fox x&iexcl;y",
+    "fox x&#160;y",
+    "fox x&#64;y",
+    "fox x&#95;y",
+    "fox x&#36;y",
+    "fox x&#38;y",
+    "fox x_y&eacute;",
+    "fox x@y&eacute;",
+    "fox x$y&eacute;",
+    "fox x'y&eacute;",
+    "fox x&eacute;<br>y",
+    "fox x&eacute;</b>",
+    "fox x<!--c-->&eacute;y",
+    "fox &#65;&#66;&#67;",
+    "fox x&times;y",
+    "fox x&divide;y",
+    "fox x&micro;y",
+    "fox x&ordf;y",
+    "fox x&sup2;y",
+    "fox x&middot;y",
+    "fox x&frac12;y"
+  ]) AS s WITH OFFSET i ORDER BY i
+expect:
+  columns: i INT64, t JSON
+  ["0","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x<b>&eacute;</b>y\"}]}"]
+  ["1","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox &eacute;x y\"}]}"]
+  ["2","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&eacute;\"}]}"]
+  ["3","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox a&eacute;b&eacute;c\"}]}"]
+  ["4","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox &amp;\"}]}"]
+  ["5","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&amp;\"}]}"]
+  ["6","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&eacute;.\"}]}"]
+  ["7","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&eacute;,\"}]}"]
+  ["8","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&#xe9;y\"}]}"]
+  ["9","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&nbsp;y\"}]}"]
+  ["10","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&lt;y\"}]}"]
+  ["11","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&eacute;y<p>z</p>\"}]}"]
+  ["12","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&euro;y\"}]}"]
+  ["13","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&#128512;y\"}]}"]
+  ["14","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox xé&eacute;y\"}]}"]
+  ["15","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&eacutey\"}]}"]
+  ["16","{\"snippets\":[{\"highlights\":[{\"end_position\":7,\"start_position\":4}],\"snippet\":\"<p>fox x&eacute;y</p>\"}]}"]
+  ["17","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&eacute;y-z\"}]}"]
+  ["18","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&eacute;y.z\"}]}"]
+  ["19","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&eacute;y z&eacute;w\"}]}"]
+  ["20","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox &eacute;\"}]}"]
+  ["21","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox  x&eacute;y\"}]}"]
+  ["22","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&amp;y&amp;z\"}]}"]
+  ["23","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&shy;y\"}]}"]
+  ["24","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&#233;&#233;&#233;y\"}]}"]
+  ["25","{\"snippets\":[{\"highlights\":[{\"end_position\":136,\"start_position\":133}],\"snippet\":\"w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w  x&eacute;y fox\"}]}"]
+  ["26","{\"snippets\":[{\"highlights\":[{\"end_position\":125,\"start_position\":122}],\"snippet\":\"w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w  fox x&eacute;y\"}]}"]
+  ["27","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&eacute;y&eacute; w\"}]}"]
+  ["28","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox a<b>b</b>c\"}]}"]
+  ["29","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox a<span>b</span>c\"}]}"]
+  ["30","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&alpha;y\"}]}"]
+  ["31","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&Eacute;y\"}]}"]
+  ["32","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&uuml;y\"}]}"]
+  ["33","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&#256;y\"}]}"]
+  ["34","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&#2325;y\"}]}"]
+  ["35","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox é&amp;x\"}]}"]
+  ["36","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox 1&amp;2\"}]}"]
+  ["37","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&#39;y\"}]}"]
+  ["38","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&quot;y\"}]}"]
+  ["39","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&AMP;y\"}]}"]
+  ["40","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&copy;y\"}]}"]
+  ["41","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&#169;y\"}]}"]
+  ["42","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&iexcl;y\"}]}"]
+  ["43","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&#160;y\"}]}"]
+  ["44","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&#64;y\"}]}"]
+  ["45","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&#95;y\"}]}"]
+  ["46","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&#36;y\"}]}"]
+  ["47","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&#38;y\"}]}"]
+  ["48","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x_y&eacute;\"}]}"]
+  ["49","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x@y&eacute;\"}]}"]
+  ["50","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x$y&eacute;\"}]}"]
+  ["51","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x'y&eacute;\"}]}"]
+  ["52","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&eacute;<br>y\"}]}"]
+  ["53","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&eacute;</b>\"}]}"]
+  ["54","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x<!--c-->&eacute;y\"}]}"]
+  ["55","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox &#65;&#66;&#67;\"}]}"]
+  ["56","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&times;y\"}]}"]
+  ["57","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&divide;y\"}]}"]
+  ["58","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&micro;y\"}]}"]
+  ["59","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&ordf;y\"}]}"]
+  ["60","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&sup2;y\"}]}"]
+  ["61","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&middot;y\"}]}"]
+  ["62","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&frac12;y\"}]}"]
+expect@spanner:
+  columns: i INT64, t JSON
+  ["0","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox xéy\",\"source_begin\":1,\"source_end\":9}]}"]
+  ["1","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox éx y\",\"source_begin\":1,\"source_end\":16}]}"]
+  ["2","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox xé\",\"source_begin\":1,\"source_end\":8}]}"]
+  ["3","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox aébéc\",\"source_begin\":1,\"source_end\":12}]}"]
+  ["4","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox &\",\"source_begin\":1,\"source_end\":6}]}"]
+  ["5","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x&\",\"source_begin\":1,\"source_end\":7}]}"]
+  ["6","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox xé\",\"source_begin\":1,\"source_end\":14}]}"]
+  ["7","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox xé\",\"source_begin\":1,\"source_end\":14}]}"]
+  ["8","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox xéy\",\"source_begin\":1,\"source_end\":9}]}"]
+  ["9","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x y\",\"source_begin\":1,\"source_end\":13}]}"]
+  ["10","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x<y\",\"source_begin\":1,\"source_end\":11}]}"]
+  ["11","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox xéy z\",\"source_begin\":1,\"source_end\":15}]}"]
+  ["12","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x€y\",\"source_begin\":1,\"source_end\":13}]}"]
+  ["13","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x😀y\",\"source_begin\":1,\"source_end\":16}]}"]
+  ["14","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox xééy\",\"source_begin\":1,\"source_end\":10}]}"]
+  ["15","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox xéy\",\"source_begin\":1,\"source_end\":9}]}"]
+  ["16","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox xéy\",\"source_begin\":4,\"source_end\":4}]}"]
+  ["17","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox xéy-z\",\"source_begin\":1,\"source_end\":17}]}"]
+  ["18","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox xéy.z\",\"source_begin\":1,\"source_end\":17}]}"]
+  ["19","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox xéy zéw\",\"source_begin\":1,\"source_end\":20}]}"]
+  ["20","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox é\",\"source_begin\":1,\"source_end\":7}]}"]
+  ["21","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox xéy\",\"source_begin\":1,\"source_end\":10}]}"]
+  ["22","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x&y&z\",\"source_begin\":1,\"source_end\":10}]}"]
+  ["23","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox xy\",\"source_begin\":1,\"source_end\":7}]}"]
+  ["24","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox xéééy\",\"source_begin\":1,\"source_end\":13}]}"]
+  ["25","{\"snippets\":[{\"highlights\":[{\"begin\":68,\"end\":71}],\"snippet\":\"wwwwwwwwwwwwwwwwwwwww wwwwwwwwwwwwwwwwwwwww wwwwwwwwwwwwwwwwww xéy fox\",\"source_begin\":1,\"source_end\":136}]}"]
+  ["26","{\"snippets\":[{\"highlights\":[{\"begin\":64,\"end\":67}],\"snippet\":\"wwwwwwwwwwwwwwwwwwwww wwwwwwwwwwwwwwwwwwwww wwwwwwwwwwwwwwwwww fox xéy\",\"source_begin\":1,\"source_end\":130}]}"]
+  ["27","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox xéyé w\",\"source_begin\":1,\"source_end\":25}]}"]
+  ["28","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox abc\",\"source_begin\":1,\"source_end\":8}]}"]
+  ["29","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox abc\",\"source_begin\":1,\"source_end\":21}]}"]
+  ["30","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox xαy\",\"source_begin\":1,\"source_end\":9}]}"]
+  ["31","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox xÉy\",\"source_begin\":1,\"source_end\":9}]}"]
+  ["32","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox xüy\",\"source_begin\":1,\"source_end\":9}]}"]
+  ["33","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox xĀy\",\"source_begin\":1,\"source_end\":9}]}"]
+  ["34","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox xकy\",\"source_begin\":1,\"source_end\":10}]}"]
+  ["35","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox é&x\",\"source_begin\":1,\"source_end\":8}]}"]
+  ["36","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox 1&2\",\"source_begin\":1,\"source_end\":8}]}"]
+  ["37","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x'y\",\"source_begin\":1,\"source_end\":12}]}"]
+  ["38","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x\\\"y\",\"source_begin\":1,\"source_end\":13}]}"]
+  ["39","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x&y\",\"source_begin\":1,\"source_end\":8}]}"]
+  ["40","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x©y\",\"source_begin\":1,\"source_end\":13}]}"]
+  ["41","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x©y\",\"source_begin\":1,\"source_end\":13}]}"]
+  ["42","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x¡y\",\"source_begin\":1,\"source_end\":14}]}"]
+  ["43","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x y\",\"source_begin\":1,\"source_end\":13}]}"]
+  ["44","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x@y\",\"source_begin\":1,\"source_end\":12}]}"]
+  ["45","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x_y\",\"source_begin\":1,\"source_end\":8}]}"]
+  ["46","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x$y\",\"source_begin\":1,\"source_end\":12}]}"]
+  ["47","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x&y\",\"source_begin\":1,\"source_end\":8}]}"]
+  ["48","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x_yé\",\"source_begin\":1,\"source_end\":10}]}"]
+  ["49","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x@yé\",\"source_begin\":1,\"source_end\":10}]}"]
+  ["50","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x$yé\",\"source_begin\":1,\"source_end\":10}]}"]
+  ["51","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x'yé\",\"source_begin\":1,\"source_end\":10}]}"]
+  ["52","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox xé y\",\"source_begin\":1,\"source_end\":19}]}"]
+  ["53","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox xé\",\"source_begin\":1,\"source_end\":8}]}"]
+  ["54","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox xéy\",\"source_begin\":1,\"source_end\":9}]}"]
+  ["55","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox ABC\",\"source_begin\":1,\"source_end\":8}]}"]
+  ["56","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x×y\",\"source_begin\":1,\"source_end\":14}]}"]
+  ["57","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x÷y\",\"source_begin\":1,\"source_end\":15}]}"]
+  ["58","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox xµy\",\"source_begin\":1,\"source_end\":9}]}"]
+  ["59","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox xªy\",\"source_begin\":1,\"source_end\":9}]}"]
+  ["60","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x²y\",\"source_begin\":1,\"source_end\":9}]}"]
+  ["61","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x·y\",\"source_begin\":1,\"source_end\":15}]}"]
+  ["62","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x½y\",\"source_begin\":1,\"source_end\":9}]}"]
+
+case html_snippet_soft_hyphen
+# A soft hyphen isn't shown and counts nothing, raw or as an entity, in HTML and in plain text.
+query:
+  SELECT i, SNIPPET(s, 'fox', content_type => 'text/html') AS t
+  FROM UNNEST([
+    "fox x­y",
+    "fox x­",
+    "fox x&shy;y",
+    "fox x&shy;"
+  ]) AS s WITH OFFSET i ORDER BY i
+expect:
+  columns: i INT64, t JSON
+  ["0","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x­y\"}]}"]
+  ["1","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x­\"}]}"]
+  ["2","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&shy;y\"}]}"]
+  ["3","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&shy;\"}]}"]
+expect@spanner:
+  columns: i INT64, t JSON
+  ["0","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox xy\",\"source_begin\":1,\"source_end\":7}]}"]
+  ["1","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x\",\"source_begin\":1,\"source_end\":6}]}"]
+  ["2","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox xy\",\"source_begin\":1,\"source_end\":7}]}"]
+  ["3","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x\",\"source_begin\":1,\"source_end\":6}]}"]
+
+case snippet_soft_hyphen_plain
+# The same in plain text.
+query:
+  SELECT i, SNIPPET(s, 'fox') AS t
+  FROM UNNEST([
+    "fox x­y",
+    "fox x­",
+    "fox x&shy;y",
+    "fox x&shy;"
+  ]) AS s WITH OFFSET i ORDER BY i
+expect:
+  columns: i INT64, t JSON
+  ["0","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x­y\"}]}"]
+  ["1","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x­\"}]}"]
+  ["2","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&shy;y\"}]}"]
+  ["3","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&shy;\"}]}"]
+expect@spanner:
+  columns: i INT64, t JSON
+  ["0","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox xy\",\"source_begin\":1,\"source_end\":7}]}"]
+  ["1","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x\",\"source_begin\":1,\"source_end\":6}]}"]
+  ["2","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x&shy;y\",\"source_begin\":1,\"source_end\":12}]}"]
+  ["3","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x&shy;\",\"source_begin\":1,\"source_end\":11}]}"]

@@ -860,6 +860,7 @@ impl Engine {
                         for_update: planner.for_update,
                         draws_sequence: planner.draws_sequence,
                         pg: false,
+                        partition: None,
                     });
                 }
                 check_no_struct_columns(&fields)?;
@@ -882,6 +883,24 @@ impl Engine {
                     check_no_nested_struct_columns(&fields)?;
                 }
                 let positions = positions(&p.layout, &ids)?;
+                // Both partition a queue's RECEIVE_ function (ddl/queues_receive.case).
+                let partition = if planner.queue.is_some() {
+                    None
+                } else if self.opts.emulator_compat {
+                    let skip = !planner.table_scanned
+                        || hint_bool(
+                            hints,
+                            "spanner_emulator",
+                            "disable_query_partitionability_check",
+                        );
+                    (!skip)
+                        .then(|| crate::partition::emulator_reason(&q, planner.subqueries))
+                        .flatten()
+                        .map(crate::partition::emulator_error)
+                } else {
+                    (!crate::partition::production_ok(cat, &q, &planner.partition_subqueries))
+                        .then(crate::partition::production_error)
+                };
                 let body = match planner.queue.take() {
                     Some(call) => Body::Queue {
                         op: p.op,
@@ -909,6 +928,7 @@ impl Engine {
                     for_update: planner.for_update,
                     draws_sequence: planner.draws_sequence,
                     pg: cat.schema.dialect == spanbolt_ddl::Dialect::PostgreSql,
+                    partition,
                 })
             }
             Some(node) => {
@@ -929,6 +949,7 @@ impl Engine {
                     for_update: planner.for_update,
                     draws_sequence: planner.draws_sequence,
                     pg: cat.schema.dialect == spanbolt_ddl::Dialect::PostgreSql,
+                    partition: None,
                 })
             }
             None => Err(Error::internal("empty statement")),
@@ -1655,7 +1676,8 @@ impl Engine {
         }
     }
 
-    /// Validates the query and returns it as a single partition.
+    /// Validates the query, refuses one that isn't root partitionable (`crate::partition`), and
+    /// returns it as a single partition.
     pub fn partition_query(
         &self,
         db: &Arc<Database>,
@@ -1687,6 +1709,9 @@ impl Engine {
                  currently considered not partitionable. Please check the conditions for a query \
                  to be root-partitionable.",
             ));
+        }
+        if let Some(e) = &p.partition {
+            return Err(e.clone());
         }
         p.search.check_partitioned()?;
         Ok(vec![pb::Partition {

@@ -34,6 +34,7 @@ mod limits;
 mod literal;
 mod nlohmann;
 mod ops;
+mod partition;
 mod pg_catalog;
 pub mod pg_ddl;
 mod pg_info;

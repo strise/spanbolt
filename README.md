@@ -130,10 +130,12 @@ suite and the conformance cases exercise.
   Cloud Spanner's words; 8 cases fail in production mode (#391).
 - `TOKENIZE_FULLTEXT(..., content_type => 'text/html')` reads the markup as Cloud Spanner does,
   but two things can differ, in production mode only. `--emulator-compat` tokenizes HTML as
-  plain text, as emulator 1.5.59 does. The two, both tracked in #383:
-  - `font_size` is a fitted approximation of Cloud Spanner's size relative to the document. It
-    matches 544 of 581 recorded probes.
-  - A `SCORE` that depends on `font_size` can differ, since it weights each hit by its size.
+  plain text, as emulator 1.5.59 does. Both are an accepted difference (dec_c5b8a661, #383):
+  - `font_size` is a fitted approximation of Cloud Spanner's size relative to the document: no
+    exact rule fits. It gets 2,302 of the 2,352 sizes in `sql/search_html_font_grid` right, and
+    every recorded `sql/search_html` case but `html_font_size_unmodelled`.
+  - A `SCORE` that depends on `font_size` can differ, since it weights each hit by its size. Where
+    `font_size` matches, `SCORE` matches too.
 - `PartitionQuery` returns one partition for every query it accepts. Which queries it accepts is
   judged from the query's shape. In production mode that judgement is fitted to the cases recorded
   on Cloud Spanner, not to a published rule: scans, filters, indexes, joins, subqueries, views,

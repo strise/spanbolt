@@ -8,4 +8,5 @@
 {"name":"sql/net_idna/symbols","status":"pass"}
 {"name":"sql/net_idna/umlaut_upper","status":"pass"}
 {"name":"sql/net_idna/urls","status":"pass"}
+{"name":"sql/net_idna/xn_labels_with_joiners","status":"pass"}
 {"name":"sql/net_idna/xn_labels_with_unicode","status":"pass"}

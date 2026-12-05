@@ -98,6 +98,9 @@ pub(crate) fn assign(schema: &mut Schema, stmt: &Statement) {
         return;
     }
     number_columns(schema, stmt);
+    if let Some(entry) = batch_entry(stmt) {
+        schema.pg_oids.spanner.batch.push(entry);
+    }
     for emulator in [true, false] {
         let slots = slots(schema, emulator);
         let map = if emulator {
@@ -129,17 +132,37 @@ pub(crate) fn assign(schema: &mut Schema, stmt: &Statement) {
 }
 
 /// After the last statement of a batch: hands out Cloud Spanner's oids to the objects the batch
-/// created, in the order its walk of the schema meets them.
+/// created, in the order [`batch_walk`] meets them.
 pub(crate) fn finish_batch(schema: &mut Schema) {
-    if schema.dialect != Dialect::PostgreSql || schema.pg_oids.spanner.pending.is_empty() {
+    if schema.dialect != Dialect::PostgreSql {
         return;
     }
-    let order = batch_order(schema);
-    let map = &mut schema.pg_oids.spanner;
-    let mut pending: Vec<((u8, usize), usize, String)> = std::mem::take(&mut map.pending)
+    let batch = std::mem::take(&mut schema.pg_oids.spanner.batch);
+    if schema.pg_oids.spanner.pending.is_empty() {
+        return;
+    }
+    let walked: HashMap<String, usize> = batch_walk(schema, &batch)
         .into_iter()
         .enumerate()
-        .map(|(i, k)| (order.get(&k).copied().unwrap_or((u8::MAX, 0)), i, k))
+        .map(|(i, k)| (k, i))
+        .collect();
+    let fallback = fallback_order(schema);
+    let map = &mut schema.pg_oids.spanner;
+    // Objects no creating statement accounts for (columns, constraints and indexes `ALTER TABLE`
+    // adds to an older table) keep the place the walk of the whole schema gives them: an older
+    // table's own objects before the batch's, the rest after.
+    let mut pending: Vec<((u8, usize, usize), usize, String)> = std::mem::take(&mut map.pending)
+        .into_iter()
+        .enumerate()
+        .map(|(i, k)| {
+            let rank = match (walked.get(&k), fallback.get(&k)) {
+                (Some(&w), _) => (1, w, 0),
+                (None, Some(&(0, t))) => (0, t, 0),
+                (None, Some(&(section, t))) => (2, section as usize, t),
+                (None, None) => (3, 0, 0),
+            };
+            (rank, i, k)
+        })
         .collect();
     pending.sort();
     if map.next == 0 {
@@ -151,6 +174,182 @@ pub(crate) fn finish_batch(schema: &mut Schema) {
             map.next += 1;
         }
     }
+}
+
+/// A statement's entry in [`OidMap::batch`]: `kind\tname[\ttable]` for a statement creating a
+/// table (T), change stream (S), index or search index (I), sequence (Q), view (V) or schema (N).
+fn batch_entry(stmt: &Statement) -> Option<String> {
+    Some(match stmt {
+        Statement::CreateTable { table, .. } => format!("T\t{}", table.name),
+        Statement::CreateIndex { index, .. } => format!("I\ti:{}\t{}", index.name, index.table),
+        Statement::CreateSearchIndex { index } => {
+            format!("I\tx:{}\t{}", index.name, index.table)
+        }
+        Statement::CreateSequence { sequence, .. } => {
+            format!("Q\t{}", sequence_key(&sequence.name))
+        }
+        Statement::CreateView { view, .. } => format!("V\t{}", view_key(&view.name)),
+        Statement::CreateSchema { name, .. } => format!("N\t{}", schema_key(name)),
+        Statement::Opaque {
+            object,
+            drop: false,
+        } if object.kind.eq_ignore_ascii_case("CHANGE STREAM")
+            && object
+                .ddl
+                .trim_start()
+                .to_ascii_uppercase()
+                .starts_with("CREATE") =>
+        {
+            format!("S\t{}", object.name)
+        }
+        _ => return None,
+    })
+}
+
+/// An object a batch created that waits for its place in [`batch_walk`].
+struct Waiting {
+    /// Index, sequence, view, schema: the order a flush numbers kinds in.
+    kind: u8,
+    /// Its statement in the batch.
+    pos: usize,
+    key: String,
+    /// An index's table, by its place in creation order.
+    table: usize,
+}
+
+/// Cloud Spanner's order for the objects a batch created, read off its catalog after batches of
+/// every shape (`conformance/cases/pg/oid_batch_order.case`). The statements creating a table or
+/// a change stream number their objects in statement order: a table its own (as
+/// [`table_slots`]), a change stream itself and its `read_json_` function. Indexes, sequences,
+/// views and named schemas wait. A change stream numbers everything waiting right after itself;
+/// what waits at the end of the batch comes last. An index on a table older than the batch's
+/// last change stream (or than the batch) doesn't wait: it numbers itself, then everything
+/// waiting, and the next table or change stream first numbers what waits up to the last waiting
+/// index. Each flush numbers indexes first, by table and then statement, then sequences, views and
+/// schemas, each in statement order. The managed indexes of a table's foreign keys wait as
+/// indexes of its statement.
+fn batch_walk(schema: &Schema, batch: &[String]) -> Vec<String> {
+    let created: HashSet<String> = batch
+        .iter()
+        .filter_map(|e| e.strip_prefix("T\t"))
+        .map(lower)
+        .collect();
+    let tables = tables_in_creation_order(schema);
+    let position: HashMap<String, usize> = tables
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (lower(&t.name), i))
+        .collect();
+    let at = |table: &str| position.get(&lower(table)).copied().unwrap_or(usize::MAX);
+    let mut old: HashSet<String> = position
+        .keys()
+        .filter(|t| !created.contains(*t))
+        .cloned()
+        .collect();
+    let mut seen_tables: Vec<String> = Vec::new();
+    let mut out: Vec<String> = Vec::new();
+    let mut waiting: Vec<Waiting> = Vec::new();
+    let mut flagged = false;
+    fn flush(out: &mut Vec<String>, mut items: Vec<Waiting>) {
+        items.sort_by_key(|w| {
+            if w.kind == 0 {
+                (0, w.table, w.pos)
+            } else {
+                (w.kind, 0, w.pos)
+            }
+        });
+        out.extend(items.into_iter().map(|w| w.key));
+    }
+    fn up_to_last_index(out: &mut Vec<String>, waiting: &mut Vec<Waiting>) {
+        if let Some(last) = waiting.iter().filter(|w| w.kind == 0).map(|w| w.pos).max() {
+            let (now, later) = std::mem::take(waiting)
+                .into_iter()
+                .partition(|w| w.pos <= last);
+            *waiting = later;
+            flush(out, now);
+        }
+    }
+    for (pos, entry) in batch.iter().enumerate() {
+        let mut parts = entry.split('\t');
+        let (Some(kind), Some(name)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        let table = parts.next();
+        match kind {
+            "T" => {
+                let Some(t) = schema.table(name).filter(|t| !t.is_queue()) else {
+                    continue;
+                };
+                if std::mem::take(&mut flagged) {
+                    up_to_last_index(&mut out, &mut waiting);
+                }
+                let managed: Vec<(String, String)> = t
+                    .foreign_keys
+                    .iter()
+                    .flat_map(|fk| {
+                        let (referenced, referencing) =
+                            info_schema::fk_managed_index_names(schema, t, fk);
+                        referenced
+                            .map(|n| (n, fk.ref_table.clone()))
+                            .into_iter()
+                            .chain(referencing.map(|n| (n, t.name.clone())))
+                    })
+                    .collect();
+                let mut keys = Vec::new();
+                table_slots(schema, t, false, &mut keys);
+                keys.retain(|k| !managed.iter().any(|(n, _)| *k == index_key(n)));
+                out.extend(keys);
+                waiting.extend(managed.into_iter().map(|(n, table)| Waiting {
+                    kind: 0,
+                    pos,
+                    key: index_key(&n),
+                    table: at(&table),
+                }));
+                seen_tables.push(lower(&t.name));
+            }
+            "S" => {
+                if std::mem::take(&mut flagged) {
+                    up_to_last_index(&mut out, &mut waiting);
+                }
+                out.push(format!("cs:{}", lower(name)));
+                out.push(change_stream_fn_key(name));
+                flush(&mut out, std::mem::take(&mut waiting));
+                old.extend(seen_tables.iter().cloned());
+            }
+            "I" => {
+                let table = table.unwrap_or_default();
+                let key = match name.split_once(':') {
+                    Some((p, n)) => format!("{p}:{}", lower(n)),
+                    None => continue,
+                };
+                if old.contains(&lower(table)) {
+                    out.push(key);
+                    flush(&mut out, std::mem::take(&mut waiting));
+                    flagged = true;
+                } else {
+                    waiting.push(Waiting {
+                        kind: 0,
+                        pos,
+                        key,
+                        table: at(table),
+                    });
+                }
+            }
+            "Q" | "V" | "N" => waiting.push(Waiting {
+                kind: match kind {
+                    "Q" => 1,
+                    "V" => 2,
+                    _ => 3,
+                },
+                pos,
+                key: name.to_string(),
+                table: 0,
+            }),
+            _ => {}
+        }
+    }
+    flush(&mut out, waiting);
+    out
 }
 
 /// A column's number in the given mode: its position in the emulator, Cloud Spanner's counter
@@ -246,9 +445,9 @@ fn number_columns(schema: &mut Schema, stmt: &Statement) {
     schema.pg_oids.columns = nums;
 }
 
-/// Where Cloud Spanner's walk of the schema meets each key: (section, table), ties broken by
-/// creation order.
-fn batch_order(schema: &Schema) -> HashMap<String, (u8, usize)> {
+/// Where a walk of the whole schema meets each key: (section, table). [`finish_batch`] places the
+/// objects [`batch_walk`] doesn't account for with it.
+fn fallback_order(schema: &Schema) -> HashMap<String, (u8, usize)> {
     let tables = tables_in_creation_order(schema);
     let position: HashMap<String, usize> = tables
         .iter()
@@ -487,5 +686,294 @@ fn table_slots(schema: &Schema, t: &Table, emulator: bool, out: &mut Vec<String>
         for (_, referencing) in &managed {
             out.extend(referencing.iter().map(|n| index_key(n)));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One statement of a batch in short form: `T name`, `S name`, `I name table`, `Q name`,
+    /// `V name`, `N name`, as DDL, and its object's key.
+    fn ddl(short: &str) -> (String, String) {
+        let w: Vec<&str> = short.split(' ').collect();
+        match w[0] {
+            "T" => (
+                format!("CREATE TABLE {} (id bigint PRIMARY KEY, v bigint)", w[1]),
+                format!("t:{}", w[1]),
+            ),
+            "S" => (
+                format!("CREATE CHANGE STREAM {}", w[1]),
+                format!("cs:{}", w[1]),
+            ),
+            "I" => (
+                format!("CREATE INDEX {} ON {} (v)", w[1], w[2]),
+                index_key(w[1]),
+            ),
+            "Q" => (
+                format!("CREATE SEQUENCE {} BIT_REVERSED_POSITIVE", w[1]),
+                sequence_key(w[1]),
+            ),
+            "V" => (
+                format!("CREATE VIEW {} SQL SECURITY INVOKER AS SELECT 1 AS x", w[1]),
+                view_key(w[1]),
+            ),
+            "N" => (format!("CREATE SCHEMA {}", w[1]), schema_key(w[1])),
+            k => panic!("kind {k}"),
+        }
+    }
+
+    /// The objects of `batch` in the order Cloud Spanner's oids put them, after a batch creating
+    /// the tables `before`.
+    fn oid_order(before: &[&str], batch: &[&str]) -> String {
+        let mut schema = Schema {
+            dialect: Dialect::PostgreSql,
+            ..Schema::default()
+        };
+        let mut run = |stmts: Vec<String>| {
+            for sql in &stmts {
+                let st = crate::pg_ddl::statement(&schema, sql, false)
+                    .unwrap_or_else(|e| panic!("{sql}: {e:?}"));
+                schema.apply(&st).unwrap_or_else(|e| panic!("{sql}: {e:?}"));
+                assign(&mut schema, &st);
+            }
+            finish_batch(&mut schema);
+        };
+        if !before.is_empty() {
+            run(before.iter().map(|t| ddl(&format!("T {t}")).0).collect());
+        }
+        let stmts: Vec<(String, String)> = batch.iter().map(|s| ddl(s)).collect();
+        run(stmts.iter().map(|(sql, _)| sql.clone()).collect());
+        let oids = &schema.pg_oids.spanner.oids;
+        let mut named: Vec<(u32, &str)> = batch
+            .iter()
+            .zip(&stmts)
+            .map(|(short, (_, key))| {
+                let oid = *oids.get(key).unwrap_or_else(|| panic!("no oid for {key}"));
+                (oid, short.split(' ').nth(1).unwrap())
+            })
+            .collect();
+        named.sort();
+        named
+            .into_iter()
+            .map(|(_, n)| n)
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// Batches recorded on Cloud Spanner (`conformance/cases/pg/oid_batch_order.case` keeps a few):
+    /// statements, then the order their objects' oids come in.
+    #[test]
+    fn a_batch_numbers_its_objects_in_cloud_spanners_order() {
+        let cases: &[(&[&str], &[&str], &str)] = &[
+            (&[], &["S x", "T a", "S y", "T b", "S z"], "x a y b z"),
+            (&[], &["Q sq", "T t1", "T t2", "T t3"], "t1 t2 t3 sq"),
+            (&[], &["T a", "T b", "I ia a", "I ib b"], "a b ia ib"),
+            (&[], &["T a", "I ia a", "T b", "I ib b"], "a b ia ib"),
+            (&[], &["N sc", "V vw", "T a", "Q sq", "T b"], "a b sq vw sc"),
+            (
+                &[],
+                &[
+                    "T a",
+                    "S s_first",
+                    "I ia a",
+                    "Q sq",
+                    "V vw",
+                    "T t2",
+                    "S s_all",
+                    "S s_none",
+                    "T z",
+                    "I iz z",
+                ],
+                "a s_first ia t2 s_all sq vw s_none z iz",
+            ),
+            (
+                &[],
+                &["T t1", "Q q1", "T t2", "T t3", "Q q2", "T t10"],
+                "t1 t2 t3 t10 q1 q2",
+            ),
+            (
+                &[],
+                &[
+                    "V v1", "S s1", "V v2", "T a", "I ia a", "S s2", "Q q1", "S s3",
+                ],
+                "s1 v1 a s2 ia v2 s3 q1",
+            ),
+            (
+                &[],
+                &[
+                    "T a",
+                    "S s_first",
+                    "I ia a",
+                    "Q sq",
+                    "V vw",
+                    "N sc",
+                    "T t",
+                    "S s_all",
+                    "S s_none",
+                    "T z",
+                    "I iz z",
+                ],
+                "a s_first ia t s_all sq vw sc s_none z iz",
+            ),
+            (
+                &[],
+                &[
+                    "S n1", "S all1", "N sc", "T a", "I ia a", "V vw", "Q sq", "S n0", "S fa",
+                ],
+                "n1 all1 a n0 ia sq vw sc fa",
+            ),
+            (
+                &[],
+                &[
+                    "T a", "T b2", "T c2", "S zz", "S aa", "S mm", "S zall", "S aall", "S qnone",
+                    "S bnone", "Q s1",
+                ],
+                "a b2 c2 zz aa mm zall aall qnone bnone s1",
+            ),
+            (
+                &[],
+                &["T a", "T b", "I ia a", "I ib b", "S s", "T c"],
+                "a b s ia ib c",
+            ),
+            (
+                &[],
+                &["T a", "T b", "S s", "I ib b", "I ia a", "T c"],
+                "a b s ib ia c",
+            ),
+            (
+                &[],
+                &["T a", "T b", "S s", "I ib b", "I ia a", "T c", "I ic c"],
+                "a b s ib ia c ic",
+            ),
+            (&[], &["T a", "S s", "I ia a", "T b"], "a s ia b"),
+            (
+                &[],
+                &["T a", "Q q", "S s", "V v", "I ia a", "T b"],
+                "a s q ia v b",
+            ),
+            (
+                &[],
+                &["T a", "I ia a", "T b", "I ib b", "Q q", "T c"],
+                "a b c ia ib q",
+            ),
+            (
+                &[],
+                &["T a", "I ia a", "S s", "T b", "I ib b", "S s2", "T c"],
+                "a s ia b s2 ib c",
+            ),
+            (&[], &["T a", "Q q", "S s", "V v", "T b"], "a s q b v"),
+            (&[], &["T a", "S s", "V v", "T b", "V w"], "a s b v w"),
+            (
+                &[],
+                &["T a", "S s", "V v", "I ia a", "T b", "V w", "Q q"],
+                "a s ia v b q w",
+            ),
+            (
+                &[],
+                &["T a", "S s", "T b", "I ia a", "I ib b", "S s2", "T c"],
+                "a s b ia ib s2 c",
+            ),
+            (
+                &[],
+                &[
+                    "T a", "S s", "T b", "I ib b", "I ia a", "Q q", "V v", "T c", "I ic c",
+                    "I ia2 a",
+                ],
+                "a s b ia ib c ia2 ic q v",
+            ),
+            (&[], &["T a", "T b", "I ib b", "I ia a"], "a b ia ib"),
+            (
+                &[],
+                &["T a", "S s", "Q q", "V v", "T b", "S s2"],
+                "a s b s2 q v",
+            ),
+            (
+                &[],
+                &[
+                    "T t1", "T t2", "T t3", "I i1 t1", "S s1", "N n1", "S s2", "N n2", "S s3",
+                    "I i2 t3", "V v1", "I i3 t3", "Q q1", "V v2",
+                ],
+                "t1 t2 t3 s1 i1 s2 n1 s3 n2 i2 i3 v1 q1 v2",
+            ),
+            (
+                &[],
+                &[
+                    "T t1", "I i1 t1", "N n1", "T t2", "Q q1", "S s1", "T t3", "I i2 t1", "S s2",
+                    "T t4", "S s3", "I i3 t4",
+                ],
+                "t1 t2 s1 i1 q1 n1 t3 i2 s2 t4 s3 i3",
+            ),
+            (
+                &[],
+                &["T a", "S s", "T b", "Q q", "I ia a", "I ib b"],
+                "a s b ia q ib",
+            ),
+            (
+                &[],
+                &["T a", "S s", "T b", "Q q", "I ia a", "I ib b", "S s2"],
+                "a s b ia q ib s2",
+            ),
+            (
+                &[],
+                &["T a", "S s", "N sc", "T b", "Q q", "I ia a", "I ib b"],
+                "a s b ia q sc ib",
+            ),
+            (
+                &[],
+                &["T a", "S s", "T b", "V v", "I ia a", "I ib b", "T c"],
+                "a s b ia v ib c",
+            ),
+            (
+                &[],
+                &["T a", "S s", "T b", "I ia a", "Q q", "I ib b"],
+                "a s b ia ib q",
+            ),
+            (
+                &[],
+                &["T a", "S s", "T b", "I ia a", "Q q", "I ib b", "T c"],
+                "a s b ia ib q c",
+            ),
+            (
+                &[],
+                &[
+                    "S s1", "T t1", "N n1", "S s2", "I i1 t1", "S s3", "S s4", "T t2", "Q q1",
+                    "T t3", "Q q2", "I i2 t1", "V v1", "I i3 t2",
+                ],
+                "s1 t1 s2 n1 i1 s3 s4 t2 t3 i2 q1 q2 i3 v1",
+            ),
+            (
+                &["p1", "p2"],
+                &[
+                    "I i1 p1", "Q q1", "Q q2", "I i2 p1", "I i3 p1", "S s1", "I i4 p1", "S s2",
+                    "I i5 p1", "T t1", "T t2", "I i6 p1",
+                ],
+                "i1 i2 q1 q2 i3 s1 i4 s2 i5 t1 t2 i6",
+            ),
+            (
+                &["p1", "p2"],
+                &[
+                    "I i1 p2", "N n1", "S s1", "I i2 p1", "Q q1", "I i3 p1", "N n2", "Q q2",
+                    "T t1", "I i4 p1", "I i5 p2",
+                ],
+                "i1 s1 n1 i2 i3 q1 t1 i4 q2 n2 i5",
+            ),
+            (
+                &["p1", "p2"],
+                &[
+                    "T t1", "Q q1", "I i1 p2", "I i2 p1", "S s1", "I i3 p1", "I i4 p2", "N n1",
+                    "T t2", "I i5 t2",
+                ],
+                "t1 i1 q1 i2 s1 i3 i4 t2 i5 n1",
+            ),
+        ];
+        let mut bad = Vec::new();
+        for (before, batch, want) in cases {
+            let got = oid_order(before, batch);
+            if got != *want {
+                bad.push(format!("{batch:?}\n  got  {got}\n  want {want}"));
+            }
+        }
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
     }
 }

@@ -103,17 +103,10 @@ suite and the conformance cases exercise.
   `REPLACE_FIELDS`.
 - Locality groups are validated and stored (DDL, `INFORMATION_SCHEMA.LOCALITY_GROUP_OPTIONS`) but
   don't change where or how data is stored.
-- Unnamed CHECK and FOREIGN KEY constraints get the emulator's generated names in both modes.
-  Cloud Spanner's names end in a different hash that we couldn't reproduce, so errors and
-  `INFORMATION_SCHEMA` that show those names differ from production (#146). In a PostgreSQL
-  database the same goes for the names of managed indexes, and Cloud Spanner leaves a named
-  schema out of a foreign key's generated name where the emulator and spanbolt put it in front
-  (#146, #253).
-- In a PostgreSQL database, `information_schema` and `pg_catalog` list Cloud Spanner's
-  `spanner_sys` views but not `spanner_sys`'s own constraints, and querying a `spanner_sys` view
-  fails. Replaying a snapshot numbers oids statement by statement, where Cloud Spanner numbers a
-  batch at once, so production-mode oids can change after a restore. The oid order of two change
-  streams of the same kind created in one batch wasn't confirmed against production (#253).
+- Generated names for unnamed CHECK and FOREIGN KEY constraints, and for a PostgreSQL database's
+  managed indexes, end in a hash of the rest of the name. spanbolt uses the emulator's hash in
+  both modes. Cloud Spanner's hash is different and we haven't reproduced it, so errors and
+  `INFORMATION_SCHEMA` that show those names differ from production by that hash (#146, #377).
 - Identity columns count one value at a time, as the emulator does. Cloud Spanner reserves counter
   values in blocks, so after a few inserts PostgreSQL's `spanner.get_table_column_identity_state`
   answers about 3000 there, where spanbolt and the emulator answer the next counter value (4 after
@@ -213,7 +206,7 @@ spanbolt doesn't take the emulator's flags. What each one maps to:
 | (none: the emulator never runs row deletion policies) | `--row-deletion-interval SECONDS` and `Control.RunRowDeletionPolicies`: expired rows are deleted on a schedule and on demand. |
 | `--log_requests` | `SPANBOLT_TIMING=<path>`: one JSON line per call with its timing (not the messages). |
 | `--override_max_databases_per_instance`, `MAX_DATABASES_PER_INSTANCE` | Not needed: spanbolt has no limit. |
-| `--override_change_stream_partition_token_alive_seconds`, `--enable_change_stream_churning` | Not supported: a change stream's partitions never split or end before `end_timestamp`. |
+| `--override_change_stream_partition_token_alive_seconds`, `--enable_change_stream_churning` | `--change-stream-churn-seconds N`: partitions split, merge and move every `N` seconds, and reads end with child partitions records. Default 20, as the emulator, with `--emulator-compat`; off (0) otherwise. |
 | `--copy_emulator_stdout`, `--copy_emulator_stderr` | Not needed: one process, logs go to stderr. |
 
 `--emulator-compat` is more than the null-filtered check: it follows the emulator wherever it and

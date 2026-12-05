@@ -67,9 +67,10 @@ suite and the conformance cases exercise.
   PGAdapter connects and `psql` works through it (`\d` included; the image smoke test runs both),
   and go-sql-spanner's emulator tests pass, `TestPostgreSQL` among them (CI runs them). What is
   still missing is tracked under #215.
-- Not supported: `APPROX_*` distance functions with `options`, backups, IAM policies, the
-  emulator's own command-line flags (see below for what to use instead), and these DDL
-  statements: user-defined functions and vector indexes.
+- Not supported: backups, IAM policies, the emulator's own command-line flags (see below for
+  what to use instead), and these DDL statements: user-defined functions and vector indexes.
+  Without vector indexes, `APPROX_*` distance functions run only on the base table
+  (`FORCE_INDEX=_BASE_TABLE`), and give Cloud Spanner's errors otherwise.
 - Queues (`CREATE/ALTER/DROP QUEUE`) and placements (`CREATE/ALTER/DROP PLACEMENT`), in both
   dialects. A queue holds rows like a table (queries, the Read API, `INSERT` and `DELETE` DML, and
   `Send` and `Ack` mutations) but nothing delivers its messages: `RECEIVE_<queue>()` is not
@@ -127,6 +128,22 @@ suite and the conformance cases exercise.
   for a word inside such a run finds nothing. No permissively licensed segmenter we tried (ICU,
   Sudachi, jieba, TinySegmenter, lindera with IPADIC, ko-dic or the jieba dictionary) matched
   Cloud Spanner's words; 8 cases fail in production mode (#391).
+- `TOKENIZE_FULLTEXT(..., content_type => 'text/html')` reads the markup as Cloud Spanner does,
+  but three things can differ, in production mode only. `--emulator-compat` tokenizes HTML as
+  plain text, as emulator 1.5.59 does. The three, all tracked in #383:
+  - `font_size` is a fitted approximation of Cloud Spanner's size relative to the document. It
+    matches 544 of 581 recorded probes.
+  - A `SCORE` that depends on `font_size` can differ, since it weights each hit by its size.
+  - `SNIPPET` source offsets after some entities (`&eacute;`) can differ, and so can highlights
+    across a tag that joins the snippet text (`fox<span>brown</span>`).
+- `PartitionQuery` returns one partition for every query it accepts. Which queries it accepts is
+  judged from the query's shape. In production mode that judgement is fitted to the cases recorded
+  on Cloud Spanner, not to a published rule: scans, filters, indexes, joins, subqueries, views,
+  WITH, aggregation, ORDER BY, LIMIT and set operations, in both dialects
+  (`sql/partition_query_*`, `pg/partition_query_partitionable`). Shapes outside them are inferred.
+  Data and statistics don't change the answer: with 50,000 rows, before and after `ANALYZE`, Cloud
+  Spanner still partitions filters it serves from a non-covering index; only a forced one is
+  refused (`sql/partition_query_statistics`). `--emulator-compat` ports the emulator's check.
 - Real Spanner takes locks where spanbolt aborts and lets the client retry. Both are outcomes the
   client libraries already handle, but the timing differs.
 - Tested on macOS (arm64) and in the linux/arm64 image. CI smoke-tests the linux/amd64 image; the

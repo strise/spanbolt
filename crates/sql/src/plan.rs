@@ -30,6 +30,8 @@ use crate::types::{self, Type, unimplemented};
 use crate::validate::{HintRules, Node};
 use crate::value_ops::{Key, truthy};
 
+#[path = "ann.rs"]
+mod ann;
 #[path = "graph_plan.rs"]
 mod graph_plan;
 #[path = "proto_plan.rs"]
@@ -243,6 +245,10 @@ pub struct Planner<'c> {
     /// The table scans Cloud Spanner's search check counts (`optimizer_version_needed`) outside
     /// WITH queries. A view counts the scans of its query, not itself.
     relation_scans: usize,
+    /// The statement scans a table or view (the emulator's partitionability check).
+    pub(crate) table_scanned: bool,
+    /// Each expression subquery, for Cloud Spanner's partitionability check.
+    pub(crate) partition_subqueries: Vec<crate::partition::Subquery>,
     /// The WITH queries, which the search check counts by `with_query_size`.
     with_queries: Vec<WithQuery>,
     /// References to each WITH query (lowercase name) outside expression subqueries.
@@ -275,6 +281,8 @@ pub struct Planner<'c> {
     pub queue_in_dml: bool,
     /// The queue function the query calls.
     pub queue: Option<crate::queue::QueueCall>,
+    /// The APPROX_ distance calls and their errors (`ann.rs`).
+    ann: ann::Ann,
 }
 
 /// What Cloud Spanner checks about where search functions appear in a statement.
@@ -1166,6 +1174,8 @@ impl<'c> Planner<'c> {
             reads: Vec::new(),
             reads_info_schema: false,
             relation_scans: 0,
+            table_scanned: false,
+            partition_subqueries: Vec::new(),
             with_queries: Vec::new(),
             with_refs: HashMap::new(),
             with_subqueries: false,
@@ -1180,6 +1190,7 @@ impl<'c> Planner<'c> {
             queue_allowed: false,
             queue_in_dml: false,
             queue: None,
+            ann: ann::Ann::default(),
         }
     }
 
@@ -1487,6 +1498,7 @@ impl<'c> Planner<'c> {
                     .input_scan
                     .as_deref()
                     .ok_or_else(|| Error::internal("limit without input"))?;
+                self.claim_ann(l);
                 let inp = self.scan(input, outer)?;
                 let limit = l
                     .limit
@@ -1769,6 +1781,7 @@ impl<'c> Planner<'c> {
             .parent
             .as_ref()
             .ok_or_else(|| Error::internal("table scan without base"))?;
+        self.table_scanned = true;
         let layout: Vec<i64> = base
             .column_list
             .iter()
@@ -2016,14 +2029,22 @@ impl<'c> Planner<'c> {
                         let mut p = key_preds(conj, layout);
                         let ch = choose_key(&index_key(ix), &mut p);
                         // Every column whose NULL leaves rows out of the index must be a key
-                        // part the chosen predicates prove non-NULL.
-                        let usable = !ch.parts.is_empty()
-                            && im.null_filter.iter().all(|c| {
-                                im.key[..ch.parts.len()]
-                                    .iter()
-                                    .zip(&ch.parts)
-                                    .any(|(k, p)| k == c && !matches!(p, Pred::IsNull))
-                            });
+                        // part the chosen predicates prove non-NULL. A range on the index's
+                        // first key column is enough too, however wide, with or without
+                        // statistics: Cloud Spanner seeks the index for it
+                        // (sql/partition_query_statistics.case). The range's bounds prove that
+                        // column non-NULL.
+                        let ranged = ch.parts.is_empty()
+                            && ch.range.is_some()
+                            && im.null_filter.iter().all(|c| im.key.first() == Some(c));
+                        let usable = ranged
+                            || !ch.parts.is_empty()
+                                && im.null_filter.iter().all(|c| {
+                                    im.key[..ch.parts.len()]
+                                        .iter()
+                                        .zip(&ch.parts)
+                                        .any(|(k, p)| k == c && !matches!(p, Pred::IsNull))
+                                });
                         if usable
                             && best
                                 .as_ref()
@@ -3555,6 +3576,9 @@ impl<'c> Planner<'c> {
                 .and_then(|p| p.r#type.as_ref())
                 .ok_or_else(|| Error::internal("call without type"))?,
         )?;
+        if ann::is_ann(&name) {
+            return self.ann_call(b, &name, &ret, scope);
+        }
         // The emulator rewrites ARRAY_SLICE with a NULL array literal, which its validator
         // rejects for ARRAY<STRUCT> (`struct_returned_twice.case`).
         if self.opts.emulator_compat
@@ -3749,17 +3773,6 @@ impl<'c> Planner<'c> {
                         Code::Unimplemented,
                         format!("Unsupported built-in function: {name}"),
                     ),
-                    // The emulator's check before any vector index lookup (which spanbolt lacks).
-                    "approx_cosine_distance"
-                    | "approx_euclidean_distance"
-                    | "approx_dot_product"
-                        if arg_types.len() == 2 =>
-                    {
-                        Error::invalid_argument(format!(
-                            "Argument `options` is required for function {}.",
-                            name.to_uppercase()
-                        ))
-                    }
                     _ => unimplemented(format!(
                         "Function {}",
                         name.trim_start_matches('$').to_uppercase()
@@ -3869,6 +3882,8 @@ impl<'c> Planner<'c> {
             .as_deref()
             .ok_or_else(|| Error::internal("subquery without scan"))?;
         let correlated = !s.parameter_list.is_empty();
+        self.partition_subqueries
+            .push(crate::partition::Subquery::new(self.cat, sub, correlated));
         self.with_subqueries |= self.with_entry_depth == 0;
         self.expr_subquery_depth += 1;
         let p = self.scan(sub, scope);

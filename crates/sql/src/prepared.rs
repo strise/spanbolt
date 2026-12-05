@@ -45,6 +45,8 @@ pub struct Prepared {
     pub draws_sequence: bool,
     /// A PostgreSQL statement (parameter names follow `engine::param_name`).
     pub pg: bool,
+    /// Why PartitionQuery refuses the query (`crate::partition`); `None` when it partitions it.
+    pub partition: Option<spanbolt_storage::Error>,
 }
 
 /// GET_NEXT_SEQUENCE_VALUE outside a read-write transaction.

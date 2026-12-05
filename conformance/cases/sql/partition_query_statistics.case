@@ -1,0 +1,464 @@
+# PartitionQuery (#402) on a table with data: 50,000 rows, then optimizer statistics (ANALYZE).
+# Cloud Spanner partitions a query only if its plan has a Distributed Union at the root; an
+# unforced filter it serves from a non-covering index joins back to the table and is refused.
+# Each query is planned (`query explain`) and partitioned, before and after ANALYZE.
+tags: partition
+schema:
+  CREATE TABLE Singers (
+    SingerId INT64 NOT NULL,
+    Name STRING(MAX),
+    Age INT64,
+    Bio STRING(MAX),
+    Nick STRING(MAX),
+  ) PRIMARY KEY (SingerId);
+  CREATE INDEX SingersByName ON Singers(Name);
+  CREATE INDEX SingersByAge ON Singers(Age);
+  CREATE NULL_FILTERED INDEX SingersByNick ON Singers(Nick)
+
+case unforced_index_filters_with_data
+dml:
+  INSERT INTO Singers (SingerId, Name, Age, Bio) SELECT x, CONCAT('n', CAST(x AS STRING)), MOD(x, 100), REPEAT('b', 1000) FROM UNNEST(GENERATE_ARRAY(1, 10000)) AS x
+expect:
+  count: 10000
+expect@spanner:
+  same
+dml:
+  INSERT INTO Singers (SingerId, Name, Age, Bio) SELECT x, CONCAT('n', CAST(x AS STRING)), MOD(x, 100), REPEAT('b', 1000) FROM UNNEST(GENERATE_ARRAY(10001, 20000)) AS x
+expect:
+  count: 10000
+expect@spanner:
+  same
+dml:
+  INSERT INTO Singers (SingerId, Name, Age, Bio) SELECT x, CONCAT('n', CAST(x AS STRING)), MOD(x, 100), REPEAT('b', 1000) FROM UNNEST(GENERATE_ARRAY(20001, 30000)) AS x
+expect:
+  count: 10000
+expect@spanner:
+  same
+dml:
+  INSERT INTO Singers (SingerId, Name, Age, Bio) SELECT x, CONCAT('n', CAST(x AS STRING)), MOD(x, 100), REPEAT('b', 1000) FROM UNNEST(GENERATE_ARRAY(30001, 40000)) AS x
+expect:
+  count: 10000
+expect@spanner:
+  same
+dml:
+  INSERT INTO Singers (SingerId, Name, Age, Bio) SELECT x, CONCAT('n', CAST(x AS STRING)), MOD(x, 100), REPEAT('b', 1000) FROM UNNEST(GENERATE_ARRAY(40001, 50000)) AS x
+expect:
+  count: 10000
+expect@spanner:
+  same
+query explain:
+  SELECT SingerId, Name, Age FROM Singers WHERE Name = 'n123'
+expect:
+  columns: SingerId INT64, Name STRING, Age INT64
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64, Name STRING, Age INT64
+  plan: relational; scans: Singers TableScan, SingersByName IndexScan
+partition_query:
+  SELECT SingerId, Name, Age FROM Singers WHERE Name = 'n123'
+expect:
+  counts: [1]
+expect@spanner:
+  same
+query explain:
+  SELECT SingerId, Name FROM Singers WHERE Name = 'n123'
+expect:
+  columns: SingerId INT64, Name STRING
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64, Name STRING
+  plan: relational; scans: SingersByName IndexScan
+partition_query:
+  SELECT SingerId, Name FROM Singers WHERE Name = 'n123'
+expect:
+  counts: [1]
+expect@spanner:
+  same
+query explain:
+  SELECT SingerId, Age FROM Singers WHERE Name >= 'n1230' AND Name < 'n1231'
+expect:
+  columns: SingerId INT64, Age INT64
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64, Age INT64
+  plan: relational; scans: Singers TableScan, SingersByName IndexScan
+partition_query:
+  SELECT SingerId, Age FROM Singers WHERE Name >= 'n1230' AND Name < 'n1231'
+expect:
+  counts: [1]
+expect@spanner:
+  same
+query explain:
+  SELECT SingerId, Age FROM Singers WHERE Name IN ('n1', 'n2', 'n3')
+expect:
+  columns: SingerId INT64, Age INT64
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64, Age INT64
+  plan: relational; scans: Singers TableScan, SingersByName IndexScan
+partition_query:
+  SELECT SingerId, Age FROM Singers WHERE Name IN ('n1', 'n2', 'n3')
+expect:
+  counts: [1]
+expect@spanner:
+  same
+query explain:
+  SELECT SingerId, Name FROM Singers WHERE Age = 5
+expect:
+  columns: SingerId INT64, Name STRING
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64, Name STRING
+  plan: relational; scans: Singers TableScan, SingersByAge IndexScan
+partition_query:
+  SELECT SingerId, Name FROM Singers WHERE Age = 5
+expect:
+  counts: [1]
+expect@spanner:
+  same
+query explain:
+  SELECT SingerId, Age FROM Singers WHERE Age = 5
+expect:
+  columns: SingerId INT64, Age INT64
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64, Age INT64
+  plan: relational; scans: SingersByAge IndexScan
+partition_query:
+  SELECT SingerId, Age FROM Singers WHERE Age = 5
+expect:
+  counts: [1]
+expect@spanner:
+  same
+ddl:
+  ANALYZE
+query explain:
+  SELECT SingerId, Name, Age FROM Singers WHERE Name = 'n123'
+expect:
+  columns: SingerId INT64, Name STRING, Age INT64
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64, Name STRING, Age INT64
+  plan: relational; scans: Singers TableScan, SingersByName IndexScan
+partition_query:
+  SELECT SingerId, Name, Age FROM Singers WHERE Name = 'n123'
+expect:
+  counts: [1]
+expect@spanner:
+  same
+query explain:
+  SELECT SingerId, Name FROM Singers WHERE Name = 'n123'
+expect:
+  columns: SingerId INT64, Name STRING
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64, Name STRING
+  plan: relational; scans: SingersByName IndexScan
+partition_query:
+  SELECT SingerId, Name FROM Singers WHERE Name = 'n123'
+expect:
+  counts: [1]
+expect@spanner:
+  same
+query explain:
+  SELECT SingerId, Age FROM Singers WHERE Name >= 'n1230' AND Name < 'n1231'
+expect:
+  columns: SingerId INT64, Age INT64
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64, Age INT64
+  plan: relational; scans: Singers TableScan, SingersByName IndexScan
+partition_query:
+  SELECT SingerId, Age FROM Singers WHERE Name >= 'n1230' AND Name < 'n1231'
+expect:
+  counts: [1]
+expect@spanner:
+  same
+query explain:
+  SELECT SingerId, Age FROM Singers WHERE Name IN ('n1', 'n2', 'n3')
+expect:
+  columns: SingerId INT64, Age INT64
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64, Age INT64
+  plan: relational; scans: Singers TableScan, SingersByName IndexScan
+partition_query:
+  SELECT SingerId, Age FROM Singers WHERE Name IN ('n1', 'n2', 'n3')
+expect:
+  counts: [1]
+expect@spanner:
+  same
+query explain:
+  SELECT SingerId, Name FROM Singers WHERE Age = 5
+expect:
+  columns: SingerId INT64, Name STRING
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64, Name STRING
+  plan: relational; scans: Singers TableScan, SingersByAge IndexScan
+partition_query:
+  SELECT SingerId, Name FROM Singers WHERE Age = 5
+expect:
+  counts: [1]
+expect@spanner:
+  same
+query explain:
+  SELECT SingerId, Age FROM Singers WHERE Age = 5
+expect:
+  columns: SingerId INT64, Age INT64
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64, Age INT64
+  plan: relational; scans: SingersByAge IndexScan
+partition_query:
+  SELECT SingerId, Age FROM Singers WHERE Age = 5
+expect:
+  counts: [1]
+expect@spanner:
+  same
+
+case range_filters_on_empty_table
+query explain:
+  SELECT SingerId, Age FROM Singers WHERE Name > 'n9'
+expect:
+  columns: SingerId INT64, Age INT64
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64, Age INT64
+  plan: relational; scans: Singers TableScan, SingersByName IndexScan
+partition_query:
+  SELECT SingerId, Age FROM Singers WHERE Name > 'n9'
+expect:
+  counts: [1]
+expect@spanner:
+  same
+query explain:
+  SELECT SingerId, Age FROM Singers WHERE Name >= 'a'
+expect:
+  columns: SingerId INT64, Age INT64
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64, Age INT64
+  plan: relational; scans: Singers TableScan, SingersByName IndexScan
+partition_query:
+  SELECT SingerId, Age FROM Singers WHERE Name >= 'a'
+expect:
+  counts: [1]
+expect@spanner:
+  same
+query explain:
+  SELECT SingerId, Age FROM Singers WHERE Name < 'n2'
+expect:
+  columns: SingerId INT64, Age INT64
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64, Age INT64
+  plan: relational; scans: Singers TableScan, SingersByName IndexScan
+partition_query:
+  SELECT SingerId, Age FROM Singers WHERE Name < 'n2'
+expect:
+  counts: [1]
+expect@spanner:
+  same
+query explain:
+  SELECT SingerId, Name FROM Singers WHERE Age BETWEEN 3 AND 4
+expect:
+  columns: SingerId INT64, Name STRING
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64, Name STRING
+  plan: relational; scans: Singers TableScan, SingersByAge IndexScan
+partition_query:
+  SELECT SingerId, Name FROM Singers WHERE Age BETWEEN 3 AND 4
+expect:
+  counts: [1]
+expect@spanner:
+  same
+query explain:
+  SELECT SingerId, Name FROM Singers WHERE Nick >= 'k1230' AND Nick < 'k1231'
+expect:
+  columns: SingerId INT64, Name STRING
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64, Name STRING
+  plan: relational; scans: Singers TableScan, SingersByNick IndexScan
+partition_query:
+  SELECT SingerId, Name FROM Singers WHERE Nick >= 'k1230' AND Nick < 'k1231'
+expect:
+  counts: [1]
+expect@spanner:
+  same
+
+case range_filters_with_data
+dml:
+  INSERT INTO Singers (SingerId, Name, Age, Nick, Bio) SELECT x, CONCAT('n', CAST(x AS STRING)), MOD(x, 100), CONCAT('k', CAST(x AS STRING)), REPEAT('b', 1000) FROM UNNEST(GENERATE_ARRAY(1, 10000)) AS x
+expect:
+  count: 10000
+expect@spanner:
+  same
+dml:
+  INSERT INTO Singers (SingerId, Name, Age, Nick, Bio) SELECT x, CONCAT('n', CAST(x AS STRING)), MOD(x, 100), CONCAT('k', CAST(x AS STRING)), REPEAT('b', 1000) FROM UNNEST(GENERATE_ARRAY(10001, 20000)) AS x
+expect:
+  count: 10000
+expect@spanner:
+  same
+dml:
+  INSERT INTO Singers (SingerId, Name, Age, Nick, Bio) SELECT x, CONCAT('n', CAST(x AS STRING)), MOD(x, 100), CONCAT('k', CAST(x AS STRING)), REPEAT('b', 1000) FROM UNNEST(GENERATE_ARRAY(20001, 30000)) AS x
+expect:
+  count: 10000
+expect@spanner:
+  same
+dml:
+  INSERT INTO Singers (SingerId, Name, Age, Nick, Bio) SELECT x, CONCAT('n', CAST(x AS STRING)), MOD(x, 100), CONCAT('k', CAST(x AS STRING)), REPEAT('b', 1000) FROM UNNEST(GENERATE_ARRAY(30001, 40000)) AS x
+expect:
+  count: 10000
+expect@spanner:
+  same
+dml:
+  INSERT INTO Singers (SingerId, Name, Age, Nick, Bio) SELECT x, CONCAT('n', CAST(x AS STRING)), MOD(x, 100), CONCAT('k', CAST(x AS STRING)), REPEAT('b', 1000) FROM UNNEST(GENERATE_ARRAY(40001, 50000)) AS x
+expect:
+  count: 10000
+expect@spanner:
+  same
+query explain:
+  SELECT SingerId, Age FROM Singers WHERE Name > 'n9'
+expect:
+  columns: SingerId INT64, Age INT64
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64, Age INT64
+  plan: relational; scans: Singers TableScan, SingersByName IndexScan
+partition_query:
+  SELECT SingerId, Age FROM Singers WHERE Name > 'n9'
+expect:
+  counts: [1]
+expect@spanner:
+  same
+query explain:
+  SELECT SingerId, Age FROM Singers WHERE Name >= 'a'
+expect:
+  columns: SingerId INT64, Age INT64
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64, Age INT64
+  plan: relational; scans: Singers TableScan, SingersByName IndexScan
+partition_query:
+  SELECT SingerId, Age FROM Singers WHERE Name >= 'a'
+expect:
+  counts: [1]
+expect@spanner:
+  same
+query explain:
+  SELECT SingerId, Age FROM Singers WHERE Name < 'n2'
+expect:
+  columns: SingerId INT64, Age INT64
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64, Age INT64
+  plan: relational; scans: Singers TableScan, SingersByName IndexScan
+partition_query:
+  SELECT SingerId, Age FROM Singers WHERE Name < 'n2'
+expect:
+  counts: [1]
+expect@spanner:
+  same
+query explain:
+  SELECT SingerId, Name FROM Singers WHERE Age BETWEEN 3 AND 4
+expect:
+  columns: SingerId INT64, Name STRING
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64, Name STRING
+  plan: relational; scans: Singers TableScan, SingersByAge IndexScan
+partition_query:
+  SELECT SingerId, Name FROM Singers WHERE Age BETWEEN 3 AND 4
+expect:
+  counts: [1]
+expect@spanner:
+  same
+query explain:
+  SELECT SingerId, Name FROM Singers WHERE Nick >= 'k1230' AND Nick < 'k1231'
+expect:
+  columns: SingerId INT64, Name STRING
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64, Name STRING
+  plan: relational; scans: Singers TableScan, SingersByNick IndexScan
+partition_query:
+  SELECT SingerId, Name FROM Singers WHERE Nick >= 'k1230' AND Nick < 'k1231'
+expect:
+  counts: [1]
+expect@spanner:
+  same
+ddl:
+  ANALYZE
+query explain:
+  SELECT SingerId, Age FROM Singers WHERE Name > 'n9'
+expect:
+  columns: SingerId INT64, Age INT64
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64, Age INT64
+  plan: relational; scans: Singers TableScan, SingersByName IndexScan
+partition_query:
+  SELECT SingerId, Age FROM Singers WHERE Name > 'n9'
+expect:
+  counts: [1]
+expect@spanner:
+  same
+query explain:
+  SELECT SingerId, Age FROM Singers WHERE Name >= 'a'
+expect:
+  columns: SingerId INT64, Age INT64
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64, Age INT64
+  plan: relational; scans: Singers TableScan, SingersByName IndexScan
+partition_query:
+  SELECT SingerId, Age FROM Singers WHERE Name >= 'a'
+expect:
+  counts: [1]
+expect@spanner:
+  same
+query explain:
+  SELECT SingerId, Age FROM Singers WHERE Name < 'n2'
+expect:
+  columns: SingerId INT64, Age INT64
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64, Age INT64
+  plan: relational; scans: Singers TableScan, SingersByName IndexScan
+partition_query:
+  SELECT SingerId, Age FROM Singers WHERE Name < 'n2'
+expect:
+  counts: [1]
+expect@spanner:
+  same
+query explain:
+  SELECT SingerId, Name FROM Singers WHERE Age BETWEEN 3 AND 4
+expect:
+  columns: SingerId INT64, Name STRING
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64, Name STRING
+  plan: relational; scans: Singers TableScan, SingersByAge IndexScan
+partition_query:
+  SELECT SingerId, Name FROM Singers WHERE Age BETWEEN 3 AND 4
+expect:
+  counts: [1]
+expect@spanner:
+  same
+query explain:
+  SELECT SingerId, Name FROM Singers WHERE Nick >= 'k1230' AND Nick < 'k1231'
+expect:
+  columns: SingerId INT64, Name STRING
+  plan: No query plan
+expect@spanner:
+  columns: SingerId INT64, Name STRING
+  plan: relational; scans: Singers TableScan, SingersByNick IndexScan
+partition_query:
+  SELECT SingerId, Name FROM Singers WHERE Nick >= 'k1230' AND Nick < 'k1231'
+expect:
+  counts: [1]
+expect@spanner:
+  same

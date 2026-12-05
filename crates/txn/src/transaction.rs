@@ -226,6 +226,7 @@ impl ReadWriteTxn {
         for m in &ops {
             w.apply(m)?;
         }
+        let too_large = w.take_row_too_large();
         if limit_mutations {
             w.check_mutation_limit(0)?;
         }
@@ -248,7 +249,8 @@ impl ReadWriteTxn {
         inner
             .drawn
             .extend(drawn.lock().unwrap_or_else(|e| e.into_inner()).iter());
-        Ok(())
+        // A row over the size limit fails the statement but leaves its writes in place.
+        too_large.map_or(Ok(()), Err)
     }
 
     /// The `(table, column)`s this transaction's DML wrote with `PENDING_COMMIT_TIMESTAMP()`.

@@ -1,0 +1,86 @@
+# Key columns count against Cloud Spanner's 10 MiB row limit like other columns (see
+# row_size.case): a STRING key by its length, a second key column by its value.
+tags: mutations
+
+case string_key_fits
+schema:
+  CREATE TABLE T (
+    K STRING(MAX) NOT NULL,
+    B BYTES(MAX),
+  ) PRIMARY KEY (K)
+dml:
+  INSERT INTO T (K, B) VALUES ('abc', CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1014))) AS BYTES))
+expect:
+  count: 1
+expect@spanner:
+  same
+
+case string_key_over
+schema:
+  CREATE TABLE T (
+    K STRING(MAX) NOT NULL,
+    B BYTES(MAX),
+  ) PRIMARY KEY (K)
+dml:
+  INSERT INTO T (K, B) VALUES ('abc', CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1015))) AS BYTES))
+expect:
+  count: 1
+expect@spanner:
+  error: RESOURCE_EXHAUSTED
+  message: Row is too large.
+
+case empty_string_key_fits
+schema:
+  CREATE TABLE T (
+    K STRING(MAX) NOT NULL,
+    B BYTES(MAX),
+  ) PRIMARY KEY (K)
+dml:
+  INSERT INTO T (K, B) VALUES ('', CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1017))) AS BYTES))
+expect:
+  count: 1
+expect@spanner:
+  same
+
+case empty_string_key_over
+schema:
+  CREATE TABLE T (
+    K STRING(MAX) NOT NULL,
+    B BYTES(MAX),
+  ) PRIMARY KEY (K)
+dml:
+  INSERT INTO T (K, B) VALUES ('', CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1018))) AS BYTES))
+expect:
+  count: 1
+expect@spanner:
+  error: RESOURCE_EXHAUSTED
+  message: Row is too large.
+
+case two_column_key_fits
+schema:
+  CREATE TABLE T (
+    K1 INT64 NOT NULL,
+    K2 BOOL NOT NULL,
+    B BYTES(MAX),
+  ) PRIMARY KEY (K1, K2)
+dml:
+  INSERT INTO T (K1, K2, B) VALUES (1, TRUE, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1015))) AS BYTES))
+expect:
+  count: 1
+expect@spanner:
+  same
+
+case two_column_key_over
+schema:
+  CREATE TABLE T (
+    K1 INT64 NOT NULL,
+    K2 BOOL NOT NULL,
+    B BYTES(MAX),
+  ) PRIMARY KEY (K1, K2)
+dml:
+  INSERT INTO T (K1, K2, B) VALUES (1, TRUE, CAST(CONCAT(REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), REPEAT(REPEAT('a', 1024), 1024), CONCAT(REPEAT(REPEAT('a', 1024), 1023), REPEAT('a', 1016))) AS BYTES))
+expect:
+  count: 1
+expect@spanner:
+  error: RESOURCE_EXHAUSTED
+  message: Row is too large.

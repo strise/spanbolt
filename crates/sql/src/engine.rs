@@ -687,6 +687,11 @@ impl Engine {
                 )));
             }
         }
+        if !self.opts.emulator_compat
+            && let Some(e) = prod_json_param_error(st)
+        {
+            return Err(e);
+        }
         let mut decl: BTreeMap<String, serde_json::Value> = BTreeMap::new();
         if let Some(p) = st.params {
             for name in p.fields.keys() {
@@ -779,6 +784,7 @@ impl Engine {
                     .map(|p| p.hint_list.as_slice())
                     .unwrap_or(&[]);
                 planner.statement_hints(crate::validate::Node::Query, hints)?;
+                planner.ann_statement_hints(hints);
                 planner.stmt_disable_nf_check = hint_bool(
                     hints,
                     "spanner_emulator",
@@ -860,11 +866,13 @@ impl Engine {
                         for_update: planner.for_update,
                         draws_sequence: planner.draws_sequence,
                         pg: false,
+                        partition: None,
                     });
                 }
                 check_no_struct_columns(&fields)?;
                 planner.queue_allowed = crate::queue::shape_ok(cat, scan);
                 let p = planner.scan(scan, &Scope::TOP)?;
+                planner.finish_ann()?;
                 planner.finish_search()?;
                 let needs_optimizer_version = planner.optimizer_version_needed();
                 if planner.for_update && has_hint(hints, "", "lock_scanned_ranges") {
@@ -882,6 +890,24 @@ impl Engine {
                     check_no_nested_struct_columns(&fields)?;
                 }
                 let positions = positions(&p.layout, &ids)?;
+                // Both partition a queue's RECEIVE_ function (ddl/queues_receive.case).
+                let partition = if planner.queue.is_some() {
+                    None
+                } else if self.opts.emulator_compat {
+                    let skip = !planner.table_scanned
+                        || hint_bool(
+                            hints,
+                            "spanner_emulator",
+                            "disable_query_partitionability_check",
+                        );
+                    (!skip)
+                        .then(|| crate::partition::emulator_reason(&q, planner.subqueries))
+                        .flatten()
+                        .map(crate::partition::emulator_error)
+                } else {
+                    (!crate::partition::production_ok(cat, &q, &planner.partition_subqueries))
+                        .then(crate::partition::production_error)
+                };
                 let body = match planner.queue.take() {
                     Some(call) => Body::Queue {
                         op: p.op,
@@ -909,10 +935,12 @@ impl Engine {
                     for_update: planner.for_update,
                     draws_sequence: planner.draws_sequence,
                     pg: cat.schema.dialect == spanbolt_ddl::Dialect::PostgreSql,
+                    partition,
                 })
             }
             Some(node) => {
                 let (dml, fields) = crate::dml::plan(&mut planner, &node)?;
+                planner.finish_ann()?;
                 planner.finish_search()?;
                 let needs_optimizer_version = planner.optimizer_version_needed();
                 check_no_struct_columns(&fields)?;
@@ -929,6 +957,7 @@ impl Engine {
                     for_update: planner.for_update,
                     draws_sequence: planner.draws_sequence,
                     pg: cat.schema.dialect == spanbolt_ddl::Dialect::PostgreSql,
+                    partition: None,
                 })
             }
             None => Err(Error::internal("empty statement")),
@@ -1655,7 +1684,8 @@ impl Engine {
         }
     }
 
-    /// Validates the query and returns it as a single partition.
+    /// Validates the query, refuses one that isn't root partitionable (`crate::partition`), and
+    /// returns it as a single partition.
     pub fn partition_query(
         &self,
         db: &Arc<Database>,
@@ -1687,6 +1717,9 @@ impl Engine {
                  currently considered not partitionable. Please check the conditions for a query \
                  to be root-partitionable.",
             ));
+        }
+        if let Some(e) = &p.partition {
+            return Err(e.clone());
         }
         p.search.check_partitioned()?;
         Ok(vec![pb::Partition {
@@ -1861,6 +1894,35 @@ fn param_error(v: &prost_types::Value, ty: &Type, msg: String) -> Error {
         }
         _ => Error::failed_precondition(msg),
     }
+}
+
+/// Cloud Spanner parses every JSON value among the request's parameters, used or not, before the
+/// query, as its JSON type does: a value that doesn't parse, or holds a number the type can't hold
+/// exactly (`69.83048462`), fails. The emulator rounds such numbers, and words the rest as a decode
+/// error when it binds the parameter.
+fn prod_json_param_error(st: &Stmt) -> Option<Error> {
+    fn check(v: &prost_types::Value, ty: &Type) -> Option<String> {
+        match (ty, &v.kind) {
+            (Type::Json, Some(Kind::StringValue(s))) => crate::func_json::strict_parse_error(s),
+            (Type::Array(t), Some(Kind::ListValue(l))) => l.values.iter().find_map(|v| check(v, t)),
+            (Type::Struct(fields), Some(Kind::ListValue(l))) => fields
+                .iter()
+                .zip(&l.values)
+                .find_map(|((_, t), v)| check(v, t)),
+            _ => None,
+        }
+    }
+    let params = st.params?;
+    let mut names: Vec<&String> = params.fields.keys().collect();
+    names.sort();
+    names.into_iter().find_map(|name| {
+        let ty = types::from_spanner(st.param_types.get(name)?).ok()?;
+        let e = check(&params.fields[name], &ty)?;
+        Some(Error::new(
+            Code::OutOfRange,
+            format!("Error parsing JSON: {e}"),
+        ))
+    })
 }
 
 /// The emulator keeps a PG.OID parameter as a uint32, so it wraps modulo 2^32 (`-1` is

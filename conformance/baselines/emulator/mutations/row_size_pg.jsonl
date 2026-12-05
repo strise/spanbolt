@@ -1,0 +1,16 @@
+{"name":"mutations/row_size_pg/bytea_fits","status":"pass"}
+{"name":"mutations/row_size_pg/bytea_over","status":"pass"}
+{"name":"mutations/row_size_pg/jsonb_fits","status":"pass"}
+{"name":"mutations/row_size_pg/jsonb_over","status":"pass"}
+{"name":"mutations/row_size_pg/numeric_array_fits","status":"pass"}
+{"name":"mutations/row_size_pg/numeric_array_over","status":"pass"}
+{"name":"mutations/row_size_pg/numeric_fraction_fits","status":"pass"}
+{"name":"mutations/row_size_pg/numeric_fraction_over","status":"pass"}
+{"name":"mutations/row_size_pg/numeric_long_fraction_fits","status":"pass"}
+{"name":"mutations/row_size_pg/numeric_long_fraction_over","status":"pass"}
+{"name":"mutations/row_size_pg/numeric_nan_fits","status":"pass"}
+{"name":"mutations/row_size_pg/numeric_nan_over","status":"pass"}
+{"name":"mutations/row_size_pg/numeric_one_fits","status":"pass"}
+{"name":"mutations/row_size_pg/numeric_one_over","status":"pass"}
+{"name":"mutations/row_size_pg/numeric_zero_fits","status":"pass"}
+{"name":"mutations/row_size_pg/numeric_zero_over","status":"pass"}

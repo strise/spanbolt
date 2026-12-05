@@ -24,6 +24,10 @@ This product includes software developed at Google LLC:
 - Google APIs (https://github.com/googleapis/googleapis), Copyright Google LLC, Apache License
   2.0. Vendored under crates/proto/proto/google (see crates/proto/proto/LICENSE-googleapis).
 
+This product includes a port of Guava (https://github.com/google/guava), Copyright (C) 2012 The
+Guava Authors, Apache License 2.0: crates/ddl/src/fingerprint2011.rs ports
+guava/src/com/google/common/hash/Fingerprint2011.java to Rust.
+
 This product includes the Public Suffix List (https://publicsuffix.org), licensed under the
 Mozilla Public License 2.0, in crates/sql/src/public_suffix_list.dat. That file stays under the
 MPL-2.0; its source is the snapshot embedded in the Cloud Spanner Emulator 1.5.59.

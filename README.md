@@ -128,6 +128,14 @@ suite and the conformance cases exercise.
   for a word inside such a run finds nothing. No permissively licensed segmenter we tried (ICU,
   Sudachi, jieba, TinySegmenter, lindera with IPADIC, ko-dic or the jieba dictionary) matched
   Cloud Spanner's words; 8 cases fail in production mode (#391).
+- `PartitionQuery` returns one partition for every query it accepts. Which queries it accepts is
+  judged from the query's shape. In production mode that judgement is fitted to the cases recorded
+  on Cloud Spanner, not to a published rule: scans, filters, indexes, joins, subqueries, views,
+  WITH, aggregation, ORDER BY, LIMIT and set operations, in both dialects
+  (`sql/partition_query_*`, `pg/partition_query_partitionable`). Shapes outside them are inferred.
+  Those cases ran on empty databases. With data, Cloud Spanner may choose a non-covering index
+  for a filter and then refuse the query, where spanbolt accepts it (#402). `--emulator-compat`
+  ports the emulator's check.
 - Real Spanner takes locks where spanbolt aborts and lets the client retry. Both are outcomes the
   client libraries already handle, but the timing differs.
 - Tested on macOS (arm64) and in the linux/arm64 image. CI smoke-tests the linux/amd64 image; the

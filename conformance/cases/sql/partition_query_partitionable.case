@@ -1,0 +1,432 @@
+# PartitionQuery partitions only a root-partitionable query (#397). Cloud Spanner needs a
+# Distributed Union at the root of the plan; the emulator accepts a table scan, optionally
+# filtered, under one projection, with no subquery (or no table scan at all).
+# `partition_query` observes the status, or `counts: [1]` when the query was partitioned.
+tags: partition
+schema:
+  CREATE TABLE Singers (
+    SingerId INT64 NOT NULL,
+    Name STRING(MAX),
+    Age INT64,
+  ) PRIMARY KEY (SingerId);
+  CREATE TABLE Albums (
+    SingerId INT64 NOT NULL,
+    AlbumId INT64 NOT NULL,
+    Title STRING(MAX),
+  ) PRIMARY KEY (SingerId, AlbumId),
+    INTERLEAVE IN PARENT Singers ON DELETE CASCADE;
+  CREATE TABLE Labels (
+    LabelId INT64 NOT NULL,
+    SingerId INT64,
+  ) PRIMARY KEY (LabelId);
+  CREATE INDEX SingersByName ON Singers(Name);
+  CREATE INDEX SingersByAge ON Singers(Age) STORING (Name)
+
+case table_scan
+partition_query:
+  SELECT SingerId, Name FROM Singers
+expect:
+  counts: [1]
+expect@spanner:
+  same
+
+case star
+partition_query:
+  SELECT * FROM Singers
+expect:
+  counts: [1]
+expect@spanner:
+  same
+
+case computed_columns
+partition_query:
+  SELECT SingerId + 1 AS n, UPPER(Name) AS u FROM Singers
+expect:
+  counts: [1]
+expect@spanner:
+  same
+
+case filter
+partition_query:
+  SELECT SingerId FROM Singers WHERE Name = 'a'
+expect:
+  counts: [1]
+expect@spanner:
+  same
+
+case filter_on_key
+partition_query:
+  SELECT Name FROM Singers WHERE SingerId > 10
+expect:
+  counts: [1]
+expect@spanner:
+  same
+
+case filter_with_param
+partition_query:
+  SELECT Name FROM Singers WHERE SingerId = @id
+params:
+  @id INT64 = 1
+expect:
+  counts: [1]
+expect@spanner:
+  same
+
+case order_by_limit
+partition_query:
+  SELECT SingerId FROM Singers ORDER BY SingerId LIMIT 1
+expect:
+  error: INVALID_ARGUMENT
+  message: The emulator is not able to determine whether this query is partitionable. Please test this query against Cloud Spanner and obtain a query execution plan to confirm it is partitionable. A query is partitionable only if the first operator in the query execution plan is a Distributed Union. If you confirm it is partitionable, set the hint @{spanner_emulator.disable_query_partitionability_check=true} on the query statement to bypass this check in the emulator. This hint will be ignored by the production Cloud Spanner service and the emulator will accept the query and return a valid result when it is run with the check disabled. Possible reason why the query may not be partitionable: Query is not a simple table scan.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Query is not root partitionable since it does not have a DistributedUnion at the root. Please check the conditions for a query to be root-partitionable.
+
+case order_by
+partition_query:
+  SELECT SingerId FROM Singers ORDER BY SingerId
+expect:
+  error: INVALID_ARGUMENT
+  message: The emulator is not able to determine whether this query is partitionable. Please test this query against Cloud Spanner and obtain a query execution plan to confirm it is partitionable. A query is partitionable only if the first operator in the query execution plan is a Distributed Union. If you confirm it is partitionable, set the hint @{spanner_emulator.disable_query_partitionability_check=true} on the query statement to bypass this check in the emulator. This hint will be ignored by the production Cloud Spanner service and the emulator will accept the query and return a valid result when it is run with the check disabled. Possible reason why the query may not be partitionable: Query is not a simple table scan.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Query is not root partitionable since it does not have a DistributedUnion at the root. Please check the conditions for a query to be root-partitionable.
+
+case limit
+partition_query:
+  SELECT SingerId FROM Singers LIMIT 1
+expect:
+  error: INVALID_ARGUMENT
+  message: The emulator is not able to determine whether this query is partitionable. Please test this query against Cloud Spanner and obtain a query execution plan to confirm it is partitionable. A query is partitionable only if the first operator in the query execution plan is a Distributed Union. If you confirm it is partitionable, set the hint @{spanner_emulator.disable_query_partitionability_check=true} on the query statement to bypass this check in the emulator. This hint will be ignored by the production Cloud Spanner service and the emulator will accept the query and return a valid result when it is run with the check disabled. Possible reason why the query may not be partitionable: Query is not a simple table scan.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Query is not root partitionable since it does not have a DistributedUnion at the root. Please check the conditions for a query to be root-partitionable.
+
+case count_star
+partition_query:
+  SELECT COUNT(*) FROM Singers
+expect:
+  error: INVALID_ARGUMENT
+  message: The emulator is not able to determine whether this query is partitionable. Please test this query against Cloud Spanner and obtain a query execution plan to confirm it is partitionable. A query is partitionable only if the first operator in the query execution plan is a Distributed Union. If you confirm it is partitionable, set the hint @{spanner_emulator.disable_query_partitionability_check=true} on the query statement to bypass this check in the emulator. This hint will be ignored by the production Cloud Spanner service and the emulator will accept the query and return a valid result when it is run with the check disabled. Possible reason why the query may not be partitionable: Query is not a simple table scan.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Query is not root partitionable since it does not have a DistributedUnion at the root. Please check the conditions for a query to be root-partitionable.
+
+case group_by
+partition_query:
+  SELECT Age, COUNT(*) FROM Singers GROUP BY Age
+expect:
+  error: INVALID_ARGUMENT
+  message: The emulator is not able to determine whether this query is partitionable. Please test this query against Cloud Spanner and obtain a query execution plan to confirm it is partitionable. A query is partitionable only if the first operator in the query execution plan is a Distributed Union. If you confirm it is partitionable, set the hint @{spanner_emulator.disable_query_partitionability_check=true} on the query statement to bypass this check in the emulator. This hint will be ignored by the production Cloud Spanner service and the emulator will accept the query and return a valid result when it is run with the check disabled. Possible reason why the query may not be partitionable: Query is not a simple table scan.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Query is not root partitionable since it does not have a DistributedUnion at the root. Please check the conditions for a query to be root-partitionable.
+
+case distinct
+partition_query:
+  SELECT DISTINCT Age FROM Singers
+expect:
+  error: INVALID_ARGUMENT
+  message: The emulator is not able to determine whether this query is partitionable. Please test this query against Cloud Spanner and obtain a query execution plan to confirm it is partitionable. A query is partitionable only if the first operator in the query execution plan is a Distributed Union. If you confirm it is partitionable, set the hint @{spanner_emulator.disable_query_partitionability_check=true} on the query statement to bypass this check in the emulator. This hint will be ignored by the production Cloud Spanner service and the emulator will accept the query and return a valid result when it is run with the check disabled. Possible reason why the query may not be partitionable: Query is not a simple table scan.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Query is not root partitionable since it does not have a DistributedUnion at the root. Please check the conditions for a query to be root-partitionable.
+
+case in_subquery
+partition_query:
+  SELECT SingerId FROM Singers WHERE SingerId IN (SELECT SingerId FROM Labels)
+expect:
+  error: INVALID_ARGUMENT
+  message: The emulator is not able to determine whether this query is partitionable. Please test this query against Cloud Spanner and obtain a query execution plan to confirm it is partitionable. A query is partitionable only if the first operator in the query execution plan is a Distributed Union. If you confirm it is partitionable, set the hint @{spanner_emulator.disable_query_partitionability_check=true} on the query statement to bypass this check in the emulator. This hint will be ignored by the production Cloud Spanner service and the emulator will accept the query and return a valid result when it is run with the check disabled. Possible reason why the query may not be partitionable: Query contains subquery.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Query is not root partitionable since it does not have a DistributedUnion at the root. Please check the conditions for a query to be root-partitionable.
+
+case scalar_subquery_in_select
+partition_query:
+  SELECT SingerId, (SELECT COUNT(*) FROM Albums a WHERE a.SingerId = s.SingerId) AS n FROM Singers s
+expect:
+  error: INVALID_ARGUMENT
+  message: The emulator is not able to determine whether this query is partitionable. Please test this query against Cloud Spanner and obtain a query execution plan to confirm it is partitionable. A query is partitionable only if the first operator in the query execution plan is a Distributed Union. If you confirm it is partitionable, set the hint @{spanner_emulator.disable_query_partitionability_check=true} on the query statement to bypass this check in the emulator. This hint will be ignored by the production Cloud Spanner service and the emulator will accept the query and return a valid result when it is run with the check disabled. Possible reason why the query may not be partitionable: Query contains subquery.
+expect@spanner:
+  counts: [1]
+
+case exists_interleaved_child
+partition_query:
+  SELECT SingerId FROM Singers s WHERE EXISTS (SELECT 1 FROM Albums a WHERE a.SingerId = s.SingerId)
+expect:
+  error: INVALID_ARGUMENT
+  message: The emulator is not able to determine whether this query is partitionable. Please test this query against Cloud Spanner and obtain a query execution plan to confirm it is partitionable. A query is partitionable only if the first operator in the query execution plan is a Distributed Union. If you confirm it is partitionable, set the hint @{spanner_emulator.disable_query_partitionability_check=true} on the query statement to bypass this check in the emulator. This hint will be ignored by the production Cloud Spanner service and the emulator will accept the query and return a valid result when it is run with the check disabled. Possible reason why the query may not be partitionable: Query contains subquery.
+expect@spanner:
+  counts: [1]
+
+case array_subquery_interleaved_child
+partition_query:
+  SELECT SingerId, ARRAY(SELECT Title FROM Albums a WHERE a.SingerId = s.SingerId) AS titles FROM Singers s
+expect:
+  error: INVALID_ARGUMENT
+  message: The emulator is not able to determine whether this query is partitionable. Please test this query against Cloud Spanner and obtain a query execution plan to confirm it is partitionable. A query is partitionable only if the first operator in the query execution plan is a Distributed Union. If you confirm it is partitionable, set the hint @{spanner_emulator.disable_query_partitionability_check=true} on the query statement to bypass this check in the emulator. This hint will be ignored by the production Cloud Spanner service and the emulator will accept the query and return a valid result when it is run with the check disabled. Possible reason why the query may not be partitionable: Query contains subquery.
+expect@spanner:
+  counts: [1]
+
+case join_interleaved
+partition_query:
+  SELECT s.SingerId, a.Title FROM Singers s JOIN Albums a ON s.SingerId = a.SingerId
+expect:
+  error: INVALID_ARGUMENT
+  message: The emulator is not able to determine whether this query is partitionable. Please test this query against Cloud Spanner and obtain a query execution plan to confirm it is partitionable. A query is partitionable only if the first operator in the query execution plan is a Distributed Union. If you confirm it is partitionable, set the hint @{spanner_emulator.disable_query_partitionability_check=true} on the query statement to bypass this check in the emulator. This hint will be ignored by the production Cloud Spanner service and the emulator will accept the query and return a valid result when it is run with the check disabled. Possible reason why the query may not be partitionable: Query is not a simple table scan.
+expect@spanner:
+  counts: [1]
+
+case left_join_interleaved
+partition_query:
+  SELECT s.SingerId, a.Title FROM Singers s LEFT JOIN Albums a ON s.SingerId = a.SingerId
+expect:
+  error: INVALID_ARGUMENT
+  message: The emulator is not able to determine whether this query is partitionable. Please test this query against Cloud Spanner and obtain a query execution plan to confirm it is partitionable. A query is partitionable only if the first operator in the query execution plan is a Distributed Union. If you confirm it is partitionable, set the hint @{spanner_emulator.disable_query_partitionability_check=true} on the query statement to bypass this check in the emulator. This hint will be ignored by the production Cloud Spanner service and the emulator will accept the query and return a valid result when it is run with the check disabled. Possible reason why the query may not be partitionable: Query is not a simple table scan.
+expect@spanner:
+  counts: [1]
+
+case join_not_interleaved
+partition_query:
+  SELECT s.SingerId, l.LabelId FROM Singers s JOIN Labels l ON s.SingerId = l.SingerId
+expect:
+  error: INVALID_ARGUMENT
+  message: The emulator is not able to determine whether this query is partitionable. Please test this query against Cloud Spanner and obtain a query execution plan to confirm it is partitionable. A query is partitionable only if the first operator in the query execution plan is a Distributed Union. If you confirm it is partitionable, set the hint @{spanner_emulator.disable_query_partitionability_check=true} on the query statement to bypass this check in the emulator. This hint will be ignored by the production Cloud Spanner service and the emulator will accept the query and return a valid result when it is run with the check disabled. Possible reason why the query may not be partitionable: Query is not a simple table scan.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Query is not root partitionable since it does not have a DistributedUnion at the root. Please check the conditions for a query to be root-partitionable.
+
+case child_table_scan
+partition_query:
+  SELECT SingerId, AlbumId, Title FROM Albums
+expect:
+  counts: [1]
+expect@spanner:
+  same
+
+case covering_index
+partition_query:
+  SELECT Age, Name FROM Singers@{FORCE_INDEX=SingersByAge}
+expect:
+  counts: [1]
+expect@spanner:
+  same
+
+case non_covering_index
+partition_query:
+  SELECT Name, Age FROM Singers@{FORCE_INDEX=SingersByName}
+expect:
+  counts: [1]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Query is not root partitionable since it does not have a DistributedUnion at the root. Please check the conditions for a query to be root-partitionable.
+
+case index_only_columns
+partition_query:
+  SELECT SingerId, Name FROM Singers@{FORCE_INDEX=SingersByName}
+expect:
+  counts: [1]
+expect@spanner:
+  same
+
+case derived_table
+partition_query:
+  SELECT SingerId FROM (SELECT SingerId, Name FROM Singers)
+expect:
+  error: INVALID_ARGUMENT
+  message: The emulator is not able to determine whether this query is partitionable. Please test this query against Cloud Spanner and obtain a query execution plan to confirm it is partitionable. A query is partitionable only if the first operator in the query execution plan is a Distributed Union. If you confirm it is partitionable, set the hint @{spanner_emulator.disable_query_partitionability_check=true} on the query statement to bypass this check in the emulator. This hint will be ignored by the production Cloud Spanner service and the emulator will accept the query and return a valid result when it is run with the check disabled. Possible reason why the query may not be partitionable: Query is not a simple table scan.
+expect@spanner:
+  counts: [1]
+
+case derived_table_filtered
+partition_query:
+  SELECT SingerId FROM (SELECT SingerId, Name FROM Singers) WHERE Name = 'a'
+expect:
+  error: INVALID_ARGUMENT
+  message: The emulator is not able to determine whether this query is partitionable. Please test this query against Cloud Spanner and obtain a query execution plan to confirm it is partitionable. A query is partitionable only if the first operator in the query execution plan is a Distributed Union. If you confirm it is partitionable, set the hint @{spanner_emulator.disable_query_partitionability_check=true} on the query statement to bypass this check in the emulator. This hint will be ignored by the production Cloud Spanner service and the emulator will accept the query and return a valid result when it is run with the check disabled. Possible reason why the query may not be partitionable: Query is not a simple table scan.
+expect@spanner:
+  counts: [1]
+
+case with_clause
+partition_query:
+  WITH s AS (SELECT SingerId FROM Singers) SELECT SingerId FROM s
+expect:
+  error: INVALID_ARGUMENT
+  message: The emulator is not able to determine whether this query is partitionable. Please test this query against Cloud Spanner and obtain a query execution plan to confirm it is partitionable. A query is partitionable only if the first operator in the query execution plan is a Distributed Union. If you confirm it is partitionable, set the hint @{spanner_emulator.disable_query_partitionability_check=true} on the query statement to bypass this check in the emulator. This hint will be ignored by the production Cloud Spanner service and the emulator will accept the query and return a valid result when it is run with the check disabled. Possible reason why the query may not be partitionable: Query is not a simple table scan.
+expect@spanner:
+  counts: [1]
+
+case union_all
+partition_query:
+  SELECT SingerId FROM Singers UNION ALL SELECT LabelId FROM Labels
+expect:
+  error: INVALID_ARGUMENT
+  message: The emulator is not able to determine whether this query is partitionable. Please test this query against Cloud Spanner and obtain a query execution plan to confirm it is partitionable. A query is partitionable only if the first operator in the query execution plan is a Distributed Union. If you confirm it is partitionable, set the hint @{spanner_emulator.disable_query_partitionability_check=true} on the query statement to bypass this check in the emulator. This hint will be ignored by the production Cloud Spanner service and the emulator will accept the query and return a valid result when it is run with the check disabled. Possible reason why the query may not be partitionable: Query is not a simple table scan.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Query is not root partitionable since it does not have a DistributedUnion at the root. Please check the conditions for a query to be root-partitionable.
+
+case no_table
+partition_query:
+  SELECT 1
+expect:
+  counts: [1]
+expect@spanner:
+  same
+
+case unnest
+partition_query:
+  SELECT x FROM UNNEST([1, 2, 3]) AS x
+expect:
+  counts: [1]
+expect@spanner:
+  same
+
+case cross_join_unnest
+partition_query:
+  SELECT s.SingerId, x FROM Singers s CROSS JOIN UNNEST([1, 2]) AS x
+expect:
+  error: INVALID_ARGUMENT
+  message: The emulator is not able to determine whether this query is partitionable. Please test this query against Cloud Spanner and obtain a query execution plan to confirm it is partitionable. A query is partitionable only if the first operator in the query execution plan is a Distributed Union. If you confirm it is partitionable, set the hint @{spanner_emulator.disable_query_partitionability_check=true} on the query statement to bypass this check in the emulator. This hint will be ignored by the production Cloud Spanner service and the emulator will accept the query and return a valid result when it is run with the check disabled. Possible reason why the query may not be partitionable: Query is not a simple table scan.
+expect@spanner:
+  counts: [1]
+
+case window_function
+partition_query:
+  SELECT SingerId, ROW_NUMBER() OVER (ORDER BY SingerId) AS r FROM Singers
+expect:
+  error: INVALID_ARGUMENT
+  message: Analytic functions not supported [at 1:18]
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: Unsupported built-in function: ROW_NUMBER.
+
+case tablesample
+partition_query:
+  SELECT SingerId FROM Singers TABLESAMPLE BERNOULLI (10 PERCENT)
+expect:
+  error: INVALID_ARGUMENT
+  message: The emulator is not able to determine whether this query is partitionable. Please test this query against Cloud Spanner and obtain a query execution plan to confirm it is partitionable. A query is partitionable only if the first operator in the query execution plan is a Distributed Union. If you confirm it is partitionable, set the hint @{spanner_emulator.disable_query_partitionability_check=true} on the query statement to bypass this check in the emulator. This hint will be ignored by the production Cloud Spanner service and the emulator will accept the query and return a valid result when it is run with the check disabled. Possible reason why the query may not be partitionable: Query is not a simple table scan.
+expect@spanner:
+  counts: [1]
+
+case emulator_hint_order_by
+partition_query:
+  @{spanner_emulator.disable_query_partitionability_check=true} SELECT SingerId FROM Singers ORDER BY SingerId
+expect:
+  counts: [1]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Query is not root partitionable since it does not have a DistributedUnion at the root. Please check the conditions for a query to be root-partitionable.
+
+case emulator_hint_subquery
+partition_query:
+  @{spanner_emulator.disable_query_partitionability_check=true} SELECT SingerId FROM Singers WHERE SingerId IN (SELECT SingerId FROM Labels)
+expect:
+  counts: [1]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Query is not root partitionable since it does not have a DistributedUnion at the root. Please check the conditions for a query to be root-partitionable.
+
+case information_schema
+partition_query:
+  SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES
+expect:
+  counts: [1]
+expect@spanner:
+  same
+
+case right_join_interleaved
+partition_query:
+  SELECT s.SingerId, a.Title FROM Singers s RIGHT JOIN Albums a ON s.SingerId = a.SingerId
+expect:
+  error: INVALID_ARGUMENT
+  message: The emulator is not able to determine whether this query is partitionable. Please test this query against Cloud Spanner and obtain a query execution plan to confirm it is partitionable. A query is partitionable only if the first operator in the query execution plan is a Distributed Union. If you confirm it is partitionable, set the hint @{spanner_emulator.disable_query_partitionability_check=true} on the query statement to bypass this check in the emulator. This hint will be ignored by the production Cloud Spanner service and the emulator will accept the query and return a valid result when it is run with the check disabled. Possible reason why the query may not be partitionable: Query is not a simple table scan.
+expect@spanner:
+  counts: [1]
+
+case full_join_interleaved
+partition_query:
+  SELECT s.SingerId, a.Title FROM Singers s FULL JOIN Albums a ON s.SingerId = a.SingerId
+expect:
+  error: INVALID_ARGUMENT
+  message: The emulator is not able to determine whether this query is partitionable. Please test this query against Cloud Spanner and obtain a query execution plan to confirm it is partitionable. A query is partitionable only if the first operator in the query execution plan is a Distributed Union. If you confirm it is partitionable, set the hint @{spanner_emulator.disable_query_partitionability_check=true} on the query statement to bypass this check in the emulator. This hint will be ignored by the production Cloud Spanner service and the emulator will accept the query and return a valid result when it is run with the check disabled. Possible reason why the query may not be partitionable: Query is not a simple table scan.
+expect@spanner:
+  counts: [1]
+
+case join_interleaved_not_on_key
+partition_query:
+  SELECT s.SingerId, a.Title FROM Singers s JOIN Albums a ON s.Age = a.AlbumId
+expect:
+  error: INVALID_ARGUMENT
+  message: The emulator is not able to determine whether this query is partitionable. Please test this query against Cloud Spanner and obtain a query execution plan to confirm it is partitionable. A query is partitionable only if the first operator in the query execution plan is a Distributed Union. If you confirm it is partitionable, set the hint @{spanner_emulator.disable_query_partitionability_check=true} on the query statement to bypass this check in the emulator. This hint will be ignored by the production Cloud Spanner service and the emulator will accept the query and return a valid result when it is run with the check disabled. Possible reason why the query may not be partitionable: Query is not a simple table scan.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Query is not root partitionable since it does not have a DistributedUnion at the root. Please check the conditions for a query to be root-partitionable.
+
+case cross_join_interleaved
+partition_query:
+  SELECT s.SingerId, a.Title FROM Singers s CROSS JOIN Albums a
+expect:
+  error: INVALID_ARGUMENT
+  message: The emulator is not able to determine whether this query is partitionable. Please test this query against Cloud Spanner and obtain a query execution plan to confirm it is partitionable. A query is partitionable only if the first operator in the query execution plan is a Distributed Union. If you confirm it is partitionable, set the hint @{spanner_emulator.disable_query_partitionability_check=true} on the query statement to bypass this check in the emulator. This hint will be ignored by the production Cloud Spanner service and the emulator will accept the query and return a valid result when it is run with the check disabled. Possible reason why the query may not be partitionable: Query is not a simple table scan.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Query is not root partitionable since it does not have a DistributedUnion at the root. Please check the conditions for a query to be root-partitionable.
+
+case self_join_on_key
+partition_query:
+  SELECT a.SingerId, b.Name FROM Singers a JOIN Singers b ON a.SingerId = b.SingerId
+expect:
+  error: INVALID_ARGUMENT
+  message: The emulator is not able to determine whether this query is partitionable. Please test this query against Cloud Spanner and obtain a query execution plan to confirm it is partitionable. A query is partitionable only if the first operator in the query execution plan is a Distributed Union. If you confirm it is partitionable, set the hint @{spanner_emulator.disable_query_partitionability_check=true} on the query statement to bypass this check in the emulator. This hint will be ignored by the production Cloud Spanner service and the emulator will accept the query and return a valid result when it is run with the check disabled. Possible reason why the query may not be partitionable: Query is not a simple table scan.
+expect@spanner:
+  counts: [1]
+
+case uncorrelated_subquery_same_family
+partition_query:
+  SELECT SingerId FROM Singers WHERE SingerId IN (SELECT SingerId FROM Albums)
+expect:
+  error: INVALID_ARGUMENT
+  message: The emulator is not able to determine whether this query is partitionable. Please test this query against Cloud Spanner and obtain a query execution plan to confirm it is partitionable. A query is partitionable only if the first operator in the query execution plan is a Distributed Union. If you confirm it is partitionable, set the hint @{spanner_emulator.disable_query_partitionability_check=true} on the query statement to bypass this check in the emulator. This hint will be ignored by the production Cloud Spanner service and the emulator will accept the query and return a valid result when it is run with the check disabled. Possible reason why the query may not be partitionable: Query contains subquery.
+expect@spanner:
+  counts: [1]
+
+case uncorrelated_scalar_subquery_no_table
+partition_query:
+  SELECT SingerId, (SELECT 1) AS one FROM Singers
+expect:
+  error: INVALID_ARGUMENT
+  message: The emulator is not able to determine whether this query is partitionable. Please test this query against Cloud Spanner and obtain a query execution plan to confirm it is partitionable. A query is partitionable only if the first operator in the query execution plan is a Distributed Union. If you confirm it is partitionable, set the hint @{spanner_emulator.disable_query_partitionability_check=true} on the query statement to bypass this check in the emulator. This hint will be ignored by the production Cloud Spanner service and the emulator will accept the query and return a valid result when it is run with the check disabled. Possible reason why the query may not be partitionable: Query contains subquery.
+expect@spanner:
+  counts: [1]
+
+case correlated_subquery_other_family
+partition_query:
+  SELECT SingerId FROM Singers s WHERE EXISTS (SELECT 1 FROM Labels l WHERE l.SingerId = s.SingerId)
+expect:
+  error: INVALID_ARGUMENT
+  message: The emulator is not able to determine whether this query is partitionable. Please test this query against Cloud Spanner and obtain a query execution plan to confirm it is partitionable. A query is partitionable only if the first operator in the query execution plan is a Distributed Union. If you confirm it is partitionable, set the hint @{spanner_emulator.disable_query_partitionability_check=true} on the query statement to bypass this check in the emulator. This hint will be ignored by the production Cloud Spanner service and the emulator will accept the query and return a valid result when it is run with the check disabled. Possible reason why the query may not be partitionable: Query contains subquery.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Query is not root partitionable since it does not have a DistributedUnion at the root. Please check the conditions for a query to be root-partitionable.
+
+case uncorrelated_aggregate_subquery_same_family
+partition_query:
+  SELECT SingerId, (SELECT COUNT(*) FROM Albums) AS n FROM Singers
+expect:
+  error: INVALID_ARGUMENT
+  message: The emulator is not able to determine whether this query is partitionable. Please test this query against Cloud Spanner and obtain a query execution plan to confirm it is partitionable. A query is partitionable only if the first operator in the query execution plan is a Distributed Union. If you confirm it is partitionable, set the hint @{spanner_emulator.disable_query_partitionability_check=true} on the query statement to bypass this check in the emulator. This hint will be ignored by the production Cloud Spanner service and the emulator will accept the query and return a valid result when it is run with the check disabled. Possible reason why the query may not be partitionable: Query contains subquery.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Query is not root partitionable since it does not have a DistributedUnion at the root. Please check the conditions for a query to be root-partitionable.
+
+case correlated_limit_subquery
+partition_query:
+  SELECT SingerId, (SELECT a.Title FROM Albums a WHERE a.SingerId = s.SingerId ORDER BY a.AlbumId LIMIT 1) AS t FROM Singers s
+expect:
+  error: INVALID_ARGUMENT
+  message: The emulator is not able to determine whether this query is partitionable. Please test this query against Cloud Spanner and obtain a query execution plan to confirm it is partitionable. A query is partitionable only if the first operator in the query execution plan is a Distributed Union. If you confirm it is partitionable, set the hint @{spanner_emulator.disable_query_partitionability_check=true} on the query statement to bypass this check in the emulator. This hint will be ignored by the production Cloud Spanner service and the emulator will accept the query and return a valid result when it is run with the check disabled. Possible reason why the query may not be partitionable: Query contains subquery.
+expect@spanner:
+  counts: [1]

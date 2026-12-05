@@ -245,6 +245,10 @@ pub struct Planner<'c> {
     /// The table scans Cloud Spanner's search check counts (`optimizer_version_needed`) outside
     /// WITH queries. A view counts the scans of its query, not itself.
     relation_scans: usize,
+    /// The statement scans a table or view (the emulator's partitionability check).
+    pub(crate) table_scanned: bool,
+    /// Each expression subquery, for Cloud Spanner's partitionability check.
+    pub(crate) partition_subqueries: Vec<crate::partition::Subquery>,
     /// The WITH queries, which the search check counts by `with_query_size`.
     with_queries: Vec<WithQuery>,
     /// References to each WITH query (lowercase name) outside expression subqueries.
@@ -1170,6 +1174,8 @@ impl<'c> Planner<'c> {
             reads: Vec::new(),
             reads_info_schema: false,
             relation_scans: 0,
+            table_scanned: false,
+            partition_subqueries: Vec::new(),
             with_queries: Vec::new(),
             with_refs: HashMap::new(),
             with_subqueries: false,
@@ -1775,6 +1781,7 @@ impl<'c> Planner<'c> {
             .parent
             .as_ref()
             .ok_or_else(|| Error::internal("table scan without base"))?;
+        self.table_scanned = true;
         let layout: Vec<i64> = base
             .column_list
             .iter()
@@ -3867,6 +3874,8 @@ impl<'c> Planner<'c> {
             .as_deref()
             .ok_or_else(|| Error::internal("subquery without scan"))?;
         let correlated = !s.parameter_list.is_empty();
+        self.partition_subqueries
+            .push(crate::partition::Subquery::new(self.cat, sub, correlated));
         self.with_subqueries |= self.with_entry_depth == 0;
         self.expr_subquery_depth += 1;
         let p = self.scan(sub, scope);

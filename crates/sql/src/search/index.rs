@@ -9,7 +9,7 @@ use spanbolt_storage::{DbState, Key, RowMap, TableId, Value};
 
 use super::eval::compiled_for;
 use super::rquery::Node;
-use super::tokens::{GAP, is_signature, iter};
+use super::tokens::{FILLER, GAP, is_signature, iter};
 
 type Set = imbl::OrdSet<Key>;
 
@@ -60,7 +60,7 @@ fn tokens_of(v: &Value) -> impl Iterator<Item = &[u8]> {
     };
     iter(b)
         .filter_map(|t| t.ok())
-        .filter(|t| !is_signature(t) && *t != GAP)
+        .filter(|t| !is_signature(t) && *t != GAP && *t != FILLER && !super::tokens::is_attrs(t))
         .map(|t| t.strip_prefix(&[super::tokens::ALT][..]).unwrap_or(t))
 }
 

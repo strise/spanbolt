@@ -50,7 +50,15 @@ else
 fi
 
 step "conformance"
-cargo build -q --release -p spanbolt && cargo build -q --release -p spanbolt-conformance || fail=1
+# A failed build would leave an old ./target/release/spanbolt behind: conformance against it reports
+# results for code that isn't under test, and GATE_UPDATE_BASELINES would write them as baselines.
+built=1
+for pkg in spanbolt spanbolt-conformance; do
+  if ! cargo build -q --release -p "$pkg"; then
+    echo "FAILED: cargo build --release -p $pkg (error above); conformance skipped, baselines untouched"
+    fail=1; built=0; break
+  fi
+done
 # Two runs: the default server against prod expectations (`expect@spanner:` where recorded),
 # and the server in --emulator-compat mode against the emulator's expectations.
 # A port nothing listens on: GATE_PORT if set (it must be free), else one the OS hands out.
@@ -109,8 +117,10 @@ for old in conformance/baseline*.json; do
     fail=1
   fi
 done
-run_conformance prod conformance/baselines/prod "" "--oracle spanner"
-run_conformance emulator conformance/baselines/emulator "--emulator-compat" ""
+if [ $built -eq 1 ]; then
+  run_conformance prod conformance/baselines/prod "" "--oracle spanner"
+  run_conformance emulator conformance/baselines/emulator "--emulator-compat" ""
+fi
 
 if [ -n "${GATE_EXTRA:-}" ]; then
   step "extra: $GATE_EXTRA"

@@ -81,6 +81,9 @@ impl InfoTable {
     }
 }
 
+/// Expression index keys by (table, hidden column); None when the key can't be analysed.
+type ExpressionKeys = HashMap<(TableId, usize), Option<Arc<crate::expr_key::ExpressionKey>>>;
+
 /// Prepared statements are cached per (SQL, parameter types).
 type PlanKey = (String, String);
 const MAX_PLANS: usize = 4096;
@@ -102,6 +105,8 @@ pub struct SqlCatalog {
     pub protos: Option<Arc<crate::protos::Bundle>>,
     /// INFORMATION_SCHEMA rows, built on first use. They depend on the schema alone.
     info_rows: Mutex<HashMap<String, Arc<InfoRows>>>,
+    /// Analysed expression index keys by (table, hidden column), built on first use.
+    expression_keys: Mutex<ExpressionKeys>,
     pub hits: std::sync::atomic::AtomicU64,
     pub misses: std::sync::atomic::AtomicU64,
 }
@@ -191,6 +196,25 @@ impl SqlCatalog {
             .entry(table.to_string())
             .or_insert(rows)
             .clone())
+    }
+
+    pub(crate) fn expression_key_cached(
+        &self,
+        tid: TableId,
+        column: usize,
+    ) -> Option<Option<Arc<crate::expr_key::ExpressionKey>>> {
+        let keys = self.expression_keys.lock();
+        keys.get(&(tid, column)).cloned()
+    }
+
+    pub(crate) fn store_expression_key(
+        &self,
+        tid: TableId,
+        column: usize,
+        key: Option<Arc<crate::expr_key::ExpressionKey>>,
+    ) {
+        let mut keys = self.expression_keys.lock();
+        keys.insert((tid, column), key);
     }
 
     pub fn store(&self, key: PlanKey, p: Arc<Prepared>) {
@@ -722,6 +746,7 @@ pub fn build(
         emulator_compat,
         protos,
         info_rows: Mutex::new(HashMap::new()),
+        expression_keys: Mutex::new(HashMap::new()),
         hits: Default::default(),
         misses: Default::default(),
     })

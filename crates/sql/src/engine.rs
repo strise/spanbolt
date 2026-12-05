@@ -779,6 +779,7 @@ impl Engine {
                     .map(|p| p.hint_list.as_slice())
                     .unwrap_or(&[]);
                 planner.statement_hints(crate::validate::Node::Query, hints)?;
+                planner.ann_statement_hints(hints);
                 planner.stmt_disable_nf_check = hint_bool(
                     hints,
                     "spanner_emulator",
@@ -866,6 +867,7 @@ impl Engine {
                 check_no_struct_columns(&fields)?;
                 planner.queue_allowed = crate::queue::shape_ok(cat, scan);
                 let p = planner.scan(scan, &Scope::TOP)?;
+                planner.finish_ann()?;
                 planner.finish_search()?;
                 let needs_optimizer_version = planner.optimizer_version_needed();
                 if planner.for_update && has_hint(hints, "", "lock_scanned_ranges") {
@@ -933,6 +935,7 @@ impl Engine {
             }
             Some(node) => {
                 let (dml, fields) = crate::dml::plan(&mut planner, &node)?;
+                planner.finish_ann()?;
                 planner.finish_search()?;
                 let needs_optimizer_version = planner.optimizer_version_needed();
                 check_no_struct_columns(&fields)?;

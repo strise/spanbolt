@@ -1,0 +1,1209 @@
+# APPROX_COSINE_DISTANCE, APPROX_EUCLIDEAN_DISTANCE and APPROX_DOT_PRODUCT without a vector index:
+# which check rejects each call shape (options, query shape, arguments, index lookup).
+tags: sql function array
+schema:
+  CREATE TABLE Items (
+    Id INT64 NOT NULL,
+    Vec ARRAY<FLOAT64>,
+    Vec32 ARRAY<FLOAT32>,
+    Name STRING(MAX),
+  ) PRIMARY KEY (Id);
+  CREATE INDEX ItemsByName ON Items(Name)
+insert Items cols=Id,Vec,Vec32,Name:
+  [1, [1.0, 0.0], [1.0, 0.0], "a"]
+  [2, [0.0, 1.0], [0.0, 1.0], "b"]
+
+case no_limit
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}')
+expect:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_COSINE_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another constant vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use COSINE_DISTANCE in all other cases.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_COSINE_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use COSINE_DISTANCE in all other cases.
+
+case desc_limit
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') DESC LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: No usable vector index can be found for this query that supports COSINE distance type on column Vec for function APPROX_COSINE_DISTANCE; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+expect@spanner:
+  same
+
+case literal_first
+query:
+  SELECT Id FROM Items ORDER BY APPROX_EUCLIDEAN_DISTANCE([1.0, 1.0], Vec, options => JSON '{"num_leaves_to_search": 10}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: No usable vector index can be found for this query that supports EUCLIDEAN distance type on column Vec for function APPROX_EUCLIDEAN_DISTANCE; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+expect@spanner:
+  same
+
+case param_vector
+query:
+  SELECT Id FROM Items ORDER BY APPROX_DOT_PRODUCT(Vec, @v, options => JSON '{"num_leaves_to_search": 10}') LIMIT 2
+params:
+  @v ARRAY<FLOAT64> = [1.0, 1.0]
+expect:
+  error: INVALID_ARGUMENT
+  message: No usable vector index can be found for this query that supports DOT_PRODUCT distance type on column Vec for function APPROX_DOT_PRODUCT; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+expect@spanner:
+  same
+
+case select_alias
+query:
+  SELECT Id, APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') AS d FROM Items ORDER BY d LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: No usable vector index can be found for this query that supports COSINE distance type on column Vec for function APPROX_COSINE_DISTANCE; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+expect@spanner:
+  same
+
+case two_order_items
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}'), Id LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_COSINE_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another constant vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use COSINE_DISTANCE in all other cases.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_COSINE_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use COSINE_DISTANCE in all other cases.
+
+case order_expression
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') * 2 LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_COSINE_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another constant vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use COSINE_DISTANCE in all other cases.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_COSINE_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use COSINE_DISTANCE in all other cases.
+
+case where_not_null
+query:
+  SELECT Id FROM Items WHERE Vec IS NOT NULL ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: No usable vector index can be found for this query that supports COSINE distance type on column Vec for function APPROX_COSINE_DISTANCE; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+expect@spanner:
+  same
+
+case limit_offset
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') LIMIT 2 OFFSET 1
+expect:
+  error: INVALID_ARGUMENT
+  message: No usable vector index can be found for this query that supports COSINE distance type on column Vec for function APPROX_COSINE_DISTANCE; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+expect@spanner:
+  same
+
+case in_subquery
+query:
+  SELECT * FROM (SELECT Id FROM Items ORDER BY APPROX_EUCLIDEAN_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') LIMIT 2)
+expect:
+  error: INVALID_ARGUMENT
+  message: No usable vector index can be found for this query that supports EUCLIDEAN distance type on column Vec for function APPROX_EUCLIDEAN_DISTANCE; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+expect@spanner:
+  same
+
+case two_columns
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, Vec, options => JSON '{"num_leaves_to_search": 10}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_COSINE_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another constant vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use COSINE_DISTANCE in all other cases.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_COSINE_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use COSINE_DISTANCE in all other cases.
+
+case literal_expression
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0 + 0], options => JSON '{"num_leaves_to_search": 10}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_COSINE_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another constant vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use COSINE_DISTANCE in all other cases.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No usable vector index can be found for this query that supports COSINE distance type on column Vec for function APPROX_COSINE_DISTANCE; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+
+case null_element
+query:
+  SELECT Id FROM Items ORDER BY APPROX_EUCLIDEAN_DISTANCE(Vec, [1.0, NULL], options => JSON '{"num_leaves_to_search": 10}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_EUCLIDEAN_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another constant vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use EUCLIDEAN_DISTANCE in all other cases.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No usable vector index can be found for this query that supports EUCLIDEAN distance type on column Vec for function APPROX_EUCLIDEAN_DISTANCE; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+
+case null_vector
+query:
+  SELECT Id FROM Items ORDER BY APPROX_EUCLIDEAN_DISTANCE(Vec, CAST(NULL AS ARRAY<FLOAT64>), options => JSON '{"num_leaves_to_search": 10}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_EUCLIDEAN_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another constant vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use EUCLIDEAN_DISTANCE in all other cases.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No usable vector index can be found for this query that supports EUCLIDEAN distance type on column Vec for function APPROX_EUCLIDEAN_DISTANCE; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+
+case cosine_zero_vector
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [0.0, 0.0], options => JSON '{"num_leaves_to_search": 10}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Cannot compute cosine distance against zero vector.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No usable vector index can be found for this query that supports COSINE distance type on column Vec for function APPROX_COSINE_DISTANCE; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+
+case dot_zero_vector
+query:
+  SELECT Id FROM Items ORDER BY APPROX_DOT_PRODUCT(Vec, [0.0, 0.0], options => JSON '{"num_leaves_to_search": 10}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: No usable vector index can be found for this query that supports DOT_PRODUCT distance type on column Vec for function APPROX_DOT_PRODUCT; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+expect@spanner:
+  same
+
+case float32_column
+query:
+  SELECT Id FROM Items ORDER BY APPROX_DOT_PRODUCT(Vec32, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function APPROX_DOT_PRODUCT Argument types: ARRAY<FLOAT32>, ARRAY<FLOAT64>, options => JSON Signature: APPROX_DOT_PRODUCT(ARRAY<INT64>, ARRAY<INT64>) Named argument `options` does not exist in signature Signature: APPROX_DOT_PRODUCT(ARRAY<INT64>, ARRAY<INT64>, options => JSON) Argument 1: Unable to coerce type ARRAY<FLOAT32> to expected type ARRAY<INT64> Signature: APPROX_DOT_PRODUCT(ARRAY<FLOAT32>, ARRAY<FLOAT32>) Named argument `options` does not exist in signature Signature: APPROX_DOT_PRODUCT(ARRAY<FLOAT32>, ARRAY<FLOAT32>, options => JSON) Argument 2: Unable to coerce type ARRAY<FLOAT64> to expected type ARRAY<FLOAT32> Signature: APPROX_DOT_PRODUCT(ARRAY<FLOAT64>, ARRAY<FLOAT64>) Named argument `options` does not exist in signature Signature: APPROX_DOT_PRODUCT(ARRAY<FLOAT64>, ARRAY<FLOAT64>, options => JSON) Argument 1: Unable to coerce type ARRAY<FLOAT32> to expected type ARRAY<FLOAT64> [at 1:31]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function APPROX_DOT_PRODUCT\n Argument types: ARRAY<FLOAT32>, ARRAY<FLOAT64>, options => JSON\n Signature: APPROX_DOT_PRODUCT(ARRAY<INT64>, ARRAY<INT64>)\n Named argument `options` does not exist in signature\n Signature: APPROX_DOT_PRODUCT(ARRAY<INT64>, ARRAY<INT64>, options => JSON)\n Argument 1: Unable to coerce type ARRAY<FLOAT32> to expected type ARRAY<INT64>\n Signature: APPROX_DOT_PRODUCT(ARRAY<FLOAT32>, ARRAY<FLOAT32>)\n Named argument `options` does not exist in signature\n Signature: APPROX_DOT_PRODUCT(ARRAY<FLOAT32>, ARRAY<FLOAT32>, options => JSON)\n Argument 2: Unable to coerce type ARRAY<FLOAT64> to expected type ARRAY<FLOAT32>\n Signature: APPROX_DOT_PRODUCT(ARRAY<FLOAT64>, ARRAY<FLOAT64>)\n Named argument `options` does not exist in signature\n Signature: APPROX_DOT_PRODUCT(ARRAY<FLOAT64>, ARRAY<FLOAT64>, options => JSON)\n Argument 1: Unable to coerce type ARRAY<FLOAT32> to expected type ARRAY<FLOAT64>\n Signature: APPROX_DOT_PRODUCT(ARRA...
+
+case options_empty
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. It must have a single `num_leaves_to_search` field with an unsigned integer value.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Argument `options` is required for function APPROX_COSINE_DISTANCE.
+
+case options_negative
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": -1}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. It must have a single `num_leaves_to_search` field with an unsigned integer value.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. The field `num_leaves_to_search` must be a positive integer value.
+
+case options_fraction
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 1.5}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. It must have a single `num_leaves_to_search` field with an unsigned integer value.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. The field `num_leaves_to_search` must be a positive integer value.
+
+case options_string_value
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": "10"}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. It must have a single `num_leaves_to_search` field with an unsigned integer value.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. The field `num_leaves_to_search` must be a positive integer value.
+
+case options_extra_field
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10, "other": 1}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: No usable vector index can be found for this query that supports COSINE distance type on column Vec for function APPROX_COSINE_DISTANCE; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. Specify one of `num_leaves_to_search` and `pct_leaves_to_search`.
+
+case options_not_object
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '[1]') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. It must have a single `num_leaves_to_search` field with an unsigned integer value.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. Specify one of `num_leaves_to_search` and `pct_leaves_to_search`.
+
+case options_null
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => CAST(NULL AS JSON)) LIMIT 2
+expect:
+  error: INTERNAL
+  message: GOOGLESQL_RET_CHECK failure (backend/query/ann_functions_rewriter.cc:65) placeholder_value.has_content()
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE must be a literal.
+
+case options_parse_json
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => PARSE_JSON('{"num_leaves_to_search": 10}')) LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function APPROX_COSINE_DISTANCE Argument types: ARRAY<FLOAT64>, ARRAY<FLOAT64>, options => JSON Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT64>, ARRAY<FLOAT64>) Named argument `options` does not exist in signature Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT64>, ARRAY<FLOAT64>, options => JSON) Argument `options` of function APPROX_COSINE_DISTANCE must be a JSON literal Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT32>, ARRAY<FLOAT32>) Named argument `options` does not exist in signature Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT32>, ARRAY<FLOAT32>, options => JSON) Argument 1: Unable to coerce type ARRAY<FLOAT64> to expected type ARRAY<FLOAT32> [at 1:31]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function APPROX_COSINE_DISTANCE\n Argument types: ARRAY<FLOAT64>, ARRAY<FLOAT64>, options => JSON\n Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT64>, ARRAY<FLOAT64>)\n Named argument `options` does not exist in signature\n Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT64>, ARRAY<FLOAT64>, options => JSON)\n Argument `options` of function APPROX_COSINE_DISTANCE must be a JSON literal\n Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT32>, ARRAY<FLOAT32>)\n Named argument `options` does not exist in signature\n Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT32>, ARRAY<FLOAT32>, options => JSON)\n Argument 1: Unable to coerce type ARRAY<FLOAT64> to expected type ARRAY<FLOAT32>\n Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT64>, ARRAY<FLOAT64>, options => spanner.ApproxDistanceOptions)\n Named argument `options`: Unable to coerce type JSON to expected type spanner.ApproxDistanceOptions\n Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT32>, ARRAY<FLOAT32>, options => spanne...
+
+case options_param
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => @o) LIMIT 2
+params:
+  @o JSON = "{\"num_leaves_to_search\": 10}"
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function APPROX_COSINE_DISTANCE Argument types: ARRAY<FLOAT64>, ARRAY<FLOAT64>, options => JSON Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT64>, ARRAY<FLOAT64>) Named argument `options` does not exist in signature Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT64>, ARRAY<FLOAT64>, options => JSON) Argument `options` of function APPROX_COSINE_DISTANCE must be a JSON literal Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT32>, ARRAY<FLOAT32>) Named argument `options` does not exist in signature Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT32>, ARRAY<FLOAT32>, options => JSON) Argument 1: Unable to coerce type ARRAY<FLOAT64> to expected type ARRAY<FLOAT32> [at 1:31]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function APPROX_COSINE_DISTANCE\n Argument types: ARRAY<FLOAT64>, ARRAY<FLOAT64>, options => JSON\n Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT64>, ARRAY<FLOAT64>)\n Named argument `options` does not exist in signature\n Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT64>, ARRAY<FLOAT64>, options => JSON)\n Argument `options` of function APPROX_COSINE_DISTANCE must be a JSON literal\n Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT32>, ARRAY<FLOAT32>)\n Named argument `options` does not exist in signature\n Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT32>, ARRAY<FLOAT32>, options => JSON)\n Argument 1: Unable to coerce type ARRAY<FLOAT64> to expected type ARRAY<FLOAT32>\n Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT64>, ARRAY<FLOAT64>, options => spanner.ApproxDistanceOptions)\n Named argument `options`: Unable to coerce type JSON to expected type spanner.ApproxDistanceOptions\n Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT32>, ARRAY<FLOAT32>, options => spanne...
+
+case options_string
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => '{"num_leaves_to_search": 10}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function APPROX_COSINE_DISTANCE Argument types: ARRAY<FLOAT64>, ARRAY<FLOAT64>, options => STRING Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT64>, ARRAY<FLOAT64>) Named argument `options` does not exist in signature Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT64>, ARRAY<FLOAT64>, options => JSON) Named argument `options`: Unable to coerce type STRING to expected type JSON Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT32>, ARRAY<FLOAT32>) Named argument `options` does not exist in signature Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT32>, ARRAY<FLOAT32>, options => JSON) Argument 1: Unable to coerce type ARRAY<FLOAT64> to expected type ARRAY<FLOAT32> [at 1:31]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Could not cast literal \'{\"num_leaves_to_search\": 10}\' to type spanner.ApproxDistanceOptions (Error parsing proto: Expected identifier, got: { [1:1]) [at 1:71]
+
+case options_positional
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], JSON '{"num_leaves_to_search": 10}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function APPROX_COSINE_DISTANCE Argument types: ARRAY<FLOAT64>, ARRAY<FLOAT64>, JSON Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT64>, ARRAY<FLOAT64>) Signature accepts at most 2 arguments, found 3 arguments Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT64>, ARRAY<FLOAT64>, options => JSON) Positional argument at 3 is invalid because argument `options` can only be referred to by name Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT32>, ARRAY<FLOAT32>) Signature accepts at most 2 arguments, found 3 arguments Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT32>, ARRAY<FLOAT32>, options => JSON) Positional argument at 3 is invalid because argument `options` can only be referred to by name [at 1:31]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function APPROX_COSINE_DISTANCE\n Argument types: ARRAY<FLOAT64>, ARRAY<FLOAT64>, JSON\n Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT64>, ARRAY<FLOAT64>)\n Signature accepts at most 2 arguments, found 3 arguments\n Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT64>, ARRAY<FLOAT64>, options => JSON)\n Positional argument at 3 is invalid because argument `options` can only be referred to by name\n Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT32>, ARRAY<FLOAT32>)\n Signature accepts at most 2 arguments, found 3 arguments\n Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT32>, ARRAY<FLOAT32>, options => JSON)\n Positional argument at 3 is invalid because argument `options` can only be referred to by name\n Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT64>, ARRAY<FLOAT64>, options => spanner.ApproxDistanceOptions)\n Positional argument at 3 is invalid because argument `options` can only be referred to by name\n Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT32>, ARRAY<FLO...
+
+case join
+query:
+  SELECT a.Id FROM Items a JOIN Items b ON a.Id = b.Id ORDER BY APPROX_COSINE_DISTANCE(a.Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_COSINE_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another constant vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use COSINE_DISTANCE in all other cases.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_COSINE_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use COSINE_DISTANCE in all other cases.
+
+case force_index_not_vector
+query:
+  SELECT Id FROM Items@{FORCE_INDEX=ItemsByName} ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: The index ItemsByName cannot be used because it is not a vector index.
+expect@spanner:
+  same
+
+case force_index_base_table
+query:
+  SELECT Id FROM Items@{FORCE_INDEX=_BASE_TABLE} ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') LIMIT 2
+expect:
+  error: INTERNAL
+  message: GOOGLESQL_RET_CHECK failure (backend/query/ann_validator.cc:336) indexes.size() == 1
+expect@spanner:
+  columns: Id INT64
+  ["1"]
+  ["2"]
+
+case subquery_column_alias
+query:
+  SELECT Id FROM (SELECT Id, Vec AS V FROM Items) ORDER BY APPROX_COSINE_DISTANCE(V, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: No usable vector index can be found for this query that supports COSINE distance type on column Vec for function APPROX_COSINE_DISTANCE; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+expect@spanner:
+  same
+
+case lowercase_column
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: No usable vector index can be found for this query that supports COSINE distance type on column Vec for function APPROX_COSINE_DISTANCE; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+expect@spanner:
+  same
+
+case two_calls
+query:
+  SELECT Id, APPROX_DOT_PRODUCT(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') AS p FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: No usable vector index can be found for this query that supports COSINE distance type on column Vec for function APPROX_COSINE_DISTANCE; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_DOT_PRODUCT is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use DOT_PRODUCT in all other cases.
+
+case bad_options_after_valid_call
+query:
+  SELECT Id FROM Items WHERE APPROX_DOT_PRODUCT(Vec, [1.0, 1.0], options => JSON '{}') > 0 ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_DOT_PRODUCT is invalid. It must have a single `num_leaves_to_search` field with an unsigned integer value.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_DOT_PRODUCT is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use DOT_PRODUCT in all other cases.
+
+case in_where
+query:
+  SELECT Id FROM Items WHERE APPROX_DOT_PRODUCT(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') > 0
+expect:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_DOT_PRODUCT is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another constant vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use DOT_PRODUCT in all other cases.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_DOT_PRODUCT is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use DOT_PRODUCT in all other cases.
+
+case length_mismatch_literal
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: No usable vector index can be found for this query that supports COSINE distance type on column Vec for function APPROX_COSINE_DISTANCE; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+expect@spanner:
+  same
+
+case dml_update
+dml:
+  UPDATE Items SET Name = 'x' WHERE APPROX_DOT_PRODUCT(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') > 0
+expect:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_DOT_PRODUCT is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another constant vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use DOT_PRODUCT in all other cases.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_DOT_PRODUCT is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use DOT_PRODUCT in all other cases.
+
+case dml_no_options
+dml:
+  UPDATE Items SET Name = 'x' WHERE APPROX_DOT_PRODUCT(Vec, [1.0, 1.0]) > 0
+expect:
+  error: INVALID_ARGUMENT
+  message: Argument `options` is required for function APPROX_DOT_PRODUCT.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_DOT_PRODUCT is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use DOT_PRODUCT in all other cases.
+
+case limit_param
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') LIMIT @n
+params:
+  @n INT64 = 2
+expect:
+  error: INVALID_ARGUMENT
+  message: No usable vector index can be found for this query that supports COSINE distance type on column Vec for function APPROX_COSINE_DISTANCE; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+expect@spanner:
+  same
+
+case with_cte
+query:
+  WITH q AS (SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') LIMIT 2) SELECT Id FROM q
+expect:
+  error: INVALID_ARGUMENT
+  message: No usable vector index can be found for this query that supports COSINE distance type on column Vec for function APPROX_COSINE_DISTANCE; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+expect@spanner:
+  same
+
+case claimed_no_options
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0]) LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Argument `options` is required for function APPROX_COSINE_DISTANCE.
+expect@spanner:
+  same
+
+case claimed_no_options_two_columns
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, Vec) LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Argument `options` is required for function APPROX_COSINE_DISTANCE.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_COSINE_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use COSINE_DISTANCE in all other cases.
+
+case bad_options_two_columns
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, Vec, options => JSON '{}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. It must have a single `num_leaves_to_search` field with an unsigned integer value.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_COSINE_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use COSINE_DISTANCE in all other cases.
+
+case bad_options_join
+query:
+  SELECT a.Id FROM Items a JOIN Items b ON a.Id = b.Id ORDER BY APPROX_COSINE_DISTANCE(a.Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 0}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_COSINE_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another constant vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use COSINE_DISTANCE in all other cases.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_COSINE_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use COSINE_DISTANCE in all other cases.
+
+case options_pct
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"pct_leaves_to_search": 10}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. It must have a single `num_leaves_to_search` field with an unsigned integer value.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No usable vector index can be found for this query that supports pct_leaves_to_search option and COSINE distance type on column Vec for function APPROX_COSINE_DISTANCE; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+
+case options_pct_fraction
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"pct_leaves_to_search": 0.5}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. It must have a single `num_leaves_to_search` field with an unsigned integer value.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No usable vector index can be found for this query that supports pct_leaves_to_search option and COSINE distance type on column Vec for function APPROX_COSINE_DISTANCE; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+
+case options_pct_too_big
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"pct_leaves_to_search": 101}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. It must have a single `num_leaves_to_search` field with an unsigned integer value.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. The field `pct_leaves_to_search` must be a double value between 0 and 100.
+
+case options_both
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10, "pct_leaves_to_search": 10}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: No usable vector index can be found for this query that supports COSINE distance type on column Vec for function APPROX_COSINE_DISTANCE; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. Specify one of `num_leaves_to_search` and `pct_leaves_to_search`.
+
+case options_zero
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 0}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: No usable vector index can be found for this query that supports COSINE distance type on column Vec for function APPROX_COSINE_DISTANCE; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. The field `num_leaves_to_search` must be a positive integer value.
+
+case options_huge
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 18446744073709551615}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: No usable vector index can be found for this query that supports COSINE distance type on column Vec for function APPROX_COSINE_DISTANCE; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+expect@spanner:
+  same
+
+case options_float_integral
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10.0}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. It must have a single `num_leaves_to_search` field with an unsigned integer value.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. The field `num_leaves_to_search` must be a positive integer value.
+
+case options_null_field
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": null}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. It must have a single `num_leaves_to_search` field with an unsigned integer value.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. The field `num_leaves_to_search` must be a positive integer value.
+
+case options_unknown_only
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"other": 1}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. It must have a single `num_leaves_to_search` field with an unsigned integer value.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. Specify one of `num_leaves_to_search` and `pct_leaves_to_search`.
+
+case options_text_proto
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => 'num_leaves_to_search: 10') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function APPROX_COSINE_DISTANCE Argument types: ARRAY<FLOAT64>, ARRAY<FLOAT64>, options => STRING Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT64>, ARRAY<FLOAT64>) Named argument `options` does not exist in signature Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT64>, ARRAY<FLOAT64>, options => JSON) Named argument `options`: Unable to coerce type STRING to expected type JSON Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT32>, ARRAY<FLOAT32>) Named argument `options` does not exist in signature Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT32>, ARRAY<FLOAT32>, options => JSON) Argument 1: Unable to coerce type ARRAY<FLOAT64> to expected type ARRAY<FLOAT32> [at 1:31]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No usable vector index can be found for this query that supports COSINE distance type on column Vec for function APPROX_COSINE_DISTANCE; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+
+case options_json_null_literal
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON 'null') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. It must have a single `num_leaves_to_search` field with an unsigned integer value.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Argument `options` is required for function APPROX_COSINE_DISTANCE.
+
+case vector_from_column_expression
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, ARRAY_REVERSE(Vec), options => JSON '{"num_leaves_to_search": 10}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_COSINE_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another constant vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use COSINE_DISTANCE in all other cases.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_COSINE_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use COSINE_DISTANCE in all other cases.
+
+case vector_subquery
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, (SELECT [1.0, 1.0]), options => JSON '{"num_leaves_to_search": 10}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_COSINE_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another constant vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use COSINE_DISTANCE in all other cases.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No usable vector index can be found for this query that supports COSINE distance type on column Vec for function APPROX_COSINE_DISTANCE; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+
+case column_expression
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(ARRAY_REVERSE(Vec), [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_COSINE_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another constant vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use COSINE_DISTANCE in all other cases.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_COSINE_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use COSINE_DISTANCE in all other cases.
+
+case two_literals_limit
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE([1.0, 2.0], [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_COSINE_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another constant vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use COSINE_DISTANCE in all other cases.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_COSINE_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use COSINE_DISTANCE in all other cases.
+
+case base_table_order
+query:
+  SELECT Id FROM Items@{FORCE_INDEX=_BASE_TABLE} ORDER BY APPROX_EUCLIDEAN_DISTANCE(Vec, [0.1, 0.9], options => JSON '{"num_leaves_to_search": 10}') LIMIT 1
+expect:
+  error: INTERNAL
+  message: GOOGLESQL_RET_CHECK failure (backend/query/ann_validator.cc:336) indexes.size() == 1
+expect@spanner:
+  columns: Id INT64
+  ["2"]
+
+case base_table_values
+query:
+  SELECT Id, APPROX_COSINE_DISTANCE(Vec, [1.0, 2.0], options => JSON '{"num_leaves_to_search": 10}') AS c FROM Items@{FORCE_INDEX=_BASE_TABLE} ORDER BY c LIMIT 2
+expect:
+  error: INTERNAL
+  message: GOOGLESQL_RET_CHECK failure (backend/query/ann_validator.cc:336) indexes.size() == 1
+expect@spanner:
+  columns: Id INT64, c FLOAT64
+  ["2",0.10557280900008414]
+  ["1",0.5527864045000421]
+
+case base_table_dot
+query:
+  SELECT Id, APPROX_DOT_PRODUCT(Vec, [1.0, 2.0], options => JSON '{"num_leaves_to_search": 10}') AS c FROM Items@{FORCE_INDEX=_BASE_TABLE} ORDER BY c DESC LIMIT 2
+expect:
+  error: INTERNAL
+  message: GOOGLESQL_RET_CHECK failure (backend/query/ann_validator.cc:336) indexes.size() == 1
+expect@spanner:
+  columns: Id INT64, c FLOAT64
+  ["2",2.0]
+  ["1",1.0]
+
+case base_table_euclidean_values
+query:
+  SELECT Id, APPROX_EUCLIDEAN_DISTANCE(Vec, [1.0, 2.0], options => JSON '{"num_leaves_to_search": 10}') AS c FROM Items@{FORCE_INDEX=_BASE_TABLE} ORDER BY c LIMIT 2
+expect:
+  error: INTERNAL
+  message: GOOGLESQL_RET_CHECK failure (backend/query/ann_validator.cc:336) indexes.size() == 1
+expect@spanner:
+  columns: Id INT64, c FLOAT64
+  ["2",1.4142135623730951]
+  ["1",2.0]
+
+case base_table_float32
+query:
+  SELECT Id, APPROX_COSINE_DISTANCE(Vec32, [1.0, 2.0], options => JSON '{"num_leaves_to_search": 10}') AS c FROM Items@{FORCE_INDEX=_BASE_TABLE} ORDER BY c LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function APPROX_COSINE_DISTANCE Argument types: ARRAY<FLOAT32>, ARRAY<FLOAT64>, options => JSON Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT64>, ARRAY<FLOAT64>) Named argument `options` does not exist in signature Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT64>, ARRAY<FLOAT64>, options => JSON) Argument 1: Unable to coerce type ARRAY<FLOAT32> to expected type ARRAY<FLOAT64> Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT32>, ARRAY<FLOAT32>) Named argument `options` does not exist in signature Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT32>, ARRAY<FLOAT32>, options => JSON) Argument 2: Unable to coerce type ARRAY<FLOAT64> to expected type ARRAY<FLOAT32> [at 1:12]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function APPROX_COSINE_DISTANCE\n Argument types: ARRAY<FLOAT32>, ARRAY<FLOAT64>, options => JSON\n Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT64>, ARRAY<FLOAT64>)\n Named argument `options` does not exist in signature\n Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT64>, ARRAY<FLOAT64>, options => JSON)\n Argument 1: Unable to coerce type ARRAY<FLOAT32> to expected type ARRAY<FLOAT64>\n Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT32>, ARRAY<FLOAT32>)\n Named argument `options` does not exist in signature\n Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT32>, ARRAY<FLOAT32>, options => JSON)\n Argument 2: Unable to coerce type ARRAY<FLOAT64> to expected type ARRAY<FLOAT32>\n Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT64>, ARRAY<FLOAT64>, options => spanner.ApproxDistanceOptions)\n Argument 1: Unable to coerce type ARRAY<FLOAT32> to expected type ARRAY<FLOAT64>\n Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT32>, ARRAY<FLOAT32>, options => spanner.ApproxDistanc...
+
+case base_table_no_limit
+query:
+  SELECT Id FROM Items@{FORCE_INDEX=_BASE_TABLE} ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}')
+expect:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_COSINE_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another constant vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use COSINE_DISTANCE in all other cases.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_COSINE_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use COSINE_DISTANCE in all other cases.
+
+case base_table_bad_options
+query:
+  SELECT Id FROM Items@{FORCE_INDEX=_BASE_TABLE} ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. It must have a single `num_leaves_to_search` field with an unsigned integer value.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Argument `options` is required for function APPROX_COSINE_DISTANCE.
+
+case base_table_two_columns
+query:
+  SELECT Id FROM Items@{FORCE_INDEX=_BASE_TABLE} ORDER BY APPROX_COSINE_DISTANCE(Vec, Vec, options => JSON '{"num_leaves_to_search": 10}') LIMIT 2
+expect:
+  error: INTERNAL
+  message: GOOGLESQL_RET_CHECK failure (backend/query/ann_validator.cc:336) indexes.size() == 1
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_COSINE_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use COSINE_DISTANCE in all other cases.
+
+case base_table_zero_vector
+query:
+  SELECT Id FROM Items@{FORCE_INDEX=_BASE_TABLE} ORDER BY APPROX_COSINE_DISTANCE(Vec, [0.0, 0.0], options => JSON '{"num_leaves_to_search": 10}') LIMIT 2
+expect:
+  error: INTERNAL
+  message: GOOGLESQL_RET_CHECK failure (backend/query/ann_validator.cc:336) indexes.size() == 1
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot compute cosine distance against zero vector.
+
+case base_table_length_mismatch
+query:
+  SELECT Id FROM Items@{FORCE_INDEX=_BASE_TABLE} ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') LIMIT 2
+expect:
+  error: INTERNAL
+  message: GOOGLESQL_RET_CHECK failure (backend/query/ann_validator.cc:336) indexes.size() == 1
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: COSINE_DISTANCE: Array length mismatch: 2 and 3.
+
+case base_table_null_vector
+query:
+  SELECT Id FROM Items@{FORCE_INDEX=_BASE_TABLE} ORDER BY APPROX_COSINE_DISTANCE(Vec, CAST(NULL AS ARRAY<FLOAT64>), options => JSON '{"num_leaves_to_search": 10}') LIMIT 2
+expect:
+  error: INTERNAL
+  message: GOOGLESQL_RET_CHECK failure (backend/query/ann_validator.cc:336) indexes.size() == 1
+expect@spanner:
+  columns: Id INT64
+  ["1"]
+  ["2"]
+
+case base_table_where
+query:
+  SELECT Id FROM Items@{FORCE_INDEX=_BASE_TABLE} WHERE Id > 1 ORDER BY APPROX_DOT_PRODUCT(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') LIMIT 5
+expect:
+  error: INTERNAL
+  message: GOOGLESQL_RET_CHECK failure (backend/query/ann_validator.cc:336) indexes.size() == 1
+expect@spanner:
+  columns: Id INT64
+  ["2"]
+
+case base_table_param_vector
+query:
+  SELECT Id FROM Items@{FORCE_INDEX=_BASE_TABLE} ORDER BY APPROX_EUCLIDEAN_DISTANCE(Vec, @v, options => JSON '{"num_leaves_to_search": 10}') LIMIT 1
+params:
+  @v ARRAY<FLOAT64> = [0.0, 1.0]
+expect:
+  error: INTERNAL
+  message: GOOGLESQL_RET_CHECK failure (backend/query/ann_validator.cc:336) indexes.size() == 1
+expect@spanner:
+  columns: Id INT64
+  ["2"]
+
+case base_table_select_star_subquery
+query:
+  SELECT * FROM (SELECT Id FROM Items@{FORCE_INDEX=_BASE_TABLE} ORDER BY APPROX_EUCLIDEAN_DISTANCE(Vec, [0.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') LIMIT 1)
+expect:
+  error: INTERNAL
+  message: GOOGLESQL_RET_CHECK failure (backend/query/ann_validator.cc:336) indexes.size() == 1
+expect@spanner:
+  columns: Id INT64
+  ["2"]
+
+case base_table_lowercase_hint
+query:
+  SELECT Id FROM Items@{force_index=_base_table} ORDER BY APPROX_EUCLIDEAN_DISTANCE(Vec, [0.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') LIMIT 1
+expect:
+  error: INTERNAL
+  message: GOOGLESQL_RET_CHECK failure (backend/query/ann_validator.cc:336) indexes.size() == 1
+expect@spanner:
+  columns: Id INT64
+  ["2"]
+
+case base_table_statement_hint
+query:
+  @{FORCE_INDEX=_BASE_TABLE} SELECT Id FROM Items ORDER BY APPROX_EUCLIDEAN_DISTANCE(Vec, [0.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') LIMIT 1
+expect:
+  error: INVALID_ARGUMENT
+  message: No usable vector index can be found for this query that supports EUCLIDEAN distance type on column Vec for function APPROX_EUCLIDEAN_DISTANCE; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+expect@spanner:
+  columns: Id INT64
+  ["2"]
+
+case base_table_two_calls
+query:
+  SELECT Id, APPROX_DOT_PRODUCT(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') AS p FROM Items@{FORCE_INDEX=_BASE_TABLE} ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: No usable vector index can be found for this query that supports COSINE distance type on column Vec for function APPROX_COSINE_DISTANCE; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_DOT_PRODUCT is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use DOT_PRODUCT in all other cases.
+
+case base_table_nulls
+schema:
+  CREATE TABLE Items (
+    Id INT64 NOT NULL,
+    Vec ARRAY<FLOAT64>,
+    Vec32 ARRAY<FLOAT32>,
+    Name STRING(MAX),
+  ) PRIMARY KEY (Id)
+insert Items cols=Id,Vec:
+  [3, null]
+  [4, [1.0, null]]
+  [5, [0.0, 0.0]]
+query:
+  SELECT Id FROM Items@{FORCE_INDEX=_BASE_TABLE} ORDER BY APPROX_EUCLIDEAN_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') LIMIT 10
+expect:
+  error: INTERNAL
+  message: GOOGLESQL_RET_CHECK failure (backend/query/ann_validator.cc:336) indexes.size() == 1
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: EUCLIDEAN_DISTANCE: Unable to read Array value. Null array elements are not supported.
+
+case base_table_row_length_mismatch
+schema:
+  CREATE TABLE Items (
+    Id INT64 NOT NULL,
+    Vec ARRAY<FLOAT64>,
+    Vec32 ARRAY<FLOAT32>,
+    Name STRING(MAX),
+  ) PRIMARY KEY (Id)
+insert Items cols=Id,Vec:
+  [3, [1.0, 2.0, 3.0]]
+query:
+  SELECT Id FROM Items@{FORCE_INDEX=_BASE_TABLE} ORDER BY APPROX_EUCLIDEAN_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') LIMIT 10
+expect:
+  error: INTERNAL
+  message: GOOGLESQL_RET_CHECK failure (backend/query/ann_validator.cc:336) indexes.size() == 1
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: EUCLIDEAN_DISTANCE: Array length mismatch: 3 and 2.
+
+case base_table_cosine_zero_row
+schema:
+  CREATE TABLE Items (
+    Id INT64 NOT NULL,
+    Vec ARRAY<FLOAT64>,
+    Vec32 ARRAY<FLOAT32>,
+    Name STRING(MAX),
+  ) PRIMARY KEY (Id)
+insert Items cols=Id,Vec:
+  [5, [0.0, 0.0]]
+query:
+  SELECT Id FROM Items@{FORCE_INDEX=_BASE_TABLE} ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') LIMIT 10
+expect:
+  error: INTERNAL
+  message: GOOGLESQL_RET_CHECK failure (backend/query/ann_validator.cc:336) indexes.size() == 1
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot compute cosine distance against zero vector.
+
+case force_index_not_vector_bad_options
+query:
+  SELECT Id FROM Items@{FORCE_INDEX=ItemsByName} ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 0}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: The index ItemsByName cannot be used because it is not a vector index.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. The field `num_leaves_to_search` must be a positive integer value.
+
+case force_index_not_vector_two_columns
+query:
+  SELECT Id FROM Items@{FORCE_INDEX=ItemsByName} ORDER BY APPROX_COSINE_DISTANCE(Vec, Vec, options => JSON '{"num_leaves_to_search": 10}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: The index ItemsByName cannot be used because it is not a vector index.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_COSINE_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use COSINE_DISTANCE in all other cases.
+
+case options_pct_zero
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"pct_leaves_to_search": 0}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. It must have a single `num_leaves_to_search` field with an unsigned integer value.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No usable vector index can be found for this query that supports pct_leaves_to_search option and COSINE distance type on column Vec for function APPROX_COSINE_DISTANCE; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+
+case options_pct_hundred
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"pct_leaves_to_search": 100}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. It must have a single `num_leaves_to_search` field with an unsigned integer value.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No usable vector index can be found for this query that supports pct_leaves_to_search option and COSINE distance type on column Vec for function APPROX_COSINE_DISTANCE; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+
+case options_pct_negative
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"pct_leaves_to_search": -1}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. It must have a single `num_leaves_to_search` field with an unsigned integer value.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. The field `pct_leaves_to_search` must be a double value between 0 and 100.
+
+case options_pct_string
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"pct_leaves_to_search": "10"}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. It must have a single `num_leaves_to_search` field with an unsigned integer value.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. The field `pct_leaves_to_search` must be a double value between 0 and 100.
+
+case options_pct_bool
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"pct_leaves_to_search": true}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. It must have a single `num_leaves_to_search` field with an unsigned integer value.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. The field `pct_leaves_to_search` must be a double value between 0 and 100.
+
+case options_pct_null
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"pct_leaves_to_search": null}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. It must have a single `num_leaves_to_search` field with an unsigned integer value.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. The field `pct_leaves_to_search` must be a double value between 0 and 100.
+
+case options_pct_tiny
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"pct_leaves_to_search": 1e-300}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. It must have a single `num_leaves_to_search` field with an unsigned integer value.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No usable vector index can be found for this query that supports pct_leaves_to_search option and COSINE distance type on column Vec for function APPROX_COSINE_DISTANCE; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+
+case options_num_bool
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": true}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. It must have a single `num_leaves_to_search` field with an unsigned integer value.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. The field `num_leaves_to_search` must be a positive integer value.
+
+case options_num_one
+query:
+  SELECT Id FROM Items ORDER BY APPROX_EUCLIDEAN_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 1}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: No usable vector index can be found for this query that supports EUCLIDEAN distance type on column Vec for function APPROX_EUCLIDEAN_DISTANCE; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+expect@spanner:
+  same
+
+case options_num_exponent
+query:
+  SELECT Id FROM Items ORDER BY APPROX_EUCLIDEAN_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 1e2}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_EUCLIDEAN_DISTANCE is invalid. It must have a single `num_leaves_to_search` field with an unsigned integer value.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_EUCLIDEAN_DISTANCE is invalid. The field `num_leaves_to_search` must be a positive integer value.
+
+case options_num_too_big
+query:
+  SELECT Id FROM Items ORDER BY APPROX_EUCLIDEAN_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 18446744073709551616}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Invalid JSON literal: Input number: 18446744073709551616 cannot round-trip through string representation [at 1:85]
+expect@spanner:
+  same
+
+case options_bad_value_and_extra
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": -1, "other": 1}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. It must have a single `num_leaves_to_search` field with an unsigned integer value.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. The field `num_leaves_to_search` must be a positive integer value.
+
+case options_both_bad
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": -1, "pct_leaves_to_search": 500}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. It must have a single `num_leaves_to_search` field with an unsigned integer value.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. The field `num_leaves_to_search` must be a positive integer value.
+
+case options_empty_array
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '[]') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. It must have a single `num_leaves_to_search` field with an unsigned integer value.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Argument `options` is required for function APPROX_COSINE_DISTANCE.
+
+case options_number
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '10') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. It must have a single `num_leaves_to_search` field with an unsigned integer value.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. Specify one of `num_leaves_to_search` and `pct_leaves_to_search`.
+
+case options_text_proto_pct
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => 'pct_leaves_to_search: 10') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function APPROX_COSINE_DISTANCE Argument types: ARRAY<FLOAT64>, ARRAY<FLOAT64>, options => STRING Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT64>, ARRAY<FLOAT64>) Named argument `options` does not exist in signature Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT64>, ARRAY<FLOAT64>, options => JSON) Named argument `options`: Unable to coerce type STRING to expected type JSON Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT32>, ARRAY<FLOAT32>) Named argument `options` does not exist in signature Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT32>, ARRAY<FLOAT32>, options => JSON) Argument 1: Unable to coerce type ARRAY<FLOAT64> to expected type ARRAY<FLOAT32> [at 1:31]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No usable vector index can be found for this query that supports pct_leaves_to_search option and COSINE distance type on column Vec for function APPROX_COSINE_DISTANCE; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+
+case options_text_proto_unknown
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => 'foo: 1') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function APPROX_COSINE_DISTANCE Argument types: ARRAY<FLOAT64>, ARRAY<FLOAT64>, options => STRING Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT64>, ARRAY<FLOAT64>) Named argument `options` does not exist in signature Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT64>, ARRAY<FLOAT64>, options => JSON) Named argument `options`: Unable to coerce type STRING to expected type JSON Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT32>, ARRAY<FLOAT32>) Named argument `options` does not exist in signature Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT32>, ARRAY<FLOAT32>, options => JSON) Argument 1: Unable to coerce type ARRAY<FLOAT64> to expected type ARRAY<FLOAT32> [at 1:31]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Could not cast literal \"foo: 1\" to type spanner.ApproxDistanceOptions (Error parsing proto: Message type \"spanner.ApproxDistanceOptions\" has no field named \"foo\". [1:4]) [at 1:71]
+
+case options_text_proto_empty
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => '') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function APPROX_COSINE_DISTANCE Argument types: ARRAY<FLOAT64>, ARRAY<FLOAT64>, options => STRING Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT64>, ARRAY<FLOAT64>) Named argument `options` does not exist in signature Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT64>, ARRAY<FLOAT64>, options => JSON) Named argument `options`: Unable to coerce type STRING to expected type JSON Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT32>, ARRAY<FLOAT32>) Named argument `options` does not exist in signature Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT32>, ARRAY<FLOAT32>, options => JSON) Argument 1: Unable to coerce type ARRAY<FLOAT64> to expected type ARRAY<FLOAT32> [at 1:31]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Argument `options` is required for function APPROX_COSINE_DISTANCE.
+
+case two_unclaimed
+skip@emulator: the emulator names either call, at random from run to run (two_unclaimed_same_function runs on both)
+query:
+  SELECT APPROX_DOT_PRODUCT(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') AS a, APPROX_EUCLIDEAN_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') AS b FROM Items
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_EUCLIDEAN_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use EUCLIDEAN_DISTANCE in all other cases.
+
+case two_unclaimed_same_function
+query:
+  SELECT APPROX_DOT_PRODUCT(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') AS a, APPROX_DOT_PRODUCT(Vec, [0.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') AS b FROM Items
+expect:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_DOT_PRODUCT is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another constant vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use DOT_PRODUCT in all other cases.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_DOT_PRODUCT is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use DOT_PRODUCT in all other cases.
+
+case two_unclaimed_options
+query:
+  SELECT APPROX_DOT_PRODUCT(Vec, [1.0, 1.0], options => JSON '{}') AS a, APPROX_EUCLIDEAN_DISTANCE(Vec, [1.0, 1.0], options => JSON '[1]') AS b FROM Items
+expect:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_DOT_PRODUCT is invalid. It must have a single `num_leaves_to_search` field with an unsigned integer value.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_EUCLIDEAN_DISTANCE is invalid. Specify one of `num_leaves_to_search` and `pct_leaves_to_search`.
+
+case unclaimed_then_claimed_bad_options
+query:
+  SELECT Id FROM Items WHERE APPROX_DOT_PRODUCT(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') > 0 ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. It must have a single `num_leaves_to_search` field with an unsigned integer value.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Argument `options` is required for function APPROX_COSINE_DISTANCE.
+
+case union_two_claimed
+query:
+  (SELECT Id FROM Items ORDER BY APPROX_DOT_PRODUCT(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') LIMIT 1) UNION ALL (SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 0}') LIMIT 1)
+expect:
+  error: INVALID_ARGUMENT
+  message: No usable vector index can be found for this query that supports DOT_PRODUCT distance type on column Vec for function APPROX_DOT_PRODUCT; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. The field `num_leaves_to_search` must be a positive integer value.
+
+case scalar_subquery_claimed
+query:
+  SELECT (SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') LIMIT 1) AS x
+expect:
+  error: INVALID_ARGUMENT
+  message: No usable vector index can be found for this query that supports COSINE distance type on column Vec for function APPROX_COSINE_DISTANCE; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+expect@spanner:
+  same
+
+case computed_subquery_column
+query:
+  SELECT Id FROM (SELECT Id, ARRAY_REVERSE(Vec) AS V FROM Items) ORDER BY APPROX_COSINE_DISTANCE(V, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: No usable vector index can be found for this query that supports COSINE distance type on column V for function APPROX_COSINE_DISTANCE; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_COSINE_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use COSINE_DISTANCE in all other cases.
+
+case vector_param_expression
+query:
+  SELECT Id FROM Items ORDER BY APPROX_COSINE_DISTANCE(Vec, ARRAY_CONCAT(@v, [1.0]), options => JSON '{"num_leaves_to_search": 10}') LIMIT 2
+params:
+  @v ARRAY<FLOAT64> = [1.0]
+expect:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_COSINE_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another constant vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use COSINE_DISTANCE in all other cases.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No usable vector index can be found for this query that supports COSINE distance type on column Vec for function APPROX_COSINE_DISTANCE; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+
+case base_table_null_element_literal
+query:
+  SELECT Id FROM Items@{FORCE_INDEX=_BASE_TABLE} ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, NULL], options => JSON '{"num_leaves_to_search": 10}') LIMIT 2
+expect:
+  error: INTERNAL
+  message: GOOGLESQL_RET_CHECK failure (backend/query/ann_validator.cc:336) indexes.size() == 1
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: COSINE_DISTANCE: Unable to read Array value. Null array elements are not supported.
+
+case base_table_pct
+query:
+  SELECT Id FROM Items@{FORCE_INDEX=_BASE_TABLE} ORDER BY APPROX_EUCLIDEAN_DISTANCE(Vec, [0.0, 1.0], options => JSON '{"pct_leaves_to_search": 10}') LIMIT 1
+expect:
+  error: INVALID_ARGUMENT
+  message: Argument `options` of function APPROX_EUCLIDEAN_DISTANCE is invalid. It must have a single `num_leaves_to_search` field with an unsigned integer value.
+expect@spanner:
+  columns: Id INT64
+  ["2"]
+
+case base_table_scalar_subquery_vector
+query:
+  SELECT Id FROM Items@{FORCE_INDEX=_BASE_TABLE} ORDER BY APPROX_EUCLIDEAN_DISTANCE(Vec, (SELECT [0.0, 1.0]), options => JSON '{"num_leaves_to_search": 10}') LIMIT 1
+expect:
+  error: INTERNAL
+  message: GOOGLESQL_RET_CHECK failure (backend/query/ann_validator.cc:336) indexes.size() == 1
+expect@spanner:
+  columns: Id INT64
+  ["2"]
+
+case base_table_literal_first
+query:
+  SELECT Id, APPROX_EUCLIDEAN_DISTANCE([0.0, 1.0], Vec, options => JSON '{"num_leaves_to_search": 10}') AS d FROM Items@{FORCE_INDEX=_BASE_TABLE} ORDER BY d LIMIT 2
+expect:
+  error: INTERNAL
+  message: GOOGLESQL_RET_CHECK failure (backend/query/ann_validator.cc:336) indexes.size() == 1
+expect@spanner:
+  columns: Id INT64, d FLOAT64
+  ["2",0.0]
+  ["1",1.4142135623730951]
+
+case base_table_join_hint
+query:
+  SELECT a.Id FROM Items@{FORCE_INDEX=_BASE_TABLE} a JOIN Items b ON a.Id = b.Id ORDER BY APPROX_COSINE_DISTANCE(a.Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_COSINE_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another constant vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use COSINE_DISTANCE in all other cases.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_COSINE_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use COSINE_DISTANCE in all other cases.
+
+case base_table_with_cte
+query:
+  WITH q AS (SELECT Id FROM Items@{FORCE_INDEX=_BASE_TABLE} ORDER BY APPROX_EUCLIDEAN_DISTANCE(Vec, [0.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') LIMIT 1) SELECT Id FROM q
+expect:
+  error: INTERNAL
+  message: GOOGLESQL_RET_CHECK failure (backend/query/ann_validator.cc:336) indexes.size() == 1
+expect@spanner:
+  columns: Id INT64
+  ["2"]
+
+case base_table_partition_query
+partition_query:
+  SELECT Id FROM Items@{FORCE_INDEX=_BASE_TABLE} ORDER BY APPROX_EUCLIDEAN_DISTANCE(Vec, [0.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') LIMIT 1
+expect:
+  error: INTERNAL
+  message: GOOGLESQL_RET_CHECK failure (backend/query/ann_validator.cc:336) indexes.size() == 1
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Query is not root partitionable since it does not have a DistributedUnion at the root. Please check the conditions for a query to be root-partitionable.
+
+case base_table_float32_literal
+query:
+  SELECT Id, APPROX_DOT_PRODUCT(Vec32, ARRAY<FLOAT32>[1.0, 2.0], options => JSON '{"num_leaves_to_search": 10}') AS c FROM Items@{FORCE_INDEX=_BASE_TABLE} ORDER BY c LIMIT 2
+expect:
+  error: INTERNAL
+  message: GOOGLESQL_RET_CHECK failure (backend/query/ann_validator.cc:336) indexes.size() == 1
+expect@spanner:
+  columns: Id INT64, c FLOAT64
+  ["1",1.0]
+  ["2",2.0]
+
+case statement_hint_other_index
+query:
+  @{FORCE_INDEX=ItemsByName} SELECT Id FROM Items ORDER BY APPROX_EUCLIDEAN_DISTANCE(Vec, [0.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') LIMIT 1
+expect:
+  error: INVALID_ARGUMENT
+  message: Invalid statement-level hint value: FORCE_INDEX="ItemsByName".
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Unsupported statement-level hint value: force_index=ItemsByName.

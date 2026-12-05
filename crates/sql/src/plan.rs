@@ -30,6 +30,8 @@ use crate::types::{self, Type, unimplemented};
 use crate::validate::{HintRules, Node};
 use crate::value_ops::{Key, truthy};
 
+#[path = "ann.rs"]
+mod ann;
 #[path = "graph_plan.rs"]
 mod graph_plan;
 #[path = "proto_plan.rs"]
@@ -279,6 +281,8 @@ pub struct Planner<'c> {
     pub queue_in_dml: bool,
     /// The queue function the query calls.
     pub queue: Option<crate::queue::QueueCall>,
+    /// The APPROX_ distance calls and their errors (`ann.rs`).
+    ann: ann::Ann,
 }
 
 /// What Cloud Spanner checks about where search functions appear in a statement.
@@ -1186,6 +1190,7 @@ impl<'c> Planner<'c> {
             queue_allowed: false,
             queue_in_dml: false,
             queue: None,
+            ann: ann::Ann::default(),
         }
     }
 
@@ -1493,6 +1498,7 @@ impl<'c> Planner<'c> {
                     .input_scan
                     .as_deref()
                     .ok_or_else(|| Error::internal("limit without input"))?;
+                self.claim_ann(l);
                 let inp = self.scan(input, outer)?;
                 let limit = l
                     .limit
@@ -3562,6 +3568,9 @@ impl<'c> Planner<'c> {
                 .and_then(|p| p.r#type.as_ref())
                 .ok_or_else(|| Error::internal("call without type"))?,
         )?;
+        if ann::is_ann(&name) {
+            return self.ann_call(b, &name, &ret, scope);
+        }
         // The emulator rewrites ARRAY_SLICE with a NULL array literal, which its validator
         // rejects for ARRAY<STRUCT> (`struct_returned_twice.case`).
         if self.opts.emulator_compat
@@ -3756,17 +3765,6 @@ impl<'c> Planner<'c> {
                         Code::Unimplemented,
                         format!("Unsupported built-in function: {name}"),
                     ),
-                    // The emulator's check before any vector index lookup (which spanbolt lacks).
-                    "approx_cosine_distance"
-                    | "approx_euclidean_distance"
-                    | "approx_dot_product"
-                        if arg_types.len() == 2 =>
-                    {
-                        Error::invalid_argument(format!(
-                            "Argument `options` is required for function {}.",
-                            name.to_uppercase()
-                        ))
-                    }
                     _ => unimplemented(format!(
                         "Function {}",
                         name.trim_start_matches('$').to_uppercase()

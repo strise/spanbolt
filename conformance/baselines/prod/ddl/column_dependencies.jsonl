@@ -6,11 +6,17 @@
 {"name":"ddl/column_dependencies/bytes_view_input","status":"pass"}
 {"name":"ddl/column_dependencies/bytes_virtual_generated_input","status":"pass"}
 {"name":"ddl/column_dependencies/drop_check_input","status":"pass"}
-{"name":"ddl/column_dependencies/drop_fk_column","status":"fail","detail":"line 63:\n  status: expected INVALID_ARGUMENT, got FAILED_PRECONDITION"}
-{"name":"ddl/column_dependencies/drop_fk_referenced_column","status":"fail","detail":"line 73:\n  status: expected INVALID_ARGUMENT, got FAILED_PRECONDITION"}
+{"name":"ddl/column_dependencies/drop_fk_column","status":"pass"}
+{"name":"ddl/column_dependencies/drop_fk_column_also_indexed","status":"pass"}
+{"name":"ddl/column_dependencies/drop_fk_column_not_null","status":"pass"}
+{"name":"ddl/column_dependencies/drop_fk_column_pg","status":"pass"}
+{"name":"ddl/column_dependencies/drop_fk_multi_column","status":"pass"}
+{"name":"ddl/column_dependencies/drop_fk_referenced_column","status":"pass"}
+{"name":"ddl/column_dependencies/drop_fk_referencing_pk_column","status":"pass"}
 {"name":"ddl/column_dependencies/drop_free_control","status":"pass"}
 {"name":"ddl/column_dependencies/drop_generated_column_control","status":"pass"}
 {"name":"ddl/column_dependencies/drop_stored_generated_input","status":"pass"}
+{"name":"ddl/column_dependencies/drop_unenforced_fk_column","status":"pass"}
 {"name":"ddl/column_dependencies/drop_view_input","status":"pass"}
 {"name":"ddl/column_dependencies/drop_virtual_generated_input","status":"pass"}
 {"name":"ddl/column_dependencies/length_check_input","status":"pass"}

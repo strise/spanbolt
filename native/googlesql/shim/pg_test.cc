@@ -399,6 +399,65 @@ TEST(PgAnalyze, ConcurrentTranslationsMatchSerial) {
   gsql_catalog_free(catalog);
 }
 
+// #401: the PostgreSQL entry points the server calls at once from its request
+// threads, mixed (queries and DML with their error paths, DDL with expression
+// index keys, expressions, views, the DDL printer, function evaluation) next
+// to GoogleSQL analysis. Run under ThreadSanitizer with PG_THREADS/PG_ROUNDS.
+TEST(PgStress, MixedEntryPointsConcurrently) {
+  gsql_catalog* catalog = NewCatalog();
+  ASSERT_NE(catalog, nullptr);
+  const std::vector<std::string> queries = {
+      "SELECT id, name FROM users WHERE id = 1",
+      "SELECT upper(name) || '!' FROM users ORDER BY score NULLS FIRST",
+      "SELECT '\\x5Z'::bytea",
+      "SELECT decode('5Z', 'hex')",
+      "SELECT to_char(1234, '9,999')",
+      "SELECT amount + 1.5 FROM prices",
+      "SELECT doc->'a' FROM prices",
+      "INSERT INTO users (id, name) VALUES (1, 'a') ON CONFLICT ON CONSTRAINT "
+      "pk DO UPDATE SET name = 'b'",
+      "SELECT x.n FROM users u, LATERAL (SELECT u.name AS n) x",
+      "SELEC 1",
+  };
+  const std::vector<std::string> ddls = {
+      "CREATE INDEX by_lower ON users ((lower(name)))",
+      "CREATE INDEX by_score ON users ((score + 1), id)",
+      "CREATE TABLE t (a bigint PRIMARY KEY, s varchar, v bigint, "
+      "g bigint GENERATED ALWAYS AS (v * 2) STORED)",
+      "CREATE TABLE (",
+  };
+  const std::vector<std::string> exprs = {"lower(name)", "score + 1",
+                                          "id > 0 AND name <> ''", "nope"};
+  const std::string table = "users";
+  const char* threads_env = std::getenv("PG_THREADS");
+  const char* rounds_env = std::getenv("PG_ROUNDS");
+  const int threads = threads_env ? std::atoi(threads_env) : 8;
+  const int rounds = rounds_env ? std::atoi(rounds_env) : 20;
+  std::vector<std::thread> pool;
+  for (int t = 0; t < threads; ++t) {
+    pool.emplace_back([&, t] {
+      for (int i = 0; i < rounds; ++i) {
+        const std::string& q = queries[(t + i) % queries.size()];
+        PgAnalyze(catalog, q);
+        const std::string gsql = "SELECT id FROM users WHERE name = 'x'";
+        Take(gsql_analyze(catalog, gsql.data(), gsql.size(), "", 0));
+        Result d = TranslateDdl(ddls[(t * 3 + i) % ddls.size()]);
+        if (d.code == 0) {
+          ddl::DDLStatementList list;
+          if (list.add_statement()->ParseFromString(d.proto)) PrintDdl(list);
+        }
+        const std::string& e = exprs[(t + 2 * i) % exprs.size()];
+        Take(gsql_pg_translate_expression(catalog, table.data(), table.size(),
+                                          e.data(), e.size()));
+        const std::string view = "SELECT id, lower(name) AS n FROM users";
+        Take(gsql_pg_translate_view(catalog, view.data(), view.size()));
+      }
+    });
+  }
+  for (auto& th : pool) th.join();
+  gsql_catalog_free(catalog);
+}
+
 TEST(PgDdl, CreateTableTranslatesToDdlStatement) {
   Result r = TranslateDdl(
       "CREATE TABLE users (id bigint NOT NULL, name varchar(20), "

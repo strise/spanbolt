@@ -1,7 +1,7 @@
 # text/html font_size over documents of two runs, `<font size=L>` letters then plain letters, for
 # every size and 14 counts of each (#383). Each run's font_size is monotone in the other run's share,
 # but no single rule over a mean fits every row (dec_c5b8a661); spanbolt's fitted `font_sizes`
-# (crates/sql/src/search/html.rs) misses 27 of the 2,352 sizes here, so this case stays failing.
+# (crates/sql/src/search/html.rs) misses 50 of the 2,352 sizes here, so this case stays failing.
 tags: sql search
 
 case font_grid

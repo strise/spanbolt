@@ -173,8 +173,9 @@ pub fn analysis_error(
 /// Cloud Spanner's analysis errors for TOKENIZE_NUMBER over an array or a FLOAT64 value, whose
 /// literal options are `a` (`a[0]` stands for the value): an array indexes for range search only
 /// with `comparison_type => 'equality'`; a FLOAT64 under `auto` or `floatingpoint` is tokenized
-/// as IEEE_FP, which takes none of min, max, granularity and tree_base; under `logtree` or
-/// `prefixtree` it needs a granularity (`search_functions.case`). A comparison type other than
+/// as IEEE_FP, which takes none of min, max, tree_base and granularity (checked in that order);
+/// under `logtree` or `prefixtree` it needs min and max, then a granularity
+/// (`search_functions.case`, `tokenize_number_double.case`). A comparison type other than
 /// `all` or an unknown algorithm is rejected first, when the function runs.
 fn number_shape_error(a: &[Value], array: bool) -> Option<Error> {
     if tokens::str_arg(a, 1).is_some_and(|c| !c.eq_ignore_ascii_case("all")) {
@@ -194,7 +195,7 @@ fn number_shape_error(a: &[Value], array: bool) -> Option<Error> {
         ));
     }
     if is("auto") || is("floatingpoint") {
-        let names = [(3, "min"), (4, "max"), (5, "granularity"), (6, "base")];
+        let names = [(3, "min"), (4, "max"), (6, "base"), (5, "granularity")];
         let (_, name) = names
             .into_iter()
             .find(|&(i, _)| tokens::arg(a, i).is_some())?;
@@ -202,11 +203,7 @@ fn number_shape_error(a: &[Value], array: bool) -> Option<Error> {
             "{name} is not allowed for algorithm IEEE_FP"
         )));
     }
-    tokens::arg(a, 5).is_none().then(|| {
-        Error::invalid_argument(
-            "when indexing DOUBLE with logtree or prefixtree algorithm, you must set the 'granularity' argument to a non-null value.",
-        )
-    })
+    tokens::double_tree_options(a).err()
 }
 
 /// Cloud Spanner's tokenizers give a NULL TOKENLIST for a NULL value (after checking their
@@ -249,7 +246,7 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
             let float_bounds = sig.args.iter().skip(3).take(3).any(|t| float(Some(t)));
             f(move |_, a| {
                 if !emu {
-                    tokens::prod_number_options(a)?;
+                    tokens::prod_number_options(a, float_value)?;
                 }
                 let r = tokens::tokenize_number(a, float_bounds, float_value)
                     .map_err(|e| prod_message(emu, e, prod_tokenize_number));

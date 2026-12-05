@@ -18,14 +18,14 @@
 //!   search, the ranges of its log or prefix tree, or for a DOUBLE the exponent and mantissa
 //!   ranges of the floatingpoint algorithm; TOKENIZE_JSON a binary encoding of every path.
 //!
-//! UNIMPLEMENTED where the format isn't known: TOKENIZE_NUMBER over DOUBLE values with the
-//! logtree or prefixtree algorithm or DOUBLE bounds, and over DOUBLE arrays.
+//! A DOUBLE's log or prefix tree prints its bounds like `%g`; DOUBLE lists end with a warning that
+//! the printed values are approximate.
 
 use spanbolt_storage::{Error, Result, Value};
 
 use super::tokens::{
     self, ALT, BOOL, FULLTEXT, GAP, JSON, NGRAMS, NUMBER, PHRASE, SUBSTRING, TOKEN, VALUE,
-    VALUE_PREFIX, VALUE_SUFFIX, WORD_PREFIX, WORD_SUFFIX,
+    VALUE_PREFIX, VALUE_SUFFIX, WORD_PREFIX, WORD_SUFFIX, fmt_g,
 };
 
 /// Gap between array elements and between TOKENLIST_CONCAT parts.
@@ -223,55 +223,43 @@ fn number(v: &[u8]) -> Result<String> {
             }
             Ok(out.join(", "))
         }
-        Some(b'Q') if v.len() == 9 => {
-            let f = f64::from_le_bytes(v[1..9].try_into().unwrap_or_default());
-            Ok(if f.is_nan() {
-                DOUBLE_WARNING.into()
-            } else {
-                format!("=={}, {DOUBLE_WARNING}", fmt_g(f))
-            })
+        Some(b'Q') => {
+            let mut fs: Vec<f64> = v[1..]
+                .chunks_exact(8)
+                .map(|c| f64::from_le_bytes(c.try_into().unwrap_or_default()))
+                .filter(|f| !f.is_nan())
+                .collect();
+            fs.sort_by(f64::total_cmp);
+            fs.dedup_by(|a, b| a.to_bits() == b.to_bits());
+            let mut out: Vec<String> = fs.iter().map(|f| format!("=={}", fmt_g(*f))).collect();
+            out.push(DOUBLE_WARNING.into());
+            Ok(out.join(", "))
+        }
+        Some(k @ (b'l' | b'p')) if v.len() == 41 => {
+            let base = i64::from_le_bytes(v[1..9].try_into().unwrap_or_default());
+            let [min, max, g, f] = [9, 17, 25, 33]
+                .map(|o| f64::from_le_bytes(v[o..o + 8].try_into().unwrap_or_default()));
+            if f.is_nan() {
+                return Ok(DOUBLE_WARNING.into());
+            }
+            let ranges = double_tree(*k == b'p', base.max(2) as u128, min, max, g, f);
+            let mut out = vec![format!("=={}", fmt_g(f))];
+            for (lo, hi) in ranges {
+                out.push(format!("[{}, {}]", fmt_g(lo), fmt_g(hi)));
+            }
+            out.push(DOUBLE_WARNING.into());
+            Ok(out.join(", "))
         }
         Some(b'F') if v.len() == 17 => {
             let f = f64::from_le_bytes(v[1..9].try_into().unwrap_or_default());
             let p = i64::from_le_bytes(v[9..17].try_into().unwrap_or_default());
             Ok(floating_point(f, p.clamp(1, 15) as u32))
         }
-        _ => Err(unimplemented(
-            "TOKENIZE_NUMBER lists of DOUBLE logtrees, prefix trees, bounds or arrays",
-        )),
+        _ => Err(unimplemented("this TOKENIZE_NUMBER list")),
     }
 }
 
 const DOUBLE_WARNING: &str = "<warning(printed values for DOUBLE tokens are approximate)>";
-
-/// C's `%g`: 6 significant digits, trailing zeros dropped, `e+XX` outside `[1e-4, 1e6)`.
-fn fmt_g(f: f64) -> String {
-    if f.is_nan() {
-        return "nan".into();
-    }
-    if f.is_infinite() {
-        return if f > 0.0 { "inf" } else { "-inf" }.into();
-    }
-    if f == 0.0 {
-        return if f.is_sign_negative() { "-0" } else { "0" }.into();
-    }
-    let e = format!("{f:.5e}");
-    let (m, x) = e.split_once('e').unwrap_or((&e, "0"));
-    let x: i32 = x.parse().unwrap_or(0);
-    let trim = |s: String| -> String {
-        if s.contains('.') {
-            s.trim_end_matches('0').trim_end_matches('.').to_string()
-        } else {
-            s
-        }
-    };
-    if (-4..6).contains(&x) {
-        trim(format!("{f:.*}", (5 - x) as usize))
-    } else {
-        let sign = if x < 0 { '-' } else { '+' };
-        format!("{}e{sign}{:02}", trim(m.to_string()), x.abs())
-    }
-}
 
 /// The prefix tree's ranges that hold `v` (clamped to `[min, max]`), in token order. Over the
 /// buckets of `log_tree`, bucket `i` is in a range per power `base^k <= i`: the aligned block of
@@ -281,23 +269,75 @@ fn prefix_tree(base: u128, min: i128, max: i128, g: i128, v: i128) -> Vec<(i128,
     let bucket = |x: i128| ((x - min + g / 2) / g) as u128;
     let lo_of = |b: u128| (min + b as i128 * g - g / 2).max(min);
     let hi_of = |b: u128| (min + (b as i128 + 1) * g - g / 2 - 1).min(i64::MAX as i128);
-    let i = bucket(v.clamp(min, max));
-    let width = (16 - bucket(max).leading_zeros() as usize / 8).max(1);
-    let mut toks: Vec<(Vec<u8>, (i128, i128))> = Vec::new();
+    prefix_order(base, bucket(v.clamp(min, max)), bucket(max))
+        .into_iter()
+        .map(|t| match t {
+            Prefix::Up(size) => (lo_of(size), i64::MAX as i128),
+            Prefix::Block(lo_i, size) => (lo_of(lo_i), hi_of(lo_i + size - 1)),
+        })
+        .collect()
+}
+
+enum Prefix {
+    /// Every bucket from this one up.
+    Up(u128),
+    /// The aligned block of buckets starting at the first, of the second's size.
+    Block(u128, u128),
+}
+
+/// The prefix tree's tokens for bucket `i` (of `last + 1`), in the order their encodings sort:
+/// a block per power `base^k <= i` (`'r'`, the block's first bucket in as few big-endian bytes as
+/// `last` takes, then `k`), and for `k >= 1` an "up from bucket `base^k`" token (`'r'`, `k`).
+fn prefix_order(base: u128, i: u128, last: u128) -> Vec<Prefix> {
+    let width = (16 - last.leading_zeros() as usize / 8).max(1);
+    let mut toks: Vec<(Vec<u8>, Prefix)> = Vec::new();
     let (mut k, mut size) = (0u8, 1u128);
     while size <= i.max(1) {
         let lo_i = i - i % size;
         let mut raw = lo_i.to_be_bytes()[16 - width..].to_vec();
         raw.push(k);
-        toks.push((raw, (lo_of(lo_i), hi_of(lo_i + size - 1))));
+        toks.push((raw, Prefix::Block(lo_i, size)));
         if k > 0 {
-            toks.push((vec![k], (lo_of(size), i64::MAX as i128)));
+            toks.push((vec![k], Prefix::Up(size)));
         }
         k += 1;
         size *= base;
     }
-    toks.sort();
-    toks.into_iter().map(|(_, r)| r).collect()
+    toks.sort_by(|a, b| a.0.cmp(&b.0));
+    toks.into_iter().map(|(_, t)| t).collect()
+}
+
+/// The log or prefix tree of a DOUBLE: `log_tree` and `prefix_tree` over buckets `granularity`
+/// wide, whose ranges run to the next bucket's start, and "up" ranges end at bucket 2^64.
+fn double_tree(prefix: bool, base: u128, min: f64, max: f64, g: f64, v: f64) -> Vec<(f64, f64)> {
+    let bucket = |x: f64| {
+        ((x - min + g / 2.0) / g)
+            .floor()
+            .clamp(0.0, u64::MAX as f64) as u128
+    };
+    let lo_of = |b: u128| (min + b as f64 * g - g / 2.0).max(min);
+    let hi_of = |b: u128| min + (b + 1) as f64 * g - g / 2.0;
+    let i = bucket(v.clamp(min, max));
+    let last = bucket(max);
+    if prefix {
+        return prefix_order(base, i, last)
+            .into_iter()
+            .map(|t| match t {
+                Prefix::Up(size) => (lo_of(size), hi_of(u64::MAX as u128)),
+                Prefix::Block(lo_i, size) => (lo_of(lo_i), hi_of(lo_i + size - 1)),
+            })
+            .collect();
+    }
+    let mut out = Vec::new();
+    let mut size: u128 = 1;
+    while size <= last + 1 && size <= u64::MAX as u128 {
+        let lo_i = i - i % size;
+        out.push((lo_of(lo_i), hi_of(lo_i + size - 1)));
+        size *= base;
+    }
+    out.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    out.dedup();
+    out
 }
 
 /// The floatingpoint algorithm's tokens for `f`: the value rounded to `precision` significant
@@ -1052,6 +1092,48 @@ mod tests {
         let feq = |v: f64| float(v, &[(1, s("equality"))]);
         assert_eq!(feq(1.5), format!("==1.5, {W}"));
         assert_eq!(feq(f64::NAN), W);
+        let tree = |alg: &str, v: f64| {
+            float(
+                v,
+                &[
+                    (2, s(alg)),
+                    (3, Value::Float64(0.0)),
+                    (4, Value::Float64(100.0)),
+                    (5, Value::Float64(2.5)),
+                ],
+            )
+        };
+        assert_eq!(
+            tree("logtree", 42.5),
+            format!(
+                "==42.5, [0, 78.75], [38.75, 43.75], [38.75, 48.75], [38.75, 58.75], [38.75, 78.75], [41.25, 43.75], {W}"
+            )
+        );
+        assert_eq!(
+            tree("prefixtree", 42.5),
+            format!(
+                "==42.5, [3.75, 4.61169e+19], [8.75, 4.61169e+19], [18.75, 4.61169e+19], [38.75, 4.61169e+19], [38.75, 43.75], [38.75, 48.75], [38.75, 58.75], [38.75, 78.75], [41.25, 43.75], {W}"
+            )
+        );
+        assert_eq!(tree("prefixtree", -5.0), format!("==-5, [0, 1.25], {W}"));
+        assert_eq!(tree("logtree", f64::NAN), W);
+        let feqs = |vs: Vec<Value>| {
+            let mut a = named(&[(1, s("equality"))], 8);
+            a[0] = Value::Array(vs.into());
+            debug(tokens::tokenize_number(&a, false, true)).unwrap()
+        };
+        assert_eq!(
+            feqs(vec![
+                Value::Float64(2.5),
+                Value::Float64(f64::NAN),
+                Value::Null,
+                Value::Float64(-0.0),
+                Value::Float64(1e300),
+                Value::Float64(2.5)
+            ]),
+            format!("==-0, ==2.5, ==1e+300, {W}")
+        );
+        assert_eq!(feqs(vec![]), W);
         assert_eq!(fmt_g(-123456.789), "-123457");
         assert_eq!(fmt_g(1e300), "1e+300");
         assert_eq!(fmt_g(0.001234), "0.001234");

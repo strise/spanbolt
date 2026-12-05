@@ -1902,6 +1902,9 @@ query:
 expect:
   error: INVALID_ARGUMENT
   message: Argument `options` is required for function APPROX_COSINE_DISTANCE.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_COSINE_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use COSINE_DISTANCE in all other cases.
 
 case approx_cosine_distance_options
 query:
@@ -1909,6 +1912,9 @@ query:
 expect:
   error: INVALID_ARGUMENT
   message: The use of function APPROX_COSINE_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another constant vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use COSINE_DISTANCE in all other cases.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_COSINE_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use COSINE_DISTANCE in all other cases.
 
 case approx_cosine_distance_column
 query:
@@ -1916,6 +1922,8 @@ query:
 expect:
   error: INVALID_ARGUMENT
   message: No usable vector index can be found for this query that supports COSINE distance type on column Vec for function APPROX_COSINE_DISTANCE; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+expect@spanner:
+  same
 
 case approx_euclidean_distance_no_options
 query:
@@ -1923,6 +1931,9 @@ query:
 expect:
   error: INVALID_ARGUMENT
   message: Argument `options` is required for function APPROX_EUCLIDEAN_DISTANCE.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_EUCLIDEAN_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use EUCLIDEAN_DISTANCE in all other cases.
 
 case approx_euclidean_distance_options
 query:
@@ -1930,6 +1941,9 @@ query:
 expect:
   error: INVALID_ARGUMENT
   message: The use of function APPROX_EUCLIDEAN_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another constant vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use EUCLIDEAN_DISTANCE in all other cases.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_EUCLIDEAN_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use EUCLIDEAN_DISTANCE in all other cases.
 
 case approx_euclidean_distance_column
 query:
@@ -1937,6 +1951,8 @@ query:
 expect:
   error: INVALID_ARGUMENT
   message: No usable vector index can be found for this query that supports EUCLIDEAN distance type on column Vec for function APPROX_EUCLIDEAN_DISTANCE; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+expect@spanner:
+  same
 
 case approx_dot_product_no_options
 query:
@@ -1944,6 +1960,9 @@ query:
 expect:
   error: INVALID_ARGUMENT
   message: Argument `options` is required for function APPROX_DOT_PRODUCT.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_DOT_PRODUCT is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use DOT_PRODUCT in all other cases.
 
 case approx_dot_product_options
 query:
@@ -1951,6 +1970,9 @@ query:
 expect:
   error: INVALID_ARGUMENT
   message: The use of function APPROX_DOT_PRODUCT is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another constant vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use DOT_PRODUCT in all other cases.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_DOT_PRODUCT is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use DOT_PRODUCT in all other cases.
 
 case approx_dot_product_column
 query:
@@ -1958,3 +1980,5 @@ query:
 expect:
   error: INVALID_ARGUMENT
   message: No usable vector index can be found for this query that supports DOT_PRODUCT distance type on column Vec for function APPROX_DOT_PRODUCT; also make sure that the vector index is not in backfilling, and the query has a filter that matches that of the vector index.
+expect@spanner:
+  same

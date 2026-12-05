@@ -30,6 +30,8 @@ pub struct Prepared {
     pub reads_info_schema: bool,
     /// Raised unless the request names an optimizer version (`Planner::optimizer_version_needed`).
     pub needs_optimizer_version: Option<spanbolt_storage::Error>,
+    /// A search function no search index can serve, raised after `needs_optimizer_version`.
+    pub search_error: Option<spanbolt_storage::Error>,
     /// `SELECT ... FOR UPDATE`.
     pub for_update: bool,
     /// Calls `GET_NEXT_SEQUENCE_VALUE`.

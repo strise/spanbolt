@@ -415,6 +415,30 @@ pub fn observe(initial: &[Record], partitions: &[Record]) -> Observation {
     }
 }
 
+/// `change_stream ends:` adds to `o` how the initial query's partitions ended: a row
+/// `["partition_end", children, [parents per child]]` for each child partitions record one of them
+/// returned (a move, split or merge), none for one that ran to the end timestamp. Sorted, as which
+/// partition moves and which splits follows the emulator's random partition tokens.
+pub fn observe_ends(o: &mut Observation, ends: &[Record]) {
+    let mut rows: Vec<Json> = ends
+        .iter()
+        .filter(|(k, _)| k == "child_partitions_record")
+        .map(|(_, r)| {
+            let children = r["child_partitions"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            let parents: Vec<usize> = children
+                .iter()
+                .map(|c| c["parent_partition_tokens"].as_array().map_or(0, Vec::len))
+                .collect();
+            json!(["partition_end", children.len(), parents])
+        })
+        .collect();
+    rows.sort_by_key(|r| r.to_string());
+    o.rows.extend(rows);
+}
+
 /// The step option that compares a transaction's data change records without regard to their
 /// order, against the emulator's expectations only (the emulator orders tables in a transaction by
 /// hash, which is unspecified; spanbolt orders them as production does in both modes).

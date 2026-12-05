@@ -1,0 +1,161 @@
+# NET.PUBLIC_SUFFIX and NET.REG_DOMAIN on hosts that go through UTS #46 ToASCII (non-ASCII and
+# upper case): transitional mapping, CheckBidi, no STD3 rules, label and hyphen checks, and IDN
+# rules of the Public Suffix List.
+tags: sql function
+schema:
+  CREATE TABLE T (K INT64) PRIMARY KEY (K)
+
+case umlaut_upper
+query:
+  SELECT NET.PUBLIC_SUFFIX(h) AS s, NET.REG_DOMAIN(h) AS d FROM UNNEST(['Bücher.de', 'BÜCHER.DE', 'www.BÜCHER.co.uk', 'über.de']) AS h WITH OFFSET o ORDER BY o
+expect:
+  columns: s STRING, d STRING
+  ["de","Bücher.de"]
+  ["DE","BÜCHER.DE"]
+  ["co.uk","BÜCHER.co.uk"]
+  ["de","über.de"]
+expect@spanner:
+  same
+
+case idn_suffix_rules
+query:
+  SELECT NET.PUBLIC_SUFFIX(h) AS s, NET.REG_DOMAIN(h) AS d FROM UNNEST(['пример.рф', 'www.ПРИМЕР.РФ', 'ü.xn--p1ai', '食狮.公司.cn', '公司.cn', 'a.b.公司.CN', 'xn--bcher-kva.中国']) AS h WITH OFFSET o ORDER BY o
+expect:
+  columns: s STRING, d STRING
+  ["рф","пример.рф"]
+  ["РФ","ПРИМЕР.РФ"]
+  ["xn--p1ai","ü.xn--p1ai"]
+  ["公司.cn","食狮.公司.cn"]
+  ["公司.cn",null]
+  ["公司.CN","b.公司.CN"]
+  ["中国","xn--bcher-kva.中国"]
+expect@spanner:
+  same
+
+case deviations
+query:
+  SELECT NET.PUBLIC_SUFFIX(h) AS s, NET.REG_DOMAIN(h) AS d FROM UNNEST(['straße.de', 'STRAẞE.de', 'ς.com', 'a‍b.com', 'a‌b.com']) AS h WITH OFFSET o ORDER BY o
+expect:
+  columns: s STRING, d STRING
+  ["de","straße.de"]
+  ["de","STRAẞE.de"]
+  ["com","ς.com"]
+  ["com","a‍b.com"]
+  ["com","a‌b.com"]
+expect@spanner:
+  same
+
+case dot_variants
+query:
+  SELECT NET.PUBLIC_SUFFIX(h) AS s, NET.REG_DOMAIN(h) AS d FROM UNNEST(['ｅｘａｍｐｌｅ．ｃｏｍ', 'example。com', 'www.example。com', 'bücher.example｡com', 'ü.example.com.']) AS h WITH OFFSET o ORDER BY o
+expect:
+  columns: s STRING, d STRING
+  ["ｅｘａｍｐｌｅ．ｃｏｍ","ｅｘａｍｐｌｅ．ｃｏｍ"]
+  ["example。com","example。com"]
+  ["example。com","www.example。com"]
+  ["example｡com","bücher.example｡com"]
+  ["com.","example.com."]
+expect@spanner:
+  same
+
+case symbols
+query:
+  SELECT NET.PUBLIC_SUFFIX(h) AS s, NET.REG_DOMAIN(h) AS d FROM UNNEST(['☃.com', 'i❤.ws', 'ü_x.com', 'ü x.com', 'ü*.com', 'ü!.com']) AS h WITH OFFSET o ORDER BY o
+expect:
+  columns: s STRING, d STRING
+  ["com","☃.com"]
+  ["ws","i❤.ws"]
+  ["com","ü_x.com"]
+  ["com","ü x.com"]
+  ["com","ü*.com"]
+  ["com","ü!.com"]
+expect@spanner:
+  same
+
+case invalid_labels
+query:
+  SELECT NET.PUBLIC_SUFFIX(h) AS s, NET.REG_DOMAIN(h) AS d FROM UNNEST(['́a.com', '-ü.com', 'ü-.com', 'üü--ü.com', 'a͸.com', 'ü..com', 'a.�.com', 'a­.com', 'ü\u0000.com']) AS h WITH OFFSET o ORDER BY o
+expect:
+  columns: s STRING, d STRING
+  [null,null]
+  [null,null]
+  [null,null]
+  [null,null]
+  [null,null]
+  [null,null]
+  [null,null]
+  ["com","a­.com"]
+  ["com","ü\u0000.com"]
+expect@spanner:
+  same
+
+case bidi
+query:
+  SELECT NET.PUBLIC_SUFFIX(h) AS s, NET.REG_DOMAIN(h) AS d FROM UNNEST(['שלום.com', 'אa.com', 'aא.com', 'א1.com', '1א.com', 'שלום.Com', 'مثال.إختبار', 'ab.שלום']) AS h WITH OFFSET o ORDER BY o
+expect:
+  columns: s STRING, d STRING
+  ["com","שלום.com"]
+  [null,null]
+  [null,null]
+  ["com","א1.com"]
+  [null,null]
+  ["Com","שלום.Com"]
+  [null,null]
+  [null,null]
+expect@spanner:
+  same
+
+case lengths
+query:
+  SELECT NET.PUBLIC_SUFFIX(h) AS s, NET.REG_DOMAIN(h) AS d FROM UNNEST([CONCAT(REPEAT('ü', 30), '.com'), CONCAT(REPEAT('ü', 60), '.com'), CONCAT(REPEAT('a', 56), 'ü.com'), CONCAT(REPEAT('a', 57), 'ü.com'), CONCAT(REPEAT('ab.', 80), 'ü.com'), CONCAT(REPEAT('ab.', 83), 'ü.com')]) AS h WITH OFFSET o ORDER BY o
+expect:
+  columns: s STRING, d STRING
+  ["com","üüüüüüüüüüüüüüüüüüüüüüüüüüüüüü.com"]
+  [null,null]
+  [null,null]
+  [null,null]
+  ["com","ü.com"]
+  [null,null]
+expect@spanner:
+  same
+
+case xn_labels_with_unicode
+query:
+  SELECT NET.PUBLIC_SUFFIX(h) AS s, NET.REG_DOMAIN(h) AS d FROM UNNEST(['xn--mnchen-3ya.ü.de', 'XN--MNCHEN-3YA.DE', 'xn--abc.ü.de', 'xn--a.com', 'xn--zca.com', 'xn--1ug.com', 'ü.xn--strae-oqa.de']) AS h WITH OFFSET o ORDER BY o
+expect:
+  columns: s STRING, d STRING
+  ["de","ü.de"]
+  ["DE","XN--MNCHEN-3YA.DE"]
+  [null,null]
+  ["com","xn--a.com"]
+  ["com","xn--zca.com"]
+  ["com","xn--1ug.com"]
+  ["de","xn--strae-oqa.de"]
+expect@spanner:
+  same
+
+case urls
+query:
+  SELECT NET.PUBLIC_SUFFIX(h) AS s, NET.REG_DOMAIN(h) AS d FROM UNNEST(['https://user@Bücher.example.co.uk:8080/path?q=ü', '//ПРИМЕР.рф/x', 'ftp://例子.中国', '  ü.org  ', 'ü']) AS h WITH OFFSET o ORDER BY o
+expect:
+  columns: s STRING, d STRING
+  ["co.uk","example.co.uk"]
+  ["рф","ПРИМЕР.рф"]
+  ["中国","例子.中国"]
+  ["org","ü.org"]
+  [null,null]
+expect@spanner:
+  same
+
+case emoji_and_cjk
+query:
+  SELECT NET.PUBLIC_SUFFIX(h) AS s, NET.REG_DOMAIN(h) AS d FROM UNNEST(['💩.la', 'www.例子.香港', '도메인.한국', 'ドメイン名例.jp', 'テスト.東京.jp']) AS h WITH OFFSET o ORDER BY o
+expect:
+  columns: s STRING, d STRING
+  ["la","💩.la"]
+  ["香港","例子.香港"]
+  ["한국","도메인.한국"]
+  ["jp","ドメイン名例.jp"]
+  ["東京.jp","テスト.東京.jp"]
+expect@spanner:
+  same

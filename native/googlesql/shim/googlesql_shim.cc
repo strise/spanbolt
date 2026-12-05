@@ -553,10 +553,29 @@ absl::StatusOr<std::string> Analyze(const gsql_catalog& cat,
   absl::Status params = AddParameters(cat, params_text, &call_factory, options);
   if (!params.ok()) return params;
   std::unique_ptr<const googlesql::AnalyzerOutput> output;
-  absl::Status status = googlesql::AnalyzeStatement(
-      sql, options,
-      view_catalog != nullptr ? view_catalog : cat.catalog.get(),
-      &call_factory, &output);
+  googlesql::Catalog* catalog =
+      view_catalog != nullptr ? view_catalog : cat.catalog.get();
+  absl::Status status = googlesql::AnalyzeStatement(sql, options, catalog,
+                                                    &call_factory, &output);
+  // Cloud Spanner's signature mismatch errors for the APPROX_ distance
+  // functions list their signatures over spanner.ApproxDistanceOptions, which
+  // GoogleSQL hides unless proto types are enabled. Enabling them for every
+  // statement would change other analysis, so only the error is analysed again.
+  constexpr absl::string_view kApproxMismatch =
+      "No matching signature for function APPROX_";
+  if (!status.ok() && absl::StartsWith(status.message(), kApproxMismatch) &&
+      options.language().GenericEntityTypeSupported(kProductionMarker) &&
+      !options.language().SupportsProtoTypes()) {
+    googlesql::AnalyzerOptions with_protos = options;
+    with_protos.mutable_language()->EnableLanguageFeature(
+        googlesql::FEATURE_PROTO_BASE);
+    std::unique_ptr<const googlesql::AnalyzerOutput> unused;
+    absl::Status listed = googlesql::AnalyzeStatement(
+        sql, with_protos, catalog, &call_factory, &unused);
+    if (!listed.ok() && absl::StartsWith(listed.message(), kApproxMismatch)) {
+      return listed;
+    }
+  }
   if (!status.ok()) return status;
 
   googlesql::AnyResolvedStatementProto proto;

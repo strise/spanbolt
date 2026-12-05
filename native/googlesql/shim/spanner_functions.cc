@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "absl/status/status.h"
+#include "absl/strings/ascii.h"
 #include "absl/strings/cord.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_replace.h"
@@ -153,8 +154,21 @@ void AddApproxProtoSignatures(googlesql::SimpleCatalog* catalog,
         }
         FunctionArgumentTypeList with_proto = args;
         with_proto[2] = FunctionArgumentType(proto, args[2].options());
+        // A query parameter coerces to the proto like a literal does; Cloud
+        // Spanner then rejects it while matching, so the reason joins the list.
+        googlesql::FunctionSignatureOptions options = sig.options();
+        options.set_constraints(
+            [upper = absl::AsciiStrToUpper(name)](
+                const FunctionSignature&,
+                const std::vector<googlesql::InputArgumentType>& inputs) {
+              if (inputs.size() == 3 && !inputs[2].is_literal()) {
+                return absl::StrCat("Argument `options` of function ", upper,
+                                    " must be a literal");
+              }
+              return std::string();
+            });
         sigs.emplace_back(sig.result_type(), with_proto, sig.context_id(),
-                          sig.options());
+                          options);
       }
     }
     auto replacement = std::make_unique<Function>(

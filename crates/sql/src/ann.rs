@@ -148,6 +148,23 @@ fn base_table_error(exact: &str, e: Error) -> Error {
     Error::invalid_argument(message)
 }
 
+/// The fields of a spanner.ApproxDistanceOptions as the shim declares it:
+/// `num_leaves_to_search` (1, uint64) and `pct_leaves_to_search` (2, double); the last occurrence
+/// wins. None when the bytes are not a message (a BYTES literal can hold anything).
+fn approx_options_fields(b: &[u8]) -> Option<(Option<u64>, Option<f64>)> {
+    use crate::protos::wire::{Fields, Wire};
+    let (mut num, mut pct) = (None, None);
+    for field in Fields::new(b) {
+        match field.ok()? {
+            (1, Wire::Varint(v)) => num = Some(v),
+            (2, Wire::Fixed64(v)) => pct = Some(f64::from_bits(v)),
+            // Unknown fields, and known ones with another wire type, are skipped.
+            _ => {}
+        }
+    }
+    Some((num, pct))
+}
+
 fn not_vector_index(index: &str) -> Error {
     Error::invalid_argument(format!(
         "The index {index} cannot be used because it is not a vector index."
@@ -507,6 +524,7 @@ impl Planner<'_> {
         }
         let json = match literal_of(o) {
             Some(Value::Json(text)) => serde_json::from_str::<serde_json::Value>(&text).ok(),
+            Some(Value::Bytes(proto)) => return self.proto_options(name, &proto),
             _ => None,
         };
         use serde_json::Value as J;
@@ -550,6 +568,36 @@ impl Planner<'_> {
             }
             None => kind,
         }
+    }
+
+    /// `options` as spanner.ApproxDistanceOptions (a STRING literal cast as text format): unlike
+    /// JSON, the set of fields is checked before their values.
+    fn proto_options(&mut self, name: &str, proto: &[u8]) -> Options {
+        // A BYTES literal is taken as the message's wire format; Cloud Spanner fails on bytes
+        // that don't parse.
+        let Some((num, pct)) = approx_options_fields(proto) else {
+            self.ann_error(
+                Phase::Options,
+                Error::internal("Internal error encountered."),
+            );
+            return Options::Invalid;
+        };
+        let why = match (num, pct) {
+            // Only an empty message is missing: one holding only other fields runs.
+            (None, None) if proto.is_empty() => return Options::Empty,
+            (None, None) => return Options::Num,
+            (Some(_), Some(_)) => {
+                "Specify one of `num_leaves_to_search` and `pct_leaves_to_search`."
+            }
+            (Some(0), None) => "The field `num_leaves_to_search` must be a positive integer value.",
+            (None, Some(p)) if !(0.0..=100.0).contains(&p) => {
+                "The field `pct_leaves_to_search` must be a double value between 0 and 100."
+            }
+            (Some(_), None) => return Options::Num,
+            (None, Some(_)) => return Options::Pct,
+        };
+        self.ann_error(Phase::Options, invalid_options(name, why));
+        Options::Invalid
     }
 
     /// After the statement is planned: the error the oracle reports for its APPROX_ calls.

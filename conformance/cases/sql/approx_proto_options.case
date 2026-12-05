@@ -168,6 +168,49 @@ expect@spanner:
   error: INTERNAL
   message: Internal error encountered.
 
+case bytes_wire_format
+query:
+  SELECT Id FROM Items@{FORCE_INDEX=_BASE_TABLE} ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => b'\x08\x0a') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function APPROX_COSINE_DISTANCE Argument types: ARRAY<FLOAT64>, ARRAY<FLOAT64>, options => BYTES Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT64>, ARRAY<FLOAT64>) Named argument `options` does not exist in signature Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT64>, ARRAY<FLOAT64>, options => JSON) Named argument `options`: Unable to coerce type BYTES to expected type JSON Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT32>, ARRAY<FLOAT32>) Named argument `options` does not exist in signature Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT32>, ARRAY<FLOAT32>, options => JSON) Argument 1: Unable to coerce type ARRAY<FLOAT64> to expected type ARRAY<FLOAT32> [at 1:57]
+expect@spanner:
+  columns: Id INT64
+  ["1"]
+  ["2"]
+
+case bytes_unknown_field
+query:
+  SELECT Id FROM Items@{FORCE_INDEX=_BASE_TABLE} ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => b'\x18\x01\x08\x0a') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function APPROX_COSINE_DISTANCE Argument types: ARRAY<FLOAT64>, ARRAY<FLOAT64>, options => BYTES Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT64>, ARRAY<FLOAT64>) Named argument `options` does not exist in signature Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT64>, ARRAY<FLOAT64>, options => JSON) Named argument `options`: Unable to coerce type BYTES to expected type JSON Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT32>, ARRAY<FLOAT32>) Named argument `options` does not exist in signature Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT32>, ARRAY<FLOAT32>, options => JSON) Argument 1: Unable to coerce type ARRAY<FLOAT64> to expected type ARRAY<FLOAT32> [at 1:57]
+expect@spanner:
+  columns: Id INT64
+  ["1"]
+  ["2"]
+
+case bytes_wrong_wire_type
+query:
+  SELECT Id FROM Items@{FORCE_INDEX=_BASE_TABLE} ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => b'\x10\x01') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function APPROX_COSINE_DISTANCE Argument types: ARRAY<FLOAT64>, ARRAY<FLOAT64>, options => BYTES Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT64>, ARRAY<FLOAT64>) Named argument `options` does not exist in signature Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT64>, ARRAY<FLOAT64>, options => JSON) Named argument `options`: Unable to coerce type BYTES to expected type JSON Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT32>, ARRAY<FLOAT32>) Named argument `options` does not exist in signature Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT32>, ARRAY<FLOAT32>, options => JSON) Argument 1: Unable to coerce type ARRAY<FLOAT64> to expected type ARRAY<FLOAT32> [at 1:57]
+expect@spanner:
+  columns: Id INT64
+  ["1"]
+  ["2"]
+
+case bytes_empty
+query:
+  SELECT Id FROM Items@{FORCE_INDEX=_BASE_TABLE} ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => b'') LIMIT 2
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function APPROX_COSINE_DISTANCE Argument types: ARRAY<FLOAT64>, ARRAY<FLOAT64>, options => BYTES Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT64>, ARRAY<FLOAT64>) Named argument `options` does not exist in signature Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT64>, ARRAY<FLOAT64>, options => JSON) Named argument `options`: Unable to coerce type BYTES to expected type JSON Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT32>, ARRAY<FLOAT32>) Named argument `options` does not exist in signature Signature: APPROX_COSINE_DISTANCE(ARRAY<FLOAT32>, ARRAY<FLOAT32>, options => JSON) Argument 1: Unable to coerce type ARRAY<FLOAT64> to expected type ARRAY<FLOAT32> [at 1:57]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Argument `options` is required for function APPROX_COSINE_DISTANCE.
+
 case not_literal
 query:
   SELECT Id FROM Items@{FORCE_INDEX=_BASE_TABLE} ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => CONCAT('num_leaves_to_search: ', '10')) LIMIT 2

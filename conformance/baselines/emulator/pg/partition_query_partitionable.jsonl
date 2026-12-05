@@ -1,0 +1,6 @@
+{"name":"pg/partition_query_partitionable/count_star","status":"pass"}
+{"name":"pg/partition_query_partitionable/emulator_hint_order_by","status":"pass"}
+{"name":"pg/partition_query_partitionable/filter","status":"pass"}
+{"name":"pg/partition_query_partitionable/join_interleaved","status":"pass"}
+{"name":"pg/partition_query_partitionable/order_by_limit","status":"pass"}
+{"name":"pg/partition_query_partitionable/table_scan","status":"pass"}

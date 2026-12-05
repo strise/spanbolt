@@ -51,6 +51,16 @@ expect:
   ["","Others","FK_Others_Parents_77D2EFE8327295FC_1","FOREIGN KEY"]
   ["","Others","FK_Others_Parents_77D2EFE8327295FC_2","FOREIGN KEY"]
   ["sch","Items","FK_Items_Parents_7EC0040F058CA24C_1","FOREIGN KEY"]
+expect@spanner:
+  columns: TABLE_SCHEMA STRING, TABLE_NAME STRING, CONSTRAINT_NAME STRING, CONSTRAINT_TYPE STRING
+  ["","A_Table_Name_That_Is_Long_Enough_That_The_Generated_Constraint_Names_Must_Be_Cut_To_Fit_The_128_Byte_Identifier_Limit","CK_A_Table_Name_That_Is_Long_Enough_That_The_Generated_Constraint_Names_Must_Be_Cut_To_Fit_The_128_Byte_Ident_233E3BF5EDB22B89_1","CHECK"]
+  ["","A_Table_Name_That_Is_Long_Enough_That_The_Generated_Constraint_Names_Must_Be_Cut_To_Fit_The_128_Byte_Identifier_Limit","FK_A_Table_Name_That_Is_Long_Enough_That_The_Generated_Constraint_Names_Must_Be_Cut_To_Fit_The_128_Byte_Ident_476D0E4AAF0C3096_1","FOREIGN KEY"]
+  ["","Others","CK_Others_F2C1E75C528B8DC9_1","CHECK"]
+  ["","Others","CK_Others_F2C1E75C528B8DC9_2","CHECK"]
+  ["","Others","FK_Others_Others_0B7AAFB6B52B8DB3_1","FOREIGN KEY"]
+  ["","Others","FK_Others_Parents_4D5643D1305918EF_1","FOREIGN KEY"]
+  ["","Others","FK_Others_Parents_4D5643D1305918EF_2","FOREIGN KEY"]
+  ["sch","Items","FK_Items_Parents_8C31E00338286717_1","FOREIGN KEY"]
 
 case referential_constraints
 query:
@@ -64,6 +74,13 @@ expect:
   ["","FK_Others_Parents_77D2EFE8327295FC_1","PK_Parents"]
   ["","FK_Others_Parents_77D2EFE8327295FC_2","IDX_Parents_Code_U_1138935A6D4FCC53"]
   ["sch","FK_Items_Parents_7EC0040F058CA24C_1","PK_Parents"]
+expect@spanner:
+  columns: CONSTRAINT_SCHEMA STRING, CONSTRAINT_NAME STRING, UNIQUE_CONSTRAINT_NAME STRING
+  ["","FK_A_Table_Name_That_Is_Long_Enough_That_The_Generated_Constraint_Names_Must_Be_Cut_To_Fit_The_128_Byte_Ident_476D0E4AAF0C3096_1","PK_Parents"]
+  ["","FK_Others_Others_0B7AAFB6B52B8DB3_1","PK_Others"]
+  ["","FK_Others_Parents_4D5643D1305918EF_1","PK_Parents"]
+  ["","FK_Others_Parents_4D5643D1305918EF_2","IDX_Parents_Code_U_C2B2E0060216E842"]
+  ["sch","FK_Items_Parents_8C31E00338286717_1","PK_Parents"]
 
 case check_constraints
 query:
@@ -76,6 +93,11 @@ expect:
   ["","CK_A_Table_Name_That_Is_Long_Enough_That_The_Generated_Constraint_Names_Must_Be_Cut_To_Fit_The_128_Byte_Ident_F8F5568198A9F57B_1","Id > 0"]
   ["","CK_Others_B1162681556A2BED_1","Qty > 0"]
   ["","CK_Others_B1162681556A2BED_2","Qty < 100"]
+expect@spanner:
+  columns: CONSTRAINT_SCHEMA STRING, CONSTRAINT_NAME STRING, CHECK_CLAUSE STRING
+  ["","CK_A_Table_Name_That_Is_Long_Enough_That_The_Generated_Constraint_Names_Must_Be_Cut_To_Fit_The_128_Byte_Ident_233E3BF5EDB22B89_1","Id > 0"]
+  ["","CK_Others_F2C1E75C528B8DC9_1","Qty > 0"]
+  ["","CK_Others_F2C1E75C528B8DC9_2","Qty < 100"]
 
 case get_ddl_omits_generated_names
 get_ddl
@@ -177,6 +199,15 @@ expect:
   ["FK_Others_Parents_77D2EFE8327295FC_1"]
   ["FK_Others_Parents_77D2EFE8327295FC_2"]
   ["FK_Others_Parents_77D2EFE8327295FC_3"]
+expect@spanner:
+  columns: CONSTRAINT_NAME STRING
+  ["CK_Others_F2C1E75C528B8DC9_1"]
+  ["CK_Others_F2C1E75C528B8DC9_2"]
+  ["CK_Others_F2C1E75C528B8DC9_3"]
+  ["FK_Others_Others_0B7AAFB6B52B8DB3_1"]
+  ["FK_Others_Parents_4D5643D1305918EF_1"]
+  ["FK_Others_Parents_4D5643D1305918EF_2"]
+  ["FK_Others_Parents_4D5643D1305918EF_3"]
 
 case dropped_numbers_are_reused
 ddl:
@@ -184,6 +215,9 @@ ddl:
   ALTER TABLE Others DROP CONSTRAINT FK_Others_Parents_77D2EFE8327295FC_1;
   ALTER TABLE Others ADD CHECK (Qty <> 50);
   ALTER TABLE Others ADD FOREIGN KEY (PrevId) REFERENCES Parents (ParentId)
+expect@spanner:
+  error: NOT_FOUND
+  message: CK_Others_B1162681556A2BED_1 is not a constraint in Others
 query:
   SELECT CONSTRAINT_NAME
   FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS
@@ -197,6 +231,13 @@ expect:
   ["FK_Others_Others_9A67C58514E55A35_1"]
   ["FK_Others_Parents_77D2EFE8327295FC_1"]
   ["FK_Others_Parents_77D2EFE8327295FC_2"]
+expect@spanner:
+  columns: CONSTRAINT_NAME STRING
+  ["CK_Others_F2C1E75C528B8DC9_1"]
+  ["CK_Others_F2C1E75C528B8DC9_2"]
+  ["FK_Others_Others_0B7AAFB6B52B8DB3_1"]
+  ["FK_Others_Parents_4D5643D1305918EF_1"]
+  ["FK_Others_Parents_4D5643D1305918EF_2"]
 query:
   SELECT CONSTRAINT_NAME, CHECK_CLAUSE
   FROM INFORMATION_SCHEMA.CHECK_CONSTRAINTS
@@ -206,3 +247,7 @@ expect:
   columns: CONSTRAINT_NAME STRING, CHECK_CLAUSE STRING
   ["CK_Others_B1162681556A2BED_1","Qty <> 50"]
   ["CK_Others_B1162681556A2BED_2","Qty < 100"]
+expect@spanner:
+  columns: CONSTRAINT_NAME STRING, CHECK_CLAUSE STRING
+  ["CK_Others_F2C1E75C528B8DC9_1","Qty > 0"]
+  ["CK_Others_F2C1E75C528B8DC9_2","Qty < 100"]

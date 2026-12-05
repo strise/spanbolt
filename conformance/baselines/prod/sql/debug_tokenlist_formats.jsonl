@@ -11,7 +11,7 @@
 {"name":"sql/debug_tokenlist_formats/fulltext_symbols","status":"pass"}
 {"name":"sql/debug_tokenlist_formats/json_array_input","status":"pass"}
 {"name":"sql/debug_tokenlist_formats/json_arrays","status":"pass"}
-{"name":"sql/debug_tokenlist_formats/json_big_numbers","status":"unimplemented","detail":"line 668: UNIMPLEMENTED: DEBUG_TOKENLIST over TOKENIZE_JSON numbers above INT64 is not supported by spanbolt yet."}
+{"name":"sql/debug_tokenlist_formats/json_big_numbers","status":"pass"}
 {"name":"sql/debug_tokenlist_formats/json_containers","status":"pass"}
 {"name":"sql/debug_tokenlist_formats/json_ints","status":"pass"}
 {"name":"sql/debug_tokenlist_formats/json_keys","status":"pass"}
@@ -25,23 +25,23 @@
 {"name":"sql/debug_tokenlist_formats/ngrams_arrays_short_first","status":"pass"}
 {"name":"sql/debug_tokenlist_formats/ngrams_remove_diacritics","status":"pass"}
 {"name":"sql/debug_tokenlist_formats/ngrams_repeat","status":"pass"}
-{"name":"sql/debug_tokenlist_formats/number_array","status":"unimplemented","detail":"line 250: UNIMPLEMENTED: DEBUG_TOKENLIST over TOKENIZE_NUMBER lists of DOUBLE values, prefix trees or arrays is not supported by spanbolt yet."}
+{"name":"sql/debug_tokenlist_formats/number_array","status":"pass"}
 {"name":"sql/debug_tokenlist_formats/number_array_equality","status":"pass"}
-{"name":"sql/debug_tokenlist_formats/number_array_null","status":"unimplemented","detail":"line 261: UNIMPLEMENTED: DEBUG_TOKENLIST over TOKENIZE_NUMBER lists of DOUBLE values, prefix trees or arrays is not supported by spanbolt yet."}
+{"name":"sql/debug_tokenlist_formats/number_array_null","status":"pass"}
 {"name":"sql/debug_tokenlist_formats/number_base_options","status":"pass"}
 {"name":"sql/debug_tokenlist_formats/number_bucket_count","status":"pass"}
 {"name":"sql/debug_tokenlist_formats/number_equality","status":"pass"}
 {"name":"sql/debug_tokenlist_formats/number_extremes","status":"pass"}
-{"name":"sql/debug_tokenlist_formats/number_float","status":"unimplemented","detail":"line 230: UNIMPLEMENTED: DEBUG_TOKENLIST over TOKENIZE_NUMBER lists of DOUBLE values, prefix trees or arrays is not supported by spanbolt yet."}
-{"name":"sql/debug_tokenlist_formats/number_float_equality","status":"unimplemented","detail":"line 648: UNIMPLEMENTED: DEBUG_TOKENLIST over TOKENIZE_NUMBER lists of DOUBLE values, prefix trees or arrays is not supported by spanbolt yet."}
-{"name":"sql/debug_tokenlist_formats/number_float_fp","status":"unimplemented","detail":"line 240: UNIMPLEMENTED: DEBUG_TOKENLIST over TOKENIZE_NUMBER lists of DOUBLE values, prefix trees or arrays is not supported by spanbolt yet."}
+{"name":"sql/debug_tokenlist_formats/number_float","status":"pass"}
+{"name":"sql/debug_tokenlist_formats/number_float_equality","status":"pass"}
+{"name":"sql/debug_tokenlist_formats/number_float_fp","status":"pass"}
 {"name":"sql/debug_tokenlist_formats/number_granularity","status":"pass"}
 {"name":"sql/debug_tokenlist_formats/number_granularity_rounding","status":"pass"}
 {"name":"sql/debug_tokenlist_formats/number_logtree","status":"pass"}
 {"name":"sql/debug_tokenlist_formats/number_min_max","status":"pass"}
 {"name":"sql/debug_tokenlist_formats/number_min_max_neg","status":"pass"}
 {"name":"sql/debug_tokenlist_formats/number_outside","status":"pass"}
-{"name":"sql/debug_tokenlist_formats/number_prefixtree","status":"unimplemented","detail":"line 199: UNIMPLEMENTED: DEBUG_TOKENLIST over TOKENIZE_NUMBER lists of DOUBLE values, prefix trees or arrays is not supported by spanbolt yet."}
+{"name":"sql/debug_tokenlist_formats/number_prefixtree","status":"pass"}
 {"name":"sql/debug_tokenlist_formats/number_range","status":"pass"}
 {"name":"sql/debug_tokenlist_formats/number_tree_base","status":"pass"}
 {"name":"sql/debug_tokenlist_formats/number_tree_base_4","status":"pass"}
@@ -51,8 +51,8 @@
 {"name":"sql/debug_tokenlist_formats/substring_arrays_short","status":"pass"}
 {"name":"sql/debug_tokenlist_formats/substring_empty","status":"pass"}
 {"name":"sql/debug_tokenlist_formats/substring_letters","status":"pass"}
-{"name":"sql/debug_tokenlist_formats/substring_relative","status":"unimplemented","detail":"line 383: UNIMPLEMENTED: DEBUG_TOKENLIST over TOKENIZE_SUBSTRING with relative_search_types is not supported by spanbolt yet."}
-{"name":"sql/debug_tokenlist_formats/substring_relative_word_prefix","status":"unimplemented","detail":"line 393: UNIMPLEMENTED: DEBUG_TOKENLIST over TOKENIZE_SUBSTRING with relative_search_types is not supported by spanbolt yet."}
+{"name":"sql/debug_tokenlist_formats/substring_relative","status":"pass"}
+{"name":"sql/debug_tokenlist_formats/substring_relative_word_prefix","status":"pass"}
 {"name":"sql/debug_tokenlist_formats/substring_remove_diacritics","status":"pass"}
 {"name":"sql/debug_tokenlist_formats/substring_repeat","status":"pass"}
 {"name":"sql/debug_tokenlist_formats/substring_short_words","status":"pass"}

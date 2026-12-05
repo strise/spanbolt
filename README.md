@@ -103,24 +103,10 @@ suite and the conformance cases exercise.
   `REPLACE_FIELDS`.
 - Locality groups are validated and stored (DDL, `INFORMATION_SCHEMA.LOCALITY_GROUP_OPTIONS`) but
   don't change where or how data is stored.
-- Unnamed CHECK and FOREIGN KEY constraints get the emulator's generated names in both modes.
-  Cloud Spanner's names end in a different hash that we couldn't reproduce, so errors and
-  `INFORMATION_SCHEMA` that show those names differ from production (#146). In a PostgreSQL
-  database the same goes for the names of managed indexes, and Cloud Spanner leaves a named
-  schema out of a foreign key's generated name where the emulator and spanbolt put it in front
-  (#146, #253).
-- In a PostgreSQL database, `information_schema` and `pg_catalog` list Cloud Spanner's
-  `spanner_sys` views but not `spanner_sys`'s own constraints, and querying a `spanner_sys` view
-  fails. Replaying a snapshot numbers oids statement by statement, where Cloud Spanner numbers a
-  batch at once, so production-mode oids can change after a restore. The oid order of two change
-  streams of the same kind created in one batch wasn't confirmed against production (#253).
-- In a PostgreSQL database, a query that returns a hidden `spanner.tokenlist` column fails with
-  the TOKENLIST error, where Cloud Spanner returns a column of type `TYPE_CODE_UNSPECIFIED`. A
-  mutation that writes such a column fails with the generated-column error, where Cloud Spanner
-  answers `INTERNAL`. spanbolt keeps both errors on purpose, because they say what is wrong (#319).
-- In a PostgreSQL database, `spanner.token(text[])` and `spanner.tokenize_number(double precision,
-  ...)` fail with "function ... does not exist", where Cloud Spanner says "Postgres function ... is
-  not supported". The shim's spanner_pg catalog lacks those signatures (#318).
+- Generated names for unnamed CHECK and FOREIGN KEY constraints, and for a PostgreSQL database's
+  managed indexes, end in a hash of the rest of the name. spanbolt uses the emulator's hash in
+  both modes. Cloud Spanner's hash is different and we haven't reproduced it, so errors and
+  `INFORMATION_SCHEMA` that show those names differ from production by that hash (#146, #377).
 - Identity columns count one value at a time, as the emulator does. Cloud Spanner reserves counter
   values in blocks, so after a few inserts PostgreSQL's `spanner.get_table_column_identity_state`
   answers about 3000 there, where spanbolt and the emulator answer the next counter value (4 after
@@ -134,10 +120,17 @@ suite and the conformance cases exercise.
   5000 field accesses and stops before 6000. GoogleSQL's serialized AST, which spanbolt decodes,
   repeats each node's whole type, so N nested constructors make N²/2 levels of type: 1000 of them
   took 1.5 GB to analyse, 5000 over 4 GB (#172).
-- `SCORE` with `enhance_query => true` scores like plain `SCORE`. Cloud Spanner's enhanced score
-  comes from Google's query expansion model: two made-up words in the same number of rows score
-  differently, and a word scores the same whatever its document frequency, so it can't be computed
-  from the data (#160).
+- `enhance_query => true` changes nothing: `SEARCH` matches only the query's words and `SCORE`
+  scores like plain `SCORE`, as the emulator does. Cloud Spanner expands the query with Google's
+  model: `SEARCH` also matches synonyms and inflections the row doesn't contain (`automobile`
+  matches `car` and `vehicle`, `vessel` matches `boat`), and `SCORE` weights each word by the
+  model, not by the data. So the rows and scores differ, and the `enhance_query` cases fail in
+  the production baseline (#160, #359).
+- `TOKENIZE_FULLTEXT` keeps a run of Chinese, Japanese or Korean characters as one token, where
+  Cloud Spanner cuts it into words with Google's own segmenter (`日本語` is `日本, 語`), so a SEARCH
+  for a word inside such a run finds nothing. No permissively licensed segmenter we tried (ICU,
+  Sudachi, jieba, TinySegmenter) matched Cloud Spanner's words; 8 cases fail in production mode
+  (#360).
 - Real Spanner takes locks where spanbolt aborts and lets the client retry. Both are outcomes the
   client libraries already handle, but the timing differs.
 - Tested on macOS (arm64) and in the linux/arm64 image. CI smoke-tests the linux/amd64 image; the
@@ -218,7 +211,7 @@ spanbolt doesn't take the emulator's flags. What each one maps to:
 | (none: the emulator never runs row deletion policies) | `--row-deletion-interval SECONDS` and `Control.RunRowDeletionPolicies`: expired rows are deleted on a schedule and on demand. |
 | `--log_requests` | `SPANBOLT_TIMING=<path>`: one JSON line per call with its timing (not the messages). |
 | `--override_max_databases_per_instance`, `MAX_DATABASES_PER_INSTANCE` | Not needed: spanbolt has no limit. |
-| `--override_change_stream_partition_token_alive_seconds`, `--enable_change_stream_churning` | Not supported: a change stream's partitions never split or end before `end_timestamp`. |
+| `--override_change_stream_partition_token_alive_seconds`, `--enable_change_stream_churning` | `--change-stream-churn-seconds N`: partitions split, merge and move every `N` seconds, and reads end with child partitions records. Default 20, as the emulator, with `--emulator-compat`; off (0) otherwise. |
 | `--copy_emulator_stdout`, `--copy_emulator_stderr` | Not needed: one process, logs go to stderr. |
 
 `--emulator-compat` is more than the null-filtered check: it follows the emulator wherever it and
@@ -240,7 +233,10 @@ Two places where it can't match every last digit:
 ### Row order
 
 A table or index scan without `ORDER BY` returns rows in key order, because tables and indexes are
-ordered maps and nothing shuffles them (joins and aggregates make no such promise). That is what production does in practice for
+ordered maps and nothing shuffles them (joins and aggregates make no such promise). As in
+production, a full scan reads the narrowest secondary index that covers the columns it reads
+(#345), so `SELECT SingerId FROM Singers` with an index on `Name` returns rows in `Name` order;
+`--emulator-compat` scans the table. That is what production does in practice for
 simple scans, so tests that wrongly depend on it pass on spanbolt and on Spanner alike. The
 emulator shuffles unordered results on purpose to flush those tests out
 (GoogleCloudPlatform/cloud-spanner-emulator#14). We decided to keep key order: following

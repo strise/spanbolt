@@ -7,25 +7,34 @@
 //! PostgreSQL schema is the bytes of [`crate::pg::PgDdl::encode`] instead of bundle and statements.
 //! From version 4 the database's sequence counters follow its rows (key and next counter, see
 //! [`crate::sequence`]); a database from an older file starts with none, as if no sequence had
-//! been used. Indexes are rebuilt on load.
+//! been used. Indexes are rebuilt on load. From version 6 the database's change log follows
+//! (see [`ChangeLogImage`]), so change stream reads and partition tokens carry across a save and
+//! load; a database from an older file starts its change log when loaded. From version 7 a
+//! PostgreSQL schema is followed by its oids ([`spanbolt_ddl::PgOids`]), so they survive the replay
+//! of its DDL; an older file numbers them again from the DDL.
 
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::Arc;
 
 use spanbolt_ddl::protos::ProtoKind;
-use spanbolt_ddl::{Dialect, ProtoBundle, Schema, Statement};
+use std::collections::BTreeMap;
 
+use spanbolt_ddl::{ColumnNumbers, Dialect, OidMap, PgOids, ProtoBundle, Schema, Statement};
+
+use crate::catalog::{Catalog, TableId};
 use crate::error::{Error, Result};
-use crate::key::encode_key;
-use crate::state::{DbState, Row, RowMap};
+use crate::key::{Key, encode_key};
+use crate::state::{DbState, Row, RowChange, RowMap, RowNote};
 use crate::value::{Date, Interval, Numeric, PgNumeric, Timestamp, Value};
 
 const MAGIC: &[u8; 8] = b"SPANBOLT";
 /// Version 2 added the proto bundle, version 3 the database dialect, version 4 sequence counters,
-/// version 5 PostgreSQL's numeric and jsonb values (tags 16 and 17); older files still load (as
-/// GoogleSQL databases before version 3, without counters before version 4).
-const FORMAT_VERSION: u32 = 5;
+/// version 5 PostgreSQL's numeric and jsonb values (tags 16 and 17), version 6 the change log,
+/// version 7 a PostgreSQL database's oids; older files still load (as GoogleSQL databases before
+/// version 3, without counters before version 4, without a change log before version 6, with oids
+/// renumbered from the DDL before version 7).
+const FORMAT_VERSION: u32 = 7;
 
 #[derive(Debug, Clone, Default)]
 pub struct InstanceImage {
@@ -45,6 +54,36 @@ pub struct DatabaseImage {
     pub state: Arc<DbState>,
     /// Sequence counters ([`crate::sequence::Sequences::entries`]).
     pub sequences: Vec<(String, i64)>,
+    /// The change log, up to `commit_ts`; `None` from a file before version 6.
+    pub changes: Option<ChangeLogImage>,
+}
+
+/// A database's change log for change stream reads (`spanbolt_txn::ChangeLog`).
+#[derive(Debug, Clone, Default)]
+pub struct ChangeLogImage {
+    /// When the log started keeping changes; partition tokens name the database by it.
+    pub since: Timestamp,
+    /// The server transaction id of the next commit with changes.
+    pub next_txn: u64,
+    /// The newest commit dropped inside the retention period to stay within the byte budget.
+    pub pruned: Option<Timestamp>,
+    /// When each change stream (by lower-case name) was created, if after `since`.
+    pub streams: Vec<(String, Timestamp)>,
+    /// Oldest first.
+    pub commits: Vec<CommitImage>,
+}
+
+/// The changes of one commit (`spanbolt_txn::CommitChanges`).
+#[derive(Debug, Clone)]
+pub struct CommitImage {
+    pub ts: Timestamp,
+    pub txn: u64,
+    /// The schema and catalog the commit applied to.
+    pub schema: Arc<Schema>,
+    pub catalog: Arc<Catalog>,
+    pub rows: Vec<RowChange>,
+    /// The transaction's marks as bits (`spanbolt_txn::TxnMarks::bits`).
+    pub marks: u8,
 }
 
 fn io_err(e: std::io::Error) -> Error {
@@ -89,19 +128,8 @@ pub fn write_to<W: Write>(mut w: W, instances: &[InstanceImage]) -> Result<()> {
         e.len(inst.databases.len());
         for db in &inst.databases {
             e.str(&db.name);
-            e.i64(db.commit_ts.secs);
-            e.u32(db.commit_ts.nanos);
-            match db.state.schema.dialect {
-                Dialect::GoogleSql => {
-                    e.byte(0);
-                    e.bundle(db.state.schema.proto_bundle.as_ref());
-                    e.strs(&db.state.schema.to_ddl_snapshot());
-                }
-                Dialect::PostgreSql => {
-                    e.byte(1);
-                    e.bytes(&crate::pg::pg_ddl()?.encode(&db.state.schema));
-                }
-            }
+            e.ts(db.commit_ts);
+            e.schema(&db.state.schema)?;
             let cat = &db.state.catalog;
             e.len(cat.tables.len());
             for (t, tm) in cat.tables.iter().enumerate() {
@@ -126,6 +154,13 @@ pub fn write_to<W: Write>(mut w: W, instances: &[InstanceImage]) -> Result<()> {
             for (k, v) in &db.sequences {
                 e.str(k);
                 e.i64(*v);
+            }
+            match &db.changes {
+                None => e.byte(0),
+                Some(log) => {
+                    e.byte(1);
+                    e.change_log(log, &db.state)?;
+                }
             }
         }
     }
@@ -166,22 +201,8 @@ pub fn read_from<R: Read>(mut r: R) -> Result<Vec<InstanceImage>> {
         };
         for _ in 0..d.len()? {
             let name = d.str()?;
-            let commit_ts = Timestamp {
-                secs: d.i64()?,
-                nanos: d.u32()?,
-            };
-            let dialect = if version >= 3 { d.byte()? } else { 0 };
-            let sch = match dialect {
-                0 => {
-                    let bundle = if version >= 2 { d.bundle()? } else { None };
-                    schema_with_bundle(bundle, &d.strs()?)?
-                }
-                1 => {
-                    let codec = crate::pg::pg_ddl()?;
-                    codec.decode(d.bytes()?)?
-                }
-                _ => return Err(corrupt()),
-            };
+            let commit_ts = d.ts()?;
+            let sch = d.schema(version)?;
             let mut state = DbState::new(sch)?;
             for _ in 0..d.len()? {
                 let tname = d.str()?;
@@ -218,11 +239,18 @@ pub fn read_from<R: Read>(mut r: R) -> Result<Vec<InstanceImage>> {
                     sequences.push((d.str()?, d.i64()?));
                 }
             }
+            let state = Arc::new(state);
+            let changes = if version >= 6 && d.bool()? {
+                Some(d.change_log(version, &state)?)
+            } else {
+                None
+            };
             inst.databases.push(DatabaseImage {
                 name,
                 commit_ts,
-                state: Arc::new(state),
+                state,
                 sequences,
+                changes,
             });
         }
         out.push(inst);
@@ -235,6 +263,32 @@ struct Enc {
 }
 
 impl Enc {
+    fn oid_map(&mut self, m: &OidMap) {
+        self.u32(m.next);
+        self.len(m.oids.len());
+        for (k, v) in &m.oids {
+            self.str(k);
+            self.u32(*v);
+        }
+    }
+    fn pg_oids(&mut self, o: &PgOids) {
+        self.oid_map(&o.emulator);
+        self.oid_map(&o.spanner);
+        self.len(o.columns.len());
+        for (t, c) in &o.columns {
+            self.str(t);
+            self.u32(c.next);
+            self.len(c.columns.len());
+            for (k, v) in &c.columns {
+                self.str(k);
+                self.u32(*v);
+            }
+            self.len(c.children.len());
+            for k in &c.children {
+                self.str(k);
+            }
+        }
+    }
     fn varint(&mut self, mut v: u64) {
         while v >= 0x80 {
             self.buf.push((v as u8) | 0x80);
@@ -260,6 +314,108 @@ impl Enc {
     }
     fn str(&mut self, s: &str) {
         self.bytes(s.as_bytes());
+    }
+    fn ts(&mut self, t: Timestamp) {
+        self.i64(t.secs);
+        self.u32(t.nanos);
+    }
+    /// A schema: dialect byte, then for GoogleSQL its proto bundle and GetDatabaseDdl
+    /// statements, for PostgreSQL [`crate::pg::PgDdl::encode`]'s bytes.
+    fn schema(&mut self, s: &Schema) -> Result<()> {
+        match s.dialect {
+            Dialect::GoogleSql => {
+                self.byte(0);
+                self.bundle(s.proto_bundle.as_ref());
+                self.strs(&s.to_ddl_snapshot());
+            }
+            Dialect::PostgreSql => {
+                self.byte(1);
+                self.bytes(&crate::pg::pg_ddl()?.encode(s));
+                self.pg_oids(&s.pg_oids);
+            }
+        }
+        Ok(())
+    }
+    /// A catalog's tables and their columns by name, so rows stay loadable however the schema
+    /// rebuilds them.
+    fn layout(&mut self, cat: &Catalog) {
+        self.len(cat.tables.len());
+        for tm in &cat.tables {
+            self.str(&tm.name);
+            self.len(tm.columns.len());
+            for c in &tm.columns {
+                self.str(&c.name);
+            }
+        }
+    }
+    fn row(&mut self, r: Option<&Row>) {
+        match r {
+            None => self.byte(0),
+            Some(r) => {
+                self.byte(1);
+                for v in r.iter() {
+                    self.value(v);
+                }
+            }
+        }
+    }
+    /// A change log: its header, the schemas its commits applied to (index 0 is `db`'s own,
+    /// which isn't repeated), then the commits.
+    fn change_log(&mut self, log: &ChangeLogImage, db: &DbState) -> Result<()> {
+        self.ts(log.since);
+        self.varint(log.next_txn);
+        match log.pruned {
+            None => self.byte(0),
+            Some(t) => {
+                self.byte(1);
+                self.ts(t);
+            }
+        }
+        self.len(log.streams.len());
+        for (name, t) in &log.streams {
+            self.str(name);
+            self.ts(*t);
+        }
+        let mut schemas: Vec<(&Arc<Schema>, &Catalog)> = vec![(&db.schema, &db.catalog)];
+        let mut index = Vec::with_capacity(log.commits.len());
+        for c in &log.commits {
+            let i = match schemas.iter().position(|(s, _)| Arc::ptr_eq(s, &c.schema)) {
+                Some(i) => i,
+                None => {
+                    schemas.push((&c.schema, &c.catalog));
+                    schemas.len() - 1
+                }
+            };
+            index.push(i);
+        }
+        self.len(schemas.len() - 1);
+        for (s, cat) in &schemas[1..] {
+            self.schema(s)?;
+            self.layout(cat);
+        }
+        self.layout(&db.catalog);
+        self.len(log.commits.len());
+        for (c, &si) in log.commits.iter().zip(&index) {
+            self.ts(c.ts);
+            self.varint(c.txn);
+            self.len(si);
+            self.byte(c.marks);
+            self.len(c.rows.len());
+            for r in &c.rows {
+                self.len(r.table);
+                self.bytes(&r.key);
+                self.row(r.old.as_ref());
+                self.row(r.new.as_ref());
+                self.len(r.note.columns.len());
+                for &col in &r.note.columns {
+                    self.len(col);
+                }
+                self.byte(
+                    r.note.replaced as u8 | (r.note.dml as u8) << 1 | (r.note.deleted as u8) << 2,
+                );
+            }
+        }
+        Ok(())
     }
     fn pairs(&mut self, p: &[(String, String)]) {
         self.len(p.len());
@@ -375,12 +531,56 @@ impl Enc {
     }
 }
 
+/// Where a saved table's columns land in the loaded catalog.
+struct Layout {
+    table: TableId,
+    columns: Vec<Option<usize>>,
+    width: usize,
+}
+
 struct Dec<'a> {
     buf: &'a [u8],
     pos: usize,
 }
 
 impl Dec<'_> {
+    fn oid_map(&mut self) -> Result<OidMap> {
+        let next = self.u32()?;
+        let mut oids = BTreeMap::new();
+        for _ in 0..self.len()? {
+            oids.insert(self.str()?, self.u32()?);
+        }
+        Ok(OidMap {
+            next,
+            oids,
+            ..OidMap::default()
+        })
+    }
+    fn pg_oids(&mut self) -> Result<PgOids> {
+        let emulator = self.oid_map()?;
+        let spanner = self.oid_map()?;
+        let mut columns = BTreeMap::new();
+        for _ in 0..self.len()? {
+            let table = self.str()?;
+            let next = self.u32()?;
+            let mut numbers = ColumnNumbers {
+                next,
+                ..ColumnNumbers::default()
+            };
+            for _ in 0..self.len()? {
+                numbers.columns.insert(self.str()?, self.u32()?);
+            }
+            for _ in 0..self.len()? {
+                numbers.children.insert(self.str()?);
+            }
+            columns.insert(table, numbers);
+        }
+        Ok(PgOids {
+            emulator,
+            spanner,
+            columns,
+        })
+    }
     fn byte(&mut self) -> Result<u8> {
         let b = *self.buf.get(self.pos).ok_or_else(corrupt)?;
         self.pos += 1;
@@ -433,6 +633,135 @@ impl Dec<'_> {
     }
     fn str(&mut self) -> Result<String> {
         String::from_utf8(self.bytes()?.to_vec()).map_err(|_| corrupt())
+    }
+    fn ts(&mut self) -> Result<Timestamp> {
+        Ok(Timestamp {
+            secs: self.i64()?,
+            nanos: self.u32()?,
+        })
+    }
+    fn schema(&mut self, version: u32) -> Result<Schema> {
+        let dialect = if version >= 3 { self.byte()? } else { 0 };
+        match dialect {
+            0 => {
+                let bundle = if version >= 2 { self.bundle()? } else { None };
+                schema_with_bundle(bundle, &self.strs()?)
+            }
+            1 => {
+                let mut sch = crate::pg::pg_ddl()?.decode(self.bytes()?)?;
+                // Replaying the DDL numbers it as one statement per batch; the oids the database
+                // had come with the snapshot.
+                if version >= 7 {
+                    sch.pg_oids = self.pg_oids()?;
+                }
+                Ok(sch)
+            }
+            _ => Err(corrupt()),
+        }
+    }
+    /// Reads [`Enc::layout`] and maps it onto `cat`.
+    fn layout(&mut self, cat: &Catalog) -> Result<Vec<Layout>> {
+        let n = self.len()?;
+        let mut out = Vec::with_capacity(n);
+        for _ in 0..n {
+            let name = self.str()?;
+            let table = cat.table_id(&name).ok_or_else(corrupt)?;
+            let tm = cat.table(table);
+            let ncols = self.len()?;
+            let mut columns = Vec::with_capacity(ncols);
+            for _ in 0..ncols {
+                columns.push(tm.column(&self.str()?));
+            }
+            out.push(Layout {
+                table,
+                columns,
+                width: tm.columns.len(),
+            });
+        }
+        Ok(out)
+    }
+    fn row(&mut self, l: &Layout) -> Result<Option<Row>> {
+        if !self.bool()? {
+            return Ok(None);
+        }
+        let mut row = vec![Value::Null; l.width];
+        for m in &l.columns {
+            let v = self.value()?;
+            if let Some(i) = m {
+                row[*i] = v;
+            }
+        }
+        Ok(Some(Row::from(row)))
+    }
+    fn change_log(&mut self, version: u32, db: &DbState) -> Result<ChangeLogImage> {
+        let since = self.ts()?;
+        let next_txn = self.varint()?;
+        let pruned = if self.bool()? { Some(self.ts()?) } else { None };
+        let mut streams = Vec::new();
+        for _ in 0..self.len()? {
+            streams.push((self.str()?, self.ts()?));
+        }
+        let mut schemas = Vec::new();
+        for _ in 0..self.len()? {
+            let schema = self.schema(version)?;
+            let catalog = Arc::new(Catalog::build(&schema)?);
+            let layout = self.layout(&catalog)?;
+            schemas.push((Arc::new(schema), catalog, layout));
+        }
+        let own = self.layout(&db.catalog)?;
+        schemas.insert(0, (db.schema.clone(), db.catalog.clone(), own));
+        let n = self.len()?;
+        let mut commits = Vec::with_capacity(n);
+        for _ in 0..n {
+            let ts = self.ts()?;
+            let txn = self.varint()?;
+            let (schema, catalog, layout) = schemas.get(self.len()?).ok_or_else(corrupt)?;
+            let marks = self.byte()?;
+            let nrows = self.len()?;
+            let mut rows = Vec::with_capacity(nrows);
+            for _ in 0..nrows {
+                let l = layout.get(self.len()?).ok_or_else(corrupt)?;
+                let key = Key::from(self.bytes()?);
+                let old = self.row(l)?;
+                let new = self.row(l)?;
+                let mut columns = Vec::new();
+                for _ in 0..self.len()? {
+                    let c = self.len()?;
+                    if let Some(Some(i)) = l.columns.get(c) {
+                        columns.push(*i);
+                    }
+                }
+                let flags = self.byte()?;
+                rows.push(RowChange {
+                    table: l.table,
+                    key,
+                    old,
+                    new,
+                    note: RowNote {
+                        columns,
+                        replaced: flags & 1 != 0,
+                        dml: flags & 2 != 0,
+                        deleted: flags & 4 != 0,
+                    },
+                });
+            }
+            rows.sort_by(|a, b| (a.table, &a.key).cmp(&(b.table, &b.key)));
+            commits.push(CommitImage {
+                ts,
+                txn,
+                schema: schema.clone(),
+                catalog: catalog.clone(),
+                rows,
+                marks,
+            });
+        }
+        Ok(ChangeLogImage {
+            since,
+            next_txn,
+            pruned,
+            streams,
+            commits,
+        })
     }
     fn pairs(&mut self) -> Result<Vec<(String, String)>> {
         let n = self.len()?;

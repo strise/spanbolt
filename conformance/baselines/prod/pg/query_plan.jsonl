@@ -5,5 +5,5 @@
 {"name":"pg/query_plan/profile_insert","status":"pass"}
 {"name":"pg/query_plan/profile_order_limit","status":"pass"}
 {"name":"pg/query_plan/profile_point_lookup_param","status":"pass"}
-{"name":"pg/query_plan/profile_stream","status":"fail","detail":"line 79:\n  plan:\n    - relational; scans: singers_by_name IndexScan; root rows: 3\n    + relational; scans: singers TableScan; root rows: 3"}
+{"name":"pg/query_plan/profile_stream","status":"pass"}
 {"name":"pg/query_plan/profile_update","status":"pass"}

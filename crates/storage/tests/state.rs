@@ -485,6 +485,7 @@ fn snapshot_round_trip() {
             commit_ts: Timestamp { secs: 5, nanos: 6 },
             state: Arc::new(st.clone()),
             sequences: vec![("#identity:t.id".into(), 3), ("seq".into(), i64::MAX)],
+            changes: None,
         }],
     };
     let mut buf = Vec::new();
@@ -509,13 +510,17 @@ fn snapshot_round_trip() {
     assert!(snapshot::read_from(&b"SPANBOLTgarbage"[..]).is_err());
 }
 
-/// Format 3 and 4 files still load. Version 5 only adds value tags (PostgreSQL numeric and jsonb)
+/// Format 3 to 6 files still load. Version 7 only adds a PostgreSQL database's oids, so this
+/// GoogleSQL database's version 7 file with its version set to 6 is a version 6 file. Version 6
+/// only appends the change log to each database,
+/// so a version 6 file without one, its version set to 5 and its one database's absent-log byte
+/// cut off, is a version 5 file. Version 5 only adds value tags (PostgreSQL numeric and jsonb)
 /// that these rows don't use, so a version 5 file with its version set to 4 is a version 4 file.
 /// Version 4 only appends the counters to each database, so with its version set to 3 and its one
 /// database's empty counter list cut off it is a version 3 file, whose databases load without
 /// counters.
 #[test]
-fn snapshot_versions_3_and_4_load() {
+fn snapshot_versions_3_to_6_load() {
     let st = seeded();
     let img = snapshot::InstanceImage {
         name: "projects/p/instances/i".into(),
@@ -524,16 +529,17 @@ fn snapshot_versions_3_and_4_load() {
             commit_ts: Timestamp { secs: 1, nanos: 0 },
             state: Arc::new(st.clone()),
             sequences: Vec::new(),
+            changes: None,
         }],
         ..Default::default()
     };
     let mut buf = Vec::new();
     snapshot::write_to(&mut buf, std::slice::from_ref(&img)).unwrap_or_else(|e| panic!("{e}"));
     let mut data = zstd::decode_all(&buf[8..]).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!((data[0], data.last().copied()), (5, Some(0)));
-    for version in [4, 3] {
+    assert_eq!((data[0], &data[data.len() - 2..]), (7, &[0, 0][..]));
+    for version in [6, 5, 4, 3] {
         data[0] = version;
-        if version == 3 {
+        if version == 5 || version == 3 {
             data.pop();
         }
         let mut old = b"SPANBOLT".to_vec();
@@ -541,6 +547,7 @@ fn snapshot_versions_3_and_4_load() {
         let loaded = snapshot::read_from(&old[..]).unwrap_or_else(|e| panic!("{e}"));
         let db = &loaded[0].databases[0];
         assert!(db.sequences.is_empty());
+        assert!(db.changes.is_none());
         for t in 0..st.catalog.tables.len() {
             assert_eq!(st.rows(t), db.state.rows(t));
         }
@@ -567,6 +574,7 @@ fn snapshot_keeps_emulator_order() {
             commit_ts: Timestamp { secs: 1, nanos: 0 },
             state: Arc::new(st.clone()),
             sequences: Vec::new(),
+            changes: None,
         }],
         ..Default::default()
     };
@@ -885,6 +893,7 @@ fn snapshot_keeps_the_proto_bundle() {
             commit_ts: Timestamp { secs: 1, nanos: 0 },
             state: Arc::new(st.clone()),
             sequences: Vec::new(),
+            changes: None,
         }],
         ..Default::default()
     };

@@ -636,7 +636,8 @@ pub fn search(args: &[Value], emulator: bool) -> Result<Value> {
     let toks = tokenlist(&args[0])?;
     let (map, source_null) = match &toks {
         Some(t) => token_map(t, "SEARCH")?,
-        None => (HashMap::new(), false),
+        // Cloud Spanner's tokenizers give a NULL TOKENLIST for a NULL value.
+        None => (HashMap::new(), true),
     };
     let Value::String(q) = &args[1] else {
         return Ok(Value::Null);
@@ -703,7 +704,8 @@ pub fn score(args: &[Value], emulator: bool) -> Result<Value> {
     let toks = tokenlist(&args[0])?;
     let (map, source_null) = match &toks {
         Some(t) => token_map(t, "SCORE")?,
-        None => (HashMap::new(), false),
+        // Cloud Spanner's tokenizers give a NULL TOKENLIST for a NULL value.
+        None => (HashMap::new(), true),
     };
     let Value::String(q) = &args[1] else {
         return Ok(Value::Float64(0.0));
@@ -1548,7 +1550,7 @@ fn wide_char_width(c: char) -> usize {
 ///
 /// A snippet is a run of words; it costs its characters' widths (`snippet_char_width`), plus a
 /// space's width when a space follows it. All snippets together cost at most the width limit.
-/// - Each query term's occurrence is picked from the fewest words that hold every term found
+/// - Each query term's occurrence is picked from the closest window that holds every term found
 ///   (`Snippets::closest`); that occurrence, with the hits right next to it, is the term's group.
 ///   Prod first tries one snippet from the first group to the last; else it takes the groups in
 ///   query order that still fit, skipping a term an earlier group already shows, up to
@@ -1710,9 +1712,12 @@ impl<'a> Snippets<'a> {
         self.grow(chosen).unwrap_or_default()
     }
 
-    /// The match prod shows for each of `n` terms: the occurrences in the fewest words that hold
-    /// every term found; among windows as small, the one with the terms in query order, then
-    /// the first. A term with no match gets `None`.
+    /// The match prod shows for each of `n` terms: the occurrences in the window that holds every
+    /// term found and costs least, the first of those that cost as much. A window costs the words
+    /// it spans after its first, plus 2 for each pair of consecutive query terms it shows in
+    /// reverse order, as a phrase's slop counts them (`red blue` over `red green blue red` shows
+    /// the first `red`; `blue red aa bb cc red dd ee blue` shows `blue red`; `snippet_cuts.case`
+    /// `repeat_out_of_order*`). A term with no match gets `None`.
     fn closest(
         &self,
         n: usize,
@@ -1728,7 +1733,7 @@ impl<'a> Snippets<'a> {
         let mut count = vec![0usize; n];
         let mut have = 0;
         let mut l = 0;
-        let mut best: Option<(usize, bool, usize, usize)> = None;
+        let mut best: Option<(usize, usize, usize)> = None;
         for r in 0..matches.len() {
             count[matches[r].2] += 1;
             if count[matches[r].2] == 1 {
@@ -1743,17 +1748,18 @@ impl<'a> Snippets<'a> {
             }
             let size = word_of(matches[r].0) - word_of(matches[l].0);
             let pick = self.window_pick(n, &matches[l..=r]);
-            let in_order = pick
+            let reversed = pick
                 .iter()
                 .flatten()
                 .zip(pick.iter().flatten().skip(1))
-                .all(|(a, b)| a.0 < b.0);
-            let key = (size, !in_order, l, r);
-            if best.is_none_or(|b| (key.0, key.1) < (b.0, b.1)) {
+                .filter(|(a, b)| a.0 > b.0)
+                .count();
+            let key = (size + 2 * reversed, l, r);
+            if best.is_none_or(|b| key.0 < b.0) {
                 best = Some(key);
             }
         }
-        let (_, _, l, r) = best.expect("a window with every term");
+        let (_, l, r) = best.expect("a window with every term");
         self.window_pick(n, &matches[l..=r])
     }
 

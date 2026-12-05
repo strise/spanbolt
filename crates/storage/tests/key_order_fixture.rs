@@ -113,6 +113,7 @@ fn write_fixture() {
             commit_ts: Timestamp { secs: 1, nanos: 0 },
             state: Arc::new(st.clone()),
             sequences: Vec::new(),
+            changes: None,
         }],
         ..Default::default()
     };

@@ -1,8 +1,10 @@
 use std::sync::Arc;
 
 use prost::bytes::Bytes;
+use spanbolt_ddl::ColumnType;
 use spanbolt_proto::spanner as pb;
 use spanbolt_proto::spanner::spanner_server::Spanner;
+use spanbolt_storage::catalog::ColumnMeta;
 use spanbolt_storage::{Catalog, Error, KeySet, Mutation, Target, WriteKind, scan};
 use spanbolt_txn::{OpenReadOnlyTxn, ReadOnlyTxn, ReadView, ReadWriteTxn, TimestampBound};
 use tonic::{Request, Response, Status};
@@ -301,11 +303,12 @@ impl SpannerService {
         mutations: &[pb::Mutation],
     ) -> Result<spanbolt_txn::CommitOutcome, Status> {
         let catalog = txn.catalog();
+        let pg = txn.database().latest().state.schema.dialect == spanbolt_ddl::Dialect::PostgreSql;
         // A Send's default deliver time: the server's clock now, before the commit timestamp.
         let now = self.emu.clock.statement_ts();
         let muts = mutations
             .iter()
-            .map(|m| mutation(&catalog, m, now, !self.emu.emulator_compat))
+            .map(|m| mutation(&catalog, m, now, !self.emu.emulator_compat, pg))
             .collect::<Result<Vec<_>, _>>()?;
         txn.commit(&catalog, &muts).map_err(to_status)
     }
@@ -513,6 +516,18 @@ fn project(
             (tm, pos)
         }
     };
+    if let Some((i, &(_, tc))) = positions
+        .iter()
+        .enumerate()
+        .find(|(_, (_, tc))| tm.columns[*tc].ty == ColumnType::TokenList)
+    {
+        return Err(tokenlist_read_error(
+            &tm.columns[tc],
+            i,
+            view.state.schema.dialect == spanbolt_ddl::Dialect::PostgreSql,
+            emulator_compat,
+        ));
+    }
     // Both Spanners name a queue's DeliverTime so, also a PostgreSQL queue's `deliver_time`.
     let deliver_time = tm.queue.then(|| tm.columns.len() - 1);
     let fields = positions
@@ -541,6 +556,29 @@ fn project(
     Ok(())
 }
 
+/// Reading a TOKENLIST column (column `i` of the read). The emulator fails converting the result's
+/// metadata, as for a query; Cloud Spanner gives a PostgreSQL database the query's error and a
+/// GoogleSQL one its error for a generated column that isn't STORED.
+fn tokenlist_read_error(c: &ColumnMeta, i: usize, pg: bool, emulator_compat: bool) -> Status {
+    const MSG: &str =
+        "TOKENLIST is an internal-only type and cannot be returned to the user by SQL query.";
+    Status::invalid_argument(if emulator_compat {
+        format!(
+            "{MSG}; when converting column {} of type {:p} at position {i} in row cursor",
+            c.name, &c.ty as *const ColumnType
+        )
+    } else if pg {
+        format!(
+            "{MSG} Please use DEBUG_TOKENLIST(<tokenlist_column>) to inspect the content of TOKENLIST for diagnostic purposes."
+        )
+    } else {
+        format!(
+            "Cannot read generated column without STORED attribute '{}', from Spanner's Read API. Use a SQL query to read instead.",
+            c.name
+        )
+    })
+}
+
 /// `prod_messages` words key errors as production Spanner does and rejects JSON numbers it can't
 /// hold exactly and numeric text its parser refuses.
 fn mutation(
@@ -548,12 +586,13 @@ fn mutation(
     m: &pb::Mutation,
     now: spanbolt_storage::Timestamp,
     prod_messages: bool,
+    pg: bool,
 ) -> Result<Mutation, Status> {
     use pb::mutation::Operation as Op;
     let write = |kind, w: &pb::mutation::Write| {
         // Production's PG.NUMERIC parser runs before the value decodes.
         if let Some(e) = prod_messages
-            .then(|| convert::prod_hidden_column_error(cat, w))
+            .then(|| convert::prod_hidden_column_error(cat, w, pg))
             .flatten()
         {
             return Err(e);

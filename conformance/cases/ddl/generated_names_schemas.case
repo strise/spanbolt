@@ -1,0 +1,79 @@
+# Generated foreign key names when a table or its referenced table is in a named schema (#253). The
+# fingerprint differs from Cloud Spanner's (see generated_names.case); this file is about the rest
+# of the name: which schema shows in the base and whether the name carries one.
+tags: ddl information_schema
+schema:
+  CREATE SCHEMA sch1;
+  CREATE TABLE sch1.p (id INT64, v INT64) PRIMARY KEY (id);
+  CREATE TABLE sch1.c (id INT64, pid INT64, FOREIGN KEY (pid) REFERENCES sch1.p (id)) PRIMARY KEY (id);
+  CREATE TABLE p2 (id INT64) PRIMARY KEY (id);
+  CREATE TABLE sch1.c2 (id INT64, pid INT64, FOREIGN KEY (pid) REFERENCES p2 (id)) PRIMARY KEY (id);
+  CREATE TABLE c3 (id INT64, pid INT64, FOREIGN KEY (pid) REFERENCES sch1.p (id)) PRIMARY KEY (id)
+
+case table_constraints
+query:
+  SELECT CONSTRAINT_SCHEMA, TABLE_NAME, CONSTRAINT_NAME FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS WHERE CONSTRAINT_TYPE = 'FOREIGN KEY' ORDER BY 1, 2, 3
+expect:
+  columns: CONSTRAINT_SCHEMA STRING, TABLE_NAME STRING, CONSTRAINT_NAME STRING
+  ["","c3","FK_c3_p_7D95726E2B4A3792_1"]
+  ["sch1","c","FK_c_p_638FF64DC0E45A92_1"]
+  ["sch1","c2","FK_c2_p2_CC74D70DBF85BAE5_1"]
+expect@spanner:
+  columns: CONSTRAINT_SCHEMA STRING, TABLE_NAME STRING, CONSTRAINT_NAME STRING
+  ["","c3","FK_c3_sch1_p_FBE714469A0E02D9_1"]
+  ["sch1","c","FK_c_sch1_p_3AC042A1EBB913DE_1"]
+  ["sch1","c2","FK_c2_p2_94B7146B2C51EB61_1"]
+
+case referential_constraints
+query:
+  SELECT CONSTRAINT_SCHEMA, CONSTRAINT_NAME, UNIQUE_CONSTRAINT_SCHEMA, UNIQUE_CONSTRAINT_NAME FROM INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS ORDER BY 1, 2
+expect:
+  columns: CONSTRAINT_SCHEMA STRING, CONSTRAINT_NAME STRING, UNIQUE_CONSTRAINT_SCHEMA STRING, UNIQUE_CONSTRAINT_NAME STRING
+  ["","FK_c3_p_7D95726E2B4A3792_1","sch1","PK_p"]
+  ["sch1","FK_c2_p2_CC74D70DBF85BAE5_1","","PK_p2"]
+  ["sch1","FK_c_p_638FF64DC0E45A92_1","sch1","PK_p"]
+expect@spanner:
+  columns: CONSTRAINT_SCHEMA STRING, CONSTRAINT_NAME STRING, UNIQUE_CONSTRAINT_SCHEMA STRING, UNIQUE_CONSTRAINT_NAME STRING
+  ["","FK_c3_sch1_p_FBE714469A0E02D9_1","sch1","PK_p"]
+  ["sch1","FK_c2_p2_94B7146B2C51EB61_1","","PK_p2"]
+  ["sch1","FK_c_sch1_p_3AC042A1EBB913DE_1","sch1","PK_p"]
+
+case managed_indexes
+query:
+  SELECT TABLE_SCHEMA, TABLE_NAME, INDEX_NAME FROM INFORMATION_SCHEMA.INDEXES WHERE SPANNER_IS_MANAGED ORDER BY 1, 2, 3
+expect:
+  columns: TABLE_SCHEMA STRING, TABLE_NAME STRING, INDEX_NAME STRING
+  ["","c3","IDX_c3_pid_N_869EA4D3ECA4A9BA"]
+  ["sch1","c","IDX_c_pid_N_857767F5561F86A4"]
+  ["sch1","c2","IDX_c2_pid_N_88EC2737E3712FB7"]
+expect@spanner:
+  columns: TABLE_SCHEMA STRING, TABLE_NAME STRING, INDEX_NAME STRING
+  ["","c3","IDX_c3_pid_N_378DAFA17C7202CB"]
+  ["sch1","c","IDX_c_pid_N_BEA79B649175D3AB"]
+  ["sch1","c2","IDX_c2_pid_N_5D25F86FA07769AA"]
+
+case violations
+insert sch1.c cols=id,pid:
+  [1, 5]
+expect:
+  error: FAILED_PRECONDITION
+  message: Foreign key `sch1.FK_c_p_638FF64DC0E45A92_1` constraint violation on table `sch1.c`. Cannot find referenced key `{Int64(5)}` in table `sch1.p`.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Foreign key constraint `FK_c_sch1_p_3AC042A1EBB913DE_1` is violated on table `sch1.c`. Cannot find referenced values in sch1.p(id).
+insert sch1.c2 cols=id,pid:
+  [1, 5]
+expect:
+  error: FAILED_PRECONDITION
+  message: Foreign key `sch1.FK_c2_p2_CC74D70DBF85BAE5_1` constraint violation on table `sch1.c2`. Cannot find referenced key `{Int64(5)}` in table `p2`.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Foreign key constraint `FK_c2_p2_94B7146B2C51EB61_1` is violated on table `sch1.c2`. Cannot find referenced values in p2(id).
+insert c3 cols=id,pid:
+  [1, 5]
+expect:
+  error: FAILED_PRECONDITION
+  message: Foreign key `FK_c3_p_7D95726E2B4A3792_1` constraint violation on table `c3`. Cannot find referenced key `{Int64(5)}` in table `sch1.p`.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Foreign key constraint `FK_c3_sch1_p_FBE714469A0E02D9_1` is violated on table `c3`. Cannot find referenced values in sch1.p(id).

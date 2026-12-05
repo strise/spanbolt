@@ -127,7 +127,10 @@ suite and the conformance cases exercise.
   Cloud Spanner cuts it into words with Google's own segmenter (`日本語` is `日本, 語`), so a SEARCH
   for a word inside such a run finds nothing. No permissively licensed segmenter we tried (ICU,
   Sudachi, jieba, TinySegmenter, lindera with IPADIC, ko-dic or the jieba dictionary) matched
-  Cloud Spanner's words; 8 cases fail in production mode (#391).
+  Cloud Spanner's words; 8 cases fail in production mode (#391). The same goes for a change of
+  script inside a word: Cloud Spanner splits `xกy` into `x, ก, y`, spanbolt keeps one token.
+  Which punctuation, symbols, private use, format and unassigned characters split a word or
+  are a token of their own follows Cloud Spanner over every code point (#415).
 - `TOKENIZE_FULLTEXT(..., content_type => 'text/html')` reads the markup as Cloud Spanner does,
   but two things can differ, in production mode only. `--emulator-compat` tokenizes HTML as
   plain text, as emulator 1.5.59 does. The two, both tracked in #383:

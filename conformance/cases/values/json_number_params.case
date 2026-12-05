@@ -1,0 +1,293 @@
+# JSON numbers that the JSON type can't hold exactly, in parameters and other write paths than
+# values/json_numbers covers: Cloud Spanner rejects them in a JSON parameter (OUT_OF_RANGE,
+# "Error parsing JSON: ..."), used or not, and in every mutation kind; the emulator rounds them.
+# Also the PARSE_JSON errors next to the round-trip one, for its message prefix.
+tags: values json
+schema:
+  CREATE TABLE T (
+    K INT64 NOT NULL,
+    J JSON,
+    AJ ARRAY<JSON>,
+  ) PRIMARY KEY (K)
+
+case query_param_tenth_long
+query:
+  SELECT TO_JSON_STRING(@j)
+params:
+  @j JSON = "{\"x\":0.10000000000000001}"
+expect:
+  columns: STRING
+  ["{\"x\":0.1}"]
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Error parsing JSON: Input number: 0.10000000000000001 cannot round-trip through string representation
+
+case query_param_above_uint64
+query:
+  SELECT TO_JSON_STRING(@j)
+params:
+  @j JSON = "18446744073709551616"
+expect:
+  columns: STRING
+  ["1.8446744073709552e+19"]
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Error parsing JSON: Input number: 18446744073709551616 cannot round-trip through string representation
+
+case query_param_exact
+query:
+  SELECT TO_JSON_STRING(@j)
+params:
+  @j JSON = "{\"x\":69.83048461999999}"
+expect:
+  columns: STRING
+  ["{\"x\":69.83048461999999}"]
+expect@spanner:
+  same
+
+case query_param_unused
+query:
+  SELECT 1
+params:
+  @j JSON = "{\"x\":69.83048462}"
+expect:
+  columns: INT64
+  ["1"]
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Error parsing JSON: Input number: 69.83048462 cannot round-trip through string representation
+
+case query_param_array
+query:
+  SELECT TO_JSON_STRING(@j[OFFSET(1)])
+params:
+  @j ARRAY<JSON> = ["1", "{\"x\":69.83048462}"]
+expect:
+  columns: STRING
+  ["{\"x\":69.83048461999999}"]
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Error parsing JSON: Input number: 69.83048462 cannot round-trip through string representation
+
+case query_param_array_null_element
+query:
+  SELECT ARRAY_LENGTH(@j)
+params:
+  @j ARRAY<JSON> = [null, "2.5"]
+expect:
+  columns: INT64
+  ["2"]
+expect@spanner:
+  same
+
+case query_param_struct_field
+query:
+  SELECT TO_JSON_STRING(@s.j)
+params:
+  @s STRUCT<j JSON> = ["{\"x\":69.83048462}"]
+expect:
+  columns: STRING
+  ["{\"x\":69.83048461999999}"]
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Error parsing JSON: Input number: 69.83048462 cannot round-trip through string representation
+
+case query_param_syntax_error
+query:
+  SELECT TO_JSON_STRING(@j)
+params:
+  @j JSON = "{a:1}"
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse {a:1} as a JSON. See https://cloud.google.com/spanner/docs/data-types for more details
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Error parsing JSON: syntax error while parsing object key - invalid literal; last read: '{a'; expected string literal
+
+case query_param_overflow
+query:
+  SELECT TO_JSON_STRING(@j)
+params:
+  @j JSON = "1e400"
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse 1e400 as a JSON. See https://cloud.google.com/spanner/docs/data-types for more details
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Error parsing JSON: number overflow parsing '1e400'
+
+case query_param_string_number
+query:
+  SELECT TO_JSON_STRING(@j)
+params:
+  @j JSON = "\"69.83048462\""
+expect:
+  columns: STRING
+  ["\"69.83048462\""]
+expect@spanner:
+  same
+
+case dml_param_update
+insert T cols=K,J:
+  [1, "{\"v\":1}"]
+dml:
+  UPDATE T SET J = @j WHERE K = 1
+params:
+  @j JSON = "{\"v\":24.40564}"
+expect:
+  count: 1
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Error parsing JSON: Input number: 24.40564 cannot round-trip through string representation
+query:
+  SELECT TO_JSON_STRING(J) FROM T
+expect:
+  columns: STRING
+  ["{\"v\":24.405639999999998}"]
+expect@spanner:
+  columns: STRING
+  ["{\"v\":1}"]
+
+case dml_param_array
+dml:
+  INSERT INTO T (K, AJ) VALUES (1, @j)
+params:
+  @j ARRAY<JSON> = ["{\"x\":69.83048462}"]
+expect:
+  count: 1
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Error parsing JSON: Input number: 69.83048462 cannot round-trip through string representation
+query:
+  SELECT ARRAY_LENGTH(AJ) FROM T
+expect:
+  columns: INT64
+  ["1"]
+expect@spanner:
+  columns: INT64
+
+case mutation_update
+insert T cols=K,J:
+  [1, "{\"v\":1}"]
+update T cols=K,J:
+  [1, "{\"v\":24.40564}"]
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Error parsing JSON: Input number: 24.40564 cannot round-trip through string representation
+query:
+  SELECT TO_JSON_STRING(J) FROM T
+expect:
+  columns: STRING
+  ["{\"v\":24.405639999999998}"]
+expect@spanner:
+  columns: STRING
+  ["{\"v\":1}"]
+
+case mutation_insert_or_update
+insert_or_update T cols=K,J:
+  [1, "{\"v\":24.40564}"]
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Error parsing JSON: Input number: 24.40564 cannot round-trip through string representation
+query:
+  SELECT TO_JSON_STRING(J) FROM T
+expect:
+  columns: STRING
+  ["{\"v\":24.405639999999998}"]
+expect@spanner:
+  columns: STRING
+
+case mutation_replace
+replace T cols=K,J:
+  [1, "[24.40564]"]
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Error parsing JSON: Input number: 24.40564 cannot round-trip through string representation
+query:
+  SELECT TO_JSON_STRING(J) FROM T
+expect:
+  columns: STRING
+  ["[24.405639999999998]"]
+expect@spanner:
+  columns: STRING
+
+case mutation_overflow
+insert T cols=K,J:
+  [1, "{\"v\":1e400}"]
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse {"v":1e400} as a JSON. See https://cloud.google.com/spanner/docs/data-types for more details
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Error parsing JSON: number overflow parsing '1e400'
+query:
+  SELECT TO_JSON_STRING(J) FROM T
+expect:
+  columns: STRING
+expect@spanner:
+  same
+
+case mutation_second_row
+insert T cols=K,J:
+  [1, "{\"v\":1}"]
+  [2, "{\"v\":0.10000000000000001}"]
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Error parsing JSON: Input number: 0.10000000000000001 cannot round-trip through string representation
+query:
+  SELECT K FROM T
+expect:
+  columns: K INT64
+  ["2"]
+  ["1"]
+expect@spanner:
+  columns: K INT64
+
+case parse_json_syntax_error
+query:
+  SELECT PARSE_JSON('{a:1}')
+expect:
+  error: OUT_OF_RANGE
+  message: Invalid input to PARSE_JSON: syntax error while parsing object key - invalid literal; last read: '{a'; expected string literal
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: syntax error while parsing object key - invalid literal; last read: '{a'; expected string literal
+
+case parse_json_overflow
+query:
+  SELECT PARSE_JSON('1e400')
+expect:
+  error: OUT_OF_RANGE
+  message: Invalid input to PARSE_JSON: number overflow parsing '1e400'
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: number overflow parsing '1e400'
+
+case parse_json_wide_integer
+query:
+  SELECT PARSE_JSON('123456789012345678901234567890')
+expect:
+  error: OUT_OF_RANGE
+  message: Invalid input to PARSE_JSON: Input number: 123456789012345678901234567890 cannot round-trip through string representation
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Input number: 123456789012345678901234567890 cannot round-trip through string representation
+
+case parse_json_round
+query:
+  SELECT TO_JSON_STRING(PARSE_JSON('69.83048462', wide_number_mode=>'round'))
+expect:
+  columns: STRING
+  ["69.83048461999999"]
+expect@spanner:
+  same
+
+case json_literal_overflow
+query:
+  SELECT TO_JSON_STRING(JSON '1e400')
+expect:
+  error: INVALID_ARGUMENT
+  message: Invalid JSON literal: number overflow parsing '1e400' [at 1:23]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid JSON literal: number overflow parsing \'1e400\' [at 1:23]

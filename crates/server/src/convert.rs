@@ -442,11 +442,12 @@ fn pg_numeric_kind(v: &prost_types::Value, array: bool) -> bool {
     }
 }
 
-/// Why production Spanner's JSON parser rejects `s` (nlohmann's message), with the SQL engine.
+/// Why production Spanner's JSON type rejects `s` (nlohmann's message, or a number such as `1e400`
+/// it can't hold), with the SQL engine.
 fn json_parse_error(s: &str) -> Option<String> {
     #[cfg(feature = "googlesql")]
     {
-        spanbolt_sql::json_parse_error(s)
+        spanbolt_sql::json_strict_parse_error(s)
     }
     #[cfg(not(feature = "googlesql"))]
     {
@@ -507,7 +508,10 @@ pub fn prod_json_number_error(
             if let Some(n) = number {
                 return Some(spanbolt_storage::Error::new(
                     spanbolt_storage::Code::OutOfRange,
-                    format!("Input number: {n} cannot round-trip through string representation"),
+                    format!(
+                        "Error parsing JSON: Input number: {n} cannot round-trip through string \
+                         representation"
+                    ),
                 ));
             }
         }

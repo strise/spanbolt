@@ -687,6 +687,11 @@ impl Engine {
                 )));
             }
         }
+        if !self.opts.emulator_compat
+            && let Some(e) = prod_json_param_error(st)
+        {
+            return Err(e);
+        }
         let mut decl: BTreeMap<String, serde_json::Value> = BTreeMap::new();
         if let Some(p) = st.params {
             for name in p.fields.keys() {
@@ -1861,6 +1866,35 @@ fn param_error(v: &prost_types::Value, ty: &Type, msg: String) -> Error {
         }
         _ => Error::failed_precondition(msg),
     }
+}
+
+/// Cloud Spanner parses every JSON value among the request's parameters, used or not, before the
+/// query, as its JSON type does: a value that doesn't parse, or holds a number the type can't hold
+/// exactly (`69.83048462`), fails. The emulator rounds such numbers, and words the rest as a decode
+/// error when it binds the parameter.
+fn prod_json_param_error(st: &Stmt) -> Option<Error> {
+    fn check(v: &prost_types::Value, ty: &Type) -> Option<String> {
+        match (ty, &v.kind) {
+            (Type::Json, Some(Kind::StringValue(s))) => crate::func_json::strict_parse_error(s),
+            (Type::Array(t), Some(Kind::ListValue(l))) => l.values.iter().find_map(|v| check(v, t)),
+            (Type::Struct(fields), Some(Kind::ListValue(l))) => fields
+                .iter()
+                .zip(&l.values)
+                .find_map(|((_, t), v)| check(v, t)),
+            _ => None,
+        }
+    }
+    let params = st.params?;
+    let mut names: Vec<&String> = params.fields.keys().collect();
+    names.sort();
+    names.into_iter().find_map(|name| {
+        let ty = types::from_spanner(st.param_types.get(name)?).ok()?;
+        let e = check(&params.fields[name], &ty)?;
+        Some(Error::new(
+            Code::OutOfRange,
+            format!("Error parsing JSON: {e}"),
+        ))
+    })
 }
 
 /// The emulator keeps a PG.OID parameter as a uint32, so it wraps modulo 2^32 (`-1` is

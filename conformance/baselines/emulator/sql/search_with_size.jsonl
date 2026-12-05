@@ -1,0 +1,14 @@
+{"name":"sql/search_with_size/hinted","status":"pass"}
+{"name":"sql/search_with_size/search_in_with_query","status":"pass"}
+{"name":"sql/search_with_size/union_read_by_with_query","status":"pass"}
+{"name":"sql/search_with_size/unused_with_query","status":"pass"}
+{"name":"sql/search_with_size/with_queries_chained","status":"pass"}
+{"name":"sql/search_with_size/with_query_in_subqueries","status":"pass"}
+{"name":"sql/search_with_size/with_query_joined","status":"pass"}
+{"name":"sql/search_with_size/with_query_joined_twice","status":"pass"}
+{"name":"sql/search_with_size/with_query_two_tables","status":"pass"}
+{"name":"sql/search_with_size/with_query_union","status":"pass"}
+{"name":"sql/search_with_size/with_query_union3_joined_twice","status":"pass"}
+{"name":"sql/search_with_size/with_query_union_joined_and_in_subquery","status":"pass"}
+{"name":"sql/search_with_size/with_query_union_joined_three_times","status":"pass"}
+{"name":"sql/search_with_size/with_query_union_joined_twice","status":"pass"}

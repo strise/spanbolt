@@ -7,6 +7,8 @@
 {"name":"sql/snippet_cuts/punct_5","status":"pass"}
 {"name":"sql/snippet_cuts/punct_6","status":"pass"}
 {"name":"sql/snippet_cuts/punct_7","status":"pass"}
+{"name":"sql/snippet_cuts/repeat_out_of_order","status":"pass"}
+{"name":"sql/snippet_cuts/repeat_out_of_order2","status":"pass"}
 {"name":"sql/snippet_cuts/repeat_window","status":"pass"}
 {"name":"sql/snippet_cuts/repeat_window2","status":"pass"}
 {"name":"sql/snippet_cuts/repeated","status":"pass"}

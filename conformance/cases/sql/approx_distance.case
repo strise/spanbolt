@@ -1038,14 +1038,22 @@ expect@spanner:
   message: Argument `options` is required for function APPROX_COSINE_DISTANCE.
 
 case two_unclaimed
+skip@emulator: the emulator names either call, at random from run to run (two_unclaimed_same_function runs on both)
 query:
   SELECT APPROX_DOT_PRODUCT(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') AS a, APPROX_EUCLIDEAN_DISTANCE(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') AS b FROM Items
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The use of function APPROX_EUCLIDEAN_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use EUCLIDEAN_DISTANCE in all other cases.
+
+case two_unclaimed_same_function
+query:
+  SELECT APPROX_DOT_PRODUCT(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') AS a, APPROX_DOT_PRODUCT(Vec, [0.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') AS b FROM Items
 expect:
   error: INVALID_ARGUMENT
   message: The use of function APPROX_DOT_PRODUCT is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another constant vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use DOT_PRODUCT in all other cases.
 expect@spanner:
   error: INVALID_ARGUMENT
-  message: The use of function APPROX_EUCLIDEAN_DISTANCE is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use EUCLIDEAN_DISTANCE in all other cases.
+  message: The use of function APPROX_DOT_PRODUCT is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use DOT_PRODUCT in all other cases.
 
 case two_unclaimed_options
 query:

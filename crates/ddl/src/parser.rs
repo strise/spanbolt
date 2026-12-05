@@ -38,6 +38,17 @@ const DATABASE_OPTIONS: &[&str] = &[
     crate::retention::VERSION_RETENTION_PERIOD,
 ];
 
+/// The options `CREATE SEQUENCE` and `ALTER SEQUENCE` take, lowercase.
+const SEQUENCE_OPTIONS: &[&str] = &[
+    "sequence_kind",
+    "skip_range_max",
+    "skip_range_min",
+    "start_with_counter",
+];
+
+/// The optimizer versions `optimizer_version` takes on Cloud Spanner.
+const OPTIMIZER_VERSIONS: std::ops::RangeInclusive<i64> = 1..=9;
+
 /// The options the official emulator knows (`conformance/cases/ddl/database_options.case`).
 const EMULATOR_DATABASE_OPTIONS: &[&str] = &[
     "default_leader",
@@ -684,7 +695,9 @@ impl<'a> Parser<'a> {
             let if_not_exists = self.if_not_exists();
             let name = self.path()?;
             let options = if self.is_kw("OPTIONS") {
-                self.options()?
+                let options = self.options()?;
+                self.check_sequence_options(&options)?;
+                options
             } else {
                 Vec::new()
             };
@@ -1084,6 +1097,28 @@ impl<'a> Parser<'a> {
             return Ok(options);
         }
         // A syntax error later in the statement comes first.
+        self.expect_eof()?;
+        Err(self.statement_errors(&errors))
+    }
+
+    /// A sequence's options: known names, and a sequence kind Spanner has. One error per bad
+    /// option, in order.
+    fn check_sequence_options(&self, options: &[(String, String)]) -> R<()> {
+        let mut errors = Vec::new();
+        for (k, v) in options {
+            let lower = k.to_ascii_lowercase();
+            if !SEQUENCE_OPTIONS.contains(&lower.as_str()) {
+                errors.push(format!("Option: {k} is unknown."));
+            } else if lower == "sequence_kind" && v != "NULL" {
+                let kind = unquote_option(v);
+                if kind != "bit_reversed_positive" {
+                    errors.push(format!("Unsupported sequence kind: {kind}"));
+                }
+            }
+        }
+        if errors.is_empty() {
+            return Ok(());
+        }
         self.expect_eof()?;
         Err(self.statement_errors(&errors))
     }
@@ -1658,6 +1693,20 @@ impl<'a> Parser<'a> {
                         "Unexpected value for option: {k}. Supported option values are {supported} and NULL."
                     )));
                 }
+                // Cloud Spanner refuses these with no message.
+                let empty = match lower.as_str() {
+                    "optimizer_version" => v
+                        .parse::<i64>()
+                        .is_ok_and(|n| !OPTIMIZER_VERSIONS.contains(&n)),
+                    "optimizer_statistics_package" => quoted && unquote_option(v).is_empty(),
+                    _ => false,
+                };
+                if empty && !self.emulator {
+                    return Err(DdlError::Syntax(String::new()));
+                }
+                if self.emulator && lower == "default_time_zone" && quoted && v.len() == 2 {
+                    return Err(syntax(format!("Invalid string literal: {v}")));
+                }
                 if v == "NULL" && k.eq_ignore_ascii_case("default_leader") {
                     return Err(DdlError::Syntax(format!(
                         "Error parsing Spanner DDL statement: {} : Option: {k} is null.",
@@ -1689,6 +1738,7 @@ impl<'a> Parser<'a> {
             let name = self.path()?;
             self.expect_kw("SET")?;
             let options = self.options()?;
+            self.check_sequence_options(&options)?;
             return Ok(Statement::AlterSequence {
                 name,
                 options,

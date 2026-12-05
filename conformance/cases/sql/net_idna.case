@@ -159,3 +159,21 @@ expect:
   ["東京.jp","テスト.東京.jp"]
 expect@spanner:
   same
+
+case xn_labels_with_joiners
+query:
+  SELECT NET.PUBLIC_SUFFIX(h) AS s, NET.REG_DOMAIN(h) AS d FROM UNNEST(['xn--1ug.ü.com', 'xn--a-ugn.ü.de', 'ü.xn--b-rgn.de', 'xn--ab-m1t.ü.com', 'xn--4dbc162r.ü.com', 'ü.xn--mgbc799q', 'xn--ab-c-676a.ü.com', 'xn--A-ugn.ü.com', 'xn--1ug.com.ü', 'www.xn--1ug']) AS h WITH OFFSET o ORDER BY o
+expect:
+  columns: s STRING, d STRING
+  ["com","ü.com"]
+  ["de","ü.de"]
+  ["de","xn--b-rgn.de"]
+  ["com","ü.com"]
+  ["com","ü.com"]
+  [null,null]
+  ["com","ü.com"]
+  ["com","ü.com"]
+  [null,null]
+  [null,null]
+expect@spanner:
+  same

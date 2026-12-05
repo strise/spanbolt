@@ -837,7 +837,7 @@ fn relative_substring(body: &[&[u8]], max: i64, min: i64, types: i64) -> Vec<Ite
     short.retain(|g| !long.contains(g));
     let mut out = Vec::new();
     if !short.is_empty() {
-        out.push(Item::Pos(short, &[]));
+        out.push(Item::Pos(short, Vec::new()));
     }
     for (j, v) in values_out.into_iter().enumerate() {
         if j > 0 {

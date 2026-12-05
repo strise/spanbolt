@@ -365,7 +365,7 @@ fn information_schema(cat: &SqlCatalog, it: &InfoTable) -> Result<Vec<Named>> {
             }
         }
         "indexes" if !compat => {
-            let filters = info_schema::managed_index_filters(schema);
+            let filters = info_schema::managed_index_filters(schema, cat.emulator_compat);
             for mut r in from_googlesql(cat, it)? {
                 let get = |r: &Named, col: &str| match r.iter().find(|(n, _)| n == col) {
                     Some((_, Value::String(v))) => v.to_string(),
@@ -954,7 +954,7 @@ fn pg_catalog(cat: &SqlCatalog, view: &str) -> Vec<Named> {
     let mut out = Vec::new();
     match view {
         "pg_indexes" => {
-            let managed = info_schema::managed_index_names(schema);
+            let managed = info_schema::managed_index_names(schema, cat.emulator_compat);
             for t in schema.tables.values().filter(|t| !t.is_queue()) {
                 let (sch, name) = split(&t.name);
                 let row = |index: &str| {
@@ -1041,7 +1041,7 @@ fn pg_catalog(cat: &SqlCatalog, view: &str) -> Vec<Named> {
                     ("rowsecurity", Value::Null),
                 ])
             };
-            let managed = info_schema::managed_index_names(schema);
+            let managed = info_schema::managed_index_names(schema, cat.emulator_compat);
             for t in schema.tables.values().filter(|t| !t.is_queue()) {
                 let (sch, name) = split(&t.name);
                 let indexed = schema

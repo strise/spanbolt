@@ -164,6 +164,8 @@ pub struct Emulator {
     pub emulator_compat: bool,
     /// Byte budget of each database's change stream records (`--change-stream-memory-mb`).
     pub change_log_bytes: usize,
+    /// How often change stream partitions churn (`--change-stream-churn-seconds`); `None`: never.
+    pub change_stream_churn: Option<Duration>,
     /// How often each database runs its row deletion policies (`--row-deletion-interval`), counted
     /// on the commit clock from the database's creation; `None` never runs them on a schedule
     /// (`Control.RunRowDeletionPolicies` still does).
@@ -289,6 +291,7 @@ impl Emulator {
             sql,
             emulator_compat: false,
             change_log_bytes: spanbolt_txn::DEFAULT_CHANGE_LOG_BYTES,
+            change_stream_churn: None,
             row_deletion_interval: Some(DEFAULT_ROW_DELETION_INTERVAL),
         }
     }
@@ -480,7 +483,9 @@ impl Emulator {
     pub fn new_database(&self, schema: Schema) -> Result<Database, Status> {
         let mut state = DbState::new(schema).map_err(to_status)?;
         state.prod_messages = !self.emulator_compat;
-        Ok(Database::new(self.clock.clone(), state).with_change_log_budget(self.change_log_bytes))
+        Ok(Database::new(self.clock.clone(), state)
+            .with_change_log_budget(self.change_log_bytes)
+            .with_change_stream_churn(self.change_stream_churn))
     }
 
     // ---- sessions ----
@@ -776,7 +781,9 @@ impl Emulator {
                 if let Some(changes) = d.changes {
                     db = db.with_change_log(changes);
                 }
-                let db = db.with_change_log_budget(self.change_log_bytes);
+                let db = db
+                    .with_change_log_budget(self.change_log_bytes)
+                    .with_change_stream_churn(self.change_stream_churn);
                 dbs.insert(
                     id,
                     Arc::new(DatabaseEntry {

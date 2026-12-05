@@ -1,0 +1,4 @@
+{"name":"pg/oid_batch_order/index_on_an_older_table","status":"pass"}
+{"name":"pg/oid_batch_order/mixed","status":"pass"}
+{"name":"pg/oid_batch_order/objects_wait_for_the_next_stream","status":"pass"}
+{"name":"pg/oid_batch_order/streams_and_tables_in_statement_order","status":"pass"}

@@ -131,6 +131,14 @@ suite and the conformance cases exercise.
   for a word inside such a run finds nothing. No permissively licensed segmenter we tried (ICU,
   Sudachi, jieba, TinySegmenter) matched Cloud Spanner's words; 8 cases fail in production mode
   (#360).
+- `TOKENIZE_FULLTEXT(..., content_type => 'text/html')` reads the markup as Cloud Spanner does,
+  but three things can differ, in production mode only. `--emulator-compat` tokenizes HTML as
+  plain text, as emulator 1.5.59 does. The three, all tracked in #383:
+  - `font_size` is a fitted approximation of Cloud Spanner's size relative to the document. It
+    matches 544 of 581 recorded probes.
+  - A `SCORE` that depends on `font_size` can differ, since it weights each hit by its size.
+  - `SNIPPET` source offsets after some entities (`&eacute;`) can differ, and so can highlights
+    across a tag that joins the snippet text (`fox<span>brown</span>`).
 - Real Spanner takes locks where spanbolt aborts and lets the client retry. Both are outcomes the
   client libraries already handle, but the timing differs.
 - Tested on macOS (arm64) and in the linux/arm64 image. CI smoke-tests the linux/amd64 image; the

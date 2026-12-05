@@ -766,6 +766,8 @@ impl Engine {
         let sequences = check_sequences.then_some(&*cat.schema);
         let stmt = crate::analyze::statement(cat, sql, params_json, sequences)?;
         let mut planner = Planner::new(cat, self.opts);
+        planner.queue_in_dml = self.opts.emulator_compat
+            && !matches!(stmt.node, Some(StmtNode::ResolvedQueryStmtNode(_)));
         match stmt.node {
             Some(StmtNode::ResolvedQueryStmtNode(q)) => {
                 let hints = q
@@ -858,6 +860,7 @@ impl Engine {
                     });
                 }
                 check_no_struct_columns(&fields)?;
+                planner.queue_allowed = crate::queue::shape_ok(cat, scan);
                 let p = planner.scan(scan, &Scope::TOP)?;
                 planner.finish_search()?;
                 let needs_optimizer_version = planner.optimizer_version_needed();
@@ -876,11 +879,19 @@ impl Engine {
                     check_no_nested_struct_columns(&fields)?;
                 }
                 let positions = positions(&p.layout, &ids)?;
-                Ok(Prepared {
-                    body: Body::Query {
+                let body = match planner.queue.take() {
+                    Some(call) => Body::Queue {
+                        op: p.op,
+                        positions,
+                        call,
+                    },
+                    None => Body::Query {
                         op: p.op,
                         positions,
                     },
+                };
+                Ok(Prepared {
+                    body,
                     params: planner.param_types,
                     fields,
                     search: SearchUse {
@@ -1080,6 +1091,16 @@ impl Engine {
                     let call = self.change_stream_call(db, &cat, &p, &params, req, false, unary);
                     return crate::change_stream::run(read, &call, sink);
                 }
+                if let Body::Queue {
+                    op,
+                    positions,
+                    call,
+                } = &p.body
+                {
+                    let params = self.bind_values(&p, &st, plan)?;
+                    let q = self.queue_call(db, &cat, &state, &p, &params, req, false, unary);
+                    return crate::queue::run(&q, call, op, positions, sink);
+                }
                 if let Body::Dml(_) = p.body {
                     use pb::transaction_selector::Selector;
                     // Without a selector the emulator treats the request as a read-only
@@ -1124,6 +1145,16 @@ impl Engine {
                     let call = self.change_stream_call(db, &cat, &p, &params, req, true, unary);
                     return crate::change_stream::run(read, &call, sink);
                 }
+                if let Body::Queue {
+                    op,
+                    positions,
+                    call,
+                } = &p.body
+                {
+                    let params = self.bind_values(&p, &st, plan)?;
+                    let q = self.queue_call(db, &cat, &state, &p, &params, req, true, unary);
+                    return crate::queue::run(&q, call, op, positions, sink);
+                }
                 if matches!(p.body, Body::Dml(_)) {
                     rw.check_active()?;
                 }
@@ -1146,19 +1177,20 @@ impl Engine {
                             Some(pb::result_set_stats::RowCount::RowCountExact(0)),
                         )))
                     }
-                    Body::Query { .. } | Body::ChangeStream(_) => self.run_query(
-                        db,
-                        &cat,
-                        &state,
-                        &p,
-                        &params,
-                        Some(rw),
-                        db.clock().statement_ts(),
-                        database_id(&req.session),
-                        mode,
-                        (start, &req.sql),
-                        sink,
-                    ),
+                    Body::Query { .. } | Body::ChangeStream(_) | Body::Queue { .. } => self
+                        .run_query(
+                            db,
+                            &cat,
+                            &state,
+                            &p,
+                            &params,
+                            Some(rw),
+                            db.clock().statement_ts(),
+                            database_id(&req.session),
+                            mode,
+                            (start, &req.sql),
+                            sink,
+                        ),
                     Body::Dml(d) => {
                         let prof = profile.then(crate::query_plan::Profile::default);
                         let rs = crate::dml::execute(
@@ -1192,6 +1224,16 @@ impl Engine {
                         let params = self.bind_values(&p, &st, plan)?;
                         let call = self.change_stream_call(db, &cat, &p, &params, req, true, unary);
                         return crate::change_stream::run(read, &call, sink);
+                    }
+                    if let Body::Queue {
+                        op,
+                        positions,
+                        call,
+                    } = &p.body
+                    {
+                        let params = self.bind_values(&p, &st, plan)?;
+                        let q = self.queue_call(db, &cat, &state, &p, &params, req, true, unary);
+                        return crate::queue::run(&q, call, op, positions, sink);
                     }
                     let Body::Dml(d) = &p.body else {
                         return Err(Error::invalid_argument(
@@ -1270,6 +1312,35 @@ impl Engine {
             plan: req.query_mode == pb::execute_sql_request::QueryMode::Plan as i32,
             compat,
             fields: &p.fields,
+        }
+    }
+
+    /// What a queue function call runs against; `read_write`: in a read-write or partitioned
+    /// DML transaction.
+    #[allow(clippy::too_many_arguments)]
+    fn queue_call<'a>(
+        &self,
+        db: &'a Database,
+        cat: &'a SqlCatalog,
+        state: &'a Arc<DbState>,
+        p: &'a Prepared,
+        params: &'a [Value],
+        req: &'a pb::ExecuteSqlRequest,
+        read_write: bool,
+        unary: bool,
+    ) -> crate::queue::Call<'a> {
+        let compat = self.opts.emulator_compat;
+        crate::queue::Call {
+            db,
+            cat,
+            state,
+            params,
+            txn: crate::change_stream::TxnUse::of(req.transaction.as_ref(), read_write, compat),
+            unary,
+            plan: req.query_mode == pb::execute_sql_request::QueryMode::Plan as i32,
+            compat,
+            fields: &p.fields,
+            database: database_id(&req.session),
         }
     }
 
@@ -1441,6 +1512,12 @@ impl Engine {
                 };
                 d.explain(&mut b, NodeStats { rows, ..root_stats })
             }
+            Body::Queue { op, .. } => {
+                let n = b.node("Serialize Result", None, &[]);
+                b.set_stats(n, root_stats);
+                b.child(n, op.as_ref(), "");
+                n
+            }
             Body::ChangeStream(read) => b.node(
                 "Change Stream Read",
                 None,
@@ -1520,9 +1597,9 @@ impl Engine {
                         false,
                         None,
                     ),
-                    Body::Query { .. } | Body::ChangeStream(_) => Err(Error::invalid_argument(
-                        "ExecuteBatchDml only supports DML statements.",
-                    )),
+                    Body::Query { .. } | Body::ChangeStream(_) | Body::Queue { .. } => Err(
+                        Error::invalid_argument("ExecuteBatchDml only supports DML statements."),
+                    ),
                 }
             };
             match run() {
@@ -1568,6 +1645,10 @@ impl Engine {
             Body::Query { op, .. } => Ok(crate::plan::explain(op.as_ref(), &p.subplans)),
             Body::Dml(_) => Ok("DML".into()),
             Body::ChangeStream(read) => Ok(format!("ChangeStream({})", read.stream)),
+            Body::Queue { op, call, .. } => Ok(format!(
+                "{call:?}\n{}",
+                crate::plan::explain(op.as_ref(), &p.subplans)
+            )),
         }
     }
 

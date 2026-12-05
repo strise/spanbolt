@@ -1,0 +1,157 @@
+# Receiving from a queue on a PostgreSQL database: spanner.receive_<queue> (#322), and
+# spanner.renewlease_<queue>. Cloud Spanner wants all three receive arguments (max_batch_size,
+# priority, max_duration); the emulator gives each a NULL default. The rest follows
+# ddl/queues_receive.case.
+dialect: postgresql
+schema:
+  CREATE QUEUE q (id bigint, payload bytea NOT NULL, PRIMARY KEY (id))
+
+case receive
+send q:
+  [[2], "Yg=="]
+  [[1], "YQ=="]
+query stream:
+  SELECT id, payload, deliver_time, spanner_lease_expiration_timestamp, spanner_last_batch_message FROM spanner.receive_q(max_batch_size=>NULL, priority=>NULL, max_duration=>'1s')
+expect:
+  columns: id INT64, payload BYTES, deliver_time TIMESTAMP, spanner_lease_expiration_timestamp TIMESTAMP, spanner_last_batch_message BOOL
+  ["1","YQ==","<now>","<now>",false]
+  ["2","Yg==","<now>","<now>",true]
+expect@spanner:
+  same
+query stream:
+  SELECT id FROM spanner.receive_q(NULL, NULL, '1s')
+expect:
+  columns: id INT64
+  ["1"]
+  ["2"]
+expect@spanner:
+  columns: id INT64
+
+case batch_size
+send q:
+  [[1], "YQ=="]
+  [[2], "Yg=="]
+  [[3], "Yw=="]
+query stream:
+  SELECT id, spanner_last_batch_message FROM spanner.receive_q(2, NULL, '1s')
+expect:
+  columns: id INT64, spanner_last_batch_message BOOL
+  ["1",false]
+  ["2",true]
+  ["3",true]
+expect@spanner:
+  same
+
+case arguments
+query stream:
+  SELECT id FROM spanner.receive_q(max_duration=>'1s')
+expect:
+  columns: id INT64
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: [ERROR] function spanner.receive_q(max_duration => unknown) does not exist\nHint: No function matches the given name and argument types. You might need to add explicit type casts.
+query stream:
+  SELECT id FROM spanner.receive_q('1s')
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid input syntax for type bigint: "1s"
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: [ERROR] function spanner.receive_q(unknown) does not exist\nHint: No function matches the given name and argument types. You might need to add explicit type casts.
+query stream:
+  SELECT id FROM spanner.receive_q(1001, NULL, '1s')
+expect:
+  error: INVALID_ARGUMENT
+  message: Max batch size 1001 for Queue Receive TVF is invalid; must be between 1 and 1000.
+expect@spanner:
+  same
+query stream:
+  SELECT id FROM spanner.receive_q(NULL, 5, '1s')
+expect:
+  error: INVALID_ARGUMENT
+  message: Invalid priority for Queue Receive TVF.
+expect@spanner:
+  same
+query stream:
+  SELECT id FROM spanner.receive_q(NULL, 'a', '1s')
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] invalid input syntax for type bigint: "a"
+expect@spanner:
+  same
+query stream:
+  SELECT id FROM spanner.receive_q(NULL, NULL, 'x')
+expect:
+  error: INVALID_ARGUMENT
+  message: Invalid max_duration format.
+expect@spanner:
+  same
+query stream:
+  SELECT id FROM receive_q(NULL, NULL, '1s')
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] function receive_q(unknown, unknown, unknown) does not exist Hint: No function matches the given name and argument types. You might need to add explicit type casts.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: [ERROR] function receive_q(unknown, unknown, unknown) does not exist\nHint: No function matches the given name and argument types. You might need to add explicit type casts.
+query stream:
+  SELECT id FROM spanner.receive_nope(NULL, NULL, '1s')
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] function spanner.receive_nope(unknown, unknown, unknown) does not exist Hint: No function matches the given name and argument types. You might need to add explicit type casts.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: [ERROR] function spanner.receive_nope(unknown, unknown, unknown) does not exist\nHint: No function matches the given name and argument types. You might need to add explicit type casts.
+
+case combined
+query stream:
+  SELECT id FROM spanner.receive_q(NULL, NULL, '1s') WHERE id > 0
+expect:
+  error: INVALID_ARGUMENT
+  message: Queue TVF must not be combined with any other SQL statements. Queue records should be read using `SELECT ... FROM receive_q(<args>)`.
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: Queue function must not be combined with any other SQL statements. Queue records should be read using `SELECT ... FROM "spanner"."receive_q"(<args>)`.
+query stream:
+  SELECT count(*) FROM spanner.receive_q(NULL, NULL, '1s')
+expect:
+  error: INVALID_ARGUMENT
+  message: Queue TVF must not be combined with any other SQL statements. Queue records should be read using `SELECT ... FROM receive_q(<args>)`.
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: Queue function must not be combined with any other SQL statements. Queue records should be read using `SELECT ... FROM "spanner"."receive_q"(<args>)`.
+query stream:
+  SELECT id + 1 FROM spanner.receive_q(NULL, NULL, '1s')
+expect:
+  columns: ?column? INT64
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: Queue function must not be combined with any other SQL statements. Queue records should be read using `SELECT ... FROM "spanner"."receive_q"(<args>)`.
+
+case apis_and_transactions
+query:
+  SELECT id FROM spanner.receive_q(NULL, NULL, '1s')
+expect:
+  columns: id INT64
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Queue receive queries must be executed via ExecuteStreamingSql.
+begin txn=w
+query stream txn=w:
+  SELECT id FROM spanner.receive_q(NULL, NULL, '1s')
+expect:
+  columns: id INT64
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Queue receive queries must be single-use only.
+rollback txn=w
+
+case renew_lease
+query stream:
+  SELECT * FROM spanner.renewlease_q(ARRAY['x'])
+expect:
+  columns: spanner_old_lease_token STRING, spanner_new_lease_token STRING, spanner_lease_expiration_timestamp TIMESTAMP
+  ["x","x-renewed","<now>"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The request has an invalid lease token. Please provide a valid lease token returned by the queue receiver APIs.

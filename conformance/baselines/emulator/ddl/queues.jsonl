@@ -14,7 +14,7 @@
 {"name":"ddl/queues/payload_errors","status":"pass"}
 {"name":"ddl/queues/payload_types","status":"pass"}
 {"name":"ddl/queues/query_and_read","status":"pass"}
-{"name":"ddl/queues/receive","status":"fail","detail":"line 918:\n  status: expected OK, got INVALID_ARGUMENT\n  columns:\n    - Id INT64, Payload BYTES\n    + (none)\n  rows (unordered): expected 1, got 0\n    - [\"1\",\"YQ==\"]\nline 926:\n  message:\n    - Queue TVF must not be combined with any other SQL statements. Queue records should be read using `SELECT ... FROM RECEIVE_Q(<args>)`.\n    + Table-valued function not found: RECEIVE_Q [at 1:45]"}
+{"name":"ddl/queues/receive","status":"pass"}
 {"name":"ddl/queues/send_ack","status":"pass"}
 {"name":"ddl/queues/send_deliver_time","status":"pass"}
 {"name":"ddl/queues/send_errors","status":"pass"}

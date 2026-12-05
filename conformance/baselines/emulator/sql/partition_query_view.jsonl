@@ -1,0 +1,3 @@
+{"name":"sql/partition_query_view/filtered_view","status":"pass"}
+{"name":"sql/partition_query_view/simple_view","status":"pass"}
+{"name":"sql/partition_query_view/view_with_limit","status":"pass"}

@@ -5,8 +5,8 @@
 {"name":"sql/debug_tokenlist_formats/concat_other","status":"pass"}
 {"name":"sql/debug_tokenlist_formats/concat_substring","status":"pass"}
 {"name":"sql/debug_tokenlist_formats/fulltext_empty","status":"pass"}
-{"name":"sql/debug_tokenlist_formats/fulltext_html","status":"unimplemented","detail":"line 449: UNIMPLEMENTED: TOKENIZE_FULLTEXT with content_type 'text/html' is not supported by spanbolt yet."}
-{"name":"sql/debug_tokenlist_formats/fulltext_html_tags","status":"unimplemented","detail":"line 708: UNIMPLEMENTED: TOKENIZE_FULLTEXT with content_type 'text/html' is not supported by spanbolt yet."}
+{"name":"sql/debug_tokenlist_formats/fulltext_html","status":"pass"}
+{"name":"sql/debug_tokenlist_formats/fulltext_html_tags","status":"pass"}
 {"name":"sql/debug_tokenlist_formats/fulltext_remove_diacritics","status":"pass"}
 {"name":"sql/debug_tokenlist_formats/fulltext_symbols","status":"pass"}
 {"name":"sql/debug_tokenlist_formats/json_array_input","status":"pass"}

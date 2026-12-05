@@ -6931,6 +6931,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Invalid input to PARSE_JSON: Input number: 123456789012345678901234567890 cannot round-trip through string representation
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Input number: 123456789012345678901234567890 cannot round-trip through string representation
 
 case json_054
 query:
@@ -6938,6 +6941,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Invalid input to PARSE_JSON: Input number: 1.2345678901234567890123 cannot round-trip through string representation
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Input number: 1.2345678901234567890123 cannot round-trip through string representation
 
 case json_055
 query:
@@ -6952,6 +6958,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Invalid input to PARSE_JSON: Input number: 123456789012345678901234567890 cannot round-trip through string representation
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Input number: 123456789012345678901234567890 cannot round-trip through string representation
 
 case json_057
 query:
@@ -7008,6 +7017,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Invalid input to PARSE_JSON: syntax error while parsing object key - invalid literal; last read: '{b'; expected string literal
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: syntax error while parsing object key - invalid literal; last read: '{b'; expected string literal
 
 case json_065
 query:
@@ -7015,6 +7027,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Invalid input to PARSE_JSON: attempting to parse an empty input; check that your input string or stream contains the expected JSON
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: attempting to parse an empty input; check that your input string or stream contains the expected JSON
 
 case json_066
 query:
@@ -7043,6 +7058,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Invalid input to PARSE_JSON: number overflow parsing '1e400'
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: number overflow parsing '1e400'
 
 case json_070
 query:
@@ -8733,6 +8751,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Invalid input to PARSE_JSON: syntax error while parsing array - unexpected end of input; expected ']'
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: syntax error while parsing array - unexpected end of input; expected ']'
 
 case json_311
 query:
@@ -8740,6 +8761,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Invalid input to PARSE_JSON: syntax error while parsing value - unexpected '}'; expected '[', '{', or a literal
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: syntax error while parsing value - unexpected '}'; expected '[', '{', or a literal
 
 case json_312
 query:
@@ -8747,6 +8771,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Invalid input to PARSE_JSON: syntax error while parsing value - unexpected ']'; expected '[', '{', or a literal
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: syntax error while parsing value - unexpected ']'; expected '[', '{', or a literal
 
 case json_313
 query:
@@ -8754,6 +8781,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Invalid input to PARSE_JSON: syntax error while parsing value - invalid literal; last read: 'tru'
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: syntax error while parsing value - invalid literal; last read: 'tru'
 
 case json_314
 query:
@@ -8761,6 +8791,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Invalid input to PARSE_JSON: syntax error while parsing value - unexpected number literal; expected end of input
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: syntax error while parsing value - unexpected number literal; expected end of input
 
 case json_315
 query:
@@ -8768,6 +8801,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Invalid input to PARSE_JSON: syntax error while parsing value - invalid string: missing closing quote; last read: '"abc'
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: syntax error while parsing value - invalid string: missing closing quote; last read: '"abc'
 
 case json_316
 query:
@@ -8775,6 +8811,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Invalid input to PARSE_JSON: syntax error while parsing object separator - unexpected number literal; expected ':'
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: syntax error while parsing object separator - unexpected number literal; expected ':'
 
 case json_317
 query:
@@ -8782,6 +8821,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Invalid input to PARSE_JSON: syntax error while parsing array - unexpected number literal; expected ']'
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: syntax error while parsing array - unexpected number literal; expected ']'
 
 case json_318
 query:
@@ -8789,6 +8831,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Invalid input to PARSE_JSON: syntax error while parsing value - unexpected number literal; expected end of input
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: syntax error while parsing value - unexpected number literal; expected end of input
 
 case json_319
 query:
@@ -8796,6 +8841,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Invalid input to PARSE_JSON: syntax error while parsing value - invalid literal; last read: 'N'
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: syntax error while parsing value - invalid literal; last read: 'N'
 
 case json_320
 query:
@@ -8803,6 +8851,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Invalid input to PARSE_JSON: syntax error while parsing value - invalid string: forbidden character after backslash; last read: '"\x'
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: syntax error while parsing value - invalid string: forbidden character after backslash; last read: '"\x'
 
 case json_321
 query:
@@ -8810,6 +8861,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Invalid input to PARSE_JSON: syntax error while parsing value - invalid string: control character U+0009 (HT) must be escaped to \u0009 or \t; last read: '"a<U+0009>'
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: syntax error while parsing value - invalid string: control character U+0009 (HT) must be escaped to \u0009 or \t; last read: '"a<U+0009>'
 
 case json_322
 query:

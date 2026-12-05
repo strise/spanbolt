@@ -440,6 +440,13 @@ fn unicode_break(c: char) -> bool {
             | '\u{ff1a}'..='\u{ff20}' | '\u{ff3b}'..='\u{ff40}' | '\u{ff5b}'..='\u{ff65}')
 }
 
+/// Whether `c` is part of a word for the fulltext tokenizer (letters, digits, `_`, and the
+/// non-ASCII characters that don't split or stand alone).
+pub fn fulltext_word_char(c: char) -> bool {
+    (c == '_' || c.is_ascii_alphanumeric() || (!c.is_ascii() && !unicode_break(c)))
+        && !symbol_token(c)
+}
+
 /// Whether `fulltext_tokens` keeps `c` in the run of words and ASCII symbols it is reading, so
 /// that a run of these characters is tokenized on its own (anything else ends the run).
 pub fn fulltext_chunk_char(c: char) -> bool {

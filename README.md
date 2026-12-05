@@ -103,10 +103,6 @@ suite and the conformance cases exercise.
   `REPLACE_FIELDS`.
 - Locality groups are validated and stored (DDL, `INFORMATION_SCHEMA.LOCALITY_GROUP_OPTIONS`) but
   don't change where or how data is stored.
-- Generated names for unnamed CHECK and FOREIGN KEY constraints, and for a PostgreSQL database's
-  managed indexes, end in a hash of the rest of the name. spanbolt uses the emulator's hash in
-  both modes. Cloud Spanner's hash is different and we haven't reproduced it, so errors and
-  `INFORMATION_SCHEMA` that show those names differ from production by that hash (#146, #377).
 - Identity columns count one value at a time, as the emulator does. Cloud Spanner reserves counter
   values in blocks, so after a few inserts PostgreSQL's `spanner.get_table_column_identity_state`
   answers about 3000 there, where spanbolt and the emulator answer the next counter value (4 after
@@ -216,7 +212,9 @@ spanbolt doesn't take the emulator's flags. What each one maps to:
 
 `--emulator-compat` is more than the null-filtered check: it follows the emulator wherever it and
 production disagree and we have recorded both (error messages, full-text search details,
-INFORMATION_SCHEMA views). Use it if your tests assert on the emulator's exact answers.
+INFORMATION_SCHEMA views). Generated names of unnamed CHECK and FOREIGN KEY constraints and of
+managed indexes, for example, end in Cloud Spanner's hash by default and in the emulator's with
+`--emulator-compat`. Use it if your tests assert on the emulator's exact answers.
 
 Two places where it can't match every last digit:
 

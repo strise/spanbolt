@@ -288,7 +288,7 @@ fn batch_walk(schema: &Schema, batch: &[String]) -> Vec<String> {
                     .iter()
                     .flat_map(|fk| {
                         let (referenced, referencing) =
-                            info_schema::fk_managed_index_names(schema, t, fk);
+                            info_schema::fk_managed_index_names(schema, t, fk, false);
                         referenced
                             .map(|n| (n, fk.ref_table.clone()))
                             .into_iter()
@@ -463,7 +463,8 @@ fn fallback_order(schema: &Schema) -> HashMap<String, (u8, usize)> {
             out.insert(k, (0, i));
         }
         for fk in &t.foreign_keys {
-            let (referenced, referencing) = info_schema::fk_managed_index_names(schema, t, fk);
+            let (referenced, referencing) =
+                info_schema::fk_managed_index_names(schema, t, fk, false);
             if let Some(n) = referenced {
                 out.insert(index_key(&n), (2, at(&fk.ref_table)));
             }
@@ -649,7 +650,7 @@ fn table_slots(schema: &Schema, t: &Table, emulator: bool, out: &mut Vec<String>
     let managed: Vec<(Option<String>, Option<String>)> = t
         .foreign_keys
         .iter()
-        .map(|fk| info_schema::fk_managed_index_names(schema, t, fk))
+        .map(|fk| info_schema::fk_managed_index_names(schema, t, fk, emulator))
         .collect();
     out.push(table_key(name));
     if emulator {

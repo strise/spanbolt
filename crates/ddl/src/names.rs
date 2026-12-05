@@ -52,6 +52,26 @@ pub fn make_fingerprint(signature: &str) -> String {
     format!("{:016X}", fingerprint64(text.as_bytes()))
 }
 
+/// Cloud Spanner's fingerprint for a generated name: the emulator's [`make_fingerprint`] with
+/// another seed and Fingerprint2011 in place of Fingerprint64. Recorded on Cloud Spanner and
+/// checked against every production name in the conformance cases (#377).
+pub fn spanner_fingerprint(signature: &str) -> String {
+    let text = format!("DA102D9B3CAD2F4A_{signature}");
+    format!(
+        "{:016X}",
+        crate::fingerprint2011::fingerprint2011(text.as_bytes())
+    )
+}
+
+/// [`make_fingerprint`] (`emulator`) or [`spanner_fingerprint`].
+pub fn fingerprint(signature: &str, emulator: bool) -> String {
+    if emulator {
+        make_fingerprint(signature)
+    } else {
+        spanner_fingerprint(signature)
+    }
+}
+
 /// The emulator's `MakeName`: `base_suffix`, with `base` cut so the whole fits in 128 bytes.
 pub fn make_name(base: &str, suffix: &str) -> String {
     make_name_within(base, suffix, MAX_IDENTIFIER)
@@ -90,17 +110,11 @@ pub fn sequenced_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
     sequenced_name_with(base, &make_fingerprint(base), MAX_IDENTIFIER, taken)
 }
 
-/// Cloud Spanner's name for an unnamed constraint: `base` (from [`spanner_base_name`]) with the
-/// fingerprint of `signature`, the emulator's base for the same constraint, and cut to fit `max`
-/// bytes (a PostgreSQL database cuts names to its 63-byte identifiers). Cloud Spanner's own hash
-/// isn't reproducible, so the emulator's stands in for it.
-pub fn spanner_sequenced_name(
-    base: &str,
-    signature: &str,
-    max: usize,
-    taken: impl Fn(&str) -> bool,
-) -> String {
-    sequenced_name_with(base, &make_fingerprint(signature), max, taken)
+/// Cloud Spanner's name for an unnamed constraint: `base` (from [`spanner_base_name`]) with its
+/// [`spanner_fingerprint`], cut to fit `max` bytes (a PostgreSQL database cuts names to its
+/// 63-byte identifiers; the fingerprint is of the uncut base).
+pub fn spanner_sequenced_name(base: &str, max: usize, taken: impl Fn(&str) -> bool) -> String {
+    sequenced_name_with(base, &spanner_fingerprint(base), max, taken)
 }
 
 /// [`sequenced_name`] with fingerprint `fp`, cut to fit `max` bytes.
@@ -378,11 +392,27 @@ mod tests {
 
     // conformance/cases/pg/generated_names_schemas.case, long_table_names: Cloud Spanner cuts the
     // base from its end, the referenced table first.
+    // Names recorded on Cloud Spanner (conformance/cases/ddl/generated_names.case,
+    // pg/generated_names.case).
+    #[test]
+    fn spanner_fingerprints_match_production() {
+        for (signature, fp) in [
+            ("CK_Others", "F2C1E75C528B8DC9"),
+            ("FK_Others_Parents", "4D5643D1305918EF"),
+            ("FK_Items_Parents", "8C31E00338286717"),
+            ("FK_c_sch1_p", "3AC042A1EBB913DE"),
+            ("IDX_bands_band_name_U", "866E1F4567AA71A0"),
+            ("crew.IDX_roadies_band_id", "8148C81699398C20"),
+        ] {
+            assert_eq!(spanner_fingerprint(signature), fp, "{signature}");
+        }
+    }
+
     #[test]
     fn postgresql_names_fit_63_bytes() {
         let t = "t".repeat(44);
         let base = spanner_base_name("FK", &t, Some("p2"));
-        let name = spanner_sequenced_name(&base, &base, MAX_PG_IDENTIFIER, |_| false);
+        let name = spanner_sequenced_name(&base, MAX_PG_IDENTIFIER, |_| false);
         assert_eq!(name.len(), MAX_PG_IDENTIFIER);
         assert!(
             name.starts_with(&format!("FK_{}_", "t".repeat(41))),

@@ -157,13 +157,12 @@ pub fn snippet_joined_letters(chars: &[char]) -> Vec<bool> {
 /// `joined_letters`, with `spaces` deciding which gaps between single letters are spaces.
 fn joined_letters_across(chars: &[char], spaces: impl Fn(&[char]) -> bool) -> Vec<bool> {
     // A character that splits a word or is a token of its own separates letters like ASCII
-    // punctuation (`x‘y z` is `x, yz`, `x€y z` is `x, €, yz`).
-    let delim = |c: char| {
-        if c.is_ascii() {
-            is_delimiter(c as u8)
-        } else {
-            unicode_break(c) || symbol_token(c)
-        }
+    // punctuation (`x‘y z` is `x, yz`, `x€y z` is `x, €, yz`); `’` is an apostrophe (`x’y z`
+    // stays `x, y, z`, like `x'y z`).
+    let delim = |c: char| match c {
+        '\u{2019}' => is_delimiter(b'\''),
+        c if c.is_ascii() => is_delimiter(c as u8),
+        c => unicode_break(c) || symbol_token(c),
     };
     let mut toks: Vec<(usize, usize)> = Vec::new();
     let mut start = None;
@@ -229,7 +228,7 @@ fn joined_letters_across(chars: &[char], spaces: impl Fn(&[char]) -> bool) -> Ve
         i = j + 1;
     }
     // A letter next to `'`, `_`, `&` or `+` is part of a word (`xy's z`, `xy_z q`, `y+`).
-    let inner = |c: Option<&char>| matches!(c, Some('\'' | '_' | '&' | '+'));
+    let inner = |c: Option<&char>| matches!(c, Some('\'' | '\u{2019}' | '_' | '&' | '+'));
     let in_word = |i: usize| {
         inner(toks[i].0.checked_sub(1).and_then(|k| chars.get(k))) || inner(chars.get(toks[i].1))
     };

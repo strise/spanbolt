@@ -25,9 +25,9 @@
 {"name":"sql/debug_tokenlist_formats/ngrams_arrays_short_first","status":"pass"}
 {"name":"sql/debug_tokenlist_formats/ngrams_remove_diacritics","status":"pass"}
 {"name":"sql/debug_tokenlist_formats/ngrams_repeat","status":"pass"}
-{"name":"sql/debug_tokenlist_formats/number_array","status":"unimplemented","detail":"line 250: UNIMPLEMENTED: DEBUG_TOKENLIST over TOKENIZE_NUMBER lists of DOUBLE values, prefix trees or arrays is not supported by spanbolt yet."}
+{"name":"sql/debug_tokenlist_formats/number_array","status":"pass"}
 {"name":"sql/debug_tokenlist_formats/number_array_equality","status":"pass"}
-{"name":"sql/debug_tokenlist_formats/number_array_null","status":"unimplemented","detail":"line 261: UNIMPLEMENTED: DEBUG_TOKENLIST over TOKENIZE_NUMBER lists of DOUBLE values, prefix trees or arrays is not supported by spanbolt yet."}
+{"name":"sql/debug_tokenlist_formats/number_array_null","status":"pass"}
 {"name":"sql/debug_tokenlist_formats/number_base_options","status":"pass"}
 {"name":"sql/debug_tokenlist_formats/number_bucket_count","status":"pass"}
 {"name":"sql/debug_tokenlist_formats/number_equality","status":"pass"}

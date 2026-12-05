@@ -25,7 +25,7 @@ cargo run --release -p spanbolt-conformance -- check --target 127.0.0.1:19220 \
 # check only
 #   --unimplemented fail    count UNIMPLEMENTED as a failure (default: skip; always reported separately)
 #   -v                      print every diff and every UNIMPLEMENTED case, not just the first 40 failures
-#   --baseline <dir>        compare with a baseline (below); the exit status then reports regressions only
+#   --baseline <dir>        compare with a baseline (below); the exit status then reports regressions and cases the baseline lacks
 #   --update-baseline       write the run's statuses into --baseline after comparing
 ```
 
@@ -87,8 +87,10 @@ one file per case file: the cases of `conformance/cases/sql/json.case` are in
 
 `check --baseline <dir>` fails when a case that passes in the baseline no longer passes, or one
 that is UNIMPLEMENTED there now fails, errors, is skipped or is gone: spanbolt may only implement it
-(pass) or keep refusing it. Newly passing and new cases are reported, not judged. With `--filter` or
-`--tag` only the selected cases are compared. Totals per tag are computed from the run and printed
+(pass) or keep refusing it. Newly passing cases are reported, not judged. A case the baseline
+doesn't list fails the run (`MISSING FROM BASELINE`), unless `--update-baseline` is writing it:
+add cases together with a baseline refresh, so that one failing from the start can't land
+unnoticed. With `--filter` or `--tag` only the selected cases are compared. Totals per tag are computed from the run and printed
 (and written by `--json`); nothing derived is committed.
 
 `--update-baseline` writes the run back: it rewrites the files of the case files it ran, keeps the
@@ -175,7 +177,7 @@ Steps take `key=value` options in the header. `txn=NAME` runs the step in a tran
 | `send QUEUE [deliver_time=RFC3339\|now±D] [txn=] [save=TS]:` | one `[[key parts], payload]` per line | Queue `Send` mutations (payload as JSON, BYTES in base64). `now+2s` is the harness clock when the step runs, plus 2 s. |
 | `ack QUEUE [ignore_not_found] [txn=] [save=TS]:` | one key per line | Queue `Ack` mutations. |
 | `read TABLE cols=A,B [index=I] [limit=N] [stream] [txn=] [bound=]:` | key set lines | Read API. Rows always compared in order. `stream` sends `StreamingRead` instead of `Read`. |
-| `change_stream [token=P] [any_record_order]:` | SQL reading a change stream | Runs the SQL (`ExecuteStreamingSql`, single-use strong) with the parameter `P` (default `t`; `p3` for PostgreSQL's `$3`) NULL, then once per child partition token it returns, following children up to 64 partitions. Expects `columns: change_records` and one row per record, by shape: the initial query's child partitions records (`["child_partitions", record_sequence, children, [parents per child]]`), then every data change record by commit (`["data", "tN", "xN", record_sequence, is_last, table, mod_type, value_capture_type, records, partitions, tag, is_system, column_types, mods]`, commits and transactions numbered in order). Heartbeats and the child partitions records partitions end with are left out: the emulator splits partitions on a timer. `any_record_order` compares a transaction's data change records without regard to order against the emulator's expectations (by table, mod type and keys, with `record_sequence` and `is_last` masked): the emulator orders tables by hash. With `resume`, the child partitions are read at the same time, each cut at its first heartbeat and resumed with the resume token of its last partial result set; the step's `between:` mutations commit (once) while the partition that carried a data change record is cut. |
+| `change_stream [token=P] [any_record_order] [resume\|ends]:` | SQL reading a change stream | Runs the SQL (`ExecuteStreamingSql`, single-use strong) with the parameter `P` (default `t`; `p3` for PostgreSQL's `$3`) NULL, then once per child partition token it returns, following children up to 64 partitions. Expects `columns: change_records` and one row per record, by shape: the initial query's child partitions records (`["child_partitions", record_sequence, children, [parents per child]]`), then every data change record by commit (`["data", "tN", "xN", record_sequence, is_last, table, mod_type, value_capture_type, records, partitions, tag, is_system, column_types, mods]`, commits and transactions numbered in order). Heartbeats and the child partitions records partitions end with are left out: the emulator splits partitions on a timer. `any_record_order` compares a transaction's data change records without regard to order against the emulator's expectations (by table, mod type and keys, with `record_sequence` and `is_last` masked): the emulator orders tables by hash. With `resume`, the child partitions are read at the same time, each cut at its first heartbeat and resumed with the resume token of its last partial result set; the step's `between:` mutations commit (once) while the partition that carried a data change record is cut. With `ends`, only the initial query's partitions are read, and after the other rows come the child partitions records each ended with (a move, split or merge): `["partition_end", children, [parents per child]]`, sorted: the emulator's partition tokens are random, so which partition moves and which splits varies (#331). |
 | `partition_query [txn=] [bound=]:` | SQL | `PartitionQuery` in the read-only transaction `txn=` or one begun inline (`bound=`, strong by default); expects `counts: [1]` when it returns partitions (`[0]` for none), or the error. |
 | `begin [txn=NAME] [ro] [bound=]` | – | `BeginTransaction` (read-write unless `ro`). |
 | `commit [txn=NAME] [save=TS]` | – | Commits buffered mutations. |

@@ -1028,12 +1028,26 @@ impl Schema {
         Ok(())
     }
 
-    /// The emulator's name for an unnamed constraint: `FK_<table>_<referenced table>` (or
-    /// `CK_<table>` for a check) with a fingerprint and the first sequence number whose name is
-    /// free in the schema and in `taken` (names already given out by the same statement).
-    fn generated_name(&self, table: &Table, fk: Option<&ForeignKey>, taken: &[String]) -> String {
+    /// The name for an unnamed constraint: `FK_<table>_<referenced table>` (or `CK_<table>` for a
+    /// check) with a fingerprint and the first sequence number whose name is free in the schema
+    /// and in `taken` (names already given out by the same statement). The emulator's
+    /// (`compat`) puts a table's schema in front (`sch.FK_T_R`); Cloud Spanner's has none, keeps
+    /// the referenced table's schema in the base ([`names::spanner_base_name`]) and fits a
+    /// PostgreSQL database's names in 63 bytes. Both take the emulator's fingerprint.
+    fn generated_name(
+        &self,
+        table: &Table,
+        fk: Option<&ForeignKey>,
+        taken: &[String],
+        compat: bool,
+    ) -> String {
         let free =
             |n: &str| !self.name_taken(n) && !taken.iter().any(|t| t.eq_ignore_ascii_case(n));
+        let max = if self.dialect == Dialect::PostgreSql {
+            names::MAX_PG_IDENTIFIER
+        } else {
+            names::MAX_IDENTIFIER
+        };
         match fk {
             Some(fk) => {
                 let referenced = if fk.ref_table.eq_ignore_ascii_case(&table.name) {
@@ -1042,9 +1056,24 @@ impl Schema {
                     self.resolve_table(&fk.ref_table)
                         .map_or(fk.ref_table.as_str(), |r| r.name.as_str())
                 };
-                names::foreign_key_name(&table.name, referenced, |n| !free(n))
+                if compat {
+                    names::foreign_key_name(&table.name, referenced, |n| !free(n))
+                } else {
+                    names::spanner_sequenced_name(
+                        &names::spanner_base_name("FK", &table.name, Some(referenced)),
+                        &names::make_base_name("FK", &[&table.name, referenced]),
+                        max,
+                        |n| !free(n),
+                    )
+                }
             }
-            None => names::check_name(&table.name, |n| !free(n)),
+            None if compat => names::check_name(&table.name, |n| !free(n)),
+            None => names::spanner_sequenced_name(
+                &names::spanner_base_name("CK", &table.name, None),
+                &names::make_base_name("CK", &[&table.name]),
+                max,
+                |n| !free(n),
+            ),
         }
     }
 
@@ -1244,7 +1273,8 @@ impl Schema {
         let mut names: Vec<String> = Vec::new();
         for i in 0..t.foreign_keys.len() {
             if t.foreign_keys[i].generated_name {
-                t.foreign_keys[i].name = self.generated_name(&t, Some(&t.foreign_keys[i]), &names);
+                t.foreign_keys[i].name =
+                    self.generated_name(&t, Some(&t.foreign_keys[i]), &names, compat);
             }
             let fk = &t.foreign_keys[i];
             if !fk.generated_name {
@@ -1261,7 +1291,7 @@ impl Schema {
         }
         for i in 0..t.checks.len() {
             if t.checks[i].generated_name {
-                t.checks[i].name = self.generated_name(&t, None, &names);
+                t.checks[i].name = self.generated_name(&t, None, &names, compat);
             }
             let c = &t.checks[i];
             check_name_in_default_schema(&c.name)?;
@@ -1997,7 +2027,7 @@ impl Schema {
             AlterTable::AddForeignKey(fk) => {
                 let mut fk = fk.clone();
                 if fk.generated_name {
-                    fk.name = self.generated_name(t, Some(&fk), &[]);
+                    fk.name = self.generated_name(t, Some(&fk), &[], compat);
                 } else if self.name_taken(&fk.name) {
                     return Err(self.dup(&fk.name, compat));
                 } else {
@@ -2009,7 +2039,7 @@ impl Schema {
             AlterTable::AddCheck(c) => {
                 let mut c = c.clone();
                 if c.generated_name {
-                    c.name = self.generated_name(t, None, &[]);
+                    c.name = self.generated_name(t, None, &[], compat);
                 } else if self.name_taken(&c.name) {
                     return Err(self.dup(&c.name, compat));
                 }

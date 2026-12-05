@@ -1,0 +1,34 @@
+# PartitionQuery over a view (#397): Cloud Spanner plans the view's query in place.
+tags: partition
+schema:
+  CREATE TABLE Singers (
+    SingerId INT64 NOT NULL,
+    Name STRING(MAX),
+  ) PRIMARY KEY (SingerId);
+  CREATE VIEW Names SQL SECURITY INVOKER AS SELECT s.SingerId, s.Name FROM Singers s;
+  CREATE VIEW Sorted SQL SECURITY INVOKER AS SELECT s.SingerId FROM Singers s ORDER BY s.SingerId LIMIT 10
+
+case simple_view
+partition_query:
+  SELECT SingerId, Name FROM Names
+expect:
+  counts: [1]
+expect@spanner:
+  same
+
+case filtered_view
+partition_query:
+  SELECT SingerId FROM Names WHERE Name = 'a'
+expect:
+  counts: [1]
+expect@spanner:
+  same
+
+case view_with_limit
+partition_query:
+  SELECT SingerId FROM Sorted
+expect:
+  counts: [1]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Query is not root partitionable since it does not have a DistributedUnion at the root. Please check the conditions for a query to be root-partitionable.

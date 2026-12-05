@@ -1110,17 +1110,29 @@ pub fn tokenize_number(args: &[Value], float_bounds: bool, float_value: bool) ->
 }
 
 /// What DEBUG_TOKENLIST needs to print a TOKENIZE_NUMBER list, after VALUE: `E` and the values
-/// (equality), `L` and base, min, max, granularity and the value (logtree over INT64), each
-/// little-endian i64, or `U` for lists it can't print yet (DOUBLE values, prefixtree, arrays
-/// without equality). None for NULL.
+/// (equality over INT64), `L` (logtree) or `P` (prefixtree) and base, min, max, granularity and
+/// the value (INT64), each little-endian i64; `Q` and the value (equality over a DOUBLE), `F`, the
+/// value and the precision (floatingpoint over a DOUBLE); or `U` for lists it can't print yet
+/// (DOUBLE logtree or prefixtree, DOUBLE bounds, DOUBLE arrays). None for NULL.
 fn number_value(args: &[Value], float: bool) -> Option<Vec<u8>> {
     let v = arg(args, 0)?;
     let equality = str_arg(args, 1).is_some_and(|c| c.eq_ignore_ascii_case("equality"));
-    let logtree = str_arg(args, 2)
-        .is_none_or(|a| a.eq_ignore_ascii_case("auto") || a.eq_ignore_ascii_case("logtree"));
+    let algorithm = str_arg(args, 2).unwrap_or("auto");
+    let is = |a: &str| algorithm.eq_ignore_ascii_case(a);
     let mut out = Vec::with_capacity(42);
     out.push(VALUE);
     match (float, equality, v) {
+        (true, true, Value::Float64(f)) => {
+            out.push(b'Q');
+            out.extend_from_slice(&f.to_le_bytes());
+        }
+        (true, false, Value::Float64(f))
+            if (is("auto") || is("floatingpoint")) && (3..=6).all(|i| arg(args, i).is_none()) =>
+        {
+            out.push(b'F');
+            out.extend_from_slice(&f.to_le_bytes());
+            out.extend_from_slice(&int_arg(args, 7, 15).to_le_bytes());
+        }
         (false, true, Value::Int64(i)) => {
             out.push(b'E');
             out.extend_from_slice(&i.to_le_bytes());
@@ -1133,8 +1145,8 @@ fn number_value(args: &[Value], float: bool) -> Option<Vec<u8>> {
                 }
             }
         }
-        (false, false, Value::Int64(i)) if logtree => {
-            out.push(b'L');
+        (false, false, Value::Int64(i)) if is("auto") || is("logtree") || is("prefixtree") => {
+            out.push(if is("prefixtree") { b'P' } else { b'L' });
             for n in [
                 int_arg(args, 6, 2),
                 int_arg(args, 3, i64::MIN),

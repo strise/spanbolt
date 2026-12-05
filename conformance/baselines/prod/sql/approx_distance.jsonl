@@ -17,7 +17,7 @@
 {"name":"sql/approx_distance/base_table_nulls","status":"pass"}
 {"name":"sql/approx_distance/base_table_order","status":"pass"}
 {"name":"sql/approx_distance/base_table_param_vector","status":"pass"}
-{"name":"sql/approx_distance/base_table_partition_query","status":"fail","detail":"line 1181:\n  status: expected INVALID_ARGUMENT, got OK\n  counts: expected None, got Some([1])"}
+{"name":"sql/approx_distance/base_table_partition_query","status":"pass"}
 {"name":"sql/approx_distance/base_table_pct","status":"pass"}
 {"name":"sql/approx_distance/base_table_row_length_mismatch","status":"pass"}
 {"name":"sql/approx_distance/base_table_scalar_subquery_vector","status":"pass"}

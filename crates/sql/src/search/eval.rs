@@ -798,7 +798,30 @@ fn score_prod(args: &[Value]) -> Result<Value> {
     if term_positions(b, "SCORE", &sq.terms, &mut pos)? {
         return Ok(Value::Float64(0.0));
     }
-    Ok(Value::Float64(sq.score(&pos)))
+    let weights = html_term_weights(b, &sq.terms)?;
+    Ok(Value::Float64(sq.score(&pos, weights.as_deref())))
+}
+
+/// For a `text/html` list, each term's hits weighted by their attributes (`score::hit_weight`);
+/// None for other lists, where each hit counts 1.
+fn html_term_weights(bytes: &[u8], terms: &[Vec<u8>]) -> Result<Option<Vec<f64>>> {
+    let mut out = vec![0.0; terms.len()];
+    let mut attrs = None;
+    for t in tokens::iter(bytes) {
+        let t = t?;
+        if tokens::is_attrs(t) {
+            attrs = t.get(1).copied();
+            continue;
+        }
+        let Some(a) = attrs else { continue };
+        let t = t.strip_prefix(&[tokens::ALT][..]).unwrap_or(t);
+        for (i, term) in terms.iter().enumerate() {
+            if term.as_slice() == t {
+                out[i] += super::score::hit_weight(a);
+            }
+        }
+    }
+    Ok(attrs.is_some().then_some(out))
 }
 
 fn split_sig(t: &[u8]) -> Vec<&[u8]> {
@@ -1272,7 +1295,8 @@ fn snippet_matches(chars: &[char], terms: &[String]) -> Vec<(usize, usize, usize
 
 /// Cloud Spanner's SNIPPET: character offsets, `{"begin","end"}` highlights (1-based, end
 /// exclusive, relative to the snippet), the snippet's `source_begin`/`source_end` in the source,
-/// trailing punctuation dropped, tags stripped for `text/html`, and no snippet for empty text.
+/// trailing punctuation dropped, HTML read for `text/html` (`html::snippet_source`), and no
+/// snippet for empty text.
 fn snippet_prod(args: &[Value], cache: &SnippetCache) -> Result<Value> {
     let html = match str_arg(args, 6) {
         None => false,
@@ -1299,19 +1323,11 @@ fn snippet_prod(args: &[Value], cache: &SnippetCache) -> Result<Value> {
     let width = int(4, 160, "max_snippet_width")? as usize;
     let max_snippets = int(5, 3, "max_snippets")? as usize;
     // The text the snippet is cut from, and each character's index in the source.
-    let mut text = String::with_capacity(target.len());
-    let mut source: Vec<usize> = Vec::with_capacity(target.len());
-    let mut in_tag = false;
-    for (i, c) in target.chars().enumerate() {
-        if html && in_tag {
-            in_tag = c != '>';
-        } else if html && c == '<' {
-            in_tag = true;
-        } else {
-            text.push(c);
-            source.push(i);
-        }
-    }
+    let (text, source) = if html {
+        super::html::snippet_source(target)
+    } else {
+        (target.to_string(), (0..target.chars().count()).collect())
+    };
     // Spanner shows runs of single letters joined, as its tokenizer reads them (`x-y z` is
     // `xy z`), trims the text and collapses each run of whitespace to one space; the source
     // offsets still point into the original value, except that a joined token's letters count
@@ -1366,7 +1382,11 @@ fn snippet_prod(args: &[Value], cache: &SnippetCache) -> Result<Value> {
         // Prod ends the snippet at the source position of the next character, so a joined token
         // at the end of the text ends where its letters, counted from its first, end.
         let source_end = if end > begin {
-            source.get(end).map_or(source[end - 1] + 2, |s| s + 1)
+            // An HTML element's closing punctuation sits at its start tag, before the text.
+            source
+                .get(end)
+                .map_or(source[end - 1] + 2, |s| s + 1)
+                .max(source_begin)
         } else {
             source_begin
         };

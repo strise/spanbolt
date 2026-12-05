@@ -667,15 +667,274 @@ fn entity(s: &str) -> Option<(String, usize)> {
     })
 }
 
+/// Punctuation SNIPPET puts after an element's text when the element ends, strongest first.
+fn snippet_punct(name: &str) -> Option<char> {
+    match name {
+        "p" | "div" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "blockquote" | "ol" | "ul" => {
+            Some('.')
+        }
+        "li" => Some(';'),
+        "td" | "th" => Some(','),
+        _ => None,
+    }
+}
+
+fn punct_rank(c: char) -> u8 {
+    match c {
+        '.' => 4,
+        ':' => 3,
+        ';' => 2,
+        _ => 1,
+    }
+}
+
+/// Tags SNIPPET joins the text around without a space (`fox<span>brown</span>` is `foxbrown`).
+fn snippet_joins(name: &str) -> bool {
+    matches!(
+        name,
+        "span"
+            | "abbr"
+            | "q"
+            | "dfn"
+            | "acronym"
+            | "sup"
+            | "sub"
+            | "code"
+            | "kbd"
+            | "samp"
+            | "var"
+            | "del"
+            | "ins"
+            | "cite"
+            | "a"
+    ) || kind(name, false, false, false) == Kind::Inline
+}
+
+/// The text SNIPPET cuts from an HTML document, and each character's index in the document.
+/// Production leaves out the title, scripts, styles, comments and `img alt`, decodes entities,
+/// and ends paragraphs, headings and lists with `.` (list items with `;`, table cells with `,`, a
+/// list after text starts with `:`). That punctuation sits at the element's start tag: a snippet
+/// that ends with an element's text ends there in the source (`fox<p>brown</p>` ends at 4).
+pub fn snippet_source(html: &str) -> (String, Vec<usize>) {
+    let mut out = String::with_capacity(html.len());
+    let mut src: Vec<usize> = Vec::with_capacity(html.len());
+    let mut stack: Vec<(String, usize)> = Vec::new();
+    let mut punct: Option<(char, usize)> = None;
+    let mut space: Option<usize> = None;
+    // The strongest punctuation, at the first element's start tag (`</li></ul>` is `.` at `<li>`).
+    fn add(p: &mut Option<(char, usize)>, c: char, at: usize) {
+        match p {
+            Some((q, _)) if punct_rank(c) > punct_rank(*q) => *q = c,
+            Some(_) => {}
+            None => *p = Some((c, at)),
+        }
+    }
+    fn flush(
+        out: &mut String,
+        src: &mut Vec<usize>,
+        punct: &mut Option<(char, usize)>,
+        space: &mut Option<usize>,
+        last: bool,
+    ) {
+        let ends_word = out
+            .trim_end()
+            .chars()
+            .next_back()
+            .is_some_and(char::is_alphanumeric);
+        if let Some((c, at)) = punct.take()
+            && ends_word
+        {
+            out.push(c);
+            src.push(at);
+            *space = space.or(Some(at));
+        }
+        if let Some(at) = space.take()
+            && !out.is_empty()
+            && !last
+        {
+            out.push(' ');
+            src.push(at);
+        }
+    }
+    let text = |out: &mut String,
+                src: &mut Vec<usize>,
+                punct: &mut Option<(char, usize)>,
+                space: &mut Option<usize>,
+                t: &str,
+                at: usize,
+                decode: bool| {
+        if t.is_empty() {
+            return;
+        }
+        flush(out, src, punct, space, false);
+        let mut i = 0;
+        while i < t.len() {
+            if decode
+                && t.as_bytes()[i] == b'&'
+                && let Some((d, n)) = entity(&t[i..])
+            {
+                for c in d.chars() {
+                    out.push(if c == SPLIT { ' ' } else { c });
+                    src.push(at + i);
+                }
+                i += n;
+                continue;
+            }
+            let c = t[i..].chars().next().expect("a char");
+            out.push(c);
+            src.push(at + i);
+            i += c.len_utf8();
+        }
+    };
+    let b = html.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        let Some(off) = html[i..].find('<') else {
+            text(
+                &mut out,
+                &mut src,
+                &mut punct,
+                &mut space,
+                &html[i..],
+                i,
+                true,
+            );
+            break;
+        };
+        text(
+            &mut out,
+            &mut src,
+            &mut punct,
+            &mut space,
+            &html[i..i + off],
+            i,
+            true,
+        );
+        i += off;
+        let at = i;
+        let rest = &html[i..];
+        if let Some(comment) = rest.strip_prefix("<!--") {
+            i = comment.find("-->").map_or(b.len(), |e| i + 4 + e + 3);
+            continue;
+        }
+        let next = rest.as_bytes().get(1).copied();
+        if matches!(next, Some(b'!' | b'?')) {
+            i = rest.find('>').map_or(b.len(), |e| i + e + 1);
+            continue;
+        }
+        let end = next == Some(b'/');
+        let name_at = if end { 2 } else { 1 };
+        if !rest
+            .as_bytes()
+            .get(name_at)
+            .is_some_and(u8::is_ascii_alphabetic)
+        {
+            text(&mut out, &mut src, &mut punct, &mut space, "<", i, false);
+            i += 1;
+            continue;
+        }
+        let Some((tag, len)) = scan_tag(&rest[name_at..]) else {
+            if !rest[1..].contains(|c: char| c.is_ascii_whitespace()) {
+                text(&mut out, &mut src, &mut punct, &mut space, rest, i, false);
+            }
+            break;
+        };
+        i += name_at + len;
+        let name = tag.name.as_str();
+        if !snippet_joins(name) {
+            space = space.or(Some(at));
+        }
+        if end {
+            if let Some(k) = stack.iter().rposition(|(n, _)| n == name) {
+                for (n, open) in stack.drain(k..).rev() {
+                    if let Some(c) = snippet_punct(&n) {
+                        add(&mut punct, c, open);
+                    }
+                }
+            }
+            continue;
+        }
+        match name {
+            "script" | "style" => {
+                i = raw_end(html, i, name).1;
+                continue;
+            }
+            // Production leaves every title out of snippets.
+            "title" => {
+                i = raw_end(html, i, name).1;
+                continue;
+            }
+            "textarea" | "xmp" => {
+                let (body_end, after) = raw_end(html, i, name);
+                text(
+                    &mut out,
+                    &mut src,
+                    &mut punct,
+                    &mut space,
+                    &html[i..body_end],
+                    i,
+                    name == "textarea",
+                );
+                i = after;
+                space = space.or(Some(at));
+                continue;
+            }
+            "plaintext" => {
+                text(
+                    &mut out,
+                    &mut src,
+                    &mut punct,
+                    &mut space,
+                    &html[i..],
+                    i,
+                    false,
+                );
+                break;
+            }
+            _ => {}
+        }
+        if let Some(k) = stack.iter().rposition(|(n, _)| closes(name, n)) {
+            for (n, open) in stack.drain(k..).rev() {
+                if let Some(c) = snippet_punct(&n) {
+                    add(&mut punct, c, open);
+                }
+            }
+        }
+        if matches!(name, "ol" | "ul") && !out.trim_end().is_empty() {
+            add(&mut punct, ':', at);
+        }
+        let cell = matches!(name, "td" | "th");
+        if !is_void(name) && (!cell || stack.iter().any(|(n, _)| n == "table")) {
+            stack.push((name.to_string(), at));
+        }
+    }
+    for (n, open) in stack.drain(..).rev() {
+        if snippet_punct(&n).is_some() {
+            add(&mut punct, '.', open);
+        }
+    }
+    // A snippet drops the punctuation that ends the text.
+    if let Some((c, _)) = &mut punct {
+        *c = '.';
+    }
+    space = None;
+    flush(&mut out, &mut src, &mut punct, &mut space, true);
+    // Byte offsets to character indices.
+    let mut char_at = vec![0usize; html.len() + 1];
+    for (k, (bi, _)) in html.char_indices().enumerate() {
+        char_at[bi] = k;
+    }
+    (out, src.into_iter().map(|b| char_at[b]).collect())
+}
+
 /// A run of text in one style, the unit tokens are read from.
 struct Run {
     text: String,
     style: Style,
 }
 
-/// Cloud Spanner's tokens of an HTML document. `fold` normalises each run's text before it is
-/// tokenized (`remove_diacritics`).
-pub fn tokenize(html: &str, fold: &dyn Fn(&str) -> String) -> Vec<HtmlToken> {
+/// Cloud Spanner's tokens of an HTML document.
+pub fn tokenize(html: &str) -> Vec<HtmlToken> {
     let pieces = parse(html);
     // Words keep the style of their first character; runs of words in one style are tokenized
     // together.
@@ -739,7 +998,7 @@ pub fn tokenize(html: &str, fold: &dyn Fn(&str) -> String) -> Vec<HtmlToken> {
                 .map_or(3, |(_, f)| *f);
             // `<` and `>` in text (`a < b`, `&lt;/b&gt;`) split words and are no tokens.
             let text = r.text.replace(['<', '>'], &SPLIT.to_string());
-            for (text, alt) in fulltext_tokens(&fold(&text)) {
+            for (text, alt) in fulltext_tokens(&text) {
                 out.push(HtmlToken {
                     text,
                     alt,
@@ -817,7 +1076,7 @@ mod tests {
     use super::*;
 
     fn show(html: &str) -> String {
-        tokenize(html, &|s| s.to_string())
+        tokenize(html)
             .iter()
             .map(|t| {
                 let mut s = String::new();
@@ -887,12 +1146,7 @@ mod tests {
 
     #[test]
     fn font_sizes_fitted() {
-        let fs = |html: &str| -> Vec<u8> {
-            tokenize(html, &|s| s.to_string())
-                .iter()
-                .map(|t| t.font_size)
-                .collect()
-        };
+        let fs = |html: &str| -> Vec<u8> { tokenize(html).iter().map(|t| t.font_size).collect() };
         assert_eq!(fs("plain words here"), [3, 3, 3]);
         assert_eq!(fs("<b>Hi</b> there"), [3, 2]);
         assert_eq!(fs("<font size=7>a</font> b"), [4, 1]);
@@ -900,6 +1154,42 @@ mod tests {
         assert_eq!(
             fs("<big>a</big> <small>b</small> <font size=5>c</font> <font size=1>d</font> e"),
             [4, 2, 5, 1, 3]
+        );
+    }
+
+    #[test]
+    fn snippet_text() {
+        let text = |h: &str| {
+            snippet_source(h)
+                .0
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        assert_eq!(
+            text("<title>t</title><p>brown</p><p>fox</p>"),
+            "brown. fox."
+        );
+        assert_eq!(
+            text("fox<ol><li>brown</li><li>cat</li></ol>end"),
+            "fox: brown; cat. end"
+        );
+        assert_eq!(
+            text("fox<table><tr><td>brown</td><td>cat</td></tr></table>"),
+            "fox brown, cat."
+        );
+        assert_eq!(
+            text("fox. <p>brown</p> <!-- c --><script>x</script>a &amp; b"),
+            "fox. brown. a & b"
+        );
+        assert_eq!(text("fox<span>brown</span>"), "foxbrown");
+        // The closing `.` of the last paragraph sits at its start tag.
+        assert_eq!(
+            snippet_source("fox<p>brown</p>"),
+            (
+                "fox brown.".to_string(),
+                vec![0, 1, 2, 3, 6, 7, 8, 9, 10, 3]
+            )
         );
     }
 }

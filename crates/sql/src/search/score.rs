@@ -189,8 +189,9 @@ impl ScoreQuery {
         q
     }
 
-    /// The score given each distinct term's (sorted) positions in the document.
-    pub fn score(&self, positions: &[Vec<i64>]) -> f64 {
+    /// The score given each distinct term's (sorted) positions in the document, and for an HTML
+    /// document each term's weighted hits (`hit_weight`), which count in place of the hits.
+    pub fn score(&self, positions: &[Vec<i64>], weights: Option<&[f64]>) -> f64 {
         let n = self.slots.len();
         if n == 0 {
             return 0.0;
@@ -200,7 +201,8 @@ impl ScoreQuery {
         for &t in &self.slots {
             let tf = positions[t].len();
             if tf > 0 {
-                s += 1.0 + a * ((1.0 + C * tf as f64).ln() - D);
+                let tf = weights.map_or(tf as f64, |w| w[t]);
+                s += 1.0 + a * ((1.0 + C * tf).ln() - D);
             }
         }
         for &i in &self.pairs {
@@ -210,6 +212,24 @@ impl ScoreQuery {
             }
         }
         s as f32 as f64
+    }
+}
+
+/// What a hit in an HTML document counts for in SCORE, from its attributes (`tokens::ATTRS`):
+/// recorded on Cloud Spanner (`search_html.case`), a hit in the title counts 57.5, in a link 1,
+/// and elsewhere 1 at font_size 0 or 1, 2 at 2 or 3 and 9.5 from 4 up.
+pub fn hit_weight(attrs: u8) -> f64 {
+    use super::tokens::{ATTR_OUTLINK, ATTR_TITLE};
+    if attrs & ATTR_TITLE != 0 {
+        57.5
+    } else if attrs & ATTR_OUTLINK != 0 {
+        1.0
+    } else {
+        match attrs & 7 {
+            0 | 1 => 1.0,
+            2 | 3 => 2.0,
+            _ => 9.5,
+        }
     }
 }
 
@@ -235,7 +255,7 @@ mod tests {
                     .collect()
             })
             .collect();
-        sq.score(&pos)
+        sq.score(&pos, None)
     }
 
     #[test]
@@ -308,5 +328,18 @@ mod tests {
         assert_eq!(show("as"), "Term([97, 115])");
         assert_eq!(show("the OR of"), show("the OR of"));
         assert!(show("\"alpha of beta\"").starts_with("Phrase"));
+    }
+
+    #[test]
+    fn html_hit_weights() {
+        use crate::search::tokens::{ATTR_OUTLINK, ATTR_TITLE};
+        assert_eq!(hit_weight(3), 2.0);
+        assert_eq!(hit_weight(1), 1.0);
+        assert_eq!(hit_weight(6), 9.5);
+        assert_eq!(hit_weight(3 | ATTR_OUTLINK), 1.0);
+        assert_eq!(hit_weight(2 | ATTR_TITLE), 57.5);
+        // One hit at font_size 3, as recorded (1.6450823545455933).
+        let q = ScoreQuery::new(&Node::Term(b"fox".to_vec()));
+        assert_eq!(q.score(&[vec![1]], Some(&[2.0])), 1.6450823545455933);
     }
 }

@@ -750,14 +750,14 @@ pub fn tokenize_fulltext(args: &[Value], emulator: bool) -> Result<Value> {
                 t.extend(split(lower(s).as_bytes()).map(<[u8]>::to_vec));
             } else {
                 if html {
-                    let fold = |s: &str| -> String {
-                        if remove_diacritics {
-                            super::fold::remove_diacritics(s).into_owned()
-                        } else {
-                            s.to_string()
-                        }
+                    // Production removes diacritics from the markup, before entities are decoded
+                    // (`H&iacute;` keeps its accent).
+                    let s = if remove_diacritics {
+                        super::fold::remove_diacritics(s)
+                    } else {
+                        s.into()
                     };
-                    push_html(&mut t, &super::html::tokenize(s, &fold));
+                    push_html(&mut t, &super::html::tokenize(&s));
                     return Ok(());
                 }
                 let s = if remove_diacritics {

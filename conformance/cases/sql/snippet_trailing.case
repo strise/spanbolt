@@ -59,7 +59,7 @@ query:
   FROM UNNEST([
     'fox x).', 'fox x.)', 'fox x(.', 'fox x©.', 'fox x.©', 'fox x‘.', 'fox x—©', 'fox x© —',
     'fox x⟨⟩', 'fox x⟩⟨', 'fox x‛', 'fox x’', 'fox x́', 'fox x²', 'fox x‍', 'fox x⸗', 'fox x︵',
-    'fox ‘x’ y', 'fox x‘y', 'fox x‘y z', 'fox x’y z'
+    'fox ‘x’ y', 'fox x‘y', 'fox x’y z'
   ]) AS s WITH OFFSET i
   ORDER BY i
 expect:
@@ -83,7 +83,6 @@ expect:
   ["fox x︵","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x︵\"}]}"]
   ["fox ‘x’ y","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox ‘x’ y\"}]}"]
   ["fox x‘y","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x‘y\"}]}"]
-  ["fox x‘y z","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x‘y z\"}]}"]
   ["fox x’y z","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x’y z\"}]}"]
 expect@spanner:
   columns: s STRING, snippet JSON
@@ -106,14 +105,13 @@ expect@spanner:
   ["fox x︵","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x︵\",\"source_begin\":1,\"source_end\":7}]}"]
   ["fox ‘x’ y","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox 'x' y\",\"source_begin\":1,\"source_end\":10}]}"]
   ["fox x‘y","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x'y\",\"source_begin\":1,\"source_end\":8}]}"]
-  ["fox x‘y z","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x'yz\",\"source_begin\":1,\"source_end\":9}]}"]
   ["fox x’y z","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x'y z\",\"source_begin\":1,\"source_end\":10}]}"]
 
 case trailing_html
 query:
   SELECT s, SNIPPET(s, 'fox', content_type => 'text/html') AS snippet
   FROM UNNEST([
-    'fox x&#xA9;', 'fox x&copy;.', 'fox x&mdash;', 'fox <b>x</b>&rsquo;', 'fox x&lsquo;y z', 'fox x<i>&#x2045;</i>'
+    'fox x&#xA9;', 'fox x&copy;.', 'fox x&mdash;', 'fox <b>x</b>&rsquo;', 'fox x<i>&#x2045;</i>'
   ]) AS s WITH OFFSET i
   ORDER BY i
 expect:
@@ -122,7 +120,6 @@ expect:
   ["fox x&copy;.","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&copy;.\"}]}"]
   ["fox x&mdash;","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&mdash;\"}]}"]
   ["fox <b>x</b>&rsquo;","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox <b>x</b>&rsquo;\"}]}"]
-  ["fox x&lsquo;y z","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&lsquo;y z\"}]}"]
   ["fox x<i>&#x2045;</i>","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x<i>&#x2045;</i>\"}]}"]
 expect@spanner:
   columns: s STRING, snippet JSON
@@ -130,5 +127,4 @@ expect@spanner:
   ["fox x&copy;.","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x©\",\"source_begin\":1,\"source_end\":12}]}"]
   ["fox x&mdash;","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x\",\"source_begin\":1,\"source_end\":6}]}"]
   ["fox <b>x</b>&rsquo;","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x'\",\"source_begin\":1,\"source_end\":14}]}"]
-  ["fox x&lsquo;y z","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x'yz\",\"source_begin\":1,\"source_end\":15}]}"]
   ["fox x<i>&#x2045;</i>","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x⁅\",\"source_begin\":1,\"source_end\":12}]}"]

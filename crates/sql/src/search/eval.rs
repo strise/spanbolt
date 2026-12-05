@@ -1537,7 +1537,12 @@ fn snippet_end(target: &str, chars: &[char], source: &[usize], brk: &[bool]) -> 
     let Some((byte, _)) = target.char_indices().nth(source[first]) else {
         return source[last] + 2;
     };
-    let end = byte + chars[first..].iter().map(|c| c.len_utf8()).sum::<usize>();
+    // A curly single quote counts as the `'` the snippet prints (`x&rsquo;` ends a byte after `x`).
+    let len = |c: &char| match c {
+        '\u{2018}' | '\u{2019}' => 1,
+        c => c.len_utf8(),
+    };
+    let end = byte + chars[first..].iter().map(len).sum::<usize>();
     target.char_indices().take_while(|&(b, _)| b < end).count() + 1
 }
 
@@ -1589,8 +1594,8 @@ fn snippet_keeps_last(c: char) -> bool {
 
 /// The characters prod drops from the end of a snippet, as inclusive code point ranges. No
 /// Unicode property gives this set: it is every character Cloud Spanner dropped when probed with
-/// `SNIPPET('fox x<c>', 'fox')` over every punctuation, symbol, mark, number, modifier letter,
-/// format and space character of Unicode 15 (12,800 characters; `sql/search_snippet_trailing`).
+/// `SNIPPET('fox x<c>', 'fox')` over every code point but controls, surrogates and noncharacters
+/// (`sql/snippet_trailing`). None lies outside the BMP or postdates Unicode 4.0.
 /// Mostly opening brackets and quotes, dashes and sentence punctuation, but not all of them
 /// (`⁅`, `︵`, `⸗` are kept, `$`, `/`, `′` dropped), and none added after Unicode 4.0.
 #[rustfmt::skip]

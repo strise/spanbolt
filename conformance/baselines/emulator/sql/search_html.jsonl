@@ -44,4 +44,7 @@
 {"name":"sql/search_html/html_snippet_column","status":"pass"}
 {"name":"sql/search_html/html_snippet_lazy","status":"pass"}
 {"name":"sql/search_html/html_snippet_markup","status":"pass"}
+{"name":"sql/search_html/html_snippet_soft_hyphen","status":"pass"}
+{"name":"sql/search_html/html_snippet_source_end","status":"pass"}
 {"name":"sql/search_html/html_snippet_unmodelled","status":"pass"}
+{"name":"sql/search_html/snippet_soft_hyphen_plain","status":"pass"}

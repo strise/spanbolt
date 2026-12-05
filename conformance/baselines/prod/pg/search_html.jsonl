@@ -1,0 +1,6 @@
+{"name":"pg/search_html/pg_html_score","status":"pass"}
+{"name":"pg/search_html/pg_html_search_fox","status":"pass"}
+{"name":"pg/search_html/pg_html_search_joined","status":"pass"}
+{"name":"pg/search_html/pg_html_search_phrase","status":"pass"}
+{"name":"pg/search_html/pg_html_search_script","status":"pass"}
+{"name":"pg/search_html/pg_html_snippet","status":"pass"}

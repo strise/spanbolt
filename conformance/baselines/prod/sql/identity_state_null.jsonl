@@ -1,0 +1,3 @@
+{"name":"sql/identity_state_null/null_argument","status":"pass"}
+{"name":"sql/identity_state_null/null_parameter","status":"pass"}
+{"name":"sql/identity_state_null/null_string","status":"pass"}

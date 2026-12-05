@@ -22,7 +22,7 @@
 use spanbolt_storage::{Error, Result, Value};
 
 use super::tokens::{
-    self, ALT, BOOL, FULLTEXT, GAP, JSON, NGRAMS, NUMBER, SUBSTRING, TOKEN, VALUE,
+    self, ALT, BOOL, FILLER, FULLTEXT, GAP, JSON, NGRAMS, NUMBER, SUBSTRING, TOKEN, VALUE,
 };
 
 /// Gap between array elements and between TOKENLIST_CONCAT parts.
@@ -59,12 +59,12 @@ pub fn debug_tokenlist(args: &[Value]) -> Result<Value> {
 }
 
 enum Item {
-    Pos(Vec<Vec<u8>>, &'static [&'static str]),
+    Pos(Vec<Vec<u8>>, Vec<String>),
     Gap(u32),
 }
 
 fn pos(t: Vec<u8>) -> Item {
-    Item::Pos(vec![t], &[])
+    Item::Pos(vec![t], Vec::new())
 }
 
 fn print(items: &[Item]) -> String {
@@ -367,14 +367,26 @@ fn values<'a>(body: &'a [&'a [u8]]) -> impl Iterator<Item = &'a [&'a [u8]]> {
     body.split(|t| *t == GAP)
 }
 
+/// A `text/html` list's positions carry their attributes (`tokens::ATTRS`) and may have gaps
+/// (`tokens::FILLER`) between them.
 fn fulltext(body: &[&[u8]]) -> Vec<Item> {
     let mut out = Vec::new();
     for v in values(body) {
-        let mut ps: Vec<Vec<Vec<u8>>> = Vec::new();
+        // Each position: gap before it, attributes, tokens.
+        let mut ps: Vec<(u32, Option<u8>, Vec<Vec<u8>>)> = Vec::new();
+        let (mut gap, mut attrs) = (0u32, None);
         for t in v {
+            if *t == FILLER {
+                gap += 1;
+                continue;
+            }
+            if tokens::is_attrs(t) {
+                attrs = t.get(1).copied();
+                continue;
+            }
             match (t.strip_prefix(&[ALT][..]), ps.last_mut()) {
-                (Some(a), Some(last)) => last.push(a.to_vec()),
-                _ => ps.push(vec![t.to_vec()]),
+                (Some(a), Some(last)) => last.2.push(a.to_vec()),
+                _ => ps.push((std::mem::take(&mut gap), attrs.take(), vec![t.to_vec()])),
             }
         }
         if ps.is_empty() {
@@ -384,13 +396,28 @@ fn fulltext(body: &[&[u8]]) -> Vec<Item> {
             out.push(Item::Gap(VALUE_GAP));
         }
         let n = ps.len();
-        for (j, p) in ps.into_iter().enumerate() {
-            let attrs: &'static [&'static str] = match (j == 0, j == n - 1) {
-                (true, true) => &["boundary", "end_boundary"],
-                (true, false) => &["boundary"],
-                (false, true) => &["end_boundary"],
-                _ => &[],
-            };
+        for (j, (gap, a, p)) in ps.into_iter().enumerate() {
+            if gap > 0 && j > 0 {
+                out.push(Item::Gap(gap));
+            }
+            let mut attrs: Vec<String> = Vec::new();
+            if let Some(a) = a {
+                if a & tokens::ATTR_TITLE != 0 {
+                    attrs.push("title".into());
+                }
+                if a & 7 != 0 {
+                    attrs.push(format!("font_size={}", a & 7));
+                }
+                if a & tokens::ATTR_OUTLINK != 0 {
+                    attrs.push("outlink".into());
+                }
+            }
+            if j == 0 {
+                attrs.push("boundary".into());
+            }
+            if j == n - 1 {
+                attrs.push("end_boundary".into());
+            }
             out.push(Item::Pos(p, attrs));
         }
     }
@@ -454,7 +481,7 @@ fn substring(body: &[&[u8]], max: i64, min: i64) -> Vec<Item> {
     short.retain(|g| !long.contains(g.as_slice()));
     let mut out = Vec::new();
     if !short.is_empty() {
-        out.push(Item::Pos(short, &[]));
+        out.push(Item::Pos(short, Vec::new()));
     }
     for (j, v) in values_out.into_iter().enumerate() {
         if j > 0 {
@@ -488,7 +515,7 @@ fn ngrams(body: &[&[u8]], max: i64) -> Vec<Item> {
     if !short.is_empty() {
         match out.first_mut() {
             Some(Item::Pos(first, _)) => first.extend(short),
-            _ => out.insert(0, Item::Pos(short, &[])),
+            _ => out.insert(0, Item::Pos(short, Vec::new())),
         }
     }
     out

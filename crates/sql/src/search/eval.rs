@@ -243,6 +243,9 @@ fn term_positions(
         if first && t.is_empty() {
             break;
         }
+        if tokens::is_attrs(t) {
+            continue;
+        }
         if is_signature(t) {
             let mut parts = t.split(|&c| c == b'-').filter(|p| !p.is_empty());
             if parts.next() != Some(FULLTEXT.as_bytes()) {
@@ -569,7 +572,13 @@ fn match_node(n: &Node, map: &TokenMap, in_phrase: bool) -> Result<Match> {
 
 fn tokenlist(v: &Value) -> Result<Option<Vec<&[u8]>>> {
     match v {
-        Value::TokenList(b) => Ok(Some(decode(b)?)),
+        // HTML attributes take no position (`tokens::ATTRS`).
+        Value::TokenList(b) => Ok(Some(
+            decode(b)?
+                .into_iter()
+                .filter(|t| !tokens::is_attrs(t))
+                .collect(),
+        )),
         _ => Ok(None),
     }
 }

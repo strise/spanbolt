@@ -27,6 +27,10 @@
 //! - TOKENIZE_FULLTEXT and TOKENIZE_SUBSTRING, and SEARCH, SCORE and SEARCH_SUBSTRING queries,
 //!   normalise text (compatibility forms of letters, full case folding, NFC: `fold`) where the
 //!   emulator only lower-cases it;
+//! - TOKENIZE_FULLTEXT with `content_type => 'text/html'` reads the markup (`html`): tags, gaps
+//!   between blocks, entities, `title` and `outlink` attributes and a relative `font_size` on each
+//!   token (an approximation fitted to recordings), kept in the list for DEBUG_TOKENLIST
+//!   (`tokens::ATTRS`, `tokens::FILLER`); the emulator tokenizes the markup as plain text;
 //! - the tokenizers take `remove_diacritics`, and SEARCH and SCORE over a TOKENIZE_FULLTEXT list
 //!   made with it strip diacritics from the query too (`tokens::removes_diacritics`);
 //! - TOKENIZE_NGRAMS and SEARCH_NGRAMS over it keep case (the emulator lower-cases both), and
@@ -46,6 +50,7 @@
 mod debug;
 mod eval;
 mod fold;
+mod html;
 mod index;
 mod rquery;
 mod score;

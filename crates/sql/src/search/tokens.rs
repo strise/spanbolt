@@ -720,13 +720,18 @@ fn chunk_tokens(mut parts: Vec<Part>, out: &mut Vec<(String, bool)>) {
 /// (`joined_letters`).
 pub fn tokenize_fulltext(args: &[Value], emulator: bool) -> Result<Value> {
     let text = &args[0];
-    // Cloud Spanner reads HTML (tags dropped, a font size on every token, larger in `<b>` and
-    // `<i>`); not followed yet.
-    if !emulator && str_arg(args, 2).is_some_and(|c| c.eq_ignore_ascii_case("text/html")) {
-        return Err(crate::types::unimplemented(
-            "TOKENIZE_FULLTEXT with content_type 'text/html'",
-        ));
-    }
+    let html = match str_arg(args, 2) {
+        _ if emulator => false,
+        Some(c) if c.eq_ignore_ascii_case("text/html") => true,
+        Some(c) if c.eq_ignore_ascii_case("text/plain") => false,
+        Some(c) => {
+            return Err(Error::invalid_argument(format!(
+                "Invalid use of TOKENIZE_FULLTEXT: content_type '{c}' provided, but supported \
+                 values are 'text/html' and 'text/plain'"
+            )));
+        }
+        None => false,
+    };
     // Only Cloud Spanner's TOKENIZE_FULLTEXT takes remove_diacritics (the shim declares it).
     let remove_diacritics = !emulator && matches!(arg(args, 4), Some(Value::Bool(true)));
     let toks = std::cell::RefCell::new(vec![
@@ -744,6 +749,17 @@ pub fn tokenize_fulltext(args: &[Value], emulator: bool) -> Result<Value> {
             if emulator {
                 t.extend(split(lower(s).as_bytes()).map(<[u8]>::to_vec));
             } else {
+                if html {
+                    let fold = |s: &str| -> String {
+                        if remove_diacritics {
+                            super::fold::remove_diacritics(s).into_owned()
+                        } else {
+                            s.to_string()
+                        }
+                    };
+                    push_html(&mut t, &super::html::tokenize(s, &fold));
+                    return Ok(());
+                }
                 let s = if remove_diacritics {
                     super::fold::remove_diacritics(s)
                 } else {
@@ -763,6 +779,46 @@ pub fn tokenize_fulltext(args: &[Value], emulator: bool) -> Result<Value> {
         &mut || toks.borrow_mut().push(GAP.to_vec()),
     )?;
     Ok(encode(&toks.into_inner()))
+}
+
+/// Prefix of the token before each token of a `text/html` TOKENIZE_FULLTEXT list that holds its
+/// attributes: one byte, `font_size | title << 3 | outlink << 4` (`super::html`). It takes no
+/// position: the search functions drop it (`is_attrs`). No text token starts with it: control
+/// characters split tokens.
+pub const ATTRS: u8 = 0x05;
+/// One position of a gap inside a `text/html` value (between `<p>`s); it matches no query term.
+pub const FILLER: &[u8] = b"\x06";
+
+pub const ATTR_TITLE: u8 = 1 << 3;
+pub const ATTR_OUTLINK: u8 = 1 << 4;
+
+pub fn is_attrs(t: &[u8]) -> bool {
+    t.first() == Some(&ATTRS)
+}
+
+/// Appends an HTML document's tokens: each primary token after its attributes, gaps as fillers.
+fn push_html(out: &mut Vec<Vec<u8>>, toks: &[super::html::HtmlToken]) {
+    for t in toks {
+        for _ in 0..t.gap {
+            out.push(FILLER.to_vec());
+        }
+        if !t.alt {
+            let mut a = t.font_size & 7;
+            if t.title {
+                a |= ATTR_TITLE;
+            }
+            if t.outlink {
+                a |= ATTR_OUTLINK;
+            }
+            out.push(vec![ATTRS, a]);
+        }
+        let mut b = Vec::with_capacity(t.text.len() + 1);
+        if t.alt {
+            b.push(ALT);
+        }
+        b.extend_from_slice(t.text.as_bytes());
+        out.push(b);
+    }
 }
 
 const MAX_NGRAM: i64 = 12;
@@ -1491,8 +1547,17 @@ mod tests {
             )
             .contains(&"He".to_string())
         );
-        let e = tokenize_fulltext(&[s("<b>a</b>"), n.clone(), s("text/html")], false).unwrap_err();
-        assert_eq!(e.code, spanbolt_storage::Code::Unimplemented);
-        assert!(tokenize_fulltext(&[s("<b>a</b>"), n, s("text/html")], true).is_ok());
+        let html =
+            |ct: &str, emulator| tokenize_fulltext(&[s("<b>a</b>"), n.clone(), s(ct)], emulator);
+        let Ok(Value::TokenList(b)) = html("TEXT/HTML", false) else {
+            panic!("html")
+        };
+        assert_eq!(decode(&b).unwrap()[1..], [&[ATTRS, 3][..], b"a"]);
+        let Ok(Value::TokenList(b)) = html("text/html", true) else {
+            panic!("emulator")
+        };
+        assert_eq!(decode(&b).unwrap()[1..], [b"b", b"a", b"b"]);
+        let e = html("text/xml", false).unwrap_err();
+        assert_eq!(e.code, spanbolt_storage::Code::InvalidArgument);
     }
 }

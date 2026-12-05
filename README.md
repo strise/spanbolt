@@ -126,6 +126,11 @@ suite and the conformance cases exercise.
   matches `car` and `vehicle`, `vessel` matches `boat`), and `SCORE` weights each word by the
   model, not by the data. So the rows and scores differ, and the `enhance_query` cases fail in
   the production baseline (#160, #359).
+- `TOKENIZE_FULLTEXT` keeps a run of Chinese, Japanese or Korean characters as one token, where
+  Cloud Spanner cuts it into words with Google's own segmenter (`日本語` is `日本, 語`), so a SEARCH
+  for a word inside such a run finds nothing. No permissively licensed segmenter we tried (ICU,
+  Sudachi, jieba, TinySegmenter) matched Cloud Spanner's words; 8 cases fail in production mode
+  (#360).
 - Real Spanner takes locks where spanbolt aborts and lets the client retry. Both are outcomes the
   client libraries already handle, but the timing differs.
 - Tested on macOS (arm64) and in the linux/arm64 image. CI smoke-tests the linux/amd64 image; the

@@ -1,0 +1,1980 @@
+# TOKENIZE_FULLTEXT with content_type => 'text/html' (#378), and SEARCH, SCORE and SNIPPET over
+# HTML. Cloud Spanner reads the markup (tags, gaps between blocks, entities, title and outlink
+# attributes, a relative font_size per token); emulator 1.5.59 tokenizes it as plain text.
+# Probes: #378.
+tags: sql search
+schema:
+  CREATE TABLE Docs (
+    Id INT64 NOT NULL,
+    Html STRING(MAX),
+    Tok TOKENLIST AS (TOKENIZE_FULLTEXT(Html, content_type => "text/html")) HIDDEN,
+  ) PRIMARY KEY (Id);
+  CREATE SEARCH INDEX DocsIdx ON Docs(Tok)
+insert Docs cols=Id,Html:
+  [1, "<html><head><title>Red fox</title><script>var hidden=1;</script></head><body><h1>Quick brown</h1><p>The <b>lazy</b> dog &amp; cat.</p><!-- secret --><a href=\"x\">jumps over</a></body></html>"]
+  [2, "plain red text with fox"]
+  [3, "<p>brown</p><p>fox</p>"]
+  [4, "a<b>bc</b>d e&eacute;f"]
+  [200, "zed"]
+  [201, "<font size=7>zed</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]
+  [202, "<font size=7>zed</font> bbbbb"]
+  [203, "<font size=7>zed</font> bb"]
+  [204, "<font size=6>zed</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]
+  [205, "<font size=1>zed</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]
+  [206, "<font size=1>zed</font> bbbb"]
+  [207, "<font size=2>zed</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]
+  [208, "zed <b>bbb</b>"]
+  [209, "zed <b>bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb</b>"]
+  [210, "<title>zed</title>"]
+  [211, "<title>zed</title>body text here"]
+  [212, "<title>zed</title>bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]
+  [213, "<a href=x>zed</a>"]
+  [214, "<a href=x>zed</a> plain words here"]
+  [215, "zed zed"]
+  [216, "zed and zed and zed"]
+  [217, "<title>zed</title>zed"]
+  [218, "<h1>zed</h1>"]
+  [219, "<h1>zed</h1> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]
+  [220, "<b>zed</b>"]
+  [221, "<i>zed</i> bbbbbbbbbb"]
+  [222, "<b>zed</b> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]
+  [223, "zed <font size=7>bbbbbbbbbbbbbbbbbbbb</font>"]
+  [224, "<font size=7>zed</font> <font size=7>zed</font> bbb"]
+  [225, "<title>a zed</title>"]
+  [226, "<title>zed</title><title>zed</title>"]
+
+case html_search_fox
+query:
+  SELECT Id FROM Docs WHERE SEARCH(Tok, 'fox') ORDER BY Id
+expect:
+  columns: Id INT64
+  ["1"]
+  ["2"]
+  ["3"]
+expect@spanner:
+  same
+
+case html_search_hidden
+query:
+  SELECT Id FROM Docs WHERE SEARCH(Tok, 'hidden') ORDER BY Id
+expect:
+  columns: Id INT64
+  ["1"]
+expect@spanner:
+  columns: Id INT64
+
+case html_search_secret
+query:
+  SELECT Id FROM Docs WHERE SEARCH(Tok, 'secret') ORDER BY Id
+expect:
+  columns: Id INT64
+  ["1"]
+expect@spanner:
+  columns: Id INT64
+
+case html_search_abcd
+query:
+  SELECT Id FROM Docs WHERE SEARCH(Tok, 'abcd') ORDER BY Id
+expect:
+  columns: Id INT64
+expect@spanner:
+  columns: Id INT64
+  ["4"]
+
+case html_search_eef
+query:
+  SELECT Id FROM Docs WHERE SEARCH(Tok, 'eéf') ORDER BY Id
+expect:
+  error: INVALID_ARGUMENT
+  message: Error(s) parsing search query `eéf`, has error(s): -Syntax error on column 4: Expecting 'EOF
+expect@spanner:
+  columns: Id INT64
+  ["4"]
+
+case html_search_b
+query:
+  SELECT Id FROM Docs WHERE SEARCH(Tok, 'b') ORDER BY Id
+expect:
+  columns: Id INT64
+  ["1"]
+  ["4"]
+  ["208"]
+  ["209"]
+  ["220"]
+  ["222"]
+expect@spanner:
+  columns: Id INT64
+
+case html_search_title
+query:
+  SELECT Id FROM Docs WHERE SEARCH(Tok, 'title') ORDER BY Id
+expect:
+  columns: Id INT64
+  ["1"]
+  ["210"]
+  ["211"]
+  ["212"]
+  ["217"]
+  ["225"]
+  ["226"]
+expect@spanner:
+  columns: Id INT64
+
+case html_search_x
+query:
+  SELECT Id FROM Docs WHERE SEARCH(Tok, 'x') ORDER BY Id
+expect:
+  columns: Id INT64
+  ["1"]
+  ["213"]
+  ["214"]
+expect@spanner:
+  columns: Id INT64
+
+case html_search_lazy
+query:
+  SELECT Id FROM Docs WHERE SEARCH(Tok, 'lazy') ORDER BY Id
+expect:
+  columns: Id INT64
+  ["1"]
+expect@spanner:
+  same
+
+case html_search_red
+query:
+  SELECT Id FROM Docs WHERE SEARCH(Tok, 'red') ORDER BY Id
+expect:
+  columns: Id INT64
+  ["1"]
+  ["2"]
+expect@spanner:
+  same
+
+case html_search_quick
+query:
+  SELECT Id FROM Docs WHERE SEARCH(Tok, 'quick') ORDER BY Id
+expect:
+  columns: Id INT64
+  ["1"]
+expect@spanner:
+  same
+
+# Gaps between blocks break phrases; script and comment text is not indexed.
+case html_search_phrase_brown_fox
+query:
+  SELECT Id FROM Docs WHERE SEARCH(Tok, '"brown fox"') ORDER BY Id
+expect:
+  columns: Id INT64
+expect@spanner:
+  same
+
+case html_search_phrase_quick_brown
+query:
+  SELECT Id FROM Docs WHERE SEARCH(Tok, '"quick brown"') ORDER BY Id
+expect:
+  columns: Id INT64
+  ["1"]
+expect@spanner:
+  same
+
+case html_search_phrase_lazy_dog
+query:
+  SELECT Id FROM Docs WHERE SEARCH(Tok, '"lazy dog"') ORDER BY Id
+expect:
+  columns: Id INT64
+expect@spanner:
+  columns: Id INT64
+  ["1"]
+
+case html_search_phrase_red_fox
+query:
+  SELECT Id FROM Docs WHERE SEARCH(Tok, '"red fox"') ORDER BY Id
+expect:
+  columns: Id INT64
+  ["1"]
+expect@spanner:
+  same
+
+case html_search_phrase_dog_cat
+query:
+  SELECT Id FROM Docs WHERE SEARCH(Tok, '"dog cat"') ORDER BY Id
+expect:
+  columns: Id INT64
+expect@spanner:
+  same
+
+case html_search_phrase_cat_jumps
+query:
+  SELECT Id FROM Docs WHERE SEARCH(Tok, '"cat jumps"') ORDER BY Id
+expect:
+  columns: Id INT64
+expect@spanner:
+  same
+
+case html_search_phrase_brown_the
+query:
+  SELECT Id FROM Docs WHERE SEARCH(Tok, '"brown the"') ORDER BY Id
+expect:
+  columns: Id INT64
+expect@spanner:
+  same
+
+# A hit in the title or a heading scores higher.
+case html_score_fox
+query:
+  SELECT Id, SCORE(Tok, 'fox') AS s FROM Docs WHERE SEARCH(Tok, 'fox') ORDER BY Id
+expect:
+  columns: Id INT64, s FLOAT64
+  ["1",1.0]
+  ["2",1.0]
+  ["3",1.0]
+expect@spanner:
+  columns: Id INT64, s FLOAT64
+  ["1",5.613713264465332]
+  ["2",1.6450823545455933]
+  ["3",1.6450823545455933]
+
+case html_score_brown
+query:
+  SELECT Id, SCORE(Tok, 'brown') AS s FROM Docs WHERE SEARCH(Tok, 'brown') ORDER BY Id
+expect:
+  columns: Id INT64, s FLOAT64
+  ["1",1.0]
+  ["3",1.0]
+expect@spanner:
+  columns: Id INT64, s FLOAT64
+  ["1",3.149442434310913]
+  ["3",1.6450823545455933]
+
+# Each hit weighs by its attributes: title 57.5, link 1, font_size 0-1 1, 2-3 2, 4 and up 9.5.
+case html_score_weights
+query:
+  SELECT Id, SCORE(Tok, 'zed') AS s FROM Docs WHERE SEARCH(Tok, 'zed') AND Id != 203 ORDER BY Id
+expect:
+  columns: Id INT64, s FLOAT64
+  ["200",1.0]
+  ["201",1.0]
+  ["202",1.0]
+  ["204",1.0]
+  ["205",1.0]
+  ["206",1.0]
+  ["207",1.0]
+  ["208",1.0]
+  ["209",1.0]
+  ["210",1.0]
+  ["211",1.0]
+  ["212",1.0]
+  ["213",1.0]
+  ["214",1.0]
+  ["215",2.0]
+  ["216",3.0]
+  ["217",2.0]
+  ["218",1.0]
+  ["219",1.0]
+  ["220",1.0]
+  ["221",1.0]
+  ["222",1.0]
+  ["223",1.0]
+  ["224",2.0]
+  ["225",1.0]
+  ["226",2.0]
+expect@spanner:
+  columns: Id INT64, s FLOAT64
+  ["200",1.6450823545455933]
+  ["201",3.149442434310913]
+  ["202",3.149442434310913]
+  ["204",3.149442434310913]
+  ["205",1.2588917016983032]
+  ["206",1.2588917016983032]
+  ["207",1.6450823545455933]
+  ["208",1.6450823545455933]
+  ["209",1.6450823545455933]
+  ["210",5.613713264465332]
+  ["211",5.613713264465332]
+  ["212",5.613713264465332]
+  ["213",1.2588917016983032]
+  ["214",1.2588917016983032]
+  ["215",2.2095134258270264]
+  ["216",2.620919704437256]
+  ["217",5.663897514343262]
+  ["218",1.6450823545455933]
+  ["219",3.149442434310913]
+  ["220",1.6450823545455933]
+  ["221",1.6450823545455933]
+  ["222",3.149442434310913]
+  ["223",1.2588917016983032]
+  ["224",2.2095134258270264]
+  ["225",5.613713264465332]
+  ["226",5.613713264465332]
+
+case html_score_tokens
+query:
+  SELECT Id, DEBUG_TOKENLIST(Tok) AS t FROM Docs WHERE SEARCH(Tok, 'zed') AND Id NOT IN (203, 213, 214, 219) ORDER BY Id
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:12]
+expect@spanner:
+  columns: Id INT64, t STRING
+  ["200","zed(font_size=3, boundary, end_boundary)"]
+  ["201","zed(font_size=6, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["202","zed(font_size=4, boundary), bbbbb(font_size=2, end_boundary)"]
+  ["204","zed(font_size=5, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["205","zed(font_size=1, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["206","zed(font_size=1, boundary), bbbb(font_size=4, end_boundary)"]
+  ["207","zed(font_size=2, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["208","zed(font_size=2, boundary), bbb(font_size=3, end_boundary)"]
+  ["209","zed(font_size=2, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["210","zed(title, font_size=3, boundary, end_boundary)"]
+  ["211","zed(title, font_size=3, boundary), <gap(1)>, body(font_size=3), text(font_size=3), here(font_size=3, end_boundary)"]
+  ["212","zed(title, font_size=3, boundary), <gap(1)>, bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["215","zed(font_size=3, boundary), zed(font_size=3, end_boundary)"]
+  ["216","zed(font_size=3, boundary), and(font_size=3), zed(font_size=3), and(font_size=3), zed(font_size=3, end_boundary)"]
+  ["217","zed(title, font_size=3, boundary), <gap(1)>, zed(font_size=3, end_boundary)"]
+  ["218","zed(font_size=3, boundary, end_boundary)"]
+  ["220","zed(font_size=3, boundary, end_boundary)"]
+  ["221","zed(font_size=3, boundary), bbbbbbbbbb(font_size=2, end_boundary)"]
+  ["222","zed(font_size=4, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["223","zed(font_size=1, boundary), bbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["224","zed(font_size=3, boundary), zed(font_size=3), bbb(font_size=1, end_boundary)"]
+  ["225","a(title, font_size=3, boundary), zed(title, font_size=3, end_boundary)"]
+  ["226","zed(title, font_size=3, boundary, end_boundary)"]
+
+# Rows whose font_size spanbolt's fitted model doesn't reproduce, and the score that follows from it.
+case html_score_unmodelled_font
+query:
+  SELECT Id, SCORE(Tok, 'zed') AS s, DEBUG_TOKENLIST(Tok) AS t FROM Docs WHERE SEARCH(Tok, 'zed') AND Id IN (203, 213, 214, 219) ORDER BY Id
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:36]
+expect@spanner:
+  columns: Id INT64, s FLOAT64, t STRING
+  ["203",1.6450823545455933,"zed(font_size=3, boundary), bb(font_size=1, end_boundary)"]
+  ["213",1.2588917016983032,"zed(font_size=2, outlink, boundary, end_boundary)"]
+  ["214",1.2588917016983032,"zed(font_size=3, outlink, boundary), plain(font_size=3), words(font_size=3), here(font_size=3, end_boundary)"]
+  ["219",3.149442434310913,"zed(font_size=5, boundary), <gap(1)>, bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+
+case html_snippet_column
+query:
+  SELECT Id, SNIPPET(Html, 'fox', content_type => 'text/html') AS s FROM Docs WHERE Id <= 3 ORDER BY Id
+expect:
+  columns: Id INT64, s JSON
+  ["1","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox</title><script>var hidden=1;</script></head><body><h1>Quick brown</h1><p>The <b>lazy</b> dog &amp; cat.</p><!-- secret --><a href=\\\"x\\\">jumps over</a></body\"}]}"]
+  ["2","{\"snippets\":[{\"highlights\":[{\"end_position\":24,\"start_position\":21}],\"snippet\":\"plain red text with fox\"}]}"]
+  ["3","{\"snippets\":[{\"highlights\":[{\"end_position\":19,\"start_position\":16}],\"snippet\":\"<p>brown</p><p>fox</p>\"}]}"]
+expect@spanner:
+  columns: Id INT64, s JSON
+  ["1","{\"snippets\":[{\"highlights\":[],\"snippet\":\"Quick brown. The lazy dog & cat. jumps over\",\"source_begin\":82,\"source_end\":172}]}"]
+  ["2","{\"snippets\":[{\"highlights\":[{\"begin\":21,\"end\":24}],\"snippet\":\"plain red text with fox\",\"source_begin\":1,\"source_end\":24}]}"]
+  ["3","{\"snippets\":[{\"highlights\":[{\"begin\":8,\"end\":11}],\"snippet\":\"brown. fox\",\"source_begin\":4,\"source_end\":13}]}"]
+
+case html_snippet_lazy
+query:
+  SELECT SNIPPET(Html, 'lazy', content_type => 'text/html') AS s FROM Docs WHERE Id = 1
+expect:
+  columns: s JSON
+  ["{\"snippets\":[{\"highlights\":[{\"end_position\":77,\"start_position\":73}],\"snippet\":\"script>var hidden=1;</script></head><body><h1>Quick brown</h1><p>The <b>lazy</b> dog &amp; cat.</p><!-- secret --><a href=\\\"x\\\">jumps over</a></body></html>\"}]}"]
+expect@spanner:
+  columns: s JSON
+  ["{\"snippets\":[{\"highlights\":[{\"begin\":18,\"end\":22}],\"snippet\":\"Quick brown. The lazy dog & cat. jumps over\",\"source_begin\":82,\"source_end\":172}]}"]
+
+# Blocks end with `.`, list items `;`, cells `,`; a list after text starts with `:`. The source offsets of
+# a snippet that ends inside a block point at the block's start tag.
+case html_snippet_markup
+query:
+  SELECT i, SNIPPET(s, 'fox', content_type => 'text/html') AS t
+  FROM UNNEST([
+    "<p>brown</p><p>fox</p>",
+      "<p>fox brown</p>",
+    "fox <b>brown</b> cat",
+    "<div>fox</div><div>brown cat</div>",
+    "fox<br>brown",
+    "fox&amp;brown cat",
+    "<title>fox</title>brown",
+    "fox <script>x</script> brown",
+    "fox. <p>brown</p>",
+    "fox<p>.brown</p>",
+    "<h1>fox</h1>brown",
+    "fox <a href=x>brown</a> cat",
+    "fox&nbsp;brown",
+    "fox &lt;b&gt; brown",
+    "<ul><li>fox</li><li>brown</li></ul>",
+    "fox <!-- c --> brown",
+    "   fox   <i>brown</i>   ",
+    "fox, <p>brown</p>",
+    "fox <span>brown</span>",
+    "<img alt=fox> brown",
+    "fox<p></p><p></p>brown",
+    "<p>fox brown</p>x",
+    "<div>fox brown</div>",
+    "<p>fox</p>",
+    "x<p>fox brown</p>",
+    "<p>fox <b>brown</b></p>",
+    "<div><p>fox</p></div>",
+    "<p>fox</p>brown",
+    "<p>fox</p><p>brown</p><p>cat</p>",
+    "fox<h2>brown</h2>",
+    "fox<td>brown</td>",
+    "fox<table><tr><td>brown</td><td>cat</td></tr></table>",
+    "fox<hr>brown",
+    "fox<blockquote>brown</blockquote>",
+    "fox<dl><dt>brown</dt><dd>cat</dd></dl>",
+    "fox<pre>brown</pre>",
+      "fox<section>brown</section>",
+    "fox<ol><li>brown</li><li>cat</li></ol>end",
+    "fox<li>brown",
+    "fox<li>brown</li>",
+    "<p>a b c fox</p>",
+    "<p>fox</p>   ",
+    "fox<p>brown",
+    "fox<p>brown</p>",
+    "fox&amp;<p>brown</p>",
+    "a&amp;b fox",
+    "&amp;&amp;&amp; fox",
+    "<b>x</b> fox",
+    "fox <b>x</b>",
+    "fox?<p>brown</p>",
+    "fox)<p>brown</p>",
+    "fox:<p>brown</p>",
+    "fox!<div>brown</div>"
+  ]) AS s WITH OFFSET i ORDER BY i
+expect:
+  columns: i INT64, t JSON
+  ["0","{\"snippets\":[{\"highlights\":[{\"end_position\":19,\"start_position\":16}],\"snippet\":\"<p>brown</p><p>fox</p>\"}]}"]
+  ["1","{\"snippets\":[{\"highlights\":[{\"end_position\":7,\"start_position\":4}],\"snippet\":\"<p>fox brown</p>\"}]}"]
+  ["2","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox <b>brown</b> cat\"}]}"]
+  ["3","{\"snippets\":[{\"highlights\":[{\"end_position\":9,\"start_position\":6}],\"snippet\":\"<div>fox</div><div>brown cat</div>\"}]}"]
+  ["4","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox<br>brown\"}]}"]
+  ["5","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox&amp;brown cat\"}]}"]
+  ["6","{\"snippets\":[{\"highlights\":[{\"end_position\":11,\"start_position\":8}],\"snippet\":\"<title>fox</title>brown\"}]}"]
+  ["7","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox <script>x</script> brown\"}]}"]
+  ["8","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox. <p>brown</p>\"}]}"]
+  ["9","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox<p>.brown</p>\"}]}"]
+  ["10","{\"snippets\":[{\"highlights\":[{\"end_position\":8,\"start_position\":5}],\"snippet\":\"<h1>fox</h1>brown\"}]}"]
+  ["11","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox <a href=x>brown</a> cat\"}]}"]
+  ["12","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox&nbsp;brown\"}]}"]
+  ["13","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox &lt;b&gt; brown\"}]}"]
+  ["14","{\"snippets\":[{\"highlights\":[{\"end_position\":12,\"start_position\":9}],\"snippet\":\"<ul><li>fox</li><li>brown</li></ul>\"}]}"]
+  ["15","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox <!-- c --> brown\"}]}"]
+  ["16","{\"snippets\":[{\"highlights\":[{\"end_position\":7,\"start_position\":4}],\"snippet\":\"   fox   <i>brown</i>   \"}]}"]
+  ["17","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox, <p>brown</p>\"}]}"]
+  ["18","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox <span>brown</span>\"}]}"]
+  ["19","{\"snippets\":[{\"highlights\":[{\"end_position\":13,\"start_position\":10}],\"snippet\":\"<img alt=fox> brown\"}]}"]
+  ["20","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox<p></p><p></p>brown\"}]}"]
+  ["21","{\"snippets\":[{\"highlights\":[{\"end_position\":7,\"start_position\":4}],\"snippet\":\"<p>fox brown</p>x\"}]}"]
+  ["22","{\"snippets\":[{\"highlights\":[{\"end_position\":9,\"start_position\":6}],\"snippet\":\"<div>fox brown</div>\"}]}"]
+  ["23","{\"snippets\":[{\"highlights\":[{\"end_position\":7,\"start_position\":4}],\"snippet\":\"<p>fox</p>\"}]}"]
+  ["24","{\"snippets\":[{\"highlights\":[{\"end_position\":8,\"start_position\":5}],\"snippet\":\"x<p>fox brown</p>\"}]}"]
+  ["25","{\"snippets\":[{\"highlights\":[{\"end_position\":7,\"start_position\":4}],\"snippet\":\"<p>fox <b>brown</b></p>\"}]}"]
+  ["26","{\"snippets\":[{\"highlights\":[{\"end_position\":12,\"start_position\":9}],\"snippet\":\"<div><p>fox</p></div>\"}]}"]
+  ["27","{\"snippets\":[{\"highlights\":[{\"end_position\":7,\"start_position\":4}],\"snippet\":\"<p>fox</p>brown\"}]}"]
+  ["28","{\"snippets\":[{\"highlights\":[{\"end_position\":7,\"start_position\":4}],\"snippet\":\"<p>fox</p><p>brown</p><p>cat</p>\"}]}"]
+  ["29","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox<h2>brown</h2>\"}]}"]
+  ["30","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox<td>brown</td>\"}]}"]
+  ["31","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox<table><tr><td>brown</td><td>cat</td></tr></table>\"}]}"]
+  ["32","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox<hr>brown\"}]}"]
+  ["33","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox<blockquote>brown</blockquote>\"}]}"]
+  ["34","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox<dl><dt>brown</dt><dd>cat</dd></dl>\"}]}"]
+  ["35","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox<pre>brown</pre>\"}]}"]
+  ["36","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox<section>brown</section>\"}]}"]
+  ["37","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox<ol><li>brown</li><li>cat</li></ol>end\"}]}"]
+  ["38","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox<li>brown\"}]}"]
+  ["39","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox<li>brown</li>\"}]}"]
+  ["40","{\"snippets\":[{\"highlights\":[{\"end_position\":13,\"start_position\":10}],\"snippet\":\"<p>a b c fox</p>\"}]}"]
+  ["41","{\"snippets\":[{\"highlights\":[{\"end_position\":7,\"start_position\":4}],\"snippet\":\"<p>fox</p>   \"}]}"]
+  ["42","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox<p>brown\"}]}"]
+  ["43","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox<p>brown</p>\"}]}"]
+  ["44","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox&amp;<p>brown</p>\"}]}"]
+  ["45","{\"snippets\":[{\"highlights\":[{\"end_position\":12,\"start_position\":9}],\"snippet\":\"a&amp;b fox\"}]}"]
+  ["46","{\"snippets\":[{\"highlights\":[{\"end_position\":20,\"start_position\":17}],\"snippet\":\"&amp;&amp;&amp; fox\"}]}"]
+  ["47","{\"snippets\":[{\"highlights\":[{\"end_position\":13,\"start_position\":10}],\"snippet\":\"<b>x</b> fox\"}]}"]
+  ["48","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox <b>x</b>\"}]}"]
+  ["49","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox?<p>brown</p>\"}]}"]
+  ["50","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox)<p>brown</p>\"}]}"]
+  ["51","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox:<p>brown</p>\"}]}"]
+  ["52","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox!<div>brown</div>\"}]}"]
+expect@spanner:
+  columns: i INT64, t JSON
+  ["0","{\"snippets\":[{\"highlights\":[{\"begin\":8,\"end\":11}],\"snippet\":\"brown. fox\",\"source_begin\":4,\"source_end\":13}]}"]
+  ["1","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox brown\",\"source_begin\":4,\"source_end\":4}]}"]
+  ["2","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox brown cat\",\"source_begin\":1,\"source_end\":21}]}"]
+  ["3","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox. brown cat\",\"source_begin\":6,\"source_end\":15}]}"]
+  ["4","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox brown\",\"source_begin\":1,\"source_end\":13}]}"]
+  ["5","{\"snippets\":[{\"highlights\":[],\"snippet\":\"fox&brown cat\",\"source_begin\":1,\"source_end\":18}]}"]
+  ["6","{\"snippets\":[{\"highlights\":[],\"snippet\":\"brown\",\"source_begin\":19,\"source_end\":24}]}"]
+  ["7","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox brown\",\"source_begin\":1,\"source_end\":29}]}"]
+  ["8","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox. brown\",\"source_begin\":1,\"source_end\":6}]}"]
+  ["9","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox .brown\",\"source_begin\":1,\"source_end\":4}]}"]
+  ["10","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox. brown\",\"source_begin\":5,\"source_end\":18}]}"]
+  ["11","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox brown cat\",\"source_begin\":1,\"source_end\":28}]}"]
+  ["12","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox brown\",\"source_begin\":1,\"source_end\":15}]}"]
+  ["13","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox <b> brown\",\"source_begin\":1,\"source_end\":20}]}"]
+  ["14","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox; brown\",\"source_begin\":9,\"source_end\":17}]}"]
+  ["15","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox brown\",\"source_begin\":1,\"source_end\":21}]}"]
+  ["16","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox brown\",\"source_begin\":4,\"source_end\":18}]}"]
+  ["17","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox, brown\",\"source_begin\":1,\"source_end\":6}]}"]
+  ["18","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox brown\",\"source_begin\":1,\"source_end\":16}]}"]
+  ["19","{\"snippets\":[{\"highlights\":[],\"snippet\":\"brown\",\"source_begin\":15,\"source_end\":20}]}"]
+  ["20","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox. brown\",\"source_begin\":1,\"source_end\":23}]}"]
+  ["21","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox brown. x\",\"source_begin\":4,\"source_end\":18}]}"]
+  ["22","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox brown\",\"source_begin\":6,\"source_end\":6}]}"]
+  ["23","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox\",\"source_begin\":4,\"source_end\":4}]}"]
+  ["24","{\"snippets\":[{\"highlights\":[{\"begin\":3,\"end\":6}],\"snippet\":\"x fox brown\",\"source_begin\":1,\"source_end\":2}]}"]
+  ["25","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox brown\",\"source_begin\":4,\"source_end\":4}]}"]
+  ["26","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox\",\"source_begin\":9,\"source_end\":9}]}"]
+  ["27","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox. brown\",\"source_begin\":4,\"source_end\":16}]}"]
+  ["28","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox. brown. cat\",\"source_begin\":4,\"source_end\":23}]}"]
+  ["29","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox brown\",\"source_begin\":1,\"source_end\":4}]}"]
+  ["30","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox brown\",\"source_begin\":1,\"source_end\":13}]}"]
+  ["31","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox brown, cat\",\"source_begin\":1,\"source_end\":29}]}"]
+  ["32","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox brown\",\"source_begin\":1,\"source_end\":13}]}"]
+  ["33","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox brown\",\"source_begin\":1,\"source_end\":4}]}"]
+  ["34","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox brown cat\",\"source_begin\":1,\"source_end\":29}]}"]
+  ["35","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox brown\",\"source_begin\":1,\"source_end\":14}]}"]
+  ["36","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox brown\",\"source_begin\":1,\"source_end\":18}]}"]
+  ["37","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox: brown; cat. end\",\"source_begin\":1,\"source_end\":42}]}"]
+  ["38","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox brown\",\"source_begin\":1,\"source_end\":4}]}"]
+  ["39","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox brown\",\"source_begin\":1,\"source_end\":4}]}"]
+  ["40","{\"snippets\":[{\"highlights\":[{\"begin\":5,\"end\":8}],\"snippet\":\"abc fox\",\"source_begin\":4,\"source_end\":4}]}"]
+  ["41","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox\",\"source_begin\":4,\"source_end\":4}]}"]
+  ["42","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox brown\",\"source_begin\":1,\"source_end\":4}]}"]
+  ["43","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox brown\",\"source_begin\":1,\"source_end\":4}]}"]
+  ["44","{\"snippets\":[{\"highlights\":[],\"snippet\":\"fox& brown\",\"source_begin\":1,\"source_end\":9}]}"]
+  ["45","{\"snippets\":[{\"highlights\":[{\"begin\":5,\"end\":8}],\"snippet\":\"a&b fox\",\"source_begin\":1,\"source_end\":12}]}"]
+  ["46","{\"snippets\":[{\"highlights\":[{\"begin\":5,\"end\":8}],\"snippet\":\"&&& fox\",\"source_begin\":1,\"source_end\":20}]}"]
+  ["47","{\"snippets\":[{\"highlights\":[{\"begin\":3,\"end\":6}],\"snippet\":\"x fox\",\"source_begin\":4,\"source_end\":13}]}"]
+  ["48","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x\",\"source_begin\":1,\"source_end\":9}]}"]
+  ["49","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox? brown\",\"source_begin\":1,\"source_end\":5}]}"]
+  ["50","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox) brown\",\"source_begin\":1,\"source_end\":5}]}"]
+  ["51","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox: brown\",\"source_begin\":1,\"source_end\":5}]}"]
+  ["52","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox! brown\",\"source_begin\":1,\"source_end\":5}]}"]
+
+# SNIPPET over HTML where spanbolt differs: source offsets after entities (`&eacute;` moves later
+# offsets by its UTF-8 length, `&copy;` doesn't), and highlights across a tag that joins the snippet text.
+case html_snippet_unmodelled
+query:
+  SELECT i, SNIPPET(s, 'fox', content_type => 'text/html') AS t
+  FROM UNNEST([
+    "a<b>bc</b>d e&eacute;f",
+    "fox<span>brown</span>",
+    "fox é",
+    "fox &eacute;",
+    "fox &eacute;x",
+    "fox éx",
+    "fox <b>x</b> é",
+    "a<b>bc</b>d e&eacute;f fox",
+    "a<b>bc</b>d eéf",
+    "fox d e&eacute;f",
+    "fox ee&eacute;",
+    "fox &eacute;&eacute;",
+    "fox ab&amp;c",
+    "fox &copy;x",
+    "fox x&#233;y"
+  ]) AS s WITH OFFSET i ORDER BY i
+expect:
+  columns: i INT64, t JSON
+  ["0","{\"snippets\":[{\"highlights\":[],\"snippet\":\"a<b>bc</b>d e&eacute;f\"}]}"]
+  ["1","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox<span>brown</span>\"}]}"]
+  ["2","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox é\"}]}"]
+  ["3","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox &eacute;\"}]}"]
+  ["4","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox &eacute;x\"}]}"]
+  ["5","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox éx\"}]}"]
+  ["6","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox <b>x</b> é\"}]}"]
+  ["7","{\"snippets\":[{\"highlights\":[{\"end_position\":27,\"start_position\":24}],\"snippet\":\"a<b>bc</b>d e&eacute;f fox\"}]}"]
+  ["8","{\"snippets\":[{\"highlights\":[],\"snippet\":\"a<b>bc</b>d eéf\"}]}"]
+  ["9","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox d e&eacute;f\"}]}"]
+  ["10","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox ee&eacute;\"}]}"]
+  ["11","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox &eacute;&eacute;\"}]}"]
+  ["12","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox ab&amp;c\"}]}"]
+  ["13","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox &copy;x\"}]}"]
+  ["14","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&#233;y\"}]}"]
+expect@spanner:
+  columns: i INT64, t JSON
+  ["0","{\"snippets\":[{\"highlights\":[],\"snippet\":\"abcd eéf\",\"source_begin\":1,\"source_end\":17}]}"]
+  ["1","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"foxbrown\",\"source_begin\":1,\"source_end\":15}]}"]
+  ["2","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox é\",\"source_begin\":1,\"source_end\":6}]}"]
+  ["3","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox é\",\"source_begin\":1,\"source_end\":7}]}"]
+  ["4","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox éx\",\"source_begin\":1,\"source_end\":8}]}"]
+  ["5","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox éx\",\"source_begin\":1,\"source_end\":7}]}"]
+  ["6","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x é\",\"source_begin\":1,\"source_end\":15}]}"]
+  ["7","{\"snippets\":[{\"highlights\":[{\"begin\":10,\"end\":13}],\"snippet\":\"abcd eéf fox\",\"source_begin\":1,\"source_end\":27}]}"]
+  ["8","{\"snippets\":[{\"highlights\":[],\"snippet\":\"abcd eéf\",\"source_begin\":1,\"source_end\":16}]}"]
+  ["9","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox d eéf\",\"source_begin\":1,\"source_end\":11}]}"]
+  ["10","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox eeé\",\"source_begin\":1,\"source_end\":9}]}"]
+  ["11","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox éé\",\"source_begin\":1,\"source_end\":9}]}"]
+  ["12","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox ab&c\",\"source_begin\":1,\"source_end\":9}]}"]
+  ["13","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox ©x\",\"source_begin\":1,\"source_end\":12}]}"]
+  ["14","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox xéy\",\"source_begin\":1,\"source_end\":9}]}"]
+
+case html_content_types
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_FULLTEXT('<b>Hi</b> th&eacute;re', content_type => 'TEXT/HTML')) AS upper,
+    DEBUG_TOKENLIST(TOKENIZE_FULLTEXT('<b>Hi</b> there', content_type => 'text/plain')) AS plain,
+    DEBUG_TOKENLIST(TOKENIZE_FULLTEXT('<b>Hí</b> th&eacute;re', content_type => 'text/html', remove_diacritics => true)) AS rd,
+    DEBUG_TOKENLIST(TOKENIZE_FULLTEXT(CAST(NULL AS STRING), content_type => 'text/html')) AS null_value,
+    DEBUG_TOKENLIST(TOKENIZE_FULLTEXT('', content_type => 'text/html')) AS empty,
+    DEBUG_TOKENLIST(TOKENIZE_FULLTEXT('<p></p>', content_type => 'text/html')) AS no_text
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  columns: upper STRING, plain STRING, rd STRING, null_value STRING, empty STRING, no_text STRING
+  ["hi(font_size=3, boundary), thére(font_size=2, end_boundary)","b(boundary), hi, </, b, there(end_boundary)","hi(font_size=3, boundary), thére(font_size=2, end_boundary)",null,"",""]
+
+case html_content_type_unknown
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_FULLTEXT('<b>a</b>', content_type => 'text/xml')) AS t
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid use of TOKENIZE_FULLTEXT: content_type 'text/xml' provided, but supported values are 'text/html' and 'text/plain'
+
+case html_content_type_unknown_tokenize
+query:
+  SELECT TOKENIZE_FULLTEXT('<b>a</b>', content_type => 'text/xml') IS NULL AS t
+expect:
+  columns: t BOOL
+  [false]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid use of TOKENIZE_FULLTEXT: content_type 'text/xml' provided, but supported values are 'text/html' and 'text/plain'
+
+case html_arrays_and_concat
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_FULLTEXT(['<b>a</b> b', '<p>c</p>', '', 'd<p>'], content_type => 'text/html')) AS arr,
+    DEBUG_TOKENLIST(TOKENLIST_CONCAT([TOKENIZE_FULLTEXT('<b>a</b> b<p>x', content_type => 'text/html'), TOKENIZE_FULLTEXT('c d')])) AS concat
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  columns: arr STRING, concat STRING
+  ["a(font_size=3, boundary), b(font_size=2, end_boundary), <gap(25)>, c(font_size=3, boundary, end_boundary), <gap(25)>, d(font_size=3, boundary, end_boundary)","a(font_size=3, boundary), b(font_size=2), <gap(1)>, x(font_size=2, end_boundary), <gap(25)>, cd(boundary, end_boundary)"]
+
+case html_long_token
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_FULLTEXT('<p>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</p>b', content_type => 'text/html')) AS t
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  columns: t STRING
+  ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=3, boundary), <gap(1)>, b(font_size=3, end_boundary)"]
+
+# Bold against plain text as the share of plain letters grows: font_size is relative to the whole document.
+case html_font_size_bold_share
+query:
+  SELECT i, DEBUG_TOKENLIST(TOKENIZE_FULLTEXT(s, content_type => 'text/html')) AS t
+  FROM UNNEST([
+    "<b>aa</b> bb",
+    "<b>aa</b> bb cc",
+    "<b>aa</b> bb cc dd",
+    "<b>aa</b> bb cc dd ee ff gg hh",
+    "<b>aa bb</b> cc",
+    "<b>aa bb cc</b> dd",
+    "<b>aa bb cc dd ee ff gg</b> hh",
+    "<b>aaaaaaaaaaaaaaaaaaaa</b> bb",
+    "<b>aa</b> bbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=7>aa</font> bb",
+    "<font size=7>aa</font> bb cc dd ee ff gg",
+    "<font size=7>aa bb cc dd ee ff</font> gg",
+    "<font size=6>aa</font> bb",
+    "<font size=5>aa</font> bb",
+    "<font size=4>aa</font> bb",
+    "<font size=3>aa</font> bb",
+    "<font size=2>aa</font> bb",
+    "<font size=1>aa</font> bb",
+    "<font size=1>aa</font> bb cc dd ee ff",
+    "<font size=1>aa bb cc dd ee</font> ff",
+    "<font size=7>aa</font> <font size=1>bb</font>",
+    "<font size=7>aa</font> <font size=1>bb</font> cc",
+    "<font size=7>aa</font> <font size=6>bb</font> <font size=5>cc</font> <font size=4>dd</font> <font size=3>ee</font> <font size=2>ff</font> <font size=1>gg</font>",
+    "<font size=6>aa</font> <font size=5>bb</font> <font size=4>cc</font> <font size=3>dd</font> <font size=2>ee</font> <font size=1>ff</font>",
+    "<font size=5>aa</font> <font size=4>bb</font> <font size=3>cc</font> <font size=2>dd</font> <font size=1>ee</font>",
+    "<font size=4>aa</font> <font size=3>bb</font> <font size=2>cc</font> <font size=1>dd</font>",
+    "<font size=7>aa</font> <font size=6>bb</font> <font size=5>cc</font> <font size=4>dd</font>",
+    "<font size=7>aa</font> <font size=6>bb</font> <font size=5>cc</font>",
+    "<font size=7>aa</font> <font size=6>bb</font>",
+    "<font size=7>aa</font> <font size=5>bb</font>",
+    "<font size=7>aa</font> <font size=4>bb</font>",
+    "<font size=7>aa</font> <font size=3>bb</font>",
+    "<font size=7>aa</font> <font size=2>bb</font>",
+    "<font size=6>aa</font> <font size=4>bb</font>",
+    "<font size=5>aa</font> <font size=4>bb</font>",
+    "<font size=2>aa</font> <font size=1>bb</font>",
+    "<font size=3>aa</font> <font size=1>bb</font>",
+    "<font size=4>aa</font> <font size=1>bb</font>",
+    "<font size=5>aa</font> <font size=1>bb</font>",
+    "<font size=6>aa</font> <font size=1>bb</font>",
+    "<font size=7>aa</font>",
+    "<font size=1>aa</font>",
+    "<b>aa</b>",
+    "<h1>aa</h1>",
+    "aa",
+    "aa bb",
+    "aa bb cc",
+    "aa bb cc dd",
+    "aa bb cc dd ee",
+    "aa bb cc dd ee ff gg hh ii jj"
+  ]) AS s WITH OFFSET i ORDER BY i
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:11]
+expect@spanner:
+  columns: i INT64, t STRING
+  ["0","aa(font_size=3, boundary), bb(font_size=2, end_boundary)"]
+  ["1","aa(font_size=3, boundary), bb(font_size=2), cc(font_size=2, end_boundary)"]
+  ["2","aa(font_size=3, boundary), bb(font_size=2), cc(font_size=2), dd(font_size=2, end_boundary)"]
+  ["3","aa(font_size=3, boundary), bb(font_size=2), cc(font_size=2), dd(font_size=2), ee(font_size=2), ff(font_size=2), gg(font_size=2), hh(font_size=2, end_boundary)"]
+  ["4","aa(font_size=3, boundary), bb(font_size=3), cc(font_size=2, end_boundary)"]
+  ["5","aa(font_size=3, boundary), bb(font_size=3), cc(font_size=3), dd(font_size=2, end_boundary)"]
+  ["6","aa(font_size=3, boundary), bb(font_size=3), cc(font_size=3), dd(font_size=3), ee(font_size=3), ff(font_size=3), gg(font_size=3), hh(font_size=2, end_boundary)"]
+  ["7","aaaaaaaaaaaaaaaaaaaa(font_size=3, boundary), bb(font_size=2, end_boundary)"]
+  ["8","aa(font_size=4, boundary), bbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["9","aa(font_size=4, boundary), bb(font_size=1, end_boundary)"]
+  ["10","aa(font_size=6, boundary), bb(font_size=2), cc(font_size=2), dd(font_size=2), ee(font_size=2), ff(font_size=2), gg(font_size=2, end_boundary)"]
+  ["11","aa(font_size=3, boundary), bb(font_size=3), cc(font_size=3), dd(font_size=3), ee(font_size=3), ff(font_size=3), gg(font_size=1, end_boundary)"]
+  ["12","aa(font_size=4, boundary), bb(font_size=2, end_boundary)"]
+  ["13","aa(font_size=3, boundary), bb(font_size=2, end_boundary)"]
+  ["14","aa(font_size=3, boundary), bb(font_size=2, end_boundary)"]
+  ["15","aa(font_size=3, boundary), bb(font_size=3, end_boundary)"]
+  ["16","aa(font_size=2, boundary), bb(font_size=3, end_boundary)"]
+  ["17","aa(font_size=1, boundary), bb(font_size=4, end_boundary)"]
+  ["18","aa(font_size=1, boundary), bb(font_size=3), cc(font_size=3), dd(font_size=3), ee(font_size=3), ff(font_size=3, end_boundary)"]
+  ["19","aa(font_size=2, boundary), bb(font_size=2), cc(font_size=2), dd(font_size=2), ee(font_size=2), ff(font_size=6, end_boundary)"]
+  ["20","aa(font_size=5, boundary), bb(end_boundary)"]
+  ["21","aa(font_size=5, boundary), bb, cc(font_size=2, end_boundary)"]
+  ["22","aa(font_size=5, boundary), bb(font_size=4), cc(font_size=3), dd(font_size=3), ee(font_size=2), ff(font_size=1), gg(end_boundary)"]
+  ["23","aa(font_size=5, boundary), bb(font_size=4), cc(font_size=3), dd(font_size=2), ee(font_size=1), ff(end_boundary)"]
+  ["24","aa(font_size=5, boundary), bb(font_size=4), cc(font_size=3), dd(font_size=2), ee(font_size=1, end_boundary)"]
+  ["25","aa(font_size=4, boundary), bb(font_size=3), cc(font_size=2), dd(font_size=1, end_boundary)"]
+  ["26","aa(font_size=3, boundary), bb(font_size=3), cc(font_size=2), dd(font_size=2, end_boundary)"]
+  ["27","aa(font_size=3, boundary), bb(font_size=3), cc(font_size=2, end_boundary)"]
+  ["28","aa(font_size=3, boundary), bb(font_size=2, end_boundary)"]
+  ["29","aa(font_size=3, boundary), bb(font_size=2, end_boundary)"]
+  ["30","aa(font_size=3, boundary), bb(font_size=2, end_boundary)"]
+  ["31","aa(font_size=4, boundary), bb(font_size=1, end_boundary)"]
+  ["32","aa(font_size=4, boundary), bb(font_size=1, end_boundary)"]
+  ["33","aa(font_size=3, boundary), bb(font_size=2, end_boundary)"]
+  ["34","aa(font_size=3, boundary), bb(font_size=2, end_boundary)"]
+  ["35","aa(font_size=4, boundary), bb(font_size=2, end_boundary)"]
+  ["36","aa(font_size=4, boundary), bb(font_size=1, end_boundary)"]
+  ["37","aa(font_size=4, boundary), bb(font_size=1, end_boundary)"]
+  ["38","aa(font_size=5, boundary), bb(font_size=1, end_boundary)"]
+  ["39","aa(font_size=5, boundary), bb(end_boundary)"]
+  ["40","aa(font_size=3, boundary, end_boundary)"]
+  ["41","aa(font_size=3, boundary, end_boundary)"]
+  ["42","aa(font_size=3, boundary, end_boundary)"]
+  ["43","aa(font_size=3, boundary, end_boundary)"]
+  ["44","aa(font_size=3, boundary, end_boundary)"]
+  ["45","aa(font_size=3, boundary), bb(font_size=3, end_boundary)"]
+  ["46","aa(font_size=3, boundary), bb(font_size=3), cc(font_size=3, end_boundary)"]
+  ["47","aa(font_size=3, boundary), bb(font_size=3), cc(font_size=3), dd(font_size=3, end_boundary)"]
+  ["48","aa(font_size=3, boundary), bb(font_size=3), cc(font_size=3), dd(font_size=3), ee(font_size=3, end_boundary)"]
+  ["49","aa(font_size=3, boundary), bb(font_size=3), cc(font_size=3), dd(font_size=3), ee(font_size=3), ff(font_size=3), gg(font_size=3), hh(font_size=3), ii(font_size=3), jj(font_size=3, end_boundary)"]
+
+# Bold against plain text as the share of plain letters grows: font_size is relative to the whole document.
+case html_font_size_bold_share_2
+query:
+  SELECT i, DEBUG_TOKENLIST(TOKENIZE_FULLTEXT(s, content_type => 'text/html')) AS t
+  FROM UNNEST([
+    "aa bb<br>cc",
+    "<title>aa</title>bb",
+    "<a href=x>aa</a> bb",
+    "<b>aa</b> bbbb",
+    "<b>aa</b> bbbbbb",
+    "<b>aa</b> bbbbbbbb",
+    "<b>aa</b> bbbbbbbbbb",
+    "<b>aa</b> bbbbbbbbbbbb",
+    "<b>aa</b> bbbbbbbbbbbbbb",
+    "<b>aa</b> bbbbbbbbbbbbbbbb",
+    "<b>aa</b> bbbbbbbbbbbbbbbbbb",
+    "<b>aa</b> bbbbbbbbbbbbbbbbbbbb",
+    "<b>aa</b> bbbbbbbbbbbbbbbbbbbbbbbb",
+    "<b>aa</b> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<b>aa</b> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<b>aaaa</b> bb",
+    "<b>aaaaaa</b> bb",
+    "<b>aaaaaaaa</b> bb",
+    "<b>aaaaaaaaaa</b> bb",
+    "<b>aaaaaaaaaaaa</b> bb",
+    "<b>aaaaaaaaaaaaaa</b> bb",
+    "<b>aaaaaaaaaaaaaaaa</b> bb",
+    "<b>aaaaaaaaaaaaaaaaaa</b> bb",
+    "<b>aaaaaaaaaaaaaaaaaaaaaaaa</b> bb",
+    "<b>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</b> bb",
+    "<b>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</b> bb",
+    "<b>aa</b> bb bb",
+    "<b>aa</b> bb bb bb bb",
+    "<b>aa</b> bb bb bb bb bb bb",
+    "<b>aa</b> bb bb bb bb bb bb bb bb",
+    "<b>aa</b> bb bb bb bb bb bb bb bb bb bb",
+    "<b>aa</b> bb bb bb bb bb bb bb bb bb bb bb bb",
+    "<b>aa</b> bbbb bbbb",
+    "<b>aa</b> bbbb bbbb bbbb bbbb",
+    "<b>aa</b> bbbb bbbb bbbb bbbb bbbb bbbb bbbb bbbb",
+    "<b>aa</b> bbbb bbbb bbbb bbbb bbbb bbbb bbbb bbbb bbbb bbbb bbbb bbbb",
+    "<b>aa</b> bbbbbbbbbbbbbbbbbbb",
+    "<b>aa</b>                           bbbbbbbbbbbbbbbbbb",
+    "<b>aa                              </b> bbbbbbbbbbbbbbbbbbb",
+    "<b>aa</b> bbbbbbbbbbbbbbbbbb ..............................",
+    "<b>aa</b> bbbbbbbbbbbbbbbbbb éééééééééééééé",
+    "<b>aa</b> bbbbbbbbbbbbbbbbbb 1111111111111",
+    "<b>aa</b> b b b b b b b b b b b b b b b b b b b b b b b b",
+    "<b>aaaa</b> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<b>aaaa</b> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<b>aaaa</b> bbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<b>aaaa</b> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<b>aa</b>bbbbbbbbbbbbbbbbbbbb",
+    "<b>a</b> bbbbbbbbbb",
+    "<b>a</b> bbbbbbbbb"
+  ]) AS s WITH OFFSET i ORDER BY i
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:11]
+expect@spanner:
+  columns: i INT64, t STRING
+  ["0","aa(font_size=3, boundary), bb(font_size=3), <gap(1)>, cc(font_size=3, end_boundary)"]
+  ["1","aa(title, font_size=3, boundary), <gap(1)>, bb(font_size=3, end_boundary)"]
+  ["2","aa(font_size=3, outlink, boundary), bb(font_size=2, end_boundary)"]
+  ["3","aa(font_size=3, boundary), bbbb(font_size=2, end_boundary)"]
+  ["4","aa(font_size=3, boundary), bbbbbb(font_size=2, end_boundary)"]
+  ["5","aa(font_size=3, boundary), bbbbbbbb(font_size=2, end_boundary)"]
+  ["6","aa(font_size=3, boundary), bbbbbbbbbb(font_size=2, end_boundary)"]
+  ["7","aa(font_size=3, boundary), bbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["8","aa(font_size=3, boundary), bbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["9","aa(font_size=3, boundary), bbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["10","aa(font_size=3, boundary), bbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["11","aa(font_size=4, boundary), bbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["12","aa(font_size=4, boundary), bbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["13","aa(font_size=4, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["14","aa(font_size=4, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["15","aaaa(font_size=3, boundary), bb(font_size=2, end_boundary)"]
+  ["16","aaaaaa(font_size=3, boundary), bb(font_size=2, end_boundary)"]
+  ["17","aaaaaaaa(font_size=3, boundary), bb(font_size=2, end_boundary)"]
+  ["18","aaaaaaaaaa(font_size=3, boundary), bb(font_size=2, end_boundary)"]
+  ["19","aaaaaaaaaaaa(font_size=3, boundary), bb(font_size=2, end_boundary)"]
+  ["20","aaaaaaaaaaaaaa(font_size=3, boundary), bb(font_size=2, end_boundary)"]
+  ["21","aaaaaaaaaaaaaaaa(font_size=3, boundary), bb(font_size=2, end_boundary)"]
+  ["22","aaaaaaaaaaaaaaaaaa(font_size=3, boundary), bb(font_size=2, end_boundary)"]
+  ["23","aaaaaaaaaaaaaaaaaaaaaaaa(font_size=3, boundary), bb(font_size=2, end_boundary)"]
+  ["24","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=3, boundary), bb(font_size=2, end_boundary)"]
+  ["25","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=3, boundary), bb(font_size=2, end_boundary)"]
+  ["26","aa(font_size=3, boundary), bb(font_size=2), bb(font_size=2, end_boundary)"]
+  ["27","aa(font_size=3, boundary), bb(font_size=2), bb(font_size=2), bb(font_size=2), bb(font_size=2, end_boundary)"]
+  ["28","aa(font_size=3, boundary), bb(font_size=2), bb(font_size=2), bb(font_size=2), bb(font_size=2), bb(font_size=2), bb(font_size=2, end_boundary)"]
+  ["29","aa(font_size=3, boundary), bb(font_size=2), bb(font_size=2), bb(font_size=2), bb(font_size=2), bb(font_size=2), bb(font_size=2), bb(font_size=2), bb(font_size=2, end_boundary)"]
+  ["30","aa(font_size=4, boundary), bb(font_size=3), bb(font_size=3), bb(font_size=3), bb(font_size=3), bb(font_size=3), bb(font_size=3), bb(font_size=3), bb(font_size=3), bb(font_size=3), bb(font_size=3, end_boundary)"]
+  ["31","aa(font_size=4, boundary), bb(font_size=3), bb(font_size=3), bb(font_size=3), bb(font_size=3), bb(font_size=3), bb(font_size=3), bb(font_size=3), bb(font_size=3), bb(font_size=3), bb(font_size=3), bb(font_size=3), bb(font_size=3, end_boundary)"]
+  ["32","aa(font_size=3, boundary), bbbb(font_size=2), bbbb(font_size=2, end_boundary)"]
+  ["33","aa(font_size=3, boundary), bbbb(font_size=2), bbbb(font_size=2), bbbb(font_size=2), bbbb(font_size=2, end_boundary)"]
+  ["34","aa(font_size=4, boundary), bbbb(font_size=3), bbbb(font_size=3), bbbb(font_size=3), bbbb(font_size=3), bbbb(font_size=3), bbbb(font_size=3), bbbb(font_size=3), bbbb(font_size=3, end_boundary)"]
+  ["35","aa(font_size=4, boundary), bbbb(font_size=3), bbbb(font_size=3), bbbb(font_size=3), bbbb(font_size=3), bbbb(font_size=3), bbbb(font_size=3), bbbb(font_size=3), bbbb(font_size=3), bbbb(font_size=3), bbbb(font_size=3), bbbb(font_size=3), bbbb(font_size=3, end_boundary)"]
+  ["36","aa(font_size=4, boundary), bbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["37","aa(font_size=3, boundary), bbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["38","aa(font_size=4, boundary), bbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["39","aa(font_size=3, boundary), bbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["40","aa(font_size=4, boundary), bbbbbbbbbbbbbbbbbb(font_size=3), éééééééééééééé(font_size=3, end_boundary)"]
+  ["41","aa(font_size=4, boundary), bbbbbbbbbbbbbbbbbb(font_size=3), 1111111111111(font_size=3, end_boundary)"]
+  ["42","aa(font_size=4, boundary), bbbbbbbbbbbbbbbbbbbbb(font_size=3), bbb(font_size=3, end_boundary)"]
+  ["43","aaaa(font_size=4, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["44","aaaa(font_size=4, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["45","aaaa(font_size=3, boundary), bbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["46","aaaa(font_size=4, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["47","aabbbbbbbbbbbbbbbbbbbb(font_size=3, boundary, end_boundary)"]
+  ["48","a(font_size=4, boundary), bbbbbbbbbb(font_size=3, end_boundary)"]
+  ["49","a(font_size=3, boundary), bbbbbbbbb(font_size=2, end_boundary)"]
+
+# Bold against plain text as the share of plain letters grows: font_size is relative to the whole document.
+case html_font_size_bold_share_3
+query:
+  SELECT i, DEBUG_TOKENLIST(TOKENIZE_FULLTEXT(s, content_type => 'text/html')) AS t
+  FROM UNNEST([
+    "<b>a</b> bbbbbbbbbbb"
+  ]) AS s WITH OFFSET i ORDER BY i
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:11]
+expect@spanner:
+  columns: i INT64, t STRING
+  ["0","a(font_size=4, boundary), bbbbbbbbbbb(font_size=3, end_boundary)"]
+
+# <font size=N> against plain text of varying length.
+case html_font_size_levels
+query:
+  SELECT i, DEBUG_TOKENLIST(TOKENIZE_FULLTEXT(s, content_type => 'text/html')) AS t
+  FROM UNNEST([
+    "<font size=7>a</font> bbbbbbbbbbbbbbbbbbbb",
+    "<font size=7>a</font> bbbbbbbbbb",
+    "<font size=7>a</font> bbbbbbbbb",
+    "<font size=7>a</font> bbbbb",
+    "<font size=7>a</font> bbb",
+    "<font size=7>a</font> b",
+    "<font size=7>aa</font> b",
+    "<font size=7>aaa</font> b",
+    "<font size=7>aaaaa</font> b",
+    "<font size=7>aaaaaaaaa</font> b",
+    "<font size=7>aaaaaaaaaa</font> b",
+    "<font size=7>aaaaaaaaaaaaaaaaaaaa</font> b",
+    "<font size=6>a</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=6>a</font> bbbbbbbbbbbbbbbbbbbb",
+    "<font size=6>a</font> bbbbbbbbbb",
+    "<font size=6>a</font> bbbbbbbbb",
+    "<font size=6>a</font> bbbbb",
+    "<font size=6>a</font> bbb",
+    "<font size=6>a</font> bb",
+    "<font size=6>aa</font> bbb",
+    "<font size=6>a</font> b",
+    "<font size=6>aaa</font> bb",
+    "<font size=6>aa</font> b",
+    "<font size=6>aaa</font> b",
+    "<font size=6>aaaaa</font> b",
+    "<font size=6>aaaaaaaaa</font> b",
+    "<font size=6>aaaaaaaaaa</font> b",
+    "<font size=6>aaaaaaaaaaaaaaaaaaaa</font> b",
+    "<font size=5>a</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=5>a</font> bbbbbbbbbb",
+    "<font size=5>a</font> bbbbbbbbb",
+    "<font size=5>a</font> bbbbb",
+    "<font size=5>a</font> bbb",
+    "<font size=5>a</font> bb",
+    "<font size=5>a</font> b",
+    "<font size=5>aaa</font> bb",
+    "<font size=5>aa</font> b",
+    "<font size=5>aaa</font> b",
+    "<font size=5>aaaaa</font> b",
+    "<font size=5>aaaaaaaaa</font> b",
+    "<font size=5>aaaaaaaaaa</font> b",
+    "<font size=5>aaaaaaaaaaaaaaaaaaaa</font> b",
+    "<font size=4>a</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=4>a</font> bbbbbbbbbbbbbbbbbbbb",
+    "<font size=4>a</font> bbbbbbbbbb",
+    "<font size=4>a</font> bbbbbbbbb",
+    "<font size=4>a</font> bbbbb",
+    "<font size=4>a</font> bbb",
+    "<font size=4>a</font> bb",
+    "<font size=4>aa</font> bbb"
+  ]) AS s WITH OFFSET i ORDER BY i
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:11]
+expect@spanner:
+  columns: i INT64, t STRING
+  ["0","a(font_size=6, boundary), bbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["1","a(font_size=6, boundary), bbbbbbbbbb(font_size=2, end_boundary)"]
+  ["2","a(font_size=6, boundary), bbbbbbbbb(font_size=2, end_boundary)"]
+  ["3","a(font_size=5, boundary), bbbbb(font_size=2, end_boundary)"]
+  ["4","a(font_size=5, boundary), bbb(font_size=2, end_boundary)"]
+  ["5","a(font_size=4, boundary), b(font_size=1, end_boundary)"]
+  ["6","aa(font_size=3, boundary), b(font_size=1, end_boundary)"]
+  ["7","aaa(font_size=3, boundary), b(font_size=1, end_boundary)"]
+  ["8","aaaaa(font_size=3, boundary), b(font_size=1, end_boundary)"]
+  ["9","aaaaaaaaa(font_size=3, boundary), b(font_size=1, end_boundary)"]
+  ["10","aaaaaaaaaa(font_size=3, boundary), b(font_size=1, end_boundary)"]
+  ["11","aaaaaaaaaaaaaaaaaaaa(font_size=3, boundary), b(font_size=1, end_boundary)"]
+  ["12","a(font_size=6, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["13","a(font_size=5, boundary), bbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["14","a(font_size=5, boundary), bbbbbbbbbb(font_size=2, end_boundary)"]
+  ["15","a(font_size=5, boundary), bbbbbbbbb(font_size=2, end_boundary)"]
+  ["16","a(font_size=5, boundary), bbbbb(font_size=2, end_boundary)"]
+  ["17","a(font_size=4, boundary), bbb(font_size=2, end_boundary)"]
+  ["18","a(font_size=4, boundary), bb(font_size=2, end_boundary)"]
+  ["19","aa(font_size=4, boundary), bbb(font_size=2, end_boundary)"]
+  ["20","a(font_size=4, boundary), b(font_size=2, end_boundary)"]
+  ["21","aaa(font_size=3, boundary), bb(font_size=1, end_boundary)"]
+  ["22","aa(font_size=3, boundary), b(font_size=1, end_boundary)"]
+  ["23","aaa(font_size=3, boundary), b(font_size=1, end_boundary)"]
+  ["24","aaaaa(font_size=3, boundary), b(font_size=1, end_boundary)"]
+  ["25","aaaaaaaaa(font_size=3, boundary), b(font_size=1, end_boundary)"]
+  ["26","aaaaaaaaaa(font_size=3, boundary), b(font_size=1, end_boundary)"]
+  ["27","aaaaaaaaaaaaaaaaaaaa(font_size=3, boundary), b(font_size=1, end_boundary)"]
+  ["28","a(font_size=5, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["29","a(font_size=4, boundary), bbbbbbbbbb(font_size=2, end_boundary)"]
+  ["30","a(font_size=4, boundary), bbbbbbbbb(font_size=2, end_boundary)"]
+  ["31","a(font_size=4, boundary), bbbbb(font_size=2, end_boundary)"]
+  ["32","a(font_size=4, boundary), bbb(font_size=2, end_boundary)"]
+  ["33","a(font_size=4, boundary), bb(font_size=2, end_boundary)"]
+  ["34","a(font_size=3, boundary), b(font_size=2, end_boundary)"]
+  ["35","aaa(font_size=3, boundary), bb(font_size=2, end_boundary)"]
+  ["36","aa(font_size=3, boundary), b(font_size=2, end_boundary)"]
+  ["37","aaa(font_size=3, boundary), b(font_size=2, end_boundary)"]
+  ["38","aaaaa(font_size=3, boundary), b(font_size=1, end_boundary)"]
+  ["39","aaaaaaaaa(font_size=3, boundary), b(font_size=1, end_boundary)"]
+  ["40","aaaaaaaaaa(font_size=3, boundary), b(font_size=1, end_boundary)"]
+  ["41","aaaaaaaaaaaaaaaaaaaa(font_size=3, boundary), b(font_size=1, end_boundary)"]
+  ["42","a(font_size=4, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["43","a(font_size=4, boundary), bbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["44","a(font_size=4, boundary), bbbbbbbbbb(font_size=3, end_boundary)"]
+  ["45","a(font_size=3, boundary), bbbbbbbbb(font_size=2, end_boundary)"]
+  ["46","a(font_size=3, boundary), bbbbb(font_size=2, end_boundary)"]
+  ["47","a(font_size=3, boundary), bbb(font_size=2, end_boundary)"]
+  ["48","a(font_size=3, boundary), bb(font_size=2, end_boundary)"]
+  ["49","aa(font_size=3, boundary), bbb(font_size=2, end_boundary)"]
+
+# <font size=N> against plain text of varying length.
+case html_font_size_levels_2
+query:
+  SELECT i, DEBUG_TOKENLIST(TOKENIZE_FULLTEXT(s, content_type => 'text/html')) AS t
+  FROM UNNEST([
+    "<font size=4>a</font> b",
+    "<font size=4>aaa</font> bb",
+    "<font size=4>aa</font> b",
+    "<font size=4>aaa</font> b",
+    "<font size=4>aaaaa</font> b",
+    "<font size=4>aaaaaaaaa</font> b",
+    "<font size=4>aaaaaaaaaa</font> b",
+    "<font size=4>aaaaaaaaaaaaaaaaaaaa</font> b",
+    "<font size=2>a</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=2>a</font> bbbbbbbbbbbbbbbbbbbb",
+    "<font size=2>a</font> bbbbbbbbbb",
+    "<font size=2>a</font> bbbbbbbbb",
+    "<font size=2>a</font> bbbbb",
+    "<font size=2>a</font> bbb",
+    "<font size=2>a</font> bb",
+    "<font size=2>aa</font> bbb",
+    "<font size=2>a</font> b",
+    "<font size=2>aaa</font> bb",
+    "<font size=2>aa</font> b",
+    "<font size=2>aaa</font> b",
+    "<font size=2>aaaaa</font> b",
+    "<font size=2>aaaaaaaaa</font> b",
+    "<font size=2>aaaaaaaaaaaaaaaaaaaa</font> b",
+    "<font size=1>a</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=1>a</font> bbbbbbbbbbbbbbbbbbbb",
+    "<font size=1>a</font> bbbbbbbbbb",
+    "<font size=1>a</font> bbbbbbbbb",
+    "<font size=1>a</font> bbbbb",
+    "<font size=1>a</font> bbb",
+    "<font size=1>a</font> bb",
+    "<font size=1>aa</font> bbb",
+    "<font size=1>a</font> b",
+    "<font size=1>aaa</font> bb",
+    "<font size=1>aa</font> b",
+    "<font size=1>aaaaa</font> b",
+    "<font size=1>aaaaaaaaa</font> b",
+    "<font size=1>aaaaaaaaaa</font> b",
+    "<font size=5>a</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=5>aa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=5>aaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=5>aaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=5>aaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=5>aaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=5>aaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=5>aaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=5>aaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=5>aaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=5>aaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=5>aaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=5>aaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  ]) AS s WITH OFFSET i ORDER BY i
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:11]
+expect@spanner:
+  columns: i INT64, t STRING
+  ["0","a(font_size=3, boundary), b(font_size=2, end_boundary)"]
+  ["1","aaa(font_size=3, boundary), bb(font_size=2, end_boundary)"]
+  ["2","aa(font_size=3, boundary), b(font_size=2, end_boundary)"]
+  ["3","aaa(font_size=3, boundary), b(font_size=2, end_boundary)"]
+  ["4","aaaaa(font_size=3, boundary), b(font_size=2, end_boundary)"]
+  ["5","aaaaaaaaa(font_size=3, boundary), b(font_size=2, end_boundary)"]
+  ["6","aaaaaaaaaa(font_size=3, boundary), b(font_size=2, end_boundary)"]
+  ["7","aaaaaaaaaaaaaaaaaaaa(font_size=3, boundary), b(font_size=2, end_boundary)"]
+  ["8","a(font_size=2, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["9","a(font_size=2, boundary), bbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["10","a(font_size=2, boundary), bbbbbbbbbb(font_size=3, end_boundary)"]
+  ["11","a(font_size=2, boundary), bbbbbbbbb(font_size=3, end_boundary)"]
+  ["12","a(font_size=2, boundary), bbbbb(font_size=3, end_boundary)"]
+  ["13","a(font_size=2, boundary), bbb(font_size=3, end_boundary)"]
+  ["14","a(font_size=2, boundary), bb(font_size=3, end_boundary)"]
+  ["15","aa(font_size=2, boundary), bbb(font_size=3, end_boundary)"]
+  ["16","a(font_size=2, boundary), b(font_size=3, end_boundary)"]
+  ["17","aaa(font_size=2, boundary), bb(font_size=3, end_boundary)"]
+  ["18","aa(font_size=2, boundary), b(font_size=3, end_boundary)"]
+  ["19","aaa(font_size=2, boundary), b(font_size=4, end_boundary)"]
+  ["20","aaaaa(font_size=2, boundary), b(font_size=4, end_boundary)"]
+  ["21","aaaaaaaaa(font_size=2, boundary), b(font_size=4, end_boundary)"]
+  ["22","aaaaaaaaaaaaaaaaaaaa(font_size=3, boundary), b(font_size=4, end_boundary)"]
+  ["23","a(font_size=1, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["24","a(font_size=1, boundary), bbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["25","a(font_size=1, boundary), bbbbbbbbbb(font_size=3, end_boundary)"]
+  ["26","a(font_size=1, boundary), bbbbbbbbb(font_size=3, end_boundary)"]
+  ["27","a(font_size=1, boundary), bbbbb(font_size=3, end_boundary)"]
+  ["28","a(font_size=1, boundary), bbb(font_size=3, end_boundary)"]
+  ["29","a(font_size=1, boundary), bb(font_size=3, end_boundary)"]
+  ["30","aa(font_size=1, boundary), bbb(font_size=4, end_boundary)"]
+  ["31","a(font_size=1, boundary), b(font_size=4, end_boundary)"]
+  ["32","aaa(font_size=1, boundary), bb(font_size=5, end_boundary)"]
+  ["33","aa(font_size=1, boundary), b(font_size=5, end_boundary)"]
+  ["34","aaaaa(font_size=2, boundary), b(font_size=6, end_boundary)"]
+  ["35","aaaaaaaaa(font_size=2, boundary), b(font_size=6, end_boundary)"]
+  ["36","aaaaaaaaaa(font_size=2, boundary), b(font_size=6, end_boundary)"]
+  ["37","a(font_size=5, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["38","aa(font_size=5, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["39","aaa(font_size=5, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["40","aaaa(font_size=5, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["41","aaaaa(font_size=4, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["42","aaaaaa(font_size=4, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["43","aaaaaaa(font_size=4, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["44","aaaaaaaa(font_size=4, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["45","aaaaaaaaa(font_size=4, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["46","aaaaaaaaaa(font_size=4, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["47","aaaaaaaaaaaa(font_size=4, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["48","aaaaaaaaaaaaaa(font_size=4, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["49","aaaaaaaaaaaaaaaa(font_size=4, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+
+# <font size=N> against plain text of varying length.
+case html_font_size_levels_3
+query:
+  SELECT i, DEBUG_TOKENLIST(TOKENIZE_FULLTEXT(s, content_type => 'text/html')) AS t
+  FROM UNNEST([
+    "<font size=5>aaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=5>aaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=5>aaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=5>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=5>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=5>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=5>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=5>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=5>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=5>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=5>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=5>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=5>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbb",
+    "<font size=5>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbb",
+    "<font size=5>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbb",
+    "<font size=5>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbb",
+    "<font size=5>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbb",
+    "<font size=5>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bb",
+    "<font size=7>a</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=7>aa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=7>aaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=7>aaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=7>aaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=7>aaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=7>aaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=7>aaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=7>aaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=7>aaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=7>aaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=7>aaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=7>aaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=7>aaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=7>aaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=7>aaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=7>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=7>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=7>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=7>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=7>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=7>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=7>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=7>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=7>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbb",
+    "<font size=7>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbb",
+    "<font size=7>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbb",
+    "<font size=7>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbb",
+    "<font size=7>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbb",
+    "<font size=7>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbb",
+    "<font size=7>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bb",
+    "<font size=1>a</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  ]) AS s WITH OFFSET i ORDER BY i
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:11]
+expect@spanner:
+  columns: i INT64, t STRING
+  ["0","aaaaaaaaaaaaaaaaaa(font_size=4, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["1","aaaaaaaaaaaaaaaaaaaa(font_size=4, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["2","aaaaaaaaaaaaaaaaaaaaaaaaa(font_size=4, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["3","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=4, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["4","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=4, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["5","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=3, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["6","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=3, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["7","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=3, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["8","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=3, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["9","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=3, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["10","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=3, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["11","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=3, boundary), bbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["12","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=3, boundary), bbbbbbbbbbbbbbb(font_size=1, end_boundary)"]
+  ["13","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=3, boundary), bbbbbbbbbb(font_size=1, end_boundary)"]
+  ["14","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=3, boundary), bbbbbbbb(font_size=1, end_boundary)"]
+  ["15","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=3, boundary), bbbbbb(font_size=1, end_boundary)"]
+  ["16","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=3, boundary), bbbb(font_size=1, end_boundary)"]
+  ["17","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=3, boundary), bb(font_size=1, end_boundary)"]
+  ["18","a(font_size=6, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["19","aa(font_size=6, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["20","aaa(font_size=6, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["21","aaaa(font_size=6, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["22","aaaaa(font_size=6, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["23","aaaaaa(font_size=6, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["24","aaaaaaa(font_size=6, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["25","aaaaaaaa(font_size=6, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["26","aaaaaaaaa(font_size=6, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["27","aaaaaaaaaa(font_size=6, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["28","aaaaaaaaaaaa(font_size=6, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["29","aaaaaaaaaaaaaa(font_size=6, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["30","aaaaaaaaaaaaaaaa(font_size=5, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["31","aaaaaaaaaaaaaaaaaa(font_size=5, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["32","aaaaaaaaaaaaaaaaaaaa(font_size=5, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["33","aaaaaaaaaaaaaaaaaaaaaaaaa(font_size=5, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["34","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=5, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["35","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=4, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["36","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=4, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=1, end_boundary)"]
+  ["37","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=4, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=1, end_boundary)"]
+  ["38","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=4, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=1, end_boundary)"]
+  ["39","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=3, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=1, end_boundary)"]
+  ["40","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=3, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=1, end_boundary)"]
+  ["41","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=3, boundary), bbbbbbbbbbbbbbbbbbbbbbbbb(font_size=1, end_boundary)"]
+  ["42","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=3, boundary), bbbbbbbbbbbbbbbbbbbb(font_size=1, end_boundary)"]
+  ["43","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=3, boundary), bbbbbbbbbbbbbbb(font_size=1, end_boundary)"]
+  ["44","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=3, boundary), bbbbbbbbbb(font_size=1, end_boundary)"]
+  ["45","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=3, boundary), bbbbbbbb(font_size=1, end_boundary)"]
+  ["46","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=3, boundary), bbbbbb(font_size=1, end_boundary)"]
+  ["47","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=3, boundary), bbbb(font_size=1, end_boundary)"]
+  ["48","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=3, boundary), bb(font_size=1, end_boundary)"]
+  ["49","a(font_size=1, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+
+# <font size=N> against plain text of varying length.
+case html_font_size_levels_4
+query:
+  SELECT i, DEBUG_TOKENLIST(TOKENIZE_FULLTEXT(s, content_type => 'text/html')) AS t
+  FROM UNNEST([
+    "<font size=1>aa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=1>aaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=1>aaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=1>aaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=1>aaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=1>aaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=1>aaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=1>aaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=1>aaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=1>aaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=1>aaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=1>aaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=1>aaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=1>aaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=1>aaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=1>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=1>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=1>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=1>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=1>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=1>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=1>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=1>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbb",
+    "<font size=1>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbb",
+    "<font size=1>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbb",
+    "<font size=1>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbb",
+    "<font size=1>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbb"
+  ]) AS s WITH OFFSET i ORDER BY i
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:11]
+expect@spanner:
+  columns: i INT64, t STRING
+  ["0","aa(font_size=1, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["1","aaa(font_size=1, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["2","aaaa(font_size=1, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["3","aaaaa(font_size=1, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["4","aaaaaa(font_size=1, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["5","aaaaaaa(font_size=1, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["6","aaaaaaaa(font_size=1, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["7","aaaaaaaaa(font_size=1, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["8","aaaaaaaaaa(font_size=1, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["9","aaaaaaaaaaaa(font_size=1, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["10","aaaaaaaaaaaaaa(font_size=1, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["11","aaaaaaaaaaaaaaaa(font_size=1, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["12","aaaaaaaaaaaaaaaaaa(font_size=1, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["13","aaaaaaaaaaaaaaaaaaaa(font_size=1, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["14","aaaaaaaaaaaaaaaaaaaaaaaaa(font_size=1, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["15","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=1, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["16","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=1, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=4, end_boundary)"]
+  ["17","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=1, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=4, end_boundary)"]
+  ["18","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=1, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=4, end_boundary)"]
+  ["19","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=1, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=4, end_boundary)"]
+  ["20","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=1, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=5, end_boundary)"]
+  ["21","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=1, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=5, end_boundary)"]
+  ["22","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=2, boundary), bbbbbbbbbbbbbbbbbbbb(font_size=6, end_boundary)"]
+  ["23","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=2, boundary), bbbbbbbbbbbbbbb(font_size=6, end_boundary)"]
+  ["24","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=2, boundary), bbbbbbbbbb(font_size=6, end_boundary)"]
+  ["25","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=2, boundary), bbbbbbbb(font_size=6, end_boundary)"]
+  ["26","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=2, boundary), bbbbbb(font_size=6, end_boundary)"]
+
+# Gaps between positions from block, unknown, void and table tags.
+case html_gaps
+query:
+  SELECT i, DEBUG_TOKENLIST(TOKENIZE_FULLTEXT(s, content_type => 'text/html')) AS t
+  FROM UNNEST([
+    "aa<p>bb",
+    "aa</p>bb",
+    "aa<p></p>bb",
+    "aa<p><p><p>bb",
+    "aa<br><br>bb",
+    "aa<div><div>bb",
+    "aa</h1>bb",
+    "aa<h2>bb</h2>cc",
+    "aa<h3>bb</h3>cc",
+    "aa<h6>bb</h6>cc",
+    "aa<h6>bb</h6><p>cc",
+    "aa<li>bb<li>cc",
+    "aa<ul><li>bb</li></ul>cc",
+    "aa<table><tr><td>bb</td><td>cc</td></tr><tr><td>dd</td></tr></table>ee",
+    "aa<hr>bb",
+    "aa<blockquote>bb</blockquote>cc",
+    "aa<pre>bb</pre>cc",
+    "aa<span>bb</span>cc",
+    "aa<section>bb</section>cc",
+    "aa<article>bb</article>cc",
+    "aa<header>bb</header>cc",
+    "aa<nav>bb</nav>cc",
+    "aa<center>bb</center>cc",
+    "aa<dl><dt>bb<dd>cc</dl>dd",
+    "aa<form>bb</form>cc",
+    "aa<option>bb<option>cc",
+    "aa<select><option>bb</option></select>cc",
+    "aa<textarea>bb</textarea>cc",
+    "aa<button>bb</button>cc",
+    "aa<label>bb</label>cc",
+    "aa<img src=x>bb",
+    "aa<img alt=\"x y\">bb",
+    "aa <img alt=\"xx yy\"> bb",
+    "aa<input value=zz>bb",
+    "aa<area alt=zz>bb",
+    "aa<iframe>zz</iframe>bb",
+    "aa<noscript>zz</noscript>bb",
+    "aa<object>zz</object>bb",
+    "aa<head><title>tt</title></head><body>bb</body>",
+    "<html><head><meta name=description content=\"dd ee\"><title>tt</title></head><body>bb</body></html>",
+    "<title>tt uu</title>",
+    "<title>tt</title><title>uu</title>bb",
+    "bb<title>tt</title>cc",
+    "<a name=x>aa</a> bb",
+    "<a>aa</a> bb",
+    "<a href=\"\">aa</a> bb",
+    "<a href=x><b>aa</b></a> bb",
+    "aa <a href=x>bb</a> <img alt=pic> cc",
+    "<a href=x>aa</a> <img alt=pic> cc",
+    "<a href=x>aa</a> <img src=y> cc"
+  ]) AS s WITH OFFSET i ORDER BY i
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:11]
+expect@spanner:
+  columns: i INT64, t STRING
+  ["0","aa(font_size=3, boundary), <gap(1)>, bb(font_size=3, end_boundary)"]
+  ["1","aa(font_size=3, boundary), <gap(1)>, bb(font_size=3, end_boundary)"]
+  ["2","aa(font_size=3, boundary), <gap(2)>, bb(font_size=3, end_boundary)"]
+  ["3","aa(font_size=3, boundary), <gap(3)>, bb(font_size=3, end_boundary)"]
+  ["4","aa(font_size=3, boundary), <gap(2)>, bb(font_size=3, end_boundary)"]
+  ["5","aa(font_size=3, boundary), <gap(2)>, bb(font_size=3, end_boundary)"]
+  ["6","aa(font_size=3, boundary), bb(font_size=3, end_boundary)"]
+  ["7","aa(font_size=2, boundary), <gap(1)>, bb(font_size=4), <gap(1)>, cc(font_size=2, end_boundary)"]
+  ["8","aa(font_size=2, boundary), <gap(1)>, bb(font_size=4), <gap(1)>, cc(font_size=2, end_boundary)"]
+  ["9","aa(font_size=2, boundary), <gap(1)>, bb(font_size=3), <gap(1)>, cc(font_size=2, end_boundary)"]
+  ["10","aa(font_size=2, boundary), <gap(1)>, bb(font_size=3), <gap(2)>, cc(font_size=2, end_boundary)"]
+  ["11","aa(font_size=3, boundary), <gap(1)>, bb(font_size=3), <gap(1)>, cc(font_size=3, end_boundary)"]
+  ["12","aa(font_size=3, boundary), <gap(2)>, bb(font_size=3), <gap(1)>, cc(font_size=3, end_boundary)"]
+  ["13","aa(font_size=3, boundary), <gap(3)>, bb(font_size=3), <gap(1)>, cc(font_size=3), <gap(2)>, dd(font_size=3), <gap(1)>, ee(font_size=3, end_boundary)"]
+  ["14","aa(font_size=3, boundary), <gap(1)>, bb(font_size=3, end_boundary)"]
+  ["15","aa(font_size=3, boundary), <gap(1)>, bb(font_size=3), <gap(1)>, cc(font_size=3, end_boundary)"]
+  ["16","aa(font_size=3, boundary), <gap(1)>, bb(font_size=2), <gap(1)>, cc(font_size=3, end_boundary)"]
+  ["17","aa(font_size=3, boundary), bb(font_size=3), cc(font_size=3, end_boundary)"]
+  ["18","aa(font_size=3, boundary), <gap(1)>, bb(font_size=3), <gap(1)>, cc(font_size=3, end_boundary)"]
+  ["19","aa(font_size=3, boundary), <gap(1)>, bb(font_size=3), <gap(1)>, cc(font_size=3, end_boundary)"]
+  ["20","aa(font_size=3, boundary), <gap(1)>, bb(font_size=3), <gap(1)>, cc(font_size=3, end_boundary)"]
+  ["21","aa(font_size=3, boundary), <gap(1)>, bb(font_size=3), <gap(1)>, cc(font_size=3, end_boundary)"]
+  ["22","aa(font_size=3, boundary), <gap(1)>, bb(font_size=3), <gap(1)>, cc(font_size=3, end_boundary)"]
+  ["23","aa(font_size=3, boundary), <gap(2)>, bb(font_size=3), <gap(1)>, cc(font_size=3), <gap(1)>, dd(font_size=3, end_boundary)"]
+  ["24","aa(font_size=3, boundary), <gap(1)>, bb(font_size=3), <gap(1)>, cc(font_size=3, end_boundary)"]
+  ["25","aa(font_size=3, boundary), bb(font_size=3), cc(font_size=3, end_boundary)"]
+  ["26","aa(font_size=3, boundary), <gap(2)>, bb(font_size=3), <gap(1)>, cc(font_size=3, end_boundary)"]
+  ["27","aa(font_size=3, boundary), <gap(1)>, bb(font_size=3), <gap(1)>, cc(font_size=3, end_boundary)"]
+  ["28","aa(font_size=3, boundary), <gap(1)>, bb(font_size=3), <gap(1)>, cc(font_size=3, end_boundary)"]
+  ["29","aa(font_size=3, boundary), <gap(1)>, bb(font_size=3), <gap(1)>, cc(font_size=3, end_boundary)"]
+  ["30","aa(font_size=3, boundary), <gap(1)>, bb(font_size=3, end_boundary)"]
+  ["31","aa(font_size=3, boundary), <gap(1)>, xy(font_size=3), bb(font_size=3, end_boundary)"]
+  ["32","aa(font_size=3, boundary), <gap(1)>, xx(font_size=3), yy(font_size=3), bb(font_size=3, end_boundary)"]
+  ["33","aa(font_size=3, boundary), <gap(1)>, bb(font_size=3, end_boundary)"]
+  ["34","aa(font_size=3, boundary), <gap(1)>, bb(font_size=3, end_boundary)"]
+  ["35","aa(font_size=3, boundary), <gap(1)>, zz(font_size=3), <gap(1)>, bb(font_size=3, end_boundary)"]
+  ["36","aa(font_size=3, boundary), <gap(1)>, zz(font_size=3), <gap(1)>, bb(font_size=3, end_boundary)"]
+  ["37","aa(font_size=3, boundary), <gap(1)>, zz(font_size=3), <gap(1)>, bb(font_size=3, end_boundary)"]
+  ["38","aa(font_size=3, boundary), <gap(1)>, tt(title, font_size=3), <gap(1)>, bb(font_size=3, end_boundary)"]
+  ["39","tt(title, font_size=3, boundary), <gap(2)>, bb(font_size=3, end_boundary)"]
+  ["40","tt(title, font_size=3, boundary), uu(title, font_size=3, end_boundary)"]
+  ["41","tt(title, font_size=3, boundary), <gap(1)>, bb(font_size=3, end_boundary)"]
+  ["42","bb(font_size=3, boundary), <gap(1)>, tt(title, font_size=3), <gap(1)>, cc(font_size=3, end_boundary)"]
+  ["43","aa(font_size=3, boundary), bb(font_size=3, end_boundary)"]
+  ["44","aa(font_size=3, boundary), bb(font_size=3, end_boundary)"]
+  ["45","aa(font_size=3, outlink, boundary), bb(font_size=2, end_boundary)"]
+  ["46","aa(font_size=3, outlink, boundary), bb(font_size=2, end_boundary)"]
+  ["47","aa(font_size=2, boundary), bb(font_size=3, outlink), <gap(1)>, pic(font_size=2), cc(font_size=2, end_boundary)"]
+  ["48","aa(font_size=3, outlink, boundary), <gap(1)>, pic(font_size=2), cc(font_size=2, end_boundary)"]
+  ["49","aa(font_size=3, outlink, boundary), <gap(1)>, cc(font_size=2, end_boundary)"]
+
+# Gaps between positions from block, unknown, void and table tags.
+case html_gaps_2
+query:
+  SELECT i, DEBUG_TOKENLIST(TOKENIZE_FULLTEXT(s, content_type => 'text/html')) AS t
+  FROM UNNEST([
+    "<img alt=pic> cc",
+    "aa <img alt=pic>",
+    "aa<sup>bb</sup>cc",
+    "aa<sub>bb</sub>cc",
+    "aa<code>bb</code>cc",
+    "aa<s>bb</s>cc",
+    "aa<strike>bb</strike>cc",
+    "aa<del>bb</del>cc",
+    "aa<ins>bb</ins>cc",
+    "aa<mark>bb</mark>cc",
+    "aa<cite>bb</cite>cc",
+    "aa<q>bb</q>cc"
+  ]) AS s WITH OFFSET i ORDER BY i
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:11]
+expect@spanner:
+  columns: i INT64, t STRING
+  ["0","pic(font_size=3, boundary), cc(font_size=3, end_boundary)"]
+  ["1","aa(font_size=3, boundary), <gap(1)>, pic(font_size=3, end_boundary)"]
+  ["2","aa(font_size=3, boundary), bb(font_size=2), cc(font_size=3, end_boundary)"]
+  ["3","aa(font_size=3, boundary), bb(font_size=2), cc(font_size=3, end_boundary)"]
+  ["4","aa(font_size=3, boundary), bb(font_size=2), cc(font_size=3, end_boundary)"]
+  ["5","aabbcc(font_size=3, boundary, end_boundary)"]
+  ["6","aabbcc(font_size=3, boundary, end_boundary)"]
+  ["7","aa(font_size=2, boundary), bb(font_size=3), cc(font_size=2, end_boundary)"]
+  ["8","aa(font_size=2, boundary), bb(font_size=3), cc(font_size=2, end_boundary)"]
+  ["9","aa(font_size=3, boundary), <gap(1)>, bb(font_size=3), <gap(1)>, cc(font_size=3, end_boundary)"]
+  ["10","aa(font_size=2, boundary), bb(font_size=3), cc(font_size=2, end_boundary)"]
+  ["11","aa(font_size=3, boundary), bb(font_size=3), cc(font_size=3, end_boundary)"]
+
+# Italic, links, headings, monospace and CSS font-size against plain text.
+case html_font_size_styles
+query:
+  SELECT i, DEBUG_TOKENLIST(TOKENIZE_FULLTEXT(s, content_type => 'text/html')) AS t
+  FROM UNNEST([
+    "<i>aa</i> bb",
+    "<i>aa</i> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<b>aa</b> <i>bb</i>",
+    "<b><i>aa</i></b> bb",
+    "<b><i>aa</i></b> <b>bb</b>",
+    "<b><i>aa</i></b> <b>bb</b> cc",
+    "<font size=5><b>aa</b></font> bb",
+    "<font size=5><b>aa</b></font> <font size=5>bb</font>",
+    "<font size=4><b>aa</b></font> <font size=5>bb</font>",
+    "<font size=1><b>aa</b></font> bb",
+    "<font size=1><b>aa</b></font> <font size=1>bb</font>",
+    "<h1><b>aa</b></h1> bb",
+    "<h1>aa</h1> <b>bb</b>",
+    "<h1>aa</h1> <font size=5>bb</font>",
+    "<h2>aa</h2> <font size=4>bb</font>",
+    "<h3>aa</h3> <font size=4>bb</font>",
+    "<h3>aa</h3> <b>bb</b>",
+    "<h4>aa</h4> bb",
+    "<h5>aa</h5> bb",
+    "<h6>aa</h6> bb",
+    "<h6>aa</h6> <font size=1>bb</font>",
+    "<font size=+1>aa</font> bb",
+    "<font size=+2>aa</font> bb",
+    "<font size=-1>aa</font> bb",
+    "<font size=-2>aa</font> bb",
+    "<big><big>aa</big></big> bb",
+    "<small><small>aa</small></small> bb",
+    "<big>aa</big> <font size=4>bb</font>",
+    "<font size=7>aa</font> bb <font size=1>cc</font>",
+    "<font size=7>aa</font> bbbb <font size=1>cc</font>",
+    "<font size=7>aa</font> bbbbbbbbbbbb <font size=1>cc</font>",
+    "<font size=7>aa</font> bb <font size=1>cccccccccccc</font>",
+    "<font size=7>aaaaaaaaaaaa</font> bb <font size=1>cc</font>",
+    "<font size=5>aa</font> bb <font size=1>cc</font>",
+    "<font size=5>aa</font> bb <font size=2>cc</font>",
+    "<font size=4>aa</font> bb <font size=2>cc</font>",
+    "<font size=6>aa</font> <font size=4>bb</font> <font size=2>cc</font>",
+    "<font size=6>aa</font> <font size=5>bb</font> <font size=4>cc</font>",
+    "<font size=3>aa</font> <font size=2>bb</font> <font size=1>cc</font>"
+  ]) AS s WITH OFFSET i ORDER BY i
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:11]
+expect@spanner:
+  columns: i INT64, t STRING
+  ["0","aa(font_size=3, boundary), bb(font_size=2, end_boundary)"]
+  ["1","aa(font_size=3, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["2","aa(font_size=3, boundary), bb(font_size=2, end_boundary)"]
+  ["3","aa(font_size=3, boundary), bb(font_size=2, end_boundary)"]
+  ["4","aa(font_size=3, boundary), bb(font_size=2, end_boundary)"]
+  ["5","aa(font_size=3, boundary), bb(font_size=3), cc(font_size=2, end_boundary)"]
+  ["6","aa(font_size=4, boundary), bb(font_size=2, end_boundary)"]
+  ["7","aa(font_size=3, boundary), bb(font_size=2, end_boundary)"]
+  ["8","aa(font_size=3, boundary), bb(font_size=3, end_boundary)"]
+  ["9","aa(font_size=2, boundary), bb(font_size=3, end_boundary)"]
+  ["10","aa(font_size=4, boundary), bb(font_size=2, end_boundary)"]
+  ["11","aa(font_size=4, boundary), <gap(1)>, bb(font_size=1, end_boundary)"]
+  ["12","aa(font_size=3, boundary), <gap(1)>, bb(font_size=2, end_boundary)"]
+  ["13","aa(font_size=3, boundary), <gap(1)>, bb(font_size=2, end_boundary)"]
+  ["14","aa(font_size=3, boundary), <gap(1)>, bb(font_size=2, end_boundary)"]
+  ["15","aa(font_size=3, boundary), <gap(1)>, bb(font_size=2, end_boundary)"]
+  ["16","aa(font_size=3, boundary), <gap(1)>, bb(font_size=2, end_boundary)"]
+  ["17","aa(font_size=3, boundary), <gap(1)>, bb(font_size=2, end_boundary)"]
+  ["18","aa(font_size=3, boundary), <gap(1)>, bb(font_size=2, end_boundary)"]
+  ["19","aa(font_size=3, boundary), <gap(1)>, bb(font_size=2, end_boundary)"]
+  ["20","aa(font_size=4, boundary), <gap(1)>, bb(font_size=1, end_boundary)"]
+  ["21","aa(font_size=3, boundary), bb(font_size=2, end_boundary)"]
+  ["22","aa(font_size=3, boundary), bb(font_size=2, end_boundary)"]
+  ["23","aa(font_size=2, boundary), bb(font_size=3, end_boundary)"]
+  ["24","aa(font_size=1, boundary), bb(font_size=4, end_boundary)"]
+  ["25","aa(font_size=3, boundary), bb(font_size=2, end_boundary)"]
+  ["26","aa(font_size=1, boundary), bb(font_size=4, end_boundary)"]
+  ["27","aa(font_size=3, boundary), bb(font_size=3, end_boundary)"]
+  ["28","aa(font_size=5, boundary), bb(font_size=2), cc(end_boundary)"]
+  ["29","aa(font_size=6, boundary), bbbb(font_size=2), cc(end_boundary)"]
+  ["30","aa(font_size=6, boundary), bbbbbbbbbbbb(font_size=2), cc(end_boundary)"]
+  ["31","aa(font_size=6, boundary), bb(font_size=4), cccccccccccc(font_size=1, end_boundary)"]
+  ["32","aaaaaaaaaaaa(font_size=3, boundary), bb(font_size=1), cc(end_boundary)"]
+  ["33","aa(font_size=5, boundary), bb(font_size=3), cc(font_size=1, end_boundary)"]
+  ["34","aa(font_size=4, boundary), bb(font_size=2), cc(font_size=1, end_boundary)"]
+  ["35","aa(font_size=4, boundary), bb(font_size=3), cc(font_size=2, end_boundary)"]
+  ["36","aa(font_size=4, boundary), bb(font_size=3), cc(font_size=1, end_boundary)"]
+  ["37","aa(font_size=3, boundary), bb(font_size=3), cc(font_size=2, end_boundary)"]
+  ["38","aa(font_size=4, boundary), bb(font_size=3), cc(font_size=1, end_boundary)"]
+
+# Entities, unterminated tags, comments, raw text elements, title, links and img alt.
+case html_markup
+query:
+  SELECT i, DEBUG_TOKENLIST(TOKENIZE_FULLTEXT(s, content_type => 'text/html')) AS t
+  FROM UNNEST([
+    "x&hellip;y &mdash; z",
+    "a&copy;b &frac12; c&reg;d",
+    "&Eacute;t&eacute; &AMP; &amp",
+    "&#x41;&#x62; &#66;c &#0; d&#1234567;e",
+    "&notanentity; f&ampg h&ltx",
+    "&nbsp;a&nbsp;b",
+    "caf&eacute;s &aacute;&ntilde;",
+    "&lt;b&gt;x&lt;/b&gt;",
+    "a <b b",
+    "a < b > c",
+    "a<b",
+    "a <!-- b",
+    "a <!-- b --> c --> d",
+    "a <!doctype html> b",
+    "a <?xml x?> b",
+    "a <![CDATA[ b ]]> c",
+    "a</b>c",
+    "a<unknown>b</unknown>c",
+    "a<x-y>b</x-y>c",
+    "a<foo bar=\"<p>\">b",
+    "a<p class=\"x>y\">b",
+    "<script>a</script",
+    "a<style>b",
+    "a<script src=x></script>b",
+    "<SCRIPT>a</SCRIPT>b",
+    "a<textarea>b</textarea>",
+    "a<xmp><b>x</b></xmp>c",
+    "a<plaintext><b>x</b>",
+    "a<template>b</template>c",
+    "a<svg><text>b</text></svg>c",
+    "a<math>b</math>c",
+    "a<head>b</head>c",
+    "a<body>b</body>c",
+    "<p>a</p>",
+    "a<p>",
+    "a<br>",
+    "a<br/>b",
+    "a<br />b",
+    "a<BR>b",
+    "a <p> b",
+    "a<wbr>b",
+    "a<nobr>b</nobr>c",
+    "a<font face=x>b</font>c",
+    "a<abbr title=\"tt\">b</abbr>c",
+    "a<span title=\"tt\">b</span>c",
+    "a<div title=\"tt\">b</div>c",
+    "a<img alt=\"\">b",
+    "a<img alt=x>b",
+    "a<img alt=x title=y>b",
+    "a<img title=y>b"
+  ]) AS s WITH OFFSET i ORDER BY i
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:11]
+expect@spanner:
+  columns: i INT64, t STRING
+  ["0","x(font_size=3, boundary), y(font_size=3), z(font_size=3, end_boundary)"]
+  ["1","a(font_size=3, boundary), b(font_size=3), ½(font_size=3), c(font_size=3), d(font_size=3, end_boundary)"]
+  ["2","été(font_size=3, boundary), &(font_size=3), &(font_size=3, end_boundary)"]
+  ["3","ab(font_size=3, boundary), bc(font_size=3), &(font_size=3), 0(font_size=3), d(font_size=3), e(font_size=3, end_boundary)"]
+  ["4","anentity(font_size=3, boundary), f&g(font_size=3), h(font_size=3), x(font_size=3, end_boundary)"]
+  ["5","a(font_size=3, boundary), b(font_size=3, end_boundary)"]
+  ["6","cafés(font_size=3, boundary), áñ(font_size=3, end_boundary)"]
+  ["7","b(font_size=3, boundary), x(font_size=3), b(font_size=3, end_boundary)"]
+  ["8","a(font_size=3, boundary, end_boundary)"]
+  ["9","a(font_size=3, boundary), b(font_size=3), c(font_size=3, end_boundary)"]
+  ["10","a(font_size=3, boundary), b(font_size=3, end_boundary)"]
+  ["11","a(font_size=3, boundary, end_boundary)"]
+  ["12","a(font_size=3, boundary), c(font_size=3), --(font_size=3), d(font_size=3, end_boundary)"]
+  ["13","a(font_size=3, boundary), b(font_size=3, end_boundary)"]
+  ["14","a(font_size=3, boundary), <gap(1)>, b(font_size=3, end_boundary)"]
+  ["15","a(font_size=3, boundary), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["16","ac(font_size=3, boundary, end_boundary)"]
+  ["17","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["18","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["19","a(font_size=3, boundary), <gap(1)>, b(font_size=3, end_boundary)"]
+  ["20","a(font_size=3, boundary), <gap(1)>, b(font_size=3, end_boundary)"]
+  ["21",""]
+  ["22","a(font_size=3, boundary, end_boundary)"]
+  ["23","ab(font_size=3, boundary, end_boundary)"]
+  ["24","b(font_size=3, boundary, end_boundary)"]
+  ["25","a(font_size=3, boundary), <gap(1)>, b(font_size=3, end_boundary)"]
+  ["26","a(font_size=3, boundary), <gap(1)>, b(font_size=3), x(font_size=3), b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["27","a(font_size=3, boundary), <gap(1)>, b(font_size=3), x(font_size=3), b(font_size=3, end_boundary)"]
+  ["28","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["29","a(font_size=3, boundary), <gap(2)>, b(font_size=3), <gap(2)>, c(font_size=3, end_boundary)"]
+  ["30","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["31","a(font_size=3, boundary), b(font_size=3), c(font_size=3, end_boundary)"]
+  ["32","a(font_size=3, boundary), b(font_size=3), c(font_size=3, end_boundary)"]
+  ["33","a(font_size=3, boundary, end_boundary)"]
+  ["34","a(font_size=3, boundary, end_boundary)"]
+  ["35","a(font_size=3, boundary, end_boundary)"]
+  ["36","a(font_size=3, boundary), <gap(1)>, b(font_size=3, end_boundary)"]
+  ["37","a(font_size=3, boundary), <gap(1)>, b(font_size=3, end_boundary)"]
+  ["38","a(font_size=3, boundary), <gap(1)>, b(font_size=3, end_boundary)"]
+  ["39","a(font_size=3, boundary), <gap(1)>, b(font_size=3, end_boundary)"]
+  ["40","ab(font_size=3, boundary, end_boundary)"]
+  ["41","abc(font_size=3, boundary, end_boundary)"]
+  ["42","abc(font_size=3, boundary, end_boundary)"]
+  ["43","a(font_size=3, boundary), b(font_size=3), c(font_size=3, end_boundary)"]
+  ["44","a(font_size=3, boundary), b(font_size=3), c(font_size=3, end_boundary)"]
+  ["45","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["46","a(font_size=3, boundary), <gap(1)>, b(font_size=3, end_boundary)"]
+  ["47","a(font_size=3, boundary), <gap(1)>, x(font_size=3), b(font_size=3, end_boundary)"]
+  ["48","a(font_size=3, boundary), <gap(1)>, x(font_size=3), b(font_size=3, end_boundary)"]
+  ["49","a(font_size=3, boundary), <gap(1)>, b(font_size=3, end_boundary)"]
+
+# Entities, unterminated tags, comments, raw text elements, title, links and img alt.
+case html_markup_2
+query:
+  SELECT i, DEBUG_TOKENLIST(TOKENIZE_FULLTEXT(s, content_type => 'text/html')) AS t
+  FROM UNNEST([
+    "a<input type=image alt=x>b",
+    "a<frame>b",
+    "a<frameset>b</frameset>c",
+    "a<map><area alt=x></map>b",
+    "a<meta content=zz>b",
+    "a<link href=zz>b",
+    "a<base href=zz>b",
+    "a<applet>b</applet>c",
+    "a<embed>b",
+    "a<param>b",
+    "a<video>b</video>c",
+    "a<audio>b</audio>c",
+    "a<canvas>b</canvas>c",
+    "a<noframes>b</noframes>c",
+    "a<noembed>b</noembed>c",
+    "a<marquee>b</marquee>c",
+    "a<blink>b</blink>c",
+    "a<address>b</address>c",
+    "a<fieldset>b</fieldset>c",
+    "a<legend>b</legend>c",
+    "a<caption>b</caption>c",
+    "a<thead>b</thead>c",
+    "a<tbody>b</tbody>c",
+    "a<tfoot>b</tfoot>c",
+    "a<col>b",
+    "a<colgroup>b</colgroup>c",
+    "a<dir>b</dir>c",
+    "a<menu>b</menu>c",
+    "a<ol>b</ol>c",
+    "a<main>b</main>c",
+    "a<aside>b</aside>c",
+    "a<footer>b</footer>c",
+    "a<figure>b</figure>c",
+    "a<figcaption>b</figcaption>c",
+    "a<details>b</details>c",
+    "a<summary>b</summary>c",
+    "a<dialog>b</dialog>c",
+    "a<hgroup>b</hgroup>c",
+    "a<listing>b</listing>c",
+    "a<optgroup>b</optgroup>c",
+    "a<map>b</map>c",
+    "a<var>b</var>c",
+    "a<kbd>b</kbd>c",
+    "a<samp>b</samp>c",
+    "a<dfn>b</dfn>c",
+    "a<acronym>b</acronym>c",
+    "a<bdo>b</bdo>c",
+    "a<bdi>b</bdi>c",
+    "a<time>b</time>c",
+    "a<data>b</data>c"
+  ]) AS s WITH OFFSET i ORDER BY i
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:11]
+expect@spanner:
+  columns: i INT64, t STRING
+  ["0","a(font_size=3, boundary), <gap(1)>, b(font_size=3, end_boundary)"]
+  ["1","a(font_size=3, boundary), b(font_size=3, end_boundary)"]
+  ["2","a(font_size=3, boundary), b(font_size=3), c(font_size=3, end_boundary)"]
+  ["3","a(font_size=3, boundary), <gap(3)>, b(font_size=3, end_boundary)"]
+  ["4","a(font_size=3, boundary), b(font_size=3, end_boundary)"]
+  ["5","a(font_size=3, boundary), <gap(1)>, b(font_size=3, end_boundary)"]
+  ["6","a(font_size=3, boundary), <gap(1)>, b(font_size=3, end_boundary)"]
+  ["7","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["8","a(font_size=3, boundary), <gap(1)>, b(font_size=3, end_boundary)"]
+  ["9","a(font_size=3, boundary), <gap(1)>, b(font_size=3, end_boundary)"]
+  ["10","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["11","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["12","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["13","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["14","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["15","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["16","abc(font_size=3, boundary, end_boundary)"]
+  ["17","a(font_size=2, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=2, end_boundary)"]
+  ["18","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["19","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["20","a(font_size=3, boundary), b(font_size=3), c(font_size=3, end_boundary)"]
+  ["21","a(font_size=3, boundary), b(font_size=3), c(font_size=3, end_boundary)"]
+  ["22","a(font_size=3, boundary), b(font_size=3), c(font_size=3, end_boundary)"]
+  ["23","a(font_size=3, boundary), b(font_size=3), c(font_size=3, end_boundary)"]
+  ["24","a(font_size=3, boundary), b(font_size=3, end_boundary)"]
+  ["25","a(font_size=3, boundary), b(font_size=3), c(font_size=3, end_boundary)"]
+  ["26","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["27","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["28","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["29","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["30","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["31","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["32","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["33","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["34","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["35","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["36","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["37","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["38","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["39","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["40","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["41","a(font_size=2, boundary), b(font_size=3), c(font_size=2, end_boundary)"]
+  ["42","a(font_size=3, boundary), b(font_size=2), c(font_size=3, end_boundary)"]
+  ["43","a(font_size=3, boundary), b(font_size=2), c(font_size=3, end_boundary)"]
+  ["44","a(font_size=3, boundary), b(font_size=3), c(font_size=3, end_boundary)"]
+  ["45","a(font_size=3, boundary), b(font_size=3), c(font_size=3, end_boundary)"]
+  ["46","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["47","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["48","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["49","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+
+# Entities, unterminated tags, comments, raw text elements, title, links and img alt.
+case html_markup_3
+query:
+  SELECT i, DEBUG_TOKENLIST(TOKENIZE_FULLTEXT(s, content_type => 'text/html')) AS t
+  FROM UNNEST([
+    "a<output>b</output>c",
+    "a<meter>b</meter>c",
+    "a<progress>b</progress>c",
+    "a<ruby>b<rt>c</rt></ruby>d",
+    "a<small>b</small>c",
+    "a<big>b</big>c",
+    "a<strong>b</strong>c",
+    "a<b>b</b>c",
+    "a<font>b</font>c"
+  ]) AS s WITH OFFSET i ORDER BY i
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:11]
+expect@spanner:
+  columns: i INT64, t STRING
+  ["0","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["1","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["2","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["3","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3), <gap(2)>, d(font_size=3, end_boundary)"]
+  ["4","abc(font_size=3, boundary, end_boundary)"]
+  ["5","abc(font_size=3, boundary, end_boundary)"]
+  ["6","abc(font_size=3, boundary, end_boundary)"]
+  ["7","abc(font_size=3, boundary, end_boundary)"]
+  ["8","abc(font_size=3, boundary, end_boundary)"]
+
+# Which elements join words, split them, or add a gap.
+case html_elements
+query:
+  SELECT i, DEBUG_TOKENLIST(TOKENIZE_FULLTEXT(s, content_type => 'text/html')) AS t
+  FROM UNNEST([
+    "a<a href=x>b</a>c",
+    "a<a>b</a>c",
+    "a<td>b</td>c",
+    "a<table><td>b</td><td>c</td></table>d",
+    "a<table><th>b</th><th>c</th></table>d",
+    "a<table><caption>b</caption><thead><tr><td>c</table>d",
+    "a<dt>b</dt>c",
+    "a<dd>b</dd>c",
+    "a<li>b</li>c",
+    "a<option>b</option>c",
+    "a<select>b</select>c",
+    "a<tr>b</tr>c",
+    "<head><title>t</title></head>b",
+    "<head><title>t</title></head><body>b",
+    "<title>t</title><body>b",
+    "<title>t</title>b",
+    "<html><title>t</title></html>b",
+    "a</head>b",
+    "a</body>b",
+    "a</html>b",
+    "a</div>b",
+    "a</span>b",
+    "a</li>b",
+    "a</br>b",
+    "<p>a</p><p>b</p>",
+    "<div><p>a</p></div><div>b</div>",
+    "<ul><li>a</li><li>b</li></ul>",
+    "<ul><li>a<li>b</ul>",
+    "<p>a<div>b</div>c</p>d",
+    "<b>a b</b> c d e f",
+    "<b>a</b> b",
+    "a <b>b</b>",
+    "<b>x</b> a b",
+    "a b <b>c</b> d e",
+    "<b>a</b>b",
+    "x<b>y</b>",
+    "<b>xy</b>z",
+    "<b>x</b>yz",
+    "<title>a</title><title>b</title>",
+    "<title>a</title>b<title>c</title>d",
+    "<title>&amp;x</title>",
+    "<title><b>a</b></title>",
+    "<a href=x>a <b>b</b></a>",
+    "<img alt=\"<b>x</b> &amp; y\">"
+  ]) AS s WITH OFFSET i ORDER BY i
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:11]
+expect@spanner:
+  columns: i INT64, t STRING
+  ["0","a(font_size=2, boundary), b(font_size=3, outlink), c(font_size=2, end_boundary)"]
+  ["1","abc(font_size=3, boundary, end_boundary)"]
+  ["2","a(font_size=3, boundary), b(font_size=3), c(font_size=3, end_boundary)"]
+  ["3","a(font_size=3, boundary), <gap(2)>, b(font_size=3), <gap(1)>, c(font_size=3), <gap(1)>, d(font_size=3, end_boundary)"]
+  ["4","a(font_size=2, boundary), <gap(2)>, b(font_size=3), <gap(1)>, c(font_size=3), <gap(1)>, d(font_size=2, end_boundary)"]
+  ["5","a(font_size=3, boundary), <gap(2)>, b(font_size=3), <gap(4)>, c(font_size=3), <gap(1)>, d(font_size=3, end_boundary)"]
+  ["6","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["7","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["8","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["9","a(font_size=3, boundary), b(font_size=3), c(font_size=3, end_boundary)"]
+  ["10","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3, end_boundary)"]
+  ["11","a(font_size=3, boundary), b(font_size=3), c(font_size=3, end_boundary)"]
+  ["12","t(title, font_size=3, boundary), <gap(2)>, b(font_size=3, end_boundary)"]
+  ["13","t(title, font_size=3, boundary), <gap(2)>, b(font_size=3, end_boundary)"]
+  ["14","t(title, font_size=3, boundary), <gap(2)>, b(font_size=3, end_boundary)"]
+  ["15","t(title, font_size=3, boundary), <gap(1)>, b(font_size=3, end_boundary)"]
+  ["16","t(title, font_size=3, boundary), <gap(1)>, b(font_size=3, end_boundary)"]
+  ["17","a(font_size=3, boundary), b(font_size=3, end_boundary)"]
+  ["18","a(font_size=3, boundary), b(font_size=3, end_boundary)"]
+  ["19","a(font_size=3, boundary), b(font_size=3, end_boundary)"]
+  ["20","a(font_size=3, boundary), b(font_size=3, end_boundary)"]
+  ["21","a(font_size=3, boundary), b(font_size=3, end_boundary)"]
+  ["22","a(font_size=3, boundary), b(font_size=3, end_boundary)"]
+  ["23","a(font_size=3, boundary), <gap(1)>, b(font_size=3, end_boundary)"]
+  ["24","a(font_size=3, boundary), <gap(1)>, b(font_size=3, end_boundary)"]
+  ["25","a(font_size=3, boundary), <gap(2)>, b(font_size=3, end_boundary)"]
+  ["26","a(font_size=3, boundary), <gap(1)>, b(font_size=3, end_boundary)"]
+  ["27","a(font_size=3, boundary), <gap(1)>, b(font_size=3, end_boundary)"]
+  ["28","a(font_size=3, boundary), <gap(1)>, b(font_size=3), <gap(1)>, c(font_size=3), <gap(1)>, d(font_size=3, end_boundary)"]
+  ["29","ab(font_size=3, boundary), cdef(font_size=2, end_boundary)"]
+  ["30","a(font_size=3, boundary), b(font_size=2, end_boundary)"]
+  ["31","a(font_size=2, boundary), b(font_size=3, end_boundary)"]
+  ["32","x(font_size=3, boundary), ab(font_size=2, end_boundary)"]
+  ["33","ab(font_size=2, boundary), c(font_size=3), de(font_size=2, end_boundary)"]
+  ["34","ab(font_size=3, boundary, end_boundary)"]
+  ["35","xy(font_size=3, boundary, end_boundary)"]
+  ["36","xyz(font_size=3, boundary, end_boundary)"]
+  ["37","xyz(font_size=3, boundary, end_boundary)"]
+  ["38","a(title, font_size=3, boundary, end_boundary)"]
+  ["39","a(title, font_size=3, boundary), <gap(1)>, bd(font_size=3, end_boundary)"]
+  ["40","&x(title, font_size=3, boundary, end_boundary)"]
+  ["41","b(title, font_size=3, boundary), a(title, font_size=3), b(title, font_size=3, end_boundary)"]
+  ["42","a(font_size=2, outlink, boundary), b(font_size=3, outlink, end_boundary)"]
+  ["43","b(font_size=3, boundary), x(font_size=3), b(font_size=3), &(font_size=3), y(font_size=3, end_boundary)"]
+
+# font_size values spanbolt's fitted model doesn't reproduce (no exact rule found; see search/html.rs).
+case html_font_size_unmodelled
+query:
+  SELECT i, DEBUG_TOKENLIST(TOKENIZE_FULLTEXT(s, content_type => 'text/html')) AS t
+  FROM UNNEST([
+    "<b>aaaa</b> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=7>a</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=7>a</font> bb",
+    "<font size=7>aa</font> bbb",
+    "<font size=7>aaa</font> bb",
+    "<font size=5>a</font> bbbbbbbbbbbbbbbbbbbb",
+    "<font size=5>aa</font> bbb",
+    "<font size=2>aaaaaaaaaa</font> b",
+    "<font size=1>aaa</font> b",
+    "<font size=1>aaaaaaaaaaaaaaaaaaaa</font> b",
+    "<font size=5>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=5>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbb",
+    "<font size=7>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=7>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=1>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=1>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=1>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbbbbbbbbbbbbbbbbbbbbbbb",
+    "<font size=1>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bbbb",
+    "<font size=1>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font> bb",
+    "aa<h1>bb",
+    "<a href=x>aa bb</a>",
+    "<a href=x>aa</a><a href=y>bb</a>",
+    "aa<tt>bb</tt>cc",
+    "<i>aa</i>",
+    "<h1>aa</h1> <font size=6>bb</font>",
+    "<h2>aa</h2> <font size=5>bb</font>",
+    "<h4>aa</h4> <b>bb</b>",
+    "<h5>aa</h5> <font size=2>bb</font>",
+    "<font style=\"font-size:40px\">aa</font> bb",
+    "<span style=\"font-size:40px\">aa</span> bb",
+    "<a href=x title=tt>a</a>",
+    "a<th>b</th>c",
+    "a<u>b</u>c",
+    "a<em>b</em>c",
+    "a<i>b</i>c",
+    "a<b>b<p>c</b>d",
+    "<a href=x><img alt=pic></a>"
+  ]) AS s WITH OFFSET i ORDER BY i
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:11]
+expect@spanner:
+  columns: i INT64, t STRING
+  ["0","aaaa(font_size=4, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["1","a(font_size=6, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["2","a(font_size=4, boundary), bb(font_size=2, end_boundary)"]
+  ["3","aa(font_size=4, boundary), bbb(font_size=1, end_boundary)"]
+  ["4","aaa(font_size=3, boundary), bb(font_size=1, end_boundary)"]
+  ["5","a(font_size=5, boundary), bbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["6","aa(font_size=3, boundary), bbb(font_size=2, end_boundary)"]
+  ["7","aaaaaaaaaa(font_size=3, boundary), b(font_size=4, end_boundary)"]
+  ["8","aaa(font_size=2, boundary), b(font_size=6, end_boundary)"]
+  ["9","aaaaaaaaaaaaaaaaaaaa(font_size=3, boundary), b(font_size=6, end_boundary)"]
+  ["10","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=3, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=2, end_boundary)"]
+  ["11","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=3, boundary), bbbbbbbbbbbbbbbbbbbb(font_size=1, end_boundary)"]
+  ["12","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=4, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=1, end_boundary)"]
+  ["13","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=3, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=1, end_boundary)"]
+  ["14","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=1, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=3, end_boundary)"]
+  ["15","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=1, boundary), bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb(font_size=5, end_boundary)"]
+  ["16","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=2, boundary), bbbbbbbbbbbbbbbbbbbbbbbbb(font_size=6, end_boundary)"]
+  ["17","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=3, boundary), bbbb(font_size=6, end_boundary)"]
+  ["18","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(font_size=3, boundary), bb(font_size=6, end_boundary)"]
+  ["19","aa(font_size=2, boundary), <gap(1)>, bb(font_size=4, end_boundary)"]
+  ["20","aa(font_size=2, outlink, boundary), bb(font_size=2, outlink, end_boundary)"]
+  ["21","aa(font_size=2, outlink, boundary), bb(font_size=2, outlink, end_boundary)"]
+  ["22","aabbcc(font_size=2, boundary, end_boundary)"]
+  ["23","aa(font_size=2, boundary, end_boundary)"]
+  ["24","aa(font_size=3, boundary), <gap(1)>, bb(font_size=3, end_boundary)"]
+  ["25","aa(font_size=3, boundary), <gap(1)>, bb(font_size=3, end_boundary)"]
+  ["26","aa(font_size=3, boundary), <gap(1)>, bb(font_size=3, end_boundary)"]
+  ["27","aa(font_size=4, boundary), <gap(1)>, bb(font_size=2, end_boundary)"]
+  ["28","aa(font_size=4, boundary), bb(font_size=1, end_boundary)"]
+  ["29","aa(font_size=4, boundary), bb(font_size=1, end_boundary)"]
+  ["30","a(font_size=2, outlink, boundary, end_boundary)"]
+  ["31","a(font_size=3, boundary), b(font_size=3), c(font_size=3, end_boundary)"]
+  ["32","abc(font_size=2, boundary, end_boundary)"]
+  ["33","abc(font_size=2, boundary, end_boundary)"]
+  ["34","abc(font_size=2, boundary, end_boundary)"]
+  ["35","ab(font_size=3, boundary), <gap(1)>, cd(font_size=3, end_boundary)"]
+  ["36","pic(font_size=2, outlink, boundary, end_boundary)"]

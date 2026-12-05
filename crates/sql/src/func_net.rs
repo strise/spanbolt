@@ -13,7 +13,6 @@ use std::sync::{Arc, OnceLock};
 use spanbolt_storage::{Result, Value};
 
 use crate::func::{ScalarFn, Sig, f, strict};
-use crate::types::unimplemented;
 use crate::value_ops::out_of_range;
 
 pub fn lookup(sig: &Sig) -> Option<ScalarFn> {

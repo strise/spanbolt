@@ -725,14 +725,9 @@ fn relative_substring(body: &[&[u8]], max: i64, min: i64, types: i64) -> Vec<Ite
             if core.len() < max {
                 items.push(pos(core.concat().into_bytes()));
             } else {
-                let mut units: Vec<&str> = Vec::new();
-                for _ in 0..left.first().map_or(0, |m| m.len()) {
-                    units.push(W);
-                }
+                let mut units: Vec<&str> = vec![W; left.first().map_or(0, |m| m.len())];
                 units.extend(core.iter().copied());
-                for _ in 0..right.first().map_or(0, |m| m.len()) {
-                    units.push(W);
-                }
+                units.extend(std::iter::repeat_n(W, right.first().map_or(0, |m| m.len())));
                 for g in units.windows(max) {
                     items.push(pos(g.concat().into_bytes()));
                 }

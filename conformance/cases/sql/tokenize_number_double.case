@@ -1,0 +1,249 @@
+# TOKENIZE_NUMBER over DOUBLE values beyond the floatingpoint algorithm (#380): logtree and
+# prefixtree with min, max and granularity, the options each algorithm refuses, and DOUBLE arrays.
+# DEBUG_TOKENLIST shows the tokens; only Cloud Spanner has it.
+tags: sql search
+
+case double_logtree
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_NUMBER(42.5, algorithm => 'logtree', min => 0.0, max => 100.0, granularity => 2.5)) AS a,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER(0.37, algorithm => 'logtree', min => 0.0, max => 1.0, granularity => 0.1)) AS b,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER(-3.3, algorithm => 'logtree', min => -10.0, max => 10.0, granularity => 1.0)) AS c,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER(123456.7, algorithm => 'logtree', min => -1e6, max => 1e6, granularity => 3.0, tree_base => 4)) AS d,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER(4.5, algorithm => 'logtree', min => 0.0, max => 10.0, granularity => 1.0, tree_base => 3)) AS e
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  columns: a STRING, b STRING, c STRING, d STRING, e STRING
+  ["==42.5, [0, 78.75], [38.75, 43.75], [38.75, 48.75], [38.75, 58.75], [38.75, 78.75], [41.25, 43.75], <warning(printed values for DOUBLE tokens are approximate)>","==0.37, [0, 0.75], [0.35, 0.45], [0.35, 0.55], [0.35, 0.75], <warning(printed values for DOUBLE tokens are approximate)>","==-3.3, [-10, -2.5], [-10, 5.5], [-6.5, -2.5], [-4.5, -2.5], [-3.5, -2.5], <warning(printed values for DOUBLE tokens are approximate)>","==123457, [-213570, 572862], [-16961.5, 179646], [81342.5, 130494], [118206, 130494], [121278, 124350], [122814, 123582], [123390, 123582], [123438, 123486], [123450, 123462], [123456, 123460], <warning(printed values for DOUBLE tokens are approximate)>","==4.5, [0, 8.5], [2.5, 5.5], [4.5, 5.5], <warning(printed values for DOUBLE tokens are approximate)>"]
+
+case double_logtree_edges
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_NUMBER(500.0, algorithm => 'logtree', min => 0.0, max => 100.0, granularity => 2.5)) AS a,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER(1.0, algorithm => 'logtree', min => 0.0, max => 1e300, granularity => 1e290)) AS b,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER(CAST('nan' AS FLOAT64), algorithm => 'logtree', min => 0.0, max => 10.0, granularity => 1.0)) AS c,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER(CAST('inf' AS FLOAT64), algorithm => 'logtree', min => 0.0, max => 10.0, granularity => 1.0)) AS d,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER(CAST('-inf' AS FLOAT64), algorithm => 'logtree', min => 0.0, max => 10.0, granularity => 1.0)) AS e,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER(CAST(NULL AS FLOAT64), algorithm => 'logtree', min => 0.0, max => 10.0, granularity => 1.0)) AS f
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  columns: a STRING, b STRING, c STRING, d STRING, e STRING, f STRING
+  ["==500, [78.75, 118.75], [78.75, 158.75], [98.75, 101.25], [98.75, 103.75], [98.75, 108.75], [98.75, 118.75], <warning(printed values for DOUBLE tokens are approximate)>","==1, [0, 5e+289], [0, 1.5e+290], [0, 3.5e+290], [0, 7.5e+290], [0, 1.55e+291], [0, 3.15e+291], [0, 6.35e+291], [0, 1.275e+292], [0, 2.555e+292], [0, 5.115e+292], [0, 1.0235e+293], [0, 2.0475e+293], [0, 4.0955e+293], [0, 8.1915e+293], [0, 1.63835e+294], [0, 3.27675e+294], [0, 6.55355e+294], [0, 1.31071e+295], [0, 2.62144e+295], [0, 5.24287e+295], [0, 1.04858e+296], [0, 2.09715e+296], [0, 4.1943e+296], [0, 8.38861e+296], [0, 1.67772e+297], [0, 3.35544e+297], [0, 6.71089e+297], [0, 1.34218e+298], [0, 2.68435e+298], [0, 5.36871e+298], [0, 1.07374e+299], [0, 2.14748e+299], [0, 4.29497e+299], [0, 8.58993e+299], <warning(printed values for DOUBLE tokens are approximate)>","<warning(printed values for DOUBLE tokens are approximate)>","==inf, [7.5, 11.5], [7.5, 15.5], [9.5, 10.5], [9.5, 11.5], <warning(printed values for DOUBLE tokens are approximate)>","==-inf, [0, 0.5], [0, 1.5], [0, 3.5], [0, 7.5], <warning(printed values for DOUBLE tokens are approximate)>",null]
+
+case double_prefixtree
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_NUMBER(42.5, algorithm => 'prefixtree', min => 0.0, max => 100.0, granularity => 2.5)) AS a,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER(-5.0, algorithm => 'prefixtree', min => 0.0, max => 100.0, granularity => 2.5)) AS b,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER(700.25, algorithm => 'prefixtree', min => 0.0, max => 1000.0, granularity => 0.5, tree_base => 10)) AS c,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER(-2.25, algorithm => 'prefixtree', min => -100.0, max => 100.0, granularity => 0.25)) AS d
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  columns: a STRING, b STRING, c STRING, d STRING
+  ["==42.5, [3.75, 4.61169e+19], [8.75, 4.61169e+19], [18.75, 4.61169e+19], [38.75, 4.61169e+19], [38.75, 43.75], [38.75, 48.75], [38.75, 58.75], [38.75, 78.75], [41.25, 43.75], <warning(printed values for DOUBLE tokens are approximate)>","==-5, [0, 1.25], <warning(printed values for DOUBLE tokens are approximate)>","==700.25, [4.75, 9.22337e+18], [49.75, 9.22337e+18], [499.75, 9.22337e+18], [499.75, 999.75], [699.75, 704.75], [699.75, 749.75], [700.25, 700.75], <warning(printed values for DOUBLE tokens are approximate)>","==-2.25, [-99.625, 4.61169e+18], [-36.125, 27.875], [-4.125, -2.125], [-4.125, -0.125], [-4.125, 3.875], [-4.125, 11.875], [-4.125, 27.875], [-3.125, -2.125], [-2.625, -2.125], [-2.375, -2.125], [-99.125, 4.61169e+18], [-98.125, 4.61169e+18], [-96.125, 4.61169e+18], [-92.125, 4.61169e+18], [-84.125, 4.61169e+18], [-68.125, 4.61169e+18], [-36.125, 4.61169e+18], <warning(printed values for DOUBLE tokens are approximate)>"]
+
+case double_equality_array
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_NUMBER([2.5, CAST('nan' AS FLOAT64), NULL, -0.0, 1e300], comparison_type => 'equality')) AS a,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER([1.5, 2.5, 1.5], comparison_type => 'equality')) AS b,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER(ARRAY<FLOAT64>[], comparison_type => 'equality')) AS c,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER(CAST(NULL AS ARRAY<FLOAT64>), comparison_type => 'equality')) AS d
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  columns: a STRING, b STRING, c STRING, d STRING
+  ["==-0, ==2.5, ==1e+300, <warning(printed values for DOUBLE tokens are approximate)>","==1.5, ==2.5, <warning(printed values for DOUBLE tokens are approximate)>","<warning(printed values for DOUBLE tokens are approximate)>",null]
+
+case double_array_range
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_NUMBER([1.5, 2.5])) AS a
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Range indexing is not supported for number arrays. Set comparison_type=>'equality' to index this array for equality search.
+
+case double_array_logtree
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_NUMBER([4.5], algorithm => 'logtree', min => 0.0, max => 10.0, granularity => 1.0)) AS a
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Range indexing is not supported for number arrays. Set comparison_type=>'equality' to index this array for equality search.
+
+case double_tree_needs_bounds
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_NUMBER(42.5, algorithm => 'logtree')) AS a
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: when indexing DOUBLE with logtree or prefixtree algorithm, you must set the 'min' and 'max' arguments to a non-null value.
+
+case double_tree_needs_max
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_NUMBER(4.5, algorithm => 'prefixtree', max => 10.0)) AS a
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: when indexing DOUBLE with logtree or prefixtree algorithm, you must set the 'min' and 'max' arguments to a non-null value.
+
+case double_tree_needs_granularity
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_NUMBER(42.5, algorithm => 'logtree', min => 0.0, max => 100.0)) AS a
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: when indexing DOUBLE with logtree or prefixtree algorithm, you must set the 'granularity' argument to a non-null value.
+
+case double_tree_null_granularity
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_NUMBER(4.5, algorithm => 'prefixtree', min => 0.0, max => 10.0, granularity => CAST(NULL AS FLOAT64))) AS a
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: when indexing DOUBLE with logtree or prefixtree algorithm, you must set the 'granularity' argument to a non-null value.
+
+case double_tree_bounds_order
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_NUMBER(4.5, algorithm => 'logtree', min => 10.0, max => 0.0, granularity => 1.0)) AS a
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: min must be less than max, got: 10 and 0
+
+case double_tree_precision
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_NUMBER(4.5, algorithm => 'prefixtree', min => 0.0, max => 10.0, granularity => 1.0, precision => 3)) AS a
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: precision is not allowed for algorithm PREFIXTREE
+
+case double_tree_precision_no_bounds
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_NUMBER(4.5, algorithm => 'logtree', precision => 3)) AS a
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: when indexing DOUBLE with logtree or prefixtree algorithm, you must set the 'min' and 'max' arguments to a non-null value.
+
+case double_fp_min
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_NUMBER(42.5, min => 0.0, max => 100.0)) AS a
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: min is not allowed for algorithm IEEE_FP
+
+case double_fp_max
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_NUMBER(4.5, algorithm => 'floatingpoint', max => 10.0, tree_base => 3)) AS a
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: max is not allowed for algorithm IEEE_FP
+
+case double_fp_granularity
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_NUMBER(42.5, granularity => 2.0)) AS a
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: granularity is not allowed for algorithm IEEE_FP
+
+case double_fp_base
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_NUMBER(4.5, tree_base => 3, granularity => 1.0)) AS a
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: base is not allowed for algorithm IEEE_FP
+
+case double_fp_min_before_precision
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_NUMBER(4.5, precision => 3, min => 1.0)) AS a
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: min is not allowed for algorithm IEEE_FP
+
+case double_fp_null_min
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_NUMBER(4.5, min => CAST(NULL AS FLOAT64))) AS a
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  columns: a STRING
+  ["==4.5, [1e-323, 1e189), [1e-323, 1e701), [4e0, 5.00000000000001e0), [4e0, 6.00000000000001e0), [4e0, 8.00000000000001e0), [4.4e0, 4.50000000000001e0), [4.4e0, 4.60000000000001e0), [4.4e0, 4.80000000000001e0), [4.5e0, 4.50000000000001e0), [4.5e0, 4.60000000000001e0), [1e-67, 1e61), [1e-67, 1e189), [1e-3, 1e1), [1e-3, 1e5), [1e-3, 1e13), [1e-3, 1e29), [1e-3, 1e61), [1e-1, 1e1), [1e0, 1e1), <warning(printed values for DOUBLE tokens are approximate)>"]
+
+case int_precision
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_NUMBER(42, precision => 3)) AS a
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: precision is not allowed for algorithm LOGTREE
+
+case int_logtree_precision
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_NUMBER(42, algorithm => 'logtree', precision => 3)) AS a
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: precision is not allowed for algorithm LOGTREE
+
+case int_prefixtree_precision
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_NUMBER(42, algorithm => 'prefixtree', precision => 3)) AS a
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: precision is not allowed for algorithm PREFIXTREE
+
+case double_tokenize_without_debug
+query:
+  SELECT TOKENIZE_NUMBER(42.5, algorithm => 'logtree', min => 0.0, max => 100.0, granularity => 2.5) IS NULL AS a,
+    TOKENIZE_NUMBER([1.5, 2.5], comparison_type => 'equality') IS NULL AS b
+expect:
+  columns: a BOOL, b BOOL
+  [false,false]
+expect@spanner:
+  same

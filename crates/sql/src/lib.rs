@@ -43,6 +43,7 @@ pub mod plan;
 mod prepared;
 pub mod protos;
 mod query_plan;
+pub mod queue;
 mod schema_expr;
 mod search;
 mod seq_calls;

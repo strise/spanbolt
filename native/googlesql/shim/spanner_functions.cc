@@ -285,14 +285,14 @@ void AddSpannerFunctions(googlesql::SimpleCatalog* catalog,
                           {str, Opt("language_tag")}},
                          nullptr}},
       /*coercible=*/true));
+  // Cloud Spanner's SCORE_NGRAMS also takes array_aggregator; the emulator's doesn't.
+  FunctionArgumentTypeList score_ngrams_args = {{tok, Req("tokens", false)},
+                                                {str, Req("ngrams_query")},
+                                                {str, Opt("algorithm")},
+                                                {str, Opt("language_tag")}};
+  if (production) score_ngrams_args.push_back({str, Opt("array_aggregator")});
   catalog->AddOwnedFunction(Scalar(
-      "score_ngrams",
-      {FunctionSignature{f64,
-                         {{tok, Req("tokens", false)},
-                          {str, Req("ngrams_query")},
-                          {str, Opt("algorithm")},
-                          {str, Opt("language_tag")}},
-                         nullptr}},
+      "score_ngrams", {FunctionSignature{f64, score_ngrams_args, nullptr}},
       /*coercible=*/true));
   catalog->AddOwnedFunction(Scalar(
       "tokenize_json", {FunctionSignature{tok, {{js, Req("value", false)}}, nullptr}}));

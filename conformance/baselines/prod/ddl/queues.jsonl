@@ -14,7 +14,7 @@
 {"name":"ddl/queues/payload_errors","status":"pass"}
 {"name":"ddl/queues/payload_types","status":"pass"}
 {"name":"ddl/queues/query_and_read","status":"pass"}
-{"name":"ddl/queues/receive","status":"fail","detail":"line 918:\n  message:\n    - Queue receive queries must be executed via ExecuteStreamingSql.\n    + Table-valued function not found: RECEIVE_Q [at 1:25]\nline 926:\n  status: expected UNIMPLEMENTED, got INVALID_ARGUMENT"}
+{"name":"ddl/queues/receive","status":"pass"}
 {"name":"ddl/queues/send_ack","status":"pass"}
 {"name":"ddl/queues/send_deliver_time","status":"pass"}
 {"name":"ddl/queues/send_errors","status":"pass"}

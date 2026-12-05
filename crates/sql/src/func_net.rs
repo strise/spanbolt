@@ -508,8 +508,10 @@ fn to_ascii(host: &str) -> Result<Option<String>> {
 /// UTS #46 ToASCII through the `idna` crate, which implements nontransitional processing with
 /// CheckJoiners: ICU's transitional mapping of the deviation characters comes first (ß to ss,
 /// final sigma to sigma, ZWJ and ZWNJ removed), which leaves CheckJoiners nothing to check except
-/// joiners inside an `xn--` label. ICU accepts those there and the crate doesn't, so such a host
-/// is UNIMPLEMENTED rather than answered differently.
+/// joiners inside an `xn--` label. ICU doesn't check them there, so such a label is validated with
+/// each joiner replaced by U+2603, which has the same standing for every other check (valid, not a
+/// mark, canonical class 0, bidi class ON where the joiners' BN is allowed in the same places),
+/// and the label itself goes into the result.
 fn uts46_to_ascii(host: &str) -> Result<Option<String>> {
     use idna::uts46::{AsciiDenyList, DnsLength, Hyphens, Uts46};
     let mut mapped = String::with_capacity(host.len());
@@ -521,27 +523,53 @@ fn uts46_to_ascii(host: &str) -> Result<Option<String>> {
             _ => mapped.push(c),
         }
     }
-    let joiner_in_punycode = mapped.split(['.', '。', '．', '｡']).any(|label| {
-        label
+    // Labels with a joiner in their punycode, by index, as written.
+    let mut kept = Vec::new();
+    let mut checked = String::with_capacity(mapped.len());
+    for (i, label) in mapped.split(['.', '。', '．', '｡']).enumerate() {
+        if i > 0 {
+            checked.push('.');
+        }
+        let stand_in = label
             .get(..4)
-            .is_some_and(|p| p.eq_ignore_ascii_case("xn--"))
-            && idna::punycode::decode_to_string(&label[4..])
-                .is_some_and(|d| d.contains(['\u{200c}', '\u{200d}']))
-    });
-    if joiner_in_punycode {
-        return Err(unimplemented(
-            "NET.PUBLIC_SUFFIX and NET.REG_DOMAIN on an xn-- label with a joiner",
-        ));
+            .filter(|p| p.eq_ignore_ascii_case("xn--"))
+            .and_then(|_| idna::punycode::decode_to_string(&label[4..]))
+            .filter(|d| d.contains(['\u{200c}', '\u{200d}']))
+            .and_then(|d| {
+                idna::punycode::encode_str(&d.replace(['\u{200c}', '\u{200d}'], "\u{2603}"))
+            });
+        match stand_in {
+            Some(code) => {
+                kept.push((i, label.to_ascii_lowercase()));
+                checked.push_str("xn--");
+                checked.push_str(&code);
+            }
+            None => checked.push_str(label),
+        }
     }
-    Ok(Uts46::new()
-        .to_ascii(
-            mapped.as_bytes(),
-            AsciiDenyList::EMPTY,
-            Hyphens::Check,
-            DnsLength::VerifyAllowRootDot,
-        )
-        .ok()
-        .map(|a| a.into_owned()))
+    let Ok(ascii) = Uts46::new().to_ascii(
+        checked.as_bytes(),
+        AsciiDenyList::EMPTY,
+        Hyphens::Check,
+        DnsLength::VerifyAllowRootDot,
+    ) else {
+        return Ok(None);
+    };
+    if kept.is_empty() {
+        return Ok(Some(ascii.into_owned()));
+    }
+    let mut labels: Vec<String> = ascii.split('.').map(str::to_string).collect();
+    for (i, label) in kept {
+        if let Some(l) = labels.get_mut(i) {
+            *l = label;
+        }
+    }
+    let out = labels.join(".");
+    // ToASCII's length check ran on the stand-in, whose punycode can be longer or shorter.
+    let trailing_dot = out.len() > 1 && out.ends_with('.');
+    let too_long =
+        out.len() > if trailing_dot { 254 } else { 253 } || out.split('.').any(|l| l.len() > 63);
+    Ok((!too_long).then_some(out))
 }
 
 /// A conservative check that ICU would accept a decoded `xn--` label: lower-case letters, digits
@@ -885,7 +913,9 @@ mod tests {
         assert_eq!(a("-ü.com"), None);
         assert_eq!(a(&format!("{}.com", "ü".repeat(60))), None);
         assert_eq!(a("ü_x.com").as_deref(), Some("xn--_x-wka.com"));
-        assert!(uts46_to_ascii("xn--1ug.ü.com").is_err());
+        // ICU leaves joiners in an xn-- label unchecked.
+        assert_eq!(a("xn--1ug.ü.com").as_deref(), Some("xn--1ug.xn--tda.com"));
+        assert_eq!(a("xn--a-ugn.ü.de").as_deref(), Some("xn--a-ugn.xn--tda.de"));
     }
 
     #[test]

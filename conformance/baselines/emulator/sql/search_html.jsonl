@@ -34,12 +34,12 @@
 {"name":"sql/search_html/html_search_phrase_cat_jumps","status":"pass"}
 {"name":"sql/search_html/html_search_phrase_dog_cat","status":"pass"}
 {"name":"sql/search_html/html_search_phrase_lazy_dog","status":"pass"}
-{"name":"sql/search_html/html_search_phrase_quick_brown","status":"skipped","detail":"emulator 1.5.59 sometimes finds no row for this phrase (once in 26 fresh-container runs locally, and once in CI); the other phrase cases cover the emulator"}
+{"name":"sql/search_html/html_search_phrase_quick_brown","status":"pass"}
 {"name":"sql/search_html/html_search_phrase_red_fox","status":"pass"}
 {"name":"sql/search_html/html_search_quick","status":"pass"}
 {"name":"sql/search_html/html_search_red","status":"pass"}
-{"name":"sql/search_html/html_search_secret","status":"skipped","detail":"emulator 1.5.59 sometimes finds no row for SEARCH over this table (as html_search_phrase_quick_brown); Cloud Spanner keeps checking it"}
-{"name":"sql/search_html/html_search_title","status":"skipped","detail":"emulator 1.5.59 sometimes finds no row for SEARCH over this table (as html_search_phrase_quick_brown); Cloud Spanner keeps checking it"}
+{"name":"sql/search_html/html_search_secret","status":"pass"}
+{"name":"sql/search_html/html_search_title","status":"pass"}
 {"name":"sql/search_html/html_search_x","status":"pass"}
 {"name":"sql/search_html/html_snippet_column","status":"pass"}
 {"name":"sql/search_html/html_snippet_lazy","status":"pass"}

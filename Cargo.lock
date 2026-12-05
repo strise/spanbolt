@@ -1429,6 +1429,7 @@ dependencies = [
 name = "spanbolt-ddl"
 version = "0.5.0"
 dependencies = [
+ "chrono-tz",
  "prost",
  "prost-types",
  "serde_json",

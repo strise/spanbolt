@@ -4,6 +4,7 @@ mod apply;
 mod bundle;
 mod fingerprint2011;
 mod lexer;
+pub mod managed_index;
 pub mod names;
 mod parser;
 mod printer;

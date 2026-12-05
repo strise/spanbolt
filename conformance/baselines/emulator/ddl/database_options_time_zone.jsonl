@@ -1,0 +1,17 @@
+{"name":"ddl/database_options_time_zone/default_zone_after_table","status":"pass"}
+{"name":"ddl/database_options_time_zone/empty_zone_empty_database","status":"pass"}
+{"name":"ddl/database_options_time_zone/fixed_offset_zone_empty_database","status":"pass"}
+{"name":"ddl/database_options_time_zone/lowercase_zone_empty_database","status":"pass"}
+{"name":"ddl/database_options_time_zone/null_zone_after_set_zone_and_table","status":"pass"}
+{"name":"ddl/database_options_time_zone/null_zone_after_table","status":"pass"}
+{"name":"ddl/database_options_time_zone/pg_reset_zone_after_table","status":"pass"}
+{"name":"ddl/database_options_time_zone/pg_unknown_zone","status":"pass"}
+{"name":"ddl/database_options_time_zone/pg_zone_after_table","status":"pass"}
+{"name":"ddl/database_options_time_zone/same_zone_after_table","status":"pass"}
+{"name":"ddl/database_options_time_zone/unknown_zone_after_table","status":"pass"}
+{"name":"ddl/database_options_time_zone/unknown_zone_before_table_same_batch","status":"pass"}
+{"name":"ddl/database_options_time_zone/unknown_zone_empty_database","status":"pass"}
+{"name":"ddl/database_options_time_zone/valid_zone_after_table","status":"pass"}
+{"name":"ddl/database_options_time_zone/zone_after_dropped_table","status":"pass"}
+{"name":"ddl/database_options_time_zone/zone_after_sequence_only","status":"pass"}
+{"name":"ddl/database_options_time_zone/zone_with_other_option_after_table","status":"pass"}

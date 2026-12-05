@@ -27,6 +27,7 @@ pub struct ViewDef {
     pub query: ResolvedQueryStmtProto,
 }
 
+#[derive(Clone)]
 pub struct InfoTable {
     /// As declared: `TABLES` (GoogleSQL), `tables`, `pg_tables` (PostgreSQL).
     pub name: String,
@@ -44,6 +45,8 @@ pub enum InfoSchema {
     /// PostgreSQL's `information_schema`. spanner_pg looks it up as `pg_information_schema`.
     PgInformationSchema,
     PgCatalog,
+    /// `spanner_sys`'s views in a PostgreSQL database.
+    PgSpannerSys,
 }
 
 impl InfoTable {
@@ -54,6 +57,7 @@ impl InfoTable {
             InfoSchema::GoogleSql => self.name.clone(),
             InfoSchema::PgInformationSchema => format!("information_schema.{}", self.name),
             InfoSchema::PgCatalog => format!("pg_catalog.{}", self.name),
+            InfoSchema::PgSpannerSys => format!("spanner_sys.{}", self.name),
         }
     }
 
@@ -63,6 +67,7 @@ impl InfoTable {
             InfoSchema::GoogleSql => format!("INFORMATION_SCHEMA.{}", self.name),
             InfoSchema::PgInformationSchema => format!("pg_information_schema.{}", self.name),
             InfoSchema::PgCatalog => format!("pg_catalog.{}", self.name),
+            InfoSchema::PgSpannerSys => format!("spanner_sys.{}", self.name),
         }
     }
 
@@ -75,6 +80,9 @@ impl InfoTable {
         self.columns.iter().position(|(n, ..)| n == want)
     }
 }
+
+/// Expression index keys by (table, hidden column); None when the key can't be analysed.
+type ExpressionKeys = HashMap<(TableId, usize), Option<Arc<crate::expr_key::ExpressionKey>>>;
 
 /// Prepared statements are cached per (SQL, parameter types).
 type PlanKey = (String, String);
@@ -97,6 +105,8 @@ pub struct SqlCatalog {
     pub protos: Option<Arc<crate::protos::Bundle>>,
     /// INFORMATION_SCHEMA rows, built on first use. They depend on the schema alone.
     info_rows: Mutex<HashMap<String, Arc<InfoRows>>>,
+    /// Analysed expression index keys by (table, hidden column), built on first use.
+    expression_keys: Mutex<ExpressionKeys>,
     pub hits: std::sync::atomic::AtomicU64,
     pub misses: std::sync::atomic::AtomicU64,
 }
@@ -173,9 +183,9 @@ impl SqlCatalog {
         }
         let it = self.info_table(table);
         let rows = match it.map(|it| it.schema) {
-            Some(InfoSchema::PgCatalog | InfoSchema::PgInformationSchema) => {
-                crate::pg_info::rows(self, table)?
-            }
+            Some(
+                InfoSchema::PgCatalog | InfoSchema::PgInformationSchema | InfoSchema::PgSpannerSys,
+            ) => crate::pg_info::rows(self, table)?,
             _ => crate::info_schema::rows(self, table)?,
         };
         let key = it.and_then(|it| it.table_name_column());
@@ -186,6 +196,25 @@ impl SqlCatalog {
             .entry(table.to_string())
             .or_insert(rows)
             .clone())
+    }
+
+    pub(crate) fn expression_key_cached(
+        &self,
+        tid: TableId,
+        column: usize,
+    ) -> Option<Option<Arc<crate::expr_key::ExpressionKey>>> {
+        let keys = self.expression_keys.lock();
+        keys.get(&(tid, column)).cloned()
+    }
+
+    pub(crate) fn store_expression_key(
+        &self,
+        tid: TableId,
+        column: usize,
+        key: Option<Arc<crate::expr_key::ExpressionKey>>,
+    ) {
+        let mut keys = self.expression_keys.lock();
+        keys.insert((tid, column), key);
     }
 
     pub fn store(&self, key: PlanKey, p: Arc<Prepared>) {
@@ -253,8 +282,41 @@ fn pg_info_type(ty: &str) -> Type {
         "oid" => Type::PgOid,
         "double precision" => Type::Float64,
         "timestamp with time zone" => Type::Timestamp,
+        "date" => Type::Date,
+        "bytea" => Type::Bytes(None),
         _ => Type::String(None),
     }
+}
+
+/// The `spanner_sys` views of a PostgreSQL database: production's, from
+/// `pg_spanner_sys_columns.tsv` (table, column, type, nullable), or the emulator's one.
+pub(crate) fn pg_spanner_sys_tables(emulator_compat: bool) -> &'static [Arc<InfoTable>] {
+    fn parse(rows: &str) -> Vec<Arc<InfoTable>> {
+        let tsv: String = rows
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.is_empty())
+            .map(|l| format!("spanner_sys\t{l}\n"))
+            .collect();
+        parse_pg_tables(&tsv)
+            .into_iter()
+            .map(|t| {
+                Arc::new(InfoTable {
+                    schema: InfoSchema::PgSpannerSys,
+                    ..(*t).clone()
+                })
+            })
+            .collect()
+    }
+    static SPANNER: std::sync::LazyLock<Vec<Arc<InfoTable>>> =
+        std::sync::LazyLock::new(|| parse(include_str!("pg_spanner_sys_columns.tsv")));
+    static EMULATOR: std::sync::LazyLock<Vec<Arc<InfoTable>>> = std::sync::LazyLock::new(|| {
+        parse(
+            "supported_optimizer_versions\tis_default\tboolean\tNO\n\
+             supported_optimizer_versions\trelease_date\tdate\tNO\n\
+             supported_optimizer_versions\tversion\tbigint\tNO\n",
+        )
+    });
+    if emulator_compat { &EMULATOR } else { &SPANNER }
 }
 
 fn parse_pg_tables(tsv: &str) -> Vec<Arc<InfoTable>> {
@@ -598,12 +660,18 @@ pub fn build(
         }
     }
     // A PostgreSQL database has PostgreSQL's system relations instead of GoogleSQL's.
-    let system = if schema.dialect == spanbolt_ddl::Dialect::PostgreSql {
+    let pg = schema.dialect == spanbolt_ddl::Dialect::PostgreSql;
+    let system = if pg {
         pg_info_tables(emulator_compat)
     } else {
         info_tables(emulator_compat)
     };
-    for it in system.iter() {
+    let spanner_sys = if pg {
+        pg_spanner_sys_tables(emulator_compat)
+    } else {
+        &[]
+    };
+    for it in system.iter().chain(spanner_sys) {
         let cols: Vec<Col> = it
             .columns
             .iter()
@@ -678,6 +746,7 @@ pub fn build(
         emulator_compat,
         protos,
         info_rows: Mutex::new(HashMap::new()),
+        expression_keys: Mutex::new(HashMap::new()),
         hits: Default::default(),
         misses: Default::default(),
     })

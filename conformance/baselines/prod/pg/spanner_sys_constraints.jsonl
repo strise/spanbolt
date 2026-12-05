@@ -1,0 +1,12 @@
+{"name":"pg/spanner_sys_constraints/all_optimizer_versions","status":"pass"}
+{"name":"pg/spanner_sys_constraints/check_constraints","status":"pass"}
+{"name":"pg/spanner_sys_constraints/constraint_column_usage","status":"pass"}
+{"name":"pg/spanner_sys_constraints/constraint_table_usage","status":"pass"}
+{"name":"pg/spanner_sys_constraints/key_column_usage","status":"pass"}
+{"name":"pg/spanner_sys_constraints/lock_stats_view","status":"pass"}
+{"name":"pg/spanner_sys_constraints/pg_constraint","status":"pass"}
+{"name":"pg/spanner_sys_constraints/pg_index","status":"pass"}
+{"name":"pg/spanner_sys_constraints/query_stats_view","status":"pass"}
+{"name":"pg/spanner_sys_constraints/referential_constraints","status":"pass"}
+{"name":"pg/spanner_sys_constraints/supported_optimizer_versions","status":"pass"}
+{"name":"pg/spanner_sys_constraints/table_constraints","status":"pass"}

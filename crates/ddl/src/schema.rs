@@ -746,6 +746,9 @@ pub struct OidMap {
     /// Keys of the objects the current DDL batch created, in creation order, waiting for the end
     /// of the batch (Cloud Spanner numbers a batch's objects then).
     pub pending: Vec<String>,
+    /// The current DDL batch's statements that create an object, in order (the SQL engine's
+    /// encoding): the order Cloud Spanner numbers a batch in depends on them.
+    pub batch: Vec<String>,
 }
 
 /// Roles every database has. They are not stored and GetDatabaseDdl leaves them out.

@@ -1,0 +1,3 @@
+{"name":"sql/atanh_glibc_log1p/fdlibm_differs_from_glibc","status":"pass"}
+{"name":"sql/atanh_glibc_log1p/glibc_fma_path","status":"pass"}
+{"name":"sql/atanh_glibc_log1p/glibc_no_fma_path","status":"pass"}

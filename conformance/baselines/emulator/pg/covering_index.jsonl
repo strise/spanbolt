@@ -1,0 +1,9 @@
+{"name":"pg/covering_index/count_star","status":"pass"}
+{"name":"pg/covering_index/filtered_index","status":"pass"}
+{"name":"pg/covering_index/filtered_index_is_not_null","status":"pass"}
+{"name":"pg/covering_index/include_covered","status":"pass"}
+{"name":"pg/covering_index/include_uncovered","status":"pass"}
+{"name":"pg/covering_index/order_by_key","status":"pass"}
+{"name":"pg/covering_index/select_key","status":"pass"}
+{"name":"pg/covering_index/select_uncovered","status":"pass"}
+{"name":"pg/covering_index/unordered_rows_follow_the_index","status":"skipped","detail":"the emulator scans the table, in an order of its own"}

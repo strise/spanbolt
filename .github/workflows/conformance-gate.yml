@@ -88,6 +88,9 @@ jobs:
       CARGO_TERM_COLOR: always
       BASE_REF: ${{ github.base_ref }}
     steps:
+      # The check's timeout is worked out from what is left of the job's (#413).
+      - name: Record the job's start
+        run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -153,9 +156,14 @@ jobs:
           }
 
           out=$(mktemp)
+          # A hang ends here, not at the job's 30-minute timeout, so the diagnostics still run:
+          # the check gets what is left of the job, less 3 minutes for them and cleanup, and at
+          # least 1 minute.
+          budget=$(( 30 * 60 - ($(date +%s) - JOB_START) - 180 ))
+          if [ "$budget" -lt 60 ]; then budget=60; fi
+          echo "check time limit: ${budget}s"
           set +e
-          # A hang ends here, not at the job's timeout, so the diagnostics still run.
-          timeout 20m ./target/release/spanbolt-conformance check \
+          timeout "${budget}s" ./target/release/spanbolt-conformance check \
             --target 127.0.0.1:19210 \
             --oracle emulator \
             --unimplemented fail \
@@ -164,7 +172,7 @@ jobs:
           status=${PIPESTATUS[0]}
           set -e
           if [ "$status" -eq 124 ]; then
-            echo "::error::spanbolt-conformance check timed out after 20 minutes; the emulator may have hung."
+            echo "::error::spanbolt-conformance check timed out after ${budget}s; the emulator may have hung."
             emulator_diagnostics "check timed out"
           elif grep -qE 'transport error|expected [1-9][0-9]*, got 0$' "$out"; then
             emulator_diagnostics "a transport error or a step that got 0 rows"

@@ -67,9 +67,10 @@ suite and the conformance cases exercise.
   PGAdapter connects and `psql` works through it (`\d` included; the image smoke test runs both),
   and go-sql-spanner's emulator tests pass, `TestPostgreSQL` among them (CI runs them). What is
   still missing is tracked under #215.
-- Not supported: `APPROX_*` distance functions with `options`, backups, IAM policies, the
-  emulator's own command-line flags (see below for what to use instead), and these DDL
-  statements: user-defined functions and vector indexes.
+- Not supported: backups, IAM policies, the emulator's own command-line flags (see below for
+  what to use instead), and these DDL statements: user-defined functions and vector indexes.
+  Without vector indexes, `APPROX_*` distance functions run only on the base table
+  (`FORCE_INDEX=_BASE_TABLE`), and give Cloud Spanner's errors otherwise.
 - Queues (`CREATE/ALTER/DROP QUEUE`) and placements (`CREATE/ALTER/DROP PLACEMENT`), in both
   dialects. A queue holds rows like a table (queries, the Read API, `INSERT` and `DELETE` DML, and
   `Send` and `Ack` mutations) but nothing delivers its messages: `RECEIVE_<queue>()` is not

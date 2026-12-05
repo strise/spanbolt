@@ -64,9 +64,42 @@ done
 # A port nothing listens on: GATE_PORT if set (it must be free), else one the OS hands out.
 free_port() { python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 port_in_use() { nc -z 127.0.0.1 "$1" 2>/dev/null; }
+# After the server crashed: macOS's crash reporter writes a report with every thread's stack to
+# ~/Library/Logs/DiagnosticReports a few seconds later. Copy it next to the server log (the CI
+# artifact) and print the crashed thread. <label> <marker file touched at server start>
+collect_crash_report() {
+  local label="$1" started="$2" dir="$HOME/Library/Logs/DiagnosticReports" report="" _
+  [ "$(uname)" = Darwin ] || { echo "[$label] no crash report on $(uname)"; return; }
+  for _ in $(seq 1 60); do
+    report=$(find "$dir" -maxdepth 1 -name 'spanbolt*' -newer "$started" 2>/dev/null | head -1)
+    [ -n "$report" ] && break
+    sleep 0.5
+  done
+  if [ -z "$report" ]; then
+    echo "[$label] no crash report in $dir"
+    return
+  fi
+  cp "$report" "$out/crash-$label.${report##*.}"
+  echo "[$label] crash report: $out/crash-$label.${report##*.}"
+  python3 - "$report" <<'PY' | sed "s/^/[$label]   /"
+import json, sys
+text = open(sys.argv[1]).read()
+# .ips: one JSON header line, then the report as JSON.
+body = json.loads(text[text.index("\n") + 1:])
+print("exception:", body.get("exception", {}).get("type"), body.get("exception", {}).get("signal"),
+      body.get("exception", {}).get("subtype", ""))
+images = body.get("usedImages", [])
+for t in body.get("threads", []):
+    if not t.get("triggered"):
+        continue
+    for f in t.get("frames", [])[:40]:
+        image = images[f["imageIndex"]].get("name", "?") if f.get("imageIndex", -1) < len(images) else "?"
+        print(f"{image}  {f.get('symbol', hex(f.get('imageOffset', 0)))}")
+PY
+}
 run_conformance() { # <label> <baseline> <server flags> -- <check flags>
   local label="$1" baseline="$2" sflags="$3" cflags="$4"
-  local port srv="" attempt
+  local port srv="" attempt started
   # Another process can take an OS-picked port before spanbolt binds it, so try a few.
   for attempt in 1 2 3; do
     port="${GATE_PORT:-$(free_port)}"
@@ -76,6 +109,7 @@ run_conformance() { # <label> <baseline> <server flags> -- <check flags>
       continue
     fi
     echo "[$label] server on 127.0.0.1:$port (log: $out/server-$label.log)"
+    started="$out/.server-$label.started"; touch "$started"
     ./target/release/spanbolt --host-port "127.0.0.1:$port" $sflags > "$out/server-$label.log" 2>&1 &
     srv=$!
     for _ in $(seq 1 200); do
@@ -101,7 +135,18 @@ run_conformance() { # <label> <baseline> <server flags> -- <check flags>
   local rc=0
   ./target/release/spanbolt-conformance check --target "127.0.0.1:$port" $cflags --json "$out/conformance-$label.json" \
     --baseline "$baseline" $update > "$out/conformance-$label.txt" 2>&1 || rc=$?
-  kill "$srv" 2>/dev/null; wait "$srv" 2>/dev/null
+  if kill -0 "$srv" 2>/dev/null; then
+    kill "$srv" 2>/dev/null; wait "$srv" 2>/dev/null
+  else
+    # The server died during the run (#401): say how, and keep what the OS recorded about it.
+    local status=0
+    wait "$srv" 2>/dev/null || status=$?
+    local how="status $status"
+    [ "$status" -gt 128 ] && how="$how, signal $((status - 128))"
+    echo "FAILED: [$label] the server exited during conformance ($how)"
+    fail=1
+    collect_crash_report "$label" "$started"
+  fi
   # The TOTAL row, then the comparison with the baseline.
   sed -n '/^TOTAL /,$p' "$out/conformance-$label.txt" | sed "s/^/[$label] /"
   if [ $rc -ne 0 ]; then

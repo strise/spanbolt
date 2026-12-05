@@ -1,7 +1,7 @@
 # spanner_sys in a PostgreSQL database's information_schema (#231 follow-up). Cloud Spanner lists
 # its spanner_sys statistics views in information_schema.tables (two of them, not in pg_class) and
 # their columns in information_schema.columns; the emulator lists only SUPPORTED_OPTIMIZER_VERSIONS,
-# in capitals, and no columns. spanner_sys's own constraints are left out: spanbolt doesn't model them.
+# in capitals, and no columns. spanner_sys's own constraints: spanner_sys_constraints.case.
 dialect: postgresql
 tags: information_schema
 schema:

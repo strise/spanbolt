@@ -1,28 +1,32 @@
 //! Cloud Spanner's SCORE values and its query stopwords, fitted to prod recordings
-//! (`conformance/cases/sql/search_score.case`, tags `oracle3` and `oracle4`).
+//! (`conformance/cases/sql/search_score.case`, tags `oracle3` and `oracle4`, and
+//! `search_score_pairs.case`).
 //!
-//! The model below reproduces all 60 recorded SCORE values checked (every recorded value except the gaps below) bit for bit (evaluated in f64, rounded to
-//! float32 like prod's values):
+//! The model below reproduces every recorded value of both files but the gap below (117 distinct
+//! (n, tf) combinations) bit for bit, evaluated in f64 and rounded to float32 like prod's values:
 //! - n is the number of positive query terms (negated terms and stopwords don't count; terms that
 //!   no document contains do).
 //! - Each term that occurs tf > 0 times in the document adds `1 + A(n) * (ln(1 + C*tf) - D)`, with
 //!   `A(n) = ALPHA - BETA / (n + K)`. No document length, document frequency or corpus size factor.
-//! - Each pair of consecutive query terms (adjacent in the query text, joined by AND, a phrase or
-//!   AROUND, not OR) that also occurs adjacently and in order in the document adds `G * A(n)`.
+//! - Each pair of consecutive query terms `x y` (adjacent in the query text, joined by AND, a phrase
+//!   or AROUND, not OR) whose bigram occurs p times in the document raises the tf of `x`'s query
+//!   term to `tf + 2p`. A repeated query term is a pair like any other (`alpha alpha` over
+//!   `alpha alpha alpha`: tf 3, p 2, so the first term counts 7 and the second 3; `alpha OR alpha`
+//!   counts once). Fitted to every arrangement of up to eight words in `search_score_pairs.case`
+//!   (#361).
 //!
-//! Known gaps: `enhance_query => true` (prod scores by Google's query expansion, not the data: one
-//! hit of `alpha` 0.5597, `beta` 0.5813, `delta` 0.6315 in 2 rows and in 12, made-up `qzxv` 1.2589
-//! (the plain score) and `wplk` 1.4325 in 2 rows each; #160), and a query term repeated in the query
-//! (`alpha alpha` over `alpha alpha`: prod 3.937, this model 4.073; `alpha OR alpha` counts once).
+//! Known gap: `enhance_query => true`. Prod's enhanced SEARCH matches synonyms and inflections the
+//! row doesn't contain (`automobile` matches `car` and `vehicle`, `vessel` matches `boat`), each
+//! weighted by Google's query expansion model, not by the data (`search_enhance_probe.case`; #160,
+//! #359). spanbolt scores it like the plain SCORE, as the emulator does.
 
 use super::rquery::Node;
 
-const C: f64 = 0.402_750_545_3;
-const D: f64 = 0.169_230_773_2;
-const ALPHA: f64 = 2.131_147_509_7;
-const BETA: f64 = 4.688_524_257_9;
-const K: f64 = 6.8;
-const G: f64 = 0.453_766_088_7;
+const C: f64 = 0.402_750_554_393;
+const D: f64 = 0.169_230_776_143;
+const ALPHA: f64 = 2.131_147_504_23;
+const BETA: f64 = 4.688_524_470_07;
+const K: f64 = 6.799_999_967_79;
 
 /// Words prod drops from SEARCH and SCORE queries unless the query has nothing else, recorded one
 /// by one (oracle5, `search_score/stopwords_each_word`): the Lucene English stop set minus `but`,
@@ -111,47 +115,27 @@ pub struct ScoreQuery {
     pub terms: Vec<Vec<u8>>,
     /// The counted query terms in query order, as indexes into `terms`.
     slots: Vec<usize>,
-    /// `i` for each pair `(slots[i], slots[i + 1])` that earns the adjacency bonus.
-    pairs: Vec<usize>,
+    /// Pairs of slots `(x, y)` whose bigram `x y` raises the tf of `x` (see the module docs).
+    pairs: Vec<(usize, usize)>,
 }
 
-/// A query term: its text, its position in the query, its ancestors as (node id, is OR), and
-/// whether it may be dropped as a stopword (not inside a phrase or AROUND).
-type Placed = (Vec<u8>, usize, Vec<(usize, bool)>, bool);
-
-struct Walk {
-    next: usize,
-    ids: usize,
-    out: Vec<Placed>,
+/// What a query node gives the pairs around it.
+enum Ends {
+    /// The slots it can start and end with.
+    Slots(Vec<usize>, Vec<usize>),
+    /// Nothing, and it separates its neighbours: a negation or a dropped stopword.
+    Gap,
+    /// Nothing, and its neighbours stay adjacent: AROUND's distance.
+    Skip,
 }
 
-fn count_terms(n: &Node) -> usize {
+/// Whether the query has a positive term that is not a stopword.
+fn has_positive_content(n: &Node) -> bool {
     match n {
-        Node::Term(_) => 1,
-        Node::Number(_) => 0,
-        Node::Not(c) => count_terms(c),
+        Node::Term(t) => !is_stopword(t),
+        Node::Number(_) | Node::Not(_) => false,
         Node::And(c) | Node::Or(c) | Node::Phrase(c) | Node::Around(c) | Node::InOrder(c) => {
-            c.iter().map(count_terms).sum()
-        }
-    }
-}
-
-fn walk(n: &Node, path: &mut Vec<(usize, bool)>, grouped: bool, w: &mut Walk) {
-    match n {
-        Node::Term(t) => {
-            w.out
-                .push((t.clone(), w.next, path.clone(), !grouped && is_stopword(t)));
-            w.next += 1;
-        }
-        Node::Number(_) => {}
-        Node::Not(c) => w.next += count_terms(c),
-        Node::And(c) | Node::Or(c) | Node::Phrase(c) | Node::Around(c) | Node::InOrder(c) => {
-            w.ids += 1;
-            path.push((w.ids, matches!(n, Node::Or(_))));
-            let grouped =
-                grouped || matches!(n, Node::Phrase(_) | Node::Around(_) | Node::InOrder(_));
-            c.iter().for_each(|c| walk(c, path, grouped, w));
-            path.pop();
+            c.iter().any(has_positive_content)
         }
     }
 }
@@ -159,34 +143,70 @@ fn walk(n: &Node, path: &mut Vec<(usize, bool)>, grouped: bool, w: &mut Walk) {
 impl ScoreQuery {
     /// From the parsed query, before stopwords are dropped (they still separate terms).
     pub fn new(n: &Node) -> ScoreQuery {
-        let mut w = Walk {
-            next: 0,
-            ids: 0,
-            out: Vec::new(),
-        };
-        walk(n, &mut Vec::new(), false, &mut w);
-        if w.out.iter().any(|(t, ..)| !is_stopword(t)) {
-            w.out.retain(|(.., stop)| !stop);
-        }
         let mut q = ScoreQuery::default();
-        for (t, ..) in &w.out {
-            let i = match q.terms.iter().position(|x| x == t) {
-                Some(i) => i,
-                None => {
-                    q.terms.push(t.clone());
-                    q.terms.len() - 1
+        q.build(n, false, has_positive_content(n));
+        q
+    }
+
+    /// Adds `n`'s counted terms and the pairs within it. `grouped`: inside a phrase or AROUND,
+    /// where stopwords stay; `drop`: the query has something besides stopwords.
+    fn build(&mut self, n: &Node, grouped: bool, drop: bool) -> Ends {
+        match n {
+            Node::Term(t) if drop && !grouped && is_stopword(t) => Ends::Gap,
+            Node::Term(t) => {
+                let i = match self.terms.iter().position(|x| x == t) {
+                    Some(i) => i,
+                    None => {
+                        self.terms.push(t.clone());
+                        self.terms.len() - 1
+                    }
+                };
+                self.slots.push(i);
+                let slot = self.slots.len() - 1;
+                Ends::Slots(vec![slot], vec![slot])
+            }
+            Node::Number(_) => Ends::Skip,
+            Node::Not(_) => Ends::Gap,
+            // Each alternative can start or end the group; the same word twice counts once.
+            Node::Or(c) => {
+                let (mut first, mut last) = (Vec::new(), Vec::new());
+                for (k, child) in c.iter().enumerate() {
+                    if matches!(child, Node::Term(_)) && c[..k].contains(child) {
+                        continue;
+                    }
+                    if let Ends::Slots(f, l) = self.build(child, grouped, drop) {
+                        first.extend(f);
+                        last.extend(l);
+                    }
                 }
-            };
-            q.slots.push(i);
-        }
-        for (i, pair) in w.out.windows(2).enumerate() {
-            let ((_, qa, pa, _), (_, qb, pb, _)) = (&pair[0], &pair[1]);
-            let common = pa.iter().zip(pb).take_while(|(a, b)| a == b).last();
-            if *qb == qa + 1 && common.is_some_and(|(&(_, or), _)| !or) {
-                q.pairs.push(i);
+                if first.is_empty() && last.is_empty() {
+                    Ends::Gap
+                } else {
+                    Ends::Slots(first, last)
+                }
+            }
+            Node::And(c) | Node::Phrase(c) | Node::Around(c) | Node::InOrder(c) => {
+                let grouped = grouped || !matches!(n, Node::And(_));
+                let mut ends: Vec<Option<(Vec<usize>, Vec<usize>)>> = Vec::new();
+                for child in c {
+                    match self.build(child, grouped, drop) {
+                        Ends::Skip => {}
+                        Ends::Gap => ends.push(None),
+                        Ends::Slots(f, l) => ends.push(Some((f, l))),
+                    }
+                }
+                for w in ends.windows(2) {
+                    if let [Some((_, last)), Some((first, _))] = w {
+                        for &x in last {
+                            self.pairs.extend(first.iter().map(|&y| (x, y)));
+                        }
+                    }
+                }
+                let first = ends.first().and_then(|e| e.as_ref()).map(|e| e.0.clone());
+                let last = ends.last().and_then(|e| e.as_ref()).map(|e| e.1.clone());
+                Ends::Slots(first.unwrap_or_default(), last.unwrap_or_default())
             }
         }
-        q
     }
 
     /// The score given each distinct term's (sorted) positions in the document.
@@ -196,18 +216,18 @@ impl ScoreQuery {
             return 0.0;
         }
         let a = ALPHA - BETA / (n as f64 + K);
-        let mut s = 0.0;
-        for &t in &self.slots {
-            let tf = positions[t].len();
-            if tf > 0 {
-                s += 1.0 + a * ((1.0 + C * tf as f64).ln() - D);
-            }
+        // Each bigram occurrence of a pair counts its first term twice more.
+        let mut tf: Vec<usize> = self.slots.iter().map(|&t| positions[t].len()).collect();
+        for &(x, y) in &self.pairs {
+            let (pa, pb) = (&positions[self.slots[x]], &positions[self.slots[y]]);
+            tf[x] += 2 * pa
+                .iter()
+                .filter(|p| pb.binary_search(&(*p + 1)).is_ok())
+                .count();
         }
-        for &i in &self.pairs {
-            let (pa, pb) = (&positions[self.slots[i]], &positions[self.slots[i + 1]]);
-            if pa.iter().any(|p| pb.binary_search(&(p + 1)).is_ok()) {
-                s += G * a;
-            }
+        let mut s = 0.0;
+        for tf in tf.into_iter().filter(|&tf| tf > 0) {
+            s += 1.0 + a * ((1.0 + C * tf as f64).ln() - D);
         }
         s as f32 as f64
     }
@@ -292,6 +312,26 @@ mod tests {
                 "alpha OR zz1 OR zz2 OR zz3 OR zz4 OR zz5 OR zz6 OR zz7 OR zz8 OR zz9 OR zz10 OR zz11 OR zz12 OR zz13 OR zz14 OR zz15 OR zz16 OR zz17 OR zz18 OR zz19 OR zz20 OR zz21 OR zz22 OR zz23",
                 "alpha alpha alpha alpha",
                 2.564345121383667,
+            ),
+            ("alpha alpha", "alpha alpha", 3.937390089035034),
+            ("alpha alpha", "alpha alpha x alpha alpha", 5.29515266418457),
+            (
+                "alpha alpha alpha",
+                "alpha alpha alpha alpha",
+                9.08515739440918,
+            ),
+            ("alpha beta alpha", "alpha beta alpha", 6.0328874588012695),
+            ("alpha alpha beta", "alpha beta alpha", 5.282936096191406),
+            (
+                "alpha x alpha",
+                "alpha alpha x alpha alpha",
+                7.0869622230529785,
+            ),
+            ("alpha OR alpha", "alpha alpha", 1.6450823545455933),
+            (
+                "(alpha OR beta) gamma",
+                "alpha gamma beta",
+                4.58889627456665,
             ),
         ];
         for (query, doc, want) in cases {

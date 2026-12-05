@@ -1,0 +1,4 @@
+{"name":"ddl/generated_names_schemas/managed_indexes","status":"pass"}
+{"name":"ddl/generated_names_schemas/referential_constraints","status":"pass"}
+{"name":"ddl/generated_names_schemas/table_constraints","status":"pass"}
+{"name":"ddl/generated_names_schemas/violations","status":"pass"}

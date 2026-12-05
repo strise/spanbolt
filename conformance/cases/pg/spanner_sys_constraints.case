@@ -1,0 +1,152 @@
+# spanner_sys's own constraints in a PostgreSQL database's information_schema and pg_catalog (#253),
+# and queries on its views.
+dialect: postgresql
+tags: information_schema pg_catalog
+schema:
+  CREATE TABLE t (id bigint PRIMARY KEY)
+
+case table_constraints
+query:
+  SELECT constraint_schema, constraint_name, table_schema, table_name, constraint_type, is_deferrable, initially_deferred, enforced FROM information_schema.table_constraints WHERE table_schema = 'spanner_sys' ORDER BY constraint_name
+expect:
+  columns: constraint_schema STRING, constraint_name STRING, table_schema STRING, table_name STRING, constraint_type STRING, is_deferrable STRING, initially_deferred STRING, enforced STRING
+expect@spanner:
+  columns: constraint_schema STRING, constraint_name STRING, table_schema STRING, table_name STRING, constraint_type STRING, is_deferrable STRING, initially_deferred STRING, enforced STRING
+  ["spanner_sys","CK_IS_NOT_NULL_row_deletion_policies_table_name","spanner_sys","row_deletion_policies","CHECK","NO","NO","YES"]
+  ["spanner_sys","CK_IS_NOT_NULL_row_deletion_policies_undeletable_rows","spanner_sys","row_deletion_policies","CHECK","NO","NO","YES"]
+  ["spanner_sys","CK_IS_NOT_NULL_supported_optimizer_versions_is_default","spanner_sys","supported_optimizer_versions","CHECK","NO","NO","YES"]
+  ["spanner_sys","CK_IS_NOT_NULL_supported_optimizer_versions_release_date","spanner_sys","supported_optimizer_versions","CHECK","NO","NO","YES"]
+  ["spanner_sys","CK_IS_NOT_NULL_supported_optimizer_versions_version","spanner_sys","supported_optimizer_versions","CHECK","NO","NO","YES"]
+  ["spanner_sys","CK_IS_NOT_NULL_tasks_task_name","spanner_sys","tasks","CHECK","NO","NO","YES"]
+  ["spanner_sys","CK_IS_NOT_NULL_tasks_undeletable_rows","spanner_sys","tasks","CHECK","NO","NO","YES"]
+  ["spanner_sys","PK_row_deletion_policies","spanner_sys","row_deletion_policies","PRIMARY KEY","NO","NO","YES"]
+  ["spanner_sys","PK_supported_optimizer_versions","spanner_sys","supported_optimizer_versions","PRIMARY KEY","NO","NO","YES"]
+  ["spanner_sys","PK_tasks","spanner_sys","tasks","PRIMARY KEY","NO","NO","YES"]
+
+case check_constraints
+query:
+  SELECT constraint_schema, constraint_name, check_clause, spanner_state FROM information_schema.check_constraints WHERE constraint_schema = 'spanner_sys' ORDER BY constraint_name
+expect:
+  columns: constraint_schema STRING, constraint_name STRING, check_clause STRING, spanner_state STRING
+expect@spanner:
+  columns: constraint_schema STRING, constraint_name STRING, check_clause STRING, spanner_state STRING
+  ["spanner_sys","CK_IS_NOT_NULL_row_deletion_policies_table_name","table_name IS NOT NULL","COMMITTED"]
+  ["spanner_sys","CK_IS_NOT_NULL_row_deletion_policies_undeletable_rows","undeletable_rows IS NOT NULL","COMMITTED"]
+  ["spanner_sys","CK_IS_NOT_NULL_supported_optimizer_versions_is_default","is_default IS NOT NULL","COMMITTED"]
+  ["spanner_sys","CK_IS_NOT_NULL_supported_optimizer_versions_release_date","release_date IS NOT NULL","COMMITTED"]
+  ["spanner_sys","CK_IS_NOT_NULL_supported_optimizer_versions_version","version IS NOT NULL","COMMITTED"]
+  ["spanner_sys","CK_IS_NOT_NULL_tasks_task_name","task_name IS NOT NULL","COMMITTED"]
+  ["spanner_sys","CK_IS_NOT_NULL_tasks_undeletable_rows","undeletable_rows IS NOT NULL","COMMITTED"]
+
+case key_column_usage
+query:
+  SELECT constraint_schema, constraint_name, table_schema, table_name, column_name, ordinal_position, position_in_unique_constraint FROM information_schema.key_column_usage WHERE table_schema = 'spanner_sys' ORDER BY constraint_name, ordinal_position
+expect:
+  columns: constraint_schema STRING, constraint_name STRING, table_schema STRING, table_name STRING, column_name STRING, ordinal_position INT64, position_in_unique_constraint INT64
+expect@spanner:
+  columns: constraint_schema STRING, constraint_name STRING, table_schema STRING, table_name STRING, column_name STRING, ordinal_position INT64, position_in_unique_constraint INT64
+  ["spanner_sys","PK_row_deletion_policies","spanner_sys","row_deletion_policies","table_name","1",null]
+  ["spanner_sys","PK_supported_optimizer_versions","spanner_sys","supported_optimizer_versions","version","1",null]
+  ["spanner_sys","PK_tasks","spanner_sys","tasks","task_name","1",null]
+
+case constraint_column_usage
+query:
+  SELECT table_schema, table_name, column_name, constraint_schema, constraint_name FROM information_schema.constraint_column_usage WHERE table_schema = 'spanner_sys' ORDER BY constraint_name, column_name
+expect:
+  columns: table_schema STRING, table_name STRING, column_name STRING, constraint_schema STRING, constraint_name STRING
+expect@spanner:
+  columns: table_schema STRING, table_name STRING, column_name STRING, constraint_schema STRING, constraint_name STRING
+  ["spanner_sys","row_deletion_policies","table_name","spanner_sys","CK_IS_NOT_NULL_row_deletion_policies_table_name"]
+  ["spanner_sys","row_deletion_policies","undeletable_rows","spanner_sys","CK_IS_NOT_NULL_row_deletion_policies_undeletable_rows"]
+  ["spanner_sys","supported_optimizer_versions","is_default","spanner_sys","CK_IS_NOT_NULL_supported_optimizer_versions_is_default"]
+  ["spanner_sys","supported_optimizer_versions","release_date","spanner_sys","CK_IS_NOT_NULL_supported_optimizer_versions_release_date"]
+  ["spanner_sys","supported_optimizer_versions","version","spanner_sys","CK_IS_NOT_NULL_supported_optimizer_versions_version"]
+  ["spanner_sys","tasks","task_name","spanner_sys","CK_IS_NOT_NULL_tasks_task_name"]
+  ["spanner_sys","tasks","undeletable_rows","spanner_sys","CK_IS_NOT_NULL_tasks_undeletable_rows"]
+  ["spanner_sys","row_deletion_policies","table_name","spanner_sys","PK_row_deletion_policies"]
+  ["spanner_sys","supported_optimizer_versions","version","spanner_sys","PK_supported_optimizer_versions"]
+  ["spanner_sys","tasks","task_name","spanner_sys","PK_tasks"]
+
+case constraint_table_usage
+query:
+  SELECT table_schema, table_name, constraint_schema, constraint_name FROM information_schema.constraint_table_usage WHERE table_schema = 'spanner_sys' ORDER BY constraint_name
+expect:
+  columns: table_schema STRING, table_name STRING, constraint_schema STRING, constraint_name STRING
+expect@spanner:
+  columns: table_schema STRING, table_name STRING, constraint_schema STRING, constraint_name STRING
+  ["spanner_sys","row_deletion_policies","spanner_sys","PK_ROW_DELETION_POLICIES"]
+  ["spanner_sys","supported_optimizer_versions","spanner_sys","PK_SUPPORTED_OPTIMIZER_VERSIONS"]
+  ["spanner_sys","tasks","spanner_sys","PK_TASKS"]
+
+case referential_constraints
+query:
+  SELECT constraint_name FROM information_schema.referential_constraints WHERE constraint_schema = 'spanner_sys'
+expect:
+  columns: constraint_name STRING
+expect@spanner:
+  same
+
+case pg_constraint
+query:
+  SELECT c.conname FROM pg_catalog.pg_constraint c JOIN pg_catalog.pg_namespace n ON n.oid = c.connamespace WHERE n.nspname = 'spanner_sys'
+expect:
+  columns: conname STRING
+expect@spanner:
+  same
+
+case pg_index
+query:
+  SELECT count(*) FROM pg_catalog.pg_indexes WHERE schemaname = 'spanner_sys'
+expect:
+  columns: count INT64
+  ["0"]
+expect@spanner:
+  same
+
+case supported_optimizer_versions
+query:
+  SELECT version, release_date, is_default FROM spanner_sys.supported_optimizer_versions WHERE version <= 3 ORDER BY version
+expect:
+  columns: version INT64, release_date DATE, is_default BOOL
+expect@spanner:
+  columns: version INT64, release_date DATE, is_default BOOL
+  ["1","2019-06-18",false]
+  ["2","2020-03-01",false]
+  ["3","2021-08-01",false]
+
+case all_optimizer_versions
+query:
+  SELECT * FROM spanner_sys.supported_optimizer_versions WHERE version <= 9 ORDER BY version
+expect:
+  columns: is_default BOOL, release_date DATE, version INT64
+expect@spanner:
+  columns: version INT64, release_date DATE, is_default BOOL
+  ["1","2019-06-18",false]
+  ["2","2020-03-01",false]
+  ["3","2021-08-01",false]
+  ["4","2022-03-01",false]
+  ["5","2022-07-15",false]
+  ["6","2023-09-05",false]
+  ["7","2024-05-03",false]
+  ["8","2024-09-23",false]
+  ["9","2026-04-09",true]
+
+case query_stats_view
+query:
+  SELECT count(*) FROM spanner_sys.query_stats_top_minute
+expect:
+  error: INVALID_ARGUMENT
+  message: relation "spanner_sys.query_stats_top_minute" does not exist
+expect@spanner:
+  columns: count INT64
+  ["0"]
+
+case lock_stats_view
+query:
+  SELECT count(*) FROM spanner_sys.lock_stats_top_10minute
+expect:
+  error: INVALID_ARGUMENT
+  message: relation "spanner_sys.lock_stats_top_10minute" does not exist
+expect@spanner:
+  columns: count INT64
+  ["0"]

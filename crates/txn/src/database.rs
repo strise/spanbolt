@@ -292,6 +292,12 @@ impl Database {
         self
     }
 
+    /// Churns change stream partitions every `every` (`None`: never), as the emulator does.
+    pub fn with_change_stream_churn(self, every: Option<Duration>) -> Database {
+        self.changes.write().set_churn(every);
+        self
+    }
+
     /// Restores the change log from a snapshot (load), keeping its partition tokens valid; what
     /// has passed the change streams' retention since is dropped.
     pub fn with_change_log(self, image: ChangeLogImage) -> Database {
@@ -363,6 +369,7 @@ impl Database {
         Database::with_created(self.clock.clone(), latest, created, since)
             .with_sequences(self.sequences.copy())
             .with_change_log_budget(self.changes.read().budget())
+            .with_change_stream_churn(self.changes.read().churn())
     }
 
     pub fn mark_dropped(&self) {

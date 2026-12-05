@@ -33,8 +33,8 @@ This product includes a port of nlohmann/json (https://github.com/nlohmann/json)
 (dtoa_impl, Grisu2) of version 3.12.0 to Rust.
 
 This product includes a port of fdlibm (https://netlib.org/fdlibm/), Copyright (C) 1993 by Sun
-Microsystems, Inc.: crates/sql/src/fdlibm.rs ports e_atanh.c and s_log1p.c to Rust and keeps
-their notice ("Permission to use, copy, modify, and distribute this software is freely granted,
+Microsystems, Inc.: crates/sql/src/fdlibm.rs ports e_atanh.c and the reduction of s_log1p.c to
+Rust and keeps their notice ("Permission to use, copy, modify, and distribute this software is freely granted,
 provided that this notice is preserved.").
 
 Third-party components linked into the binaries and their licenses: THIRD_PARTY_NOTICES.md.

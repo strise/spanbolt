@@ -1,0 +1,3 @@
+{"name":"sql/identity_state_null/null_argument","status":"skipped","detail":"the emulator aborts on a NULL column identifier"}
+{"name":"sql/identity_state_null/null_parameter","status":"skipped","detail":"the emulator aborts on a NULL column identifier"}
+{"name":"sql/identity_state_null/null_string","status":"skipped","detail":"the emulator aborts on a NULL column identifier"}

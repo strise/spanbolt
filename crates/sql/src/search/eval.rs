@@ -1288,7 +1288,9 @@ fn snippet_terms(query: &str) -> Vec<String> {
 /// A term highlights only a whole token (`xy` not in `xy+`, `xy&`, `a&xy` or `xy_z`; the query
 /// `xy+` highlights `xy+`), and a word stored with `'s` highlights with it (`xy's`). Recorded
 /// from Cloud Spanner (`snippet_tokens.case`).
-fn snippet_matches(chars: &[char], terms: &[String]) -> Vec<(usize, usize, usize)> {
+/// `brk[i]` marks a word that starts at `chars[i]` although the text joins it to the one before
+/// (an HTML `span` between them).
+fn snippet_matches(chars: &[char], brk: &[bool], terms: &[String]) -> Vec<(usize, usize, usize)> {
     let mut out = Vec::new();
     if terms.is_empty() {
         return out;
@@ -1316,7 +1318,7 @@ fn snippet_matches(chars: &[char], terms: &[String]) -> Vec<(usize, usize, usize
             continue;
         }
         let start = i;
-        while i < chars.len() && tokens::fulltext_chunk_char(chars[i]) {
+        while i < chars.len() && tokens::fulltext_chunk_char(chars[i]) && (i == start || !brk[i]) {
             i += 1;
         }
         let chunk = &lowered[start..i];
@@ -1396,11 +1398,21 @@ fn snippet_prod(args: &[Value], cache: &SnippetCache) -> Result<Value> {
     let width = int(4, 160, "max_snippet_width")? as usize;
     let max_snippets = int(5, 3, "max_snippets")? as usize;
     // The text the snippet is cut from, and each character's index in the source.
-    let (text, source) = if html {
+    let (text, source, splits) = if html {
         super::html::snippet_source(target)
     } else {
-        (target.to_string(), (0..target.chars().count()).collect())
+        (
+            target.to_string(),
+            (0..target.chars().count()).collect(),
+            Vec::new(),
+        )
     };
+    // A soft hyphen isn't shown, and counts nothing in the source offsets (`x\u{ad}y` is `xy`).
+    let (text, source): (String, Vec<usize>) = text
+        .chars()
+        .zip(source)
+        .filter(|&(c, _)| c != '\u{ad}')
+        .unzip();
     // Spanner shows runs of single letters joined, as its tokenizer reads them (`x-y z` is
     // `xy z`), trims the text and collapses each run of whitespace to one space; the source
     // offsets still point into the original value, except that a joined token's letters count
@@ -1425,11 +1437,20 @@ fn snippet_prod(args: &[Value], cache: &SnippetCache) -> Result<Value> {
         return Ok(Value::Json(Arc::from("{\"snippets\":[]}")));
     }
     let chars: Vec<char> = text.chars().collect();
+    // A word ends at an HTML tag the text joins across (`fox<span>brown</span>`).
+    let brk: Vec<bool> = (0..chars.len())
+        .map(|k| {
+            k > 0 && {
+                let (a, b) = (source[k - 1], source[k]);
+                splits.partition_point(|&p| p <= a) < splits.partition_point(|&p| p < b)
+            }
+        })
+        .collect();
     let prepared = cache.get(query, || Ok(SnippetQuery::Terms(snippet_terms(query))))?;
     let SnippetQuery::Terms(terms) = &*prepared else {
         return Err(Error::internal("snippet: emulator query in prod mode"));
     };
-    let matches = snippet_matches(&chars, terms);
+    let matches = snippet_matches(&chars, &brk, terms);
     let mut fifths = Vec::with_capacity(chars.len() + 1);
     fifths.push(0);
     for &c in &chars {
@@ -1465,11 +1486,16 @@ fn snippet_prod(args: &[Value], cache: &SnippetCache) -> Result<Value> {
         // Prod ends the snippet at the source position of the next character, so a joined token
         // at the end of the text ends where its letters, counted from its first, end.
         let source_end = if end > begin {
-            // An HTML element's closing punctuation sits at its start tag, before the text.
-            source
-                .get(end)
-                .map_or(source[end - 1] + 2, |s| s + 1)
-                .max(source_begin)
+            match source.get(end) {
+                // An HTML element's closing punctuation sits at its start tag, before the text.
+                Some(s) => (s + 1).max(source_begin),
+                None => snippet_end(
+                    target,
+                    &chars[begin..end],
+                    &source[begin..end],
+                    &brk[begin..end],
+                ),
+            }
         } else {
             source_begin
         };
@@ -1483,6 +1509,36 @@ fn snippet_prod(args: &[Value], cache: &SnippetCache) -> Result<Value> {
         "{{\"snippets\":[{}]}}",
         snippets.join(",")
     ))))
+}
+
+/// Where a snippet that runs to the end of the text ends in the source. Production
+/// counts the last word from its first character's byte in the document, by the UTF-8 length of
+/// its decoded text, and turns that byte back into a character position. So tags inside the
+/// word count nothing (`x<b>y</b>z` ends 3 after `x`), and an entity counts the bytes of the
+/// character it stands for (`x&eacute;` ends 3 after `x`), while a raw `é` counts one. A soft
+/// hyphen counts nothing.
+fn snippet_end(target: &str, chars: &[char], source: &[usize], brk: &[bool]) -> usize {
+    let word = |k: usize| {
+        let c = chars[k];
+        tokens::fulltext_word_char(c)
+            || (c == '&'
+                && k > 0
+                && k + 1 < chars.len()
+                && tokens::fulltext_word_char(chars[k - 1])
+                && tokens::fulltext_word_char(chars[k + 1]))
+    };
+    let last = chars.len() - 1;
+    let mut first = last;
+    if word(last) {
+        while first > 0 && !brk[first] && word(first - 1) {
+            first -= 1;
+        }
+    }
+    let Some((byte, _)) = target.char_indices().nth(source[first]) else {
+        return source[last] + 2;
+    };
+    let end = byte + chars[first..].iter().map(|c| c.len_utf8()).sum::<usize>();
+    target.char_indices().take_while(|&(b, _)| b < end).count() + 1
 }
 
 /// `query` without its negated words (`-x`, `-"x y"`), which SNIPPET doesn't highlight.

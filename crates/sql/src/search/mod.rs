@@ -55,6 +55,7 @@ mod index;
 mod rquery;
 mod score;
 mod snippet_widths;
+mod token_classes;
 mod tokens;
 
 pub use index::search_keys;

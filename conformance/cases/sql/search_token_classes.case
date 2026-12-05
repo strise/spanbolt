@@ -1,0 +1,283 @@
+# Which characters split a word in TOKENIZE_FULLTEXT, and which are a token of their own (#415).
+# Cloud Spanner classes a character by its Unicode 17.0 general category: punctuation, separators,
+# format characters, private use, unassigned code points and modifier symbols split the word and
+# are dropped (`x(boundary), y(end_boundary)`); other symbols are a token of their own
+# (`x(boundary), €, y(end_boundary)`), with a few dozen exceptions (`©`, `±`, `＄` split, `゠`
+# and U+F8FF are tokens, `＆` reads as `&`, `㋿` folds to `令和`). The sweeps cover every code
+# point from U+00A0 but surrogates; letters, marks and digits (`[\pL\pM\pN]`) are left out, since
+# Cloud Spanner splits them where the script changes (#391, an accepted difference). Columns:
+# `split` the characters that split (private use and, outside the BMP, all of them counted in
+# `split_count`), `own` those that are a token of their own, `changed` those that change, with their
+# tokens; every other character stays in the word. spanbolt follows it (`scripts/gen_token_classes.py`,
+# crates/sql/src/search/token_classes.rs). `token_join` checks that a single letter after any of
+# these characters joins the spaced letters after it, as after ASCII punctuation (`x‘y z` is
+# `x, yz`), in TOKENIZE_FULLTEXT and in SNIPPET.
+tags: sql search
+schema:
+  CREATE TABLE W (
+    Id INT64 NOT NULL,
+    Body STRING(MAX),
+    Body_Tokens TOKENLIST AS (TOKENIZE_FULLTEXT(Body)) HIDDEN,
+  ) PRIMARY KEY (Id);
+  CREATE SEARCH INDEX WSearch ON W(Body_Tokens)
+
+# U+00A0 to U+FFFF; private use counted in split_count.
+case classes_bmp
+query:
+  SELECT
+    STRING_AGG(IF(d = 'x(boundary), y(end_boundary)' AND cp NOT BETWEEN 57344 AND 63743, c, NULL), '' ORDER BY cp) AS split,
+    COUNTIF(d = 'x(boundary), y(end_boundary)' AND cp BETWEEN 57344 AND 63743) AS split_count,
+    STRING_AGG(IF(d = CONCAT('x(boundary), ', c, ', y(end_boundary)'), c, NULL), '' ORDER BY cp) AS own,
+    STRING_AGG(IF(d NOT IN ('x(boundary), y(end_boundary)', CONCAT('x(boundary), ', c, ', y(end_boundary)'), CONCAT('x', c, 'y(boundary, end_boundary)')), CONCAT(c, '=', d), NULL), ' ' ORDER BY cp) AS changed
+  FROM (
+    SELECT cp, c, DEBUG_TOKENLIST(TOKENIZE_FULLTEXT(CONCAT('x', c, 'y'))) AS d
+    FROM (SELECT cp, CODE_POINTS_TO_STRING([cp]) AS c FROM (SELECT 0 + 256 * a + b AS cp FROM UNNEST(GENERATE_ARRAY(0, 255)) AS a, UNNEST(GENERATE_ARRAY(0, 255)) AS b) WHERE cp BETWEEN 160 AND 65535 AND cp NOT BETWEEN 55296 AND 57343)
+    WHERE NOT REGEXP_CONTAINS(c, r'[\pL\pM\pN]')
+  )
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 7:17]
+expect@spanner:
+  columns: split STRING, split_count INT64, own STRING, changed STRING
+  [" ¡¢£¤¥¦§¨©«¬®¯°±´¶·¸»¿×÷˂˃˄˅˒˓˔˕˖˗˘˙˚˛˜˝˞˟˥˦˧˨˩˪˫˭˯˰˱˲˳˴˵˶˷˸˹˺˻˼˽˾˿͵͸͹;΀΁΂΃΄΅·΋΍΢԰՗՘՚՛՜՝՞՟։֊֋֌֐־׀׃׆׈׉׊׋׌׍׎׏׫׬׭׮׳״׵׶׷׸׹׺׻׼׽׾׿؀؁؂؃؄؅؉؊،؍؛؜؝؞؟٪٫٬٭۔۝܀܁܂܃܄܅܆܇܈܉܊܋܌܍܎܏݋݌޲޳޴޵޶޷޸޹޺޻޼޽޾޿߷߸߹߻߼࠮࠯࠰࠱࠲࠳࠴࠵࠶࠷࠸࠹࠺࠻࠼࠽࠾࠿࡜࡝࡞࡟࡫࡬࡭࡮࡯࢈࢐࢑࢒࢓࢔࢕࢖࣢।॥॰঄঍঎঑঒঩঱঳঴঵঺঻৅৆৉৊৏৐৑৒৓৔৕৖৘৙৚৛৞৤৥৽৿਀਄਋਌਍਎਑਒਩਱਴਷਺਻਽੃੄੅੆੉੊੎੏੐੒੓੔੕੖੗੘੝੟੠੡੢੣੤੥੶੷੸੹੺੻੼੽੾੿઀઄઎઒઩઱઴઺઻૆૊૎૏૑૒૓૔૕૖૗૘૙૚૛૜૝૞૟૤૥૰૲૳૴૵૶૷૸଀଄଍଎଑଒଩଱଴଺଻୅୆୉୊୎୏୐୑୒୓୔୘୙୚୛୞୤୥୸୹୺୻୼୽୾୿஀஁஄஋஌஍஑஖஗஘஛஝஠஡஢஥஦஧஫஬஭஺஻஼஽௃௄௅௉௎௏௑௒௓௔௕௖௘௙௚௛௜௝௞௟௠௡௢௣௤௥௻௼௽௾௿఍఑఩఺఻౅౉౎౏౐౑౒౓౔౗౛౞౟౤౥౰౱౲౳౴౵౶౷಄಍಑಩಴಺಻೅೉೎೏೐೑೒೓೔೗೘೙೚೛೟೤೥೰೴೵೶೷೸೹೺೻೼೽೾೿഍഑൅൉൐൑൒൓൤൥඀඄඗඘඙඲඼඾඿෇෈෉෋෌෍෎෕෗෠෡෢෣෤෥෰෱෴෵෶෷෸෹෺෻෼෽෾෿฀฻฼฽฾๏๚๛๜๝๞๟๠๡๢๣๤๥๦๧๨๩๪๫๬๭๮๯๰๱๲๳๴๵๶๷๸๹๺๻๼๽๾๿຀຃຅຋຤຦຾຿໅໇໏໚໛໠໡໢໣໤໥໦໧໨໩໪໫໬໭໮໯໰໱໲໳໴໵໶໷໸໹໺໻໼໽໾໿༄༅༆༇༈༉༊་༌།༎༏༐༑༒༔༺༻༼༽཈཭཮཯཰྅྘྽࿍࿐࿑࿒࿓࿔࿙࿚࿛࿜࿝࿞࿟࿠࿡࿢࿣࿤࿥࿦࿧࿨࿩࿪࿫࿬࿭࿮࿯࿰࿱࿲࿳࿴࿵࿶࿷࿸࿹࿺࿻࿼࿽࿾࿿၊။၌၍၎၏჆჈჉჊჋჌჎჏჻቉቎቏቗቙቞቟኉኎኏኱኶኷኿዁዆዇዗጑጖጗፛፜፠፡።፣፤፥፦፧፨፽፾፿᎚᎛᎜᎝᎞᎟᏶᏷᏾᏿᐀᙮ ᚛᚜᚝᚞᚟᛫᛬᛭᛹᛺᛻᛼᛽᛾᛿᜖᜗᜘᜙᜚᜛᜜᜝᜞᜵᜶᜷᜸᜹᜺᜻᜼᜽᜾᜿᝔᝕᝖᝗᝘᝙᝚᝛᝜᝝᝞᝟᝭᝱᝴᝵᝶᝷᝸᝹᝺᝻᝼᝽᝾᝿។៕៖៘៙៚៞៟៪៫៬៭៮៯៺៻៼៽៾៿᠀᠁᠂᠃᠄᠅᠆᠇᠈᠉᠊᠎᠚᠛᠜᠝᠞᠟᡹᡺᡻᡼᡽᡾᡿᢫᢬᢭᢮᢯᣶᣷᣸᣹᣺᣻᣼᣽᣾᣿᤟᤬᤭᤮᤯᤼᤽᤾᤿᥁᥂᥃᥄᥅᥮᥯᥵᥶᥷᥸᥹᥺᥻᥼᥽᥾᥿᦬᦭᦮᦯᧊᧋᧌᧍᧎᧏᧛᧜᧝᨜᨝᨞᨟᩟᩽᩾᪊᪋᪌᪍᪎᪏᪚᪛᪜᪝᪞᪟᪠᪡᪢᪣᪤᪥᪦᪨᪩᪪᪫᪬᪭᪮᪯᫞᫟᫬᫭᫮᫯᫰᫱᫲᫳᫴᫵᫶᫷᫸᫹᫺᫻᫼᫽᫾᫿᭍᭎᭏᭚᭛᭜᭝᭞᭟᭠᭽᭾᭿᯴᯵᯶᯷᯸᯹᯺᯻᯼᯽᯾᯿᰸᰹᰺᰻᰼᰽᰾᰿᱊᱋᱌᱾᱿᲋᲌᲍᲎᲏᲻᲼᳀᳁᳂᳃᳄᳅᳆᳇᳈᳉᳊᳋᳌᳍᳎᳏᳓᳻᳼᳽᳾᳿἖἗἞἟὆὇὎὏὘὚὜὞὾὿᾵᾽᾿῀῁῅῍῎῏῔῕῜῝῞῟῭΅`῰῱῵´῾῿           ​‎‏‐‑‒–—―‖‗‘’‚‛“”„‟†‡•‣․‥…‧  ‪‫‬‭‮ ‰‱′″‴‵‶‷‸‹›※‼‽‾‿⁀⁁⁂⁃⁅⁆⁇⁈⁉⁊⁋⁌⁍⁎⁏⁐⁑⁓⁔⁕⁖⁗⁘⁙⁚⁛⁜⁝⁞ ⁠⁡⁢⁣⁤⁥⁦⁧⁨⁩⁪⁫⁬⁭⁮⁯⁲⁳⁽⁾₍₎₏₝₞₟⃂⃃⃄⃅⃆⃇⃈⃉⃊⃋⃌⃍⃎⃏⃱⃲⃳⃴⃵⃶⃷⃸⃹⃺⃻⃼⃽⃾⃿↌↍↎↏⌈⌉⌊⌋〈〉␪␫␬␭␮␯␰␱␲␳␴␵␶␷␸␹␺␻␼␽␾␿⑋⑌⑍⑎⑏⑐⑑⑒⑓⑔⑕⑖⑗⑘⑙⑚⑛⑜⑝⑞⑟❨❩❪❫❬❭❮❯❰❱❲❳❴❵⟅⟆⟦⟧⟨⟩⟪⟫⟬⟭⟮⟯⦃⦄⦅⦆⦇⦈⦉⦊⦋⦌⦍⦎⦏⦐⦑⦒⦓⦔⦕⦖⦗⦘⧘⧙⧚⧛⧼⧽⭴⭵⳴⳵⳶⳷⳸⳹⳺⳻⳼⳾⳿⴦⴨⴩⴪⴫⴬⴮⴯⵨⵩⵪⵫⵬⵭⵮⵰⵱⵲⵳⵴⵵⵶⵷⵸⵹⵺⵻⵼⵽⵾⶗⶘⶙⶚⶛⶜⶝⶞⶟⶧⶯⶷⶿⷇⷏⷗⷟⸀⸁⸂⸃⸄⸅⸆⸇⸈⸉⸊⸋⸌⸍⸎⸏⸐⸑⸒⸓⸔⸕⸖⸗⸘⸙⸚⸛⸜⸝⸞⸟⸠⸡⸢⸣⸤⸥⸦⸧⸨⸩⸪⸫⸬⸭⸮⸰⸱⸲⸳⸴⸵⸶⸷⸸⸹⸺⸻⸼⸽⸾⸿⹀⹁⹂⹃⹄⹅⹆⹇⹈⹉⹊⹋⹌⹍⹎⹏⹒⹓⹔⹕⹖⹗⹘⹙⹚⹛⹜⹝⹞⹟⹠⹡⹢⹣⹤⹥⹦⹧⹨⹩⹪⹫⹬⹭⹮⹯⹰⹱⹲⹳⹴⹵⹶⹷⹸⹹⹺⹻⹼⹽⹾⹿⺚⻴⻵⻶⻷⻸⻹⻺⻻⻼⻽⻾⻿⿖⿗⿘⿙⿚⿛⿜⿝⿞⿟⿠⿡⿢⿣⿤⿥⿦⿧⿨⿩⿪⿫⿬⿭⿮⿯　、。〃〈〉《》「」『』【】〔〕〖〗〘〙〚〛〜〝〞〟〰〽぀゗゘・㄀㄁㄂㄃㄄㄰㆏㇦㇧㇨㇩㇪㇫㇬㇭㇮㈟꒍꒎꒏꓇꓈꓉꓊꓋꓌꓍꓎꓏꓾꓿꘍꘎꘏꘬꘭꘮꘯꘰꘱꘲꘳꘴꘵꘶꘷꘸꘹꘺꘻꘼꘽꘾꘿꙳꙾꛲꛳꛴꛵꛶꛷꛸꛹꛺꛻꛼꛽꛾꛿꜀꜁꜂꜃꜄꜅꜆꜇꜈꜉꜊꜋꜌꜍꜎꜏꜐꜑꜒꜓꜔꜕꜖꜠꜡꞉꞊꟝꟞꟟꟠꟡꟢꟣꟤꟥꟦꟧꟨꟩꟪꟫꟬꟭꟮꟯꟰꠭꠮꠯꠺꠻꠼꠽꠾꠿꡴꡵꡶꡷꡸꡹꡺꡻꡼꡽꡾꡿꣆꣇꣈꣉꣊꣋꣌꣍꣎꣏꣚꣛꣜꣝꣞꣟꣸꣹꣺꣼꤮꤯꥔꥕꥖꥗꥘꥙꥚꥛꥜꥝꥞꥟꥽꥾꥿꧁꧂꧃꧄꧅꧆꧇꧈꧉꧊꧋꧌꧍꧎꧚꧛꧜꧝꧞꧟꧿꨷꨸꨹꨺꨻꨼꨽꨾꨿꩎꩏꩚꩛꩜꩝꩞꩟꫃꫄꫅꫆꫇꫈꫉꫊꫋꫌꫍꫎꫏꫐꫑꫒꫓꫔꫕꫖꫗꫘꫙꫚꫞꫟꫰꫱꫷꫸꫹꫺꫻꫼꫽꫾꫿꬀꬇꬈꬏꬐꬗꬘꬙꬚꬛꬜꬝꬞꬟꬧꬯꭛꭪꭫꭬꭭꭮꭯꯫꯮꯯꯺꯻꯼꯽꯾꯿힤힥힦힧힨힩힪힫힬힭힮힯퟇퟈퟉퟊퟼퟽퟾퟿﩮﩯﫚﫛﫜﫝﫞﫟﫠﫡﫢﫣﫤﫥﫦﫧﫨﫩﫪﫫﫬﫭﫮﫯﫰﫱﫲﫳﫴﫵﫶﫷﫸﫹﫺﫻﫼﫽﫾﫿﬇﬈﬉﬊﬋﬌﬍﬎﬏﬐﬑﬒﬘﬙﬚﬛﬜﬷﬽﬿﭂﭅﮲﮳﮴﮵﮶﮷﮸﮹﮺﮻﮼﮽﮾﮿﯀﯁﯂﴾﴿﷐﷑﷒﷓﷔﷕﷖﷗﷘﷙﷚﷛﷜﷝﷞﷟﷠﷡﷢﷣﷤﷥﷦﷧﷨﷩﷪﷫﷬﷭﷮﷯︐︑︒︓︔︕︖︗︘︙︚︛︜︝︞︟︰︱︲︳︴︵︶︷︸︹︺︻︼︽︾︿﹀﹁﹂﹃﹄﹅﹆﹇﹈﹉﹊﹋﹌﹍﹎﹏﹐﹑﹒﹓﹔﹕﹖﹗﹘﹙﹚﹛﹜﹝﹞﹟﹠﹡﹣﹧﹨﹪﹫﹬﹭﹮﹯﹵﻽﻾﻿＀！＂＃＄％＇（）＊，－．／：；＜＝＞？＠［＼］＾｀｛｜｝～｟｠｡｢｣､･﾿￀￁￈￉￐￑￘￙￝￞￟￠￡￢￣￤￥￧￯￰￱￲￳￴￵￶￷￸￹￺￻￼�￾￿","6399","϶҂֍֎֏؆؇؈؋؎؏۞۩۽۾߶߾߿৲৳৺৻૱୰௳௴௵௶௷௸௹௺౿൏൹฿༁༂༃༓༕༖༗༚༛༜༝༞༟༴༶༸྾྿࿀࿁࿂࿃࿄࿅࿇࿈࿉࿊࿋࿌࿎࿏࿕࿖࿗࿘႞႟᎐᎑᎒᎓᎔᎕᎖᎗᎘᎙᙭៛᥀᧞᧟᧠᧡᧢᧣᧤᧥᧦᧧᧨᧩᧪᧫᧬᧭᧮᧯᧰᧱᧲᧳᧴᧵᧶᧷᧸᧹᧺᧻᧼᧽᧾᧿᭡᭢᭣᭤᭥᭦᭧᭨᭩᭪᭴᭵᭶᭷᭸᭹᭺᭻᭼⁄⁒⁺⁻⁼₊₋₌₠₡₢₣₤₥₦₧₨₩₪₫€₭₮₯₰₱₲₳₴₵₶₷₸₹₺₻₼₽₾₿⃀⃁℀℁℃℄℅℆℈℉℔№℗℘℞℟℠℡™℣℥℧℩℮℺℻⅀⅁⅂⅃⅄⅊⅋⅌⅍⅏↊↋←↑→↓↔↕↖↗↘↙↚↛↜↝↞↟↠↡↢↣↤↥↦↧↨↩↪↫↬↭↮↯↰↱↲↳↴↵↶↷↸↹↺↻↼↽↾↿⇀⇁⇂⇃⇄⇅⇆⇇⇈⇉⇊⇋⇌⇍⇎⇏⇐⇑⇒⇓⇔⇕⇖⇗⇘⇙⇚⇛⇜⇝⇞⇟⇠⇡⇢⇣⇤⇥⇦⇧⇨⇩⇪⇫⇬⇭⇮⇯⇰⇱⇲⇳⇴⇵⇶⇷⇸⇹⇺⇻⇼⇽⇾⇿∀∁∂∃∄∅∆∇∈∉∊∋∌∍∎∏∐∑−∓∔∕∖∗∘∙√∛∜∝∞∟∠∡∢∣∤∥∦∧∨∩∪∫∬∭∮∯∰∱∲∳∴∵∶∷∸∹∺∻∼∽∾∿≀≁≂≃≄≅≆≇≈≉≊≋≌≍≎≏≐≑≒≓≔≕≖≗≘≙≚≛≜≝≞≟≠≡≢≣≤≥≦≧≨≩≪≫≬≭≮≯≰≱≲≳≴≵≶≷≸≹≺≻≼≽≾≿⊀⊁⊂⊃⊄⊅⊆⊇⊈⊉⊊⊋⊌⊍⊎⊏⊐⊑⊒⊓⊔⊕⊖⊗⊘⊙⊚⊛⊜⊝⊞⊟⊠⊡⊢⊣⊤⊥⊦⊧⊨⊩⊪⊫⊬⊭⊮⊯⊰⊱⊲⊳⊴⊵⊶⊷⊸⊹⊺⊻⊼⊽⊾⊿⋀⋁⋂⋃⋄⋅⋆⋇⋈⋉⋊⋋⋌⋍⋎⋏⋐⋑⋒⋓⋔⋕⋖⋗⋘⋙⋚⋛⋜⋝⋞⋟⋠⋡⋢⋣⋤⋥⋦⋧⋨⋩⋪⋫⋬⋭⋮⋯⋰⋱⋲⋳⋴⋵⋶⋷⋸⋹⋺⋻⋼⋽⋾⋿⌀⌁⌂⌃⌄⌅⌆⌇⌌⌍⌎⌏⌐⌑⌒⌓⌔⌕⌖⌗⌘⌙⌚⌛⌜⌝⌞⌟⌠⌡⌢⌣⌤⌥⌦⌧⌨⌫⌬⌭⌮⌯⌰⌱⌲⌳⌴⌵⌶⌷⌸⌹⌺⌻⌼⌽⌾⌿⍀⍁⍂⍃⍄⍅⍆⍇⍈⍉⍊⍋⍌⍍⍎⍏⍐⍑⍒⍓⍔⍕⍖⍗⍘⍙⍚⍛⍜⍝⍞⍟⍠⍡⍢⍣⍤⍥⍦⍧⍨⍩⍪⍫⍬⍭⍮⍯⍰⍱⍲⍳⍴⍵⍶⍷⍸⍹⍺⍻⍼⍽⍾⍿⎀⎁⎂⎃⎄⎅⎆⎇⎈⎉⎊⎋⎌⎍⎎⎏⎐⎑⎒⎓⎔⎕⎖⎗⎘⎙⎚⎛⎜⎝⎞⎟⎠⎡⎢⎣⎤⎥⎦⎧⎨⎩⎪⎫⎬⎭⎮⎯⎰⎱⎲⎳⎴⎵⎶⎷⎸⎹⎺⎻⎼⎽⎾⎿⏀⏁⏂⏃⏄⏅⏆⏇⏈⏉⏊⏋⏌⏍⏎⏏⏐⏑⏒⏓⏔⏕⏖⏗⏘⏙⏚⏛⏜⏝⏞⏟⏠⏡⏢⏣⏤⏥⏦⏧⏨⏩⏪⏫⏬⏭⏮⏯⏰⏱⏲⏳⏴⏵⏶⏷⏸⏹⏺⏻⏼⏽⏾⏿␀␁␂␃␄␅␆␇␈␉␊␋␌␍␎␏␐␑␒␓␔␕␖␗␘␙␚␛␜␝␞␟␠␡␢␣␤␥␦␧␨␩⑀⑁⑂⑃⑄⑅⑆⑇⑈⑉⑊⒜⒝⒞⒟⒠⒡⒢⒣⒤⒥⒦⒧⒨⒩⒪⒫⒬⒭⒮⒯⒰⒱⒲⒳⒴⒵ⓐⓑⓒⓓⓔⓕⓖⓗⓘⓙⓚⓛⓜⓝⓞⓟⓠⓡⓢⓣⓤⓥⓦⓧⓨⓩ─━│┃┄┅┆┇┈┉┊┋┌┍┎┏┐┑┒┓└┕┖┗┘┙┚┛├┝┞┟┠┡┢┣┤┥┦┧┨┩┪┫┬┭┮┯┰┱┲┳┴┵┶┷┸┹┺┻┼┽┾┿╀╁╂╃╄╅╆╇╈╉╊╋╌╍╎╏═║╒╓╔╕╖╗╘╙╚╛╜╝╞╟╠╡╢╣╤╥╦╧╨╩╪╫╬╭╮╯╰╱╲╳╴╵╶╷╸╹╺╻╼╽╾╿▀▁▂▃▄▅▆▇█▉▊▋▌▍▎▏▐░▒▓▔▕▖▗▘▙▚▛▜▝▞▟■□▢▣▤▥▦▧▨▩▪▫▬▭▮▯▰▱▲△▴▵▶▷▸▹►▻▼▽▾▿◀◁◂◃◄◅◆◇◈◉◊○◌◍◎●◐◑◒◓◔◕◖◗◘◙◚◛◜◝◞◟◠◡◢◣◤◥◦◧◨◩◪◫◬◭◮◯◰◱◲◳◴◵◶◷◸◹◺◻◼◽◾◿☀☁☂☃☄★☆☇☈☉☊☋☌☍☎☏☐☑☒☓☔☕☖☗☘☙☚☛☜☝☞☟☠☡☢☣☤☥☦☧☨☩☪☫☬☭☮☯☰☱☲☳☴☵☶☷☸☹☺☻☼☽☾☿♀♁♂♃♄♅♆♇♈♉♊♋♌♍♎♏♐♑♒♓♔♕♖♗♘♙♚♛♜♝♞♟♠♡♢♣♤♥♦♧♨♩♪♫♬♭♮♯♰♱♲♳♴♵♶♷♸♹♺♻♼♽♾♿⚀⚁⚂⚃⚄⚅⚆⚇⚈⚉⚊⚋⚌⚍⚎⚏⚐⚑⚒⚓⚔⚕⚖⚗⚘⚙⚚⚛⚜⚝⚞⚟⚠⚡⚢⚣⚤⚥⚦⚧⚨⚩⚪⚫⚬⚭⚮⚯⚰⚱⚲⚳⚴⚵⚶⚷⚸⚹⚺⚻⚼⚽⚾⚿⛀⛁⛂⛃⛄⛅⛆⛇⛈⛉⛊⛋⛌⛍⛎⛏⛐⛑⛒⛓⛔⛕⛖⛗⛘⛙⛚⛛⛜⛝⛞⛟⛠⛡⛢⛣⛤⛥⛦⛧⛨⛩⛪⛫⛬⛭⛮⛯⛰⛱⛲⛳⛴⛵⛶⛷⛸⛹⛺⛻⛼⛽⛾⛿✀✁✂✃✄✅✆✇✈✉✊✋✌✍✎✏✐✑✒✓✔✕✖✗✘✙✚✛✜✝✞✟✠✡✢✣✤✥✦✧✨✩✪✫✬✭✮✯✰✱✲✳✴✵✶✷✸✹✺✻✼✽✾✿❀❁❂❃❄❅❆❇❈❉❊❋❌❍❎❏❐❑❒❓❔❕❖❗❘❙❚❛❜❝❞❟❠❡❢❣❤❥❦❧➔➕➖➗➘➙➚➛➜➝➞➟➠➡➢➣➤➥➦➧➨➩➪➫➬➭➮➯➰➱➲➳➴➵➶➷➸➹➺➻➼➽➾➿⟀⟁⟂⟃⟄⟇⟈⟉⟊⟋⟌⟍⟎⟏⟐⟑⟒⟓⟔⟕⟖⟗⟘⟙⟚⟛⟜⟝⟞⟟⟠⟡⟢⟣⟤⟥⟰⟱⟲⟳⟴⟵⟶⟷⟸⟹⟺⟻⟼⟽⟾⟿⠀⠁⠂⠃⠄⠅⠆⠇⠈⠉⠊⠋⠌⠍⠎⠏⠐⠑⠒⠓⠔⠕⠖⠗⠘⠙⠚⠛⠜⠝⠞⠟⠠⠡⠢⠣⠤⠥⠦⠧⠨⠩⠪⠫⠬⠭⠮⠯⠰⠱⠲⠳⠴⠵⠶⠷⠸⠹⠺⠻⠼⠽⠾⠿⡀⡁⡂⡃⡄⡅⡆⡇⡈⡉⡊⡋⡌⡍⡎⡏⡐⡑⡒⡓⡔⡕⡖⡗⡘⡙⡚⡛⡜⡝⡞⡟⡠⡡⡢⡣⡤⡥⡦⡧⡨⡩⡪⡫⡬⡭⡮⡯⡰⡱⡲⡳⡴⡵⡶⡷⡸⡹⡺⡻⡼⡽⡾⡿⢀⢁⢂⢃⢄⢅⢆⢇⢈⢉⢊⢋⢌⢍⢎⢏⢐⢑⢒⢓⢔⢕⢖⢗⢘⢙⢚⢛⢜⢝⢞⢟⢠⢡⢢⢣⢤⢥⢦⢧⢨⢩⢪⢫⢬⢭⢮⢯⢰⢱⢲⢳⢴⢵⢶⢷⢸⢹⢺⢻⢼⢽⢾⢿⣀⣁⣂⣃⣄⣅⣆⣇⣈⣉⣊⣋⣌⣍⣎⣏⣐⣑⣒⣓⣔⣕⣖⣗⣘⣙⣚⣛⣜⣝⣞⣟⣠⣡⣢⣣⣤⣥⣦⣧⣨⣩⣪⣫⣬⣭⣮⣯⣰⣱⣲⣳⣴⣵⣶⣷⣸⣹⣺⣻⣼⣽⣾⣿⤀⤁⤂⤃⤄⤅⤆⤇⤈⤉⤊⤋⤌⤍⤎⤏⤐⤑⤒⤓⤔⤕⤖⤗⤘⤙⤚⤛⤜⤝⤞⤟⤠⤡⤢⤣⤤⤥⤦⤧⤨⤩⤪⤫⤬⤭⤮⤯⤰⤱⤲⤳⤴⤵⤶⤷⤸⤹⤺⤻⤼⤽⤾⤿⥀⥁⥂⥃⥄⥅⥆⥇⥈⥉⥊⥋⥌⥍⥎⥏⥐⥑⥒⥓⥔⥕⥖⥗⥘⥙⥚⥛⥜⥝⥞⥟⥠⥡⥢⥣⥤⥥⥦⥧⥨⥩⥪⥫⥬⥭⥮⥯⥰⥱⥲⥳⥴⥵⥶⥷⥸⥹⥺⥻⥼⥽⥾⥿⦀⦁⦂⦙⦚⦛⦜⦝⦞⦟⦠⦡⦢⦣⦤⦥⦦⦧⦨⦩⦪⦫⦬⦭⦮⦯⦰⦱⦲⦳⦴⦵⦶⦷⦸⦹⦺⦻⦼⦽⦾⦿⧀⧁⧂⧃⧄⧅⧆⧇⧈⧉⧊⧋⧌⧍⧎⧏⧐⧑⧒⧓⧔⧕⧖⧗⧜⧝⧞⧟⧠⧡⧢⧣⧤⧥⧦⧧⧨⧩⧪⧫⧬⧭⧮⧯⧰⧱⧲⧳⧴⧵⧶⧷⧸⧹⧺⧻⧾⧿⨀⨁⨂⨃⨄⨅⨆⨇⨈⨉⨊⨋⨌⨍⨎⨏⨐⨑⨒⨓⨔⨕⨖⨗⨘⨙⨚⨛⨜⨝⨞⨟⨠⨡⨢⨣⨤⨥⨦⨧⨨⨩⨪⨫⨬⨭⨮⨯⨰⨱⨲⨳⨴⨵⨶⨷⨸⨹⨺⨻⨼⨽⨾⨿⩀⩁⩂⩃⩄⩅⩆⩇⩈⩉⩊⩋⩌⩍⩎⩏⩐⩑⩒⩓⩔⩕⩖⩗⩘⩙⩚⩛⩜⩝⩞⩟⩠⩡⩢⩣⩤⩥⩦⩧⩨⩩⩪⩫⩬⩭⩮⩯⩰⩱⩲⩳⩴⩵⩶⩷⩸⩹⩺⩻⩼⩽⩾⩿⪀⪁⪂⪃⪄⪅⪆⪇⪈⪉⪊⪋⪌⪍⪎⪏⪐⪑⪒⪓⪔⪕⪖⪗⪘⪙⪚⪛⪜⪝⪞⪟⪠⪡⪢⪣⪤⪥⪦⪧⪨⪩⪪⪫⪬⪭⪮⪯⪰⪱⪲⪳⪴⪵⪶⪷⪸⪹⪺⪻⪼⪽⪾⪿⫀⫁⫂⫃⫄⫅⫆⫇⫈⫉⫊⫋⫌⫍⫎⫏⫐⫑⫒⫓⫔⫕⫖⫗⫘⫙⫚⫛⫝⫞⫟⫠⫡⫢⫣⫤⫥⫦⫧⫨⫩⫪⫫⫬⫭⫮⫯⫰⫱⫲⫳⫴⫵⫶⫷⫸⫹⫺⫻⫼⫽⫾⫿⬀⬁⬂⬃⬄⬅⬆⬇⬈⬉⬊⬋⬌⬍⬎⬏⬐⬑⬒⬓⬔⬕⬖⬗⬘⬙⬚⬛⬜⬝⬞⬟⬠⬡⬢⬣⬤⬥⬦⬧⬨⬩⬪⬫⬬⬭⬮⬯⬰⬱⬲⬳⬴⬵⬶⬷⬸⬹⬺⬻⬼⬽⬾⬿⭀⭁⭂⭃⭄⭅⭆⭇⭈⭉⭊⭋⭌⭍⭎⭏⭐⭑⭒⭓⭔⭕⭖⭗⭘⭙⭚⭛⭜⭝⭞⭟⭠⭡⭢⭣⭤⭥⭦⭧⭨⭩⭪⭫⭬⭭⭮⭯⭰⭱⭲⭳⭶⭷⭸⭹⭺⭻⭼⭽⭾⭿⮀⮁⮂⮃⮄⮅⮆⮇⮈⮉⮊⮋⮌⮍⮎⮏⮐⮑⮒⮓⮔⮕⮖⮗⮘⮙⮚⮛⮜⮝⮞⮟⮠⮡⮢⮣⮤⮥⮦⮧⮨⮩⮪⮫⮬⮭⮮⮯⮰⮱⮲⮳⮴⮵⮶⮷⮸⮹⮺⮻⮼⮽⮾⮿⯀⯁⯂⯃⯄⯅⯆⯇⯈⯉⯊⯋⯌⯍⯎⯏⯐⯑⯒⯓⯔⯕⯖⯗⯘⯙⯚⯛⯜⯝⯞⯟⯠⯡⯢⯣⯤⯥⯦⯧⯨⯩⯪⯫⯬⯭⯮⯯⯰⯱⯲⯳⯴⯵⯶⯷⯸⯹⯺⯻⯼⯽⯾⯿⳥⳦⳧⳨⳩⳪⹐⹑⺀⺁⺂⺃⺄⺅⺆⺇⺈⺉⺊⺋⺌⺍⺎⺏⺐⺑⺒⺓⺔⺕⺖⺗⺘⺙⺛⺜⺝⺞⺟⺠⺡⺢⺣⺤⺥⺦⺧⺨⺩⺪⺫⺬⺭⺮⺯⺰⺱⺲⺳⺴⺵⺶⺷⺸⺹⺺⺻⺼⺽⺾⺿⻀⻁⻂⻃⻄⻅⻆⻇⻈⻉⻊⻋⻌⻍⻎⻏⻐⻑⻒⻓⻔⻕⻖⻗⻘⻙⻚⻛⻜⻝⻞⻟⻠⻡⻢⻣⻤⻥⻦⻧⻨⻩⻪⻫⻬⻭⻮⻯⻰⻱⻲⻳⼀⼁⼂⼃⼄⼅⼆⼇⼈⼉⼊⼋⼌⼍⼎⼏⼐⼑⼒⼓⼔⼕⼖⼗⼘⼙⼚⼛⼜⼝⼞⼟⼠⼡⼢⼣⼤⼥⼦⼧⼨⼩⼪⼫⼬⼭⼮⼯⼰⼱⼲⼳⼴⼵⼶⼷⼸⼹⼺⼻⼼⼽⼾⼿⽀⽁⽂⽃⽄⽅⽆⽇⽈⽉⽊⽋⽌⽍⽎⽏⽐⽑⽒⽓⽔⽕⽖⽗⽘⽙⽚⽛⽜⽝⽞⽟⽠⽡⽢⽣⽤⽥⽦⽧⽨⽩⽪⽫⽬⽭⽮⽯⽰⽱⽲⽳⽴⽵⽶⽷⽸⽹⽺⽻⽼⽽⽾⽿⾀⾁⾂⾃⾄⾅⾆⾇⾈⾉⾊⾋⾌⾍⾎⾏⾐⾑⾒⾓⾔⾕⾖⾗⾘⾙⾚⾛⾜⾝⾞⾟⾠⾡⾢⾣⾤⾥⾦⾧⾨⾩⾪⾫⾬⾭⾮⾯⾰⾱⾲⾳⾴⾵⾶⾷⾸⾹⾺⾻⾼⾽⾾⾿⿀⿁⿂⿃⿄⿅⿆⿇⿈⿉⿊⿋⿌⿍⿎⿏⿐⿑⿒⿓⿔⿕⿰⿱⿲⿳⿴⿵⿶⿷⿸⿹⿺⿻⿼⿽⿾⿿〄〒〓〠〶〷〾〿゠㆐㆑㆖㆗㆘㆙㆚㆛㆜㆝㆞㆟㇀㇁㇂㇃㇄㇅㇆㇇㇈㇉㇊㇋㇌㇍㇎㇏㇐㇑㇒㇓㇔㇕㇖㇗㇘㇙㇚㇛㇜㇝㇞㇟㇠㇡㇢㇣㇤㇥㇯㈀㈁㈂㈃㈄㈅㈆㈇㈈㈉㈊㈋㈌㈍㈎㈏㈐㈑㈒㈓㈔㈕㈖㈗㈘㈙㈚㈛㈜㈝㈞㈪㈫㈬㈭㈮㈯㈰㈱㈲㈳㈴㈵㈶㈷㈸㈹㈺㈻㈼㈽㈾㈿㉀㉁㉂㉃㉄㉅㉆㉇㉐㉠㉡㉢㉣㉤㉥㉦㉧㉨㉩㉪㉫㉬㉭㉮㉯㉰㉱㉲㉳㉴㉵㉶㉷㉸㉹㉺㉻㉼㉽㉾㉿㊊㊋㊌㊍㊎㊏㊐㊑㊒㊓㊔㊕㊖㊗㊘㊙㊚㊛㊜㊝㊞㊟㊠㊡㊢㊣㊤㊥㊦㊧㊨㊩㊪㊫㊬㊭㊮㊯㊰㋀㋁㋂㋃㋄㋅㋆㋇㋈㋉㋊㋋㋌㋍㋎㋏㋐㋑㋒㋓㋔㋕㋖㋗㋘㋙㋚㋛㋜㋝㋞㋟㋠㋡㋢㋣㋤㋥㋦㋧㋨㋩㋪㋫㋬㋭㋮㋯㋰㋱㋲㋳㋴㋵㋶㋷㋸㋹㋺㋻㋼㋽㋾㌀㌁㌂㌃㌄㌅㌆㌇㌈㌉㌊㌋㌌㌍㌎㌏㌐㌑㌒㌓㌔㌕㌖㌗㌘㌙㌚㌛㌜㌝㌞㌟㌠㌡㌢㌣㌤㌥㌦㌧㌨㌩㌪㌫㌬㌭㌮㌯㌰㌱㌲㌳㌴㌵㌶㌷㌸㌹㌺㌻㌼㌽㌾㌿㍀㍁㍂㍃㍄㍅㍆㍇㍈㍉㍊㍋㍌㍍㍎㍏㍐㍑㍒㍓㍔㍕㍖㍗㍘㍙㍚㍛㍜㍝㍞㍟㍠㍡㍢㍣㍤㍥㍦㍧㍨㍩㍪㍫㍬㍭㍮㍯㍰㍱㍲㍳㍴㍵㍶㍷㍸㍹㍺㍻㍼㍽㍾㍿㎀㎁㎂㎃㎄㎅㎆㎇㎈㎉㎊㎋㎌㎍㎎㎏㎐㎑㎒㎓㎔㎕㎖㎗㎘㎙㎚㎛㎜㎝㎞㎟㎠㎡㎢㎣㎤㎥㎦㎧㎨㎩㎪㎫㎬㎭㎮㎯㎰㎱㎲㎳㎴㎵㎶㎷㎸㎹㎺㎻㎼㎽㎾㎿㏀㏁㏂㏃㏄㏅㏆㏇㏈㏉㏊㏋㏌㏍㏎㏏㏐㏑㏒㏓㏔㏕㏖㏗㏘㏙㏚㏛㏜㏝㏞㏟㏠㏡㏢㏣㏤㏥㏦㏧㏨㏩㏪㏫㏬㏭㏮㏯㏰㏱㏲㏳㏴㏵㏶㏷㏸㏹㏺㏻㏼㏽㏾㏿䷀䷁䷂䷃䷄䷅䷆䷇䷈䷉䷊䷋䷌䷍䷎䷏䷐䷑䷒䷓䷔䷕䷖䷗䷘䷙䷚䷛䷜䷝䷞䷟䷠䷡䷢䷣䷤䷥䷦䷧䷨䷩䷪䷫䷬䷭䷮䷯䷰䷱䷲䷳䷴䷵䷶䷷䷸䷹䷺䷻䷼䷽䷾䷿꒐꒑꒒꒓꒔꒕꒖꒗꒘꒙꒚꒛꒜꒝꒞꒟꒠꒡꒢꒣꒤꒥꒦꒧꒨꒩꒪꒫꒬꒭꒮꒯꒰꒱꒲꒳꒴꒵꒶꒷꒸꒹꒺꒻꒼꒽꒾꒿꓀꓁꓂꓃꓄꓅꓆꠨꠩꠪꠫꠶꠷꠸꠹꩷꩸꩹﬩﯃﯄﯅﯆﯇﯈﯉﯊﯋﯌﯍﯎﯏﯐﯑﯒﵀﵁﵂﵃﵄﵅﵆﵇﵈﵉﵊﵋﵌﵍﵎﵏﶐﶑﷈﷉﷊﷋﷌﷍﷎﷏﷼﷽﷾﷿﹢﹤﹥﹦﹩￨￩￪￫￬￭￮","­=xy(boundary, end_boundary) ‌=xy(boundary, end_boundary) ‍=xy(boundary, end_boundary) Ⓐ=x(boundary), ⓐ, y(end_boundary) Ⓑ=x(boundary), ⓑ, y(end_boundary) Ⓒ=x(boundary), ⓒ, y(end_boundary) Ⓓ=x(boundary), ⓓ, y(end_boundary) Ⓔ=x(boundary), ⓔ, y(end_boundary) Ⓕ=x(boundary), ⓕ, y(end_boundary) Ⓖ=x(boundary), ⓖ, y(end_boundary) Ⓗ=x(boundary), ⓗ, y(end_boundary) Ⓘ=x(boundary), ⓘ, y(end_boundary) Ⓙ=x(boundary), ⓙ, y(end_boundary) Ⓚ=x(boundary), ⓚ, y(end_boundary) Ⓛ=x(boundary), ⓛ, y(end_boundary) Ⓜ=x(boundary), ⓜ, y(end_boundary) Ⓝ=x(boundary), ⓝ, y(end_boundary) Ⓞ=x(boundary), ⓞ, y(end_boundary) Ⓟ=x(boundary), ⓟ, y(end_boundary) Ⓠ=x(boundary), ⓠ, y(end_boundary) Ⓡ=x(boundary), ⓡ, y(end_boundary) Ⓢ=x(boundary), ⓢ, y(end_boundary) Ⓣ=x(boundary), ⓣ, y(end_boundary) Ⓤ=x(boundary), ⓤ, y(end_boundary) Ⓥ=x(boundary), ⓥ, y(end_boundary) Ⓦ=x(boundary), ⓦ, y(end_boundary) Ⓧ=x(boundary), ⓧ, y(end_boundary) Ⓨ=x(boundary), ⓨ, y(end_boundary) Ⓩ=x(boundary), ⓩ, y(end_boundary) ⫝̸=x(boundary), ⫝̸, y(end_boundary) ゛=x(boundary), ゙, y(end_boundary) ゜=x(boundary), ゚, y(end_boundary) ㋿=x令和y(boundary, end_boundary) ＆=x&y(boundary, end_boundary) ＋=x+y(boundary, end_boundary) ＿=x_y(boundary, end_boundary) ￦=x(boundary), ₩, y(end_boundary)"]
+
+# Plane 1.
+case classes_plane1
+query:
+  SELECT
+    COUNTIF(d = 'x(boundary), y(end_boundary)') AS split_count,
+    STRING_AGG(IF(d = CONCAT('x(boundary), ', c, ', y(end_boundary)'), c, NULL), '' ORDER BY cp) AS own,
+    STRING_AGG(IF(d NOT IN ('x(boundary), y(end_boundary)', CONCAT('x(boundary), ', c, ', y(end_boundary)'), CONCAT('x', c, 'y(boundary, end_boundary)')), CONCAT(c, '=', d), NULL), ' ' ORDER BY cp) AS changed
+  FROM (
+    SELECT cp, c, DEBUG_TOKENLIST(TOKENIZE_FULLTEXT(CONCAT('x', c, 'y'))) AS d
+    FROM (SELECT cp, CODE_POINTS_TO_STRING([cp]) AS c FROM (SELECT 65536 + 256 * a + b AS cp FROM UNNEST(GENERATE_ARRAY(0, 255)) AS a, UNNEST(GENERATE_ARRAY(0, 255)) AS b) WHERE cp BETWEEN 65536 AND 131071 AND cp NOT BETWEEN 55296 AND 57343)
+    WHERE NOT REGEXP_CONTAINS(c, r'[\pL\pM\pN]')
+  )
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 6:17]
+expect@spanner:
+  columns: split_count INT64, own STRING, changed STRING
+  ["36930","𐄷𐄸𐄹𐄺𐄻𐄼𐄽𐄾𐄿𐅹𐅺𐅻𐅼𐅽𐅾𐅿𐆀𐆁𐆂𐆃𐆄𐆅𐆆𐆇𐆈𐆉𐆌𐆍𐆎𐆐𐆑𐆒𐆓𐆔𐆕𐆖𐆗𐆘𐆙𐆚𐆛𐆜𐆠𐇐𐇑𐇒𐇓𐇔𐇕𐇖𐇗𐇘𐇙𐇚𐇛𐇜𐇝𐇞𐇟𐇠𐇡𐇢𐇣𐇤𐇥𐇦𐇧𐇨𐇩𐇪𐇫𐇬𐇭𐇮𐇯𐇰𐇱𐇲𐇳𐇴𐇵𐇶𐇷𐇸𐇹𐇺𐇻𐇼𐡷𐡸𐫈𐶎𐶏𐻑𐻒𐻓𐻔𐻕𐻖𐻗𐻘𑜿𑿕𑿖𑿗𑿘𑿙𑿚𑿛𑿜𑿝𑿞𑿟𑿠𑿡𑿢𑿣𑿤𑿥𑿦𑿧𑿨𑿩𑿪𑿫𑿬𑿭𑿮𑿯𑿰𑿱𖬼𖬽𖬾𖬿𖭅𛲜𜰀𜰁𜰂𜰃𜰄𜰅𜰆𜰇𜰈𜰉𜰊𜰋𜰌𜰍𜰎𜰏𜰐𜰑𜰒𜰓𜰔𜰕𜰖𜰗𜰘𜰙𜰚𜰛𜰜𜰝𜰞𜰟𜰠𜰡𜰢𜰣𜰤𜰥𜰦𜰧𜰨𜰩𜰪𜰫𜰬𜰭𜰮𜰯𜰰𜰱𜰲𜰳𜰴𜰵𜰶𜰷𜰸𜰹𜰺𜰻𜰼𜰽𜰾𜰿𜱀𜱁𜱂𜱃𜱄𜱅𜱆𜱇𜱈𜱉𜱊𜱋𜱌𜱍𜱎𜱏𜱐𜱑𜱒𜱓𜱔𜱕𜱖𜱗𜱘𜱙𜱚𜱛𜱜𜱝𜱞𜱟𜱠𜱡𜱢𜱣𜱤𜱥𜱦𜱧𜱨𜱩𜱪𜱫𜱬𜱭𜱮𜱯𜱰𜱱𜱲𜱳𜱴𜱵𜱶𜱷𜱸𜱹𜱺𜱻𜱼𜱽𜱾𜱿𜲀𜲁𜲂𜲃𜲄𜲅𜲆𜲇𜲈𜲉𜲊𜲋𜲌𜲍𜲎𜲏𜲐𜲑𜲒𜲓𜲔𜲕𜲖𜲗𜲘𜲙𜲚𜲛𜲜𜲝𜲞𜲟𜲠𜲡𜲢𜲣𜲤𜲥𜲦𜲧𜲨𜲩𜲪𜲫𜲬𜲭𜲮𜲯𜲰𜲱𜲲𜲳𜲴𜲵𜲶𜲷𜲸𜲹𜲺𜲻𜲼𜲽𜲾𜲿𜳀𜳁𜳂𜳃𜳄𜳅𜳆𜳇𜳈𜳉𜳊𜳋𜳌𜳍𜳎𜳏𜳐𜳑𜳒𜳓𜳔𜳕𜳺𜳻𜳼𜴀𜴁𜴂𜴃𜴄𜴅𜴆𜴇𜴈𜴉𜴊𜴋𜴌𜴍𜴎𜴏𜴐𜴑𜴒𜴓𜴔𜴕𜴖𜴗𜴘𜴙𜴚𜴛𜴜𜴝𜴞𜴟𜴠𜴡𜴢𜴣𜴤𜴥𜴦𜴧𜴨𜴩𜴪𜴫𜴬𜴭𜴮𜴯𜴰𜴱𜴲𜴳𜴴𜴵𜴶𜴷𜴸𜴹𜴺𜴻𜴼𜴽𜴾𜴿𜵀𜵁𜵂𜵃𜵄𜵅𜵆𜵇𜵈𜵉𜵊𜵋𜵌𜵍𜵎𜵏𜵐𜵑𜵒𜵓𜵔𜵕𜵖𜵗𜵘𜵙𜵚𜵛𜵜𜵝𜵞𜵟𜵠𜵡𜵢𜵣𜵤𜵥𜵦𜵧𜵨𜵩𜵪𜵫𜵬𜵭𜵮𜵯𜵰𜵱𜵲𜵳𜵴𜵵𜵶𜵷𜵸𜵹𜵺𜵻𜵼𜵽𜵾𜵿𜶀𜶁𜶂𜶃𜶄𜶅𜶆𜶇𜶈𜶉𜶊𜶋𜶌𜶍𜶎𜶏𜶐𜶑𜶒𜶓𜶔𜶕𜶖𜶗𜶘𜶙𜶚𜶛𜶜𜶝𜶞𜶟𜶠𜶡𜶢𜶣𜶤𜶥𜶦𜶧𜶨𜶩𜶪𜶫𜶬𜶭𜶮𜶯𜶰𜶱𜶲𜶳𜶴𜶵𜶶𜶷𜶸𜶹𜶺𜶻𜶼𜶽𜶾𜶿𜷀𜷁𜷂𜷃𜷄𜷅𜷆𜷇𜷈𜷉𜷊𜷋𜷌𜷍𜷎𜷏𜷐𜷑𜷒𜷓𜷔𜷕𜷖𜷗𜷘𜷙𜷚𜷛𜷜𜷝𜷞𜷟𜷠𜷡𜷢𜷣𜷤𜷥𜷦𜷧𜷨𜷩𜷪𜷫𜷬𜷭𜷮𜷯𜷰𜷱𜷲𜷳𜷴𜷵𜷶𜷷𜷸𜷹𜷺𜷻𜷼𜷽𜷾𜷿𜸀𜸁𜸂𜸃𜸄𜸅𜸆𜸇𜸈𜸉𜸊𜸋𜸌𜸍𜸎𜸏𜸐𜸑𜸒𜸓𜸔𜸕𜸖𜸗𜸘𜸙𜸚𜸛𜸜𜸝𜸞𜸟𜸠𜸡𜸢𜸣𜸤𜸥𜸦𜸧𜸨𜸩𜸪𜸫𜸬𜸭𜸮𜸯𜸰𜸱𜸲𜸳𜸴𜸵𜸶𜸷𜸸𜸹𜸺𜸻𜸼𜸽𜸾𜸿𜹀𜹁𜹂𜹃𜹄𜹅𜹆𜹇𜹈𜹉𜹊𜹋𜹌𜹍𜹎𜹏𜹐𜹑𜹒𜹓𜹔𜹕𜹖𜹗𜹘𜹙𜹚𜹛𜹜𜹝𜹞𜹟𜹠𜹡𜹢𜹣𜹤𜹥𜹦𜹧𜹨𜹩𜹪𜹫𜹬𜹭𜹮𜹯𜹰𜹱𜹲𜹳𜹴𜹵𜹶𜹷𜹸𜹹𜹺𜹻𜹼𜹽𜹾𜹿𜺀𜺁𜺂𜺃𜺄𜺅𜺆𜺇𜺈𜺉𜺊𜺋𜺌𜺍𜺎𜺏𜺐𜺑𜺒𜺓𜺔𜺕𜺖𜺗𜺘𜺙𜺚𜺛𜺜𜺝𜺞𜺟𜺠𜺡𜺢𜺣𜺤𜺥𜺦𜺧𜺨𜺩𜺪𜺫𜺬𜺭𜺮𜺯𜺰𜺱𜺲𜺳𜺺𜺻𜺼𜺽𜺾𜺿𜻀𜻁𜻂𜻃𜻄𜻅𜻆𜻇𜻈𜻉𜻊𜻋𜻌𜻍𜻎𜻏𜻐𜻠𜻡𜻢𜻣𜻤𜻥𜻦𜻧𜻨𜻩𜻪𜻫𜻬𜻭𜻮𜻯𜻰𜽐𜽑𜽒𜽓𜽔𜽕𜽖𜽗𜽘𜽙𜽚𜽛𜽜𜽝𜽞𜽟𜽠𜽡𜽢𜽣𜽤𜽥𜽦𜽧𜽨𜽩𜽪𜽫𜽬𜽭𜽮𜽯𜽰𜽱𜽲𜽳𜽴𜽵𜽶𜽷𜽸𜽹𜽺𜽻𜽼𜽽𜽾𜽿𜾀𜾁𜾂𜾃𜾄𜾅𜾆𜾇𜾈𜾉𜾊𜾋𜾌𜾍𜾎𜾏𜾐𜾑𜾒𜾓𜾔𜾕𜾖𜾗𜾘𜾙𜾚𜾛𜾜𜾝𜾞𜾟𜾠𜾡𜾢𜾣𜾤𜾥𜾦𜾧𜾨𜾩𜾪𜾫𜾬𜾭𜾮𜾯𜾰𜾱𜾲𜾳𜾴𜾵𜾶𜾷𜾸𜾹𜾺𜾻𜾼𜾽𜾾𜾿𜿀𜿁𜿂𜿃𝀀𝀁𝀂𝀃𝀄𝀅𝀆𝀇𝀈𝀉𝀊𝀋𝀌𝀍𝀎𝀏𝀐𝀑𝀒𝀓𝀔𝀕𝀖𝀗𝀘𝀙𝀚𝀛𝀜𝀝𝀞𝀟𝀠𝀡𝀢𝀣𝀤𝀥𝀦𝀧𝀨𝀩𝀪𝀫𝀬𝀭𝀮𝀯𝀰𝀱𝀲𝀳𝀴𝀵𝀶𝀷𝀸𝀹𝀺𝀻𝀼𝀽𝀾𝀿𝁀𝁁𝁂𝁃𝁄𝁅𝁆𝁇𝁈𝁉𝁊𝁋𝁌𝁍𝁎𝁏𝁐𝁑𝁒𝁓𝁔𝁕𝁖𝁗𝁘𝁙𝁚𝁛𝁜𝁝𝁞𝁟𝁠𝁡𝁢𝁣𝁤𝁥𝁦𝁧𝁨𝁩𝁪𝁫𝁬𝁭𝁮𝁯𝁰𝁱𝁲𝁳𝁴𝁵𝁶𝁷𝁸𝁹𝁺𝁻𝁼𝁽𝁾𝁿𝂀𝂁𝂂𝂃𝂄𝂅𝂆𝂇𝂈𝂉𝂊𝂋𝂌𝂍𝂎𝂏𝂐𝂑𝂒𝂓𝂔𝂕𝂖𝂗𝂘𝂙𝂚𝂛𝂜𝂝𝂞𝂟𝂠𝂡𝂢𝂣𝂤𝂥𝂦𝂧𝂨𝂩𝂪𝂫𝂬𝂭𝂮𝂯𝂰𝂱𝂲𝂳𝂴𝂵𝂶𝂷𝂸𝂹𝂺𝂻𝂼𝂽𝂾𝂿𝃀𝃁𝃂𝃃𝃄𝃅𝃆𝃇𝃈𝃉𝃊𝃋𝃌𝃍𝃎𝃏𝃐𝃑𝃒𝃓𝃔𝃕𝃖𝃗𝃘𝃙𝃚𝃛𝃜𝃝𝃞𝃟𝃠𝃡𝃢𝃣𝃤𝃥𝃦𝃧𝃨𝃩𝃪𝃫𝃬𝃭𝃮𝃯𝃰𝃱𝃲𝃳𝃴𝃵𝄀𝄁𝄂𝄃𝄄𝄅𝄆𝄇𝄈𝄉𝄊𝄋𝄌𝄍𝄎𝄏𝄐𝄑𝄒𝄓𝄔𝄕𝄖𝄗𝄘𝄙𝄚𝄛𝄜𝄝𝄞𝄟𝄠𝄡𝄢𝄣𝄤𝄥𝄦𝄩𝄪𝄫𝄬𝄭𝄮𝄯𝄰𝄱𝄲𝄳𝄴𝄵𝄶𝄷𝄸𝄹𝄺𝄻𝄼𝄽𝄾𝄿𝅀𝅁𝅂𝅃𝅄𝅅𝅆𝅇𝅈𝅉𝅊𝅋𝅌𝅍𝅎𝅏𝅐𝅑𝅒𝅓𝅔𝅕𝅖𝅗𝅘𝅙𝅚𝅛𝅜𝅝𝅪𝅫𝅬𝆃𝆄𝆌𝆍𝆎𝆏𝆐𝆑𝆒𝆓𝆔𝆕𝆖𝆗𝆘𝆙𝆚𝆛𝆜𝆝𝆞𝆟𝆠𝆡𝆢𝆣𝆤𝆥𝆦𝆧𝆨𝆩𝆮𝆯𝆰𝆱𝆲𝆳𝆴𝆵𝆶𝆷𝆸𝆹𝆺𝇁𝇂𝇃𝇄𝇅𝇆𝇇𝇈𝇉𝇊𝇋𝇌𝇍𝇎𝇏𝇐𝇑𝇒𝇓𝇔𝇕𝇖𝇗𝇘𝇙𝇚𝇛𝇜𝇝𝇞𝇟𝇠𝇡𝇢𝇣𝇤𝇥𝇦𝇧𝇨𝇩𝇪𝈀𝈁𝈂𝈃𝈄𝈅𝈆𝈇𝈈𝈉𝈊𝈋𝈌𝈍𝈎𝈏𝈐𝈑𝈒𝈓𝈔𝈕𝈖𝈗𝈘𝈙𝈚𝈛𝈜𝈝𝈞𝈟𝈠𝈡𝈢𝈣𝈤𝈥𝈦𝈧𝈨𝈩𝈪𝈫𝈬𝈭𝈮𝈯𝈰𝈱𝈲𝈳𝈴𝈵𝈶𝈷𝈸𝈹𝈺𝈻𝈼𝈽𝈾𝈿𝉀𝉁𝉅𝌀𝌁𝌂𝌃𝌄𝌅𝌆𝌇𝌈𝌉𝌊𝌋𝌌𝌍𝌎𝌏𝌐𝌑𝌒𝌓𝌔𝌕𝌖𝌗𝌘𝌙𝌚𝌛𝌜𝌝𝌞𝌟𝌠𝌡𝌢𝌣𝌤𝌥𝌦𝌧𝌨𝌩𝌪𝌫𝌬𝌭𝌮𝌯𝌰𝌱𝌲𝌳𝌴𝌵𝌶𝌷𝌸𝌹𝌺𝌻𝌼𝌽𝌾𝌿𝍀𝍁𝍂𝍃𝍄𝍅𝍆𝍇𝍈𝍉𝍊𝍋𝍌𝍍𝍎𝍏𝍐𝍑𝍒𝍓𝍔𝍕𝍖𝛁𝛛𝛻𝜕𝜵𝝏𝝯𝞉𝞩𝟃𝠀𝠁𝠂𝠃𝠄𝠅𝠆𝠇𝠈𝠉𝠊𝠋𝠌𝠍𝠎𝠏𝠐𝠑𝠒𝠓𝠔𝠕𝠖𝠗𝠘𝠙𝠚𝠛𝠜𝠝𝠞𝠟𝠠𝠡𝠢𝠣𝠤𝠥𝠦𝠧𝠨𝠩𝠪𝠫𝠬𝠭𝠮𝠯𝠰𝠱𝠲𝠳𝠴𝠵𝠶𝠷𝠸𝠹𝠺𝠻𝠼𝠽𝠾𝠿𝡀𝡁𝡂𝡃𝡄𝡅𝡆𝡇𝡈𝡉𝡊𝡋𝡌𝡍𝡎𝡏𝡐𝡑𝡒𝡓𝡔𝡕𝡖𝡗𝡘𝡙𝡚𝡛𝡜𝡝𝡞𝡟𝡠𝡡𝡢𝡣𝡤𝡥𝡦𝡧𝡨𝡩𝡪𝡫𝡬𝡭𝡮𝡯𝡰𝡱𝡲𝡳𝡴𝡵𝡶𝡷𝡸𝡹𝡺𝡻𝡼𝡽𝡾𝡿𝢀𝢁𝢂𝢃𝢄𝢅𝢆𝢇𝢈𝢉𝢊𝢋𝢌𝢍𝢎𝢏𝢐𝢑𝢒𝢓𝢔𝢕𝢖𝢗𝢘𝢙𝢚𝢛𝢜𝢝𝢞𝢟𝢠𝢡𝢢𝢣𝢤𝢥𝢦𝢧𝢨𝢩𝢪𝢫𝢬𝢭𝢮𝢯𝢰𝢱𝢲𝢳𝢴𝢵𝢶𝢷𝢸𝢹𝢺𝢻𝢼𝢽𝢾𝢿𝣀𝣁𝣂𝣃𝣄𝣅𝣆𝣇𝣈𝣉𝣊𝣋𝣌𝣍𝣎𝣏𝣐𝣑𝣒𝣓𝣔𝣕𝣖𝣗𝣘𝣙𝣚𝣛𝣜𝣝𝣞𝣟𝣠𝣡𝣢𝣣𝣤𝣥𝣦𝣧𝣨𝣩𝣪𝣫𝣬𝣭𝣮𝣯𝣰𝣱𝣲𝣳𝣴𝣵𝣶𝣷𝣸𝣹𝣺𝣻𝣼𝣽𝣾𝣿𝤀𝤁𝤂𝤃𝤄𝤅𝤆𝤇𝤈𝤉𝤊𝤋𝤌𝤍𝤎𝤏𝤐𝤑𝤒𝤓𝤔𝤕𝤖𝤗𝤘𝤙𝤚𝤛𝤜𝤝𝤞𝤟𝤠𝤡𝤢𝤣𝤤𝤥𝤦𝤧𝤨𝤩𝤪𝤫𝤬𝤭𝤮𝤯𝤰𝤱𝤲𝤳𝤴𝤵𝤶𝤷𝤸𝤹𝤺𝤻𝤼𝤽𝤾𝤿𝥀𝥁𝥂𝥃𝥄𝥅𝥆𝥇𝥈𝥉𝥊𝥋𝥌𝥍𝥎𝥏𝥐𝥑𝥒𝥓𝥔𝥕𝥖𝥗𝥘𝥙𝥚𝥛𝥜𝥝𝥞𝥟𝥠𝥡𝥢𝥣𝥤𝥥𝥦𝥧𝥨𝥩𝥪𝥫𝥬𝥭𝥮𝥯𝥰𝥱𝥲𝥳𝥴𝥵𝥶𝥷𝥸𝥹𝥺𝥻𝥼𝥽𝥾𝥿𝦀𝦁𝦂𝦃𝦄𝦅𝦆𝦇𝦈𝦉𝦊𝦋𝦌𝦍𝦎𝦏𝦐𝦑𝦒𝦓𝦔𝦕𝦖𝦗𝦘𝦙𝦚𝦛𝦜𝦝𝦞𝦟𝦠𝦡𝦢𝦣𝦤𝦥𝦦𝦧𝦨𝦩𝦪𝦫𝦬𝦭𝦮𝦯𝦰𝦱𝦲𝦳𝦴𝦵𝦶𝦷𝦸𝦹𝦺𝦻𝦼𝦽𝦾𝦿𝧀𝧁𝧂𝧃𝧄𝧅𝧆𝧇𝧈𝧉𝧊𝧋𝧌𝧍𝧎𝧏𝧐𝧑𝧒𝧓𝧔𝧕𝧖𝧗𝧘𝧙𝧚𝧛𝧜𝧝𝧞𝧟𝧠𝧡𝧢𝧣𝧤𝧥𝧦𝧧𝧨𝧩𝧪𝧫𝧬𝧭𝧮𝧯𝧰𝧱𝧲𝧳𝧴𝧵𝧶𝧷𝧸𝧹𝧺𝧻𝧼𝧽𝧾𝧿𝨷𝨸𝨹𝨺𝩭𝩮𝩯𝩰𝩱𝩲𝩳𝩴𝩶𝩷𝩸𝩹𝩺𝩻𝩼𝩽𝩾𝩿𝪀𝪁𝪂𝪃𝪅𝪆𞅏𞋿𞲬𞲰𞴮𞻰𞻱🀀🀁🀂🀃🀄🀅🀆🀇🀈🀉🀊🀋🀌🀍🀎🀏🀐🀑🀒🀓🀔🀕🀖🀗🀘🀙🀚🀛🀜🀝🀞🀟🀠🀡🀢🀣🀤🀥🀦🀧🀨🀩🀪🀫🀰🀱🀲🀳🀴🀵🀶🀷🀸🀹🀺🀻🀼🀽🀾🀿🁀🁁🁂🁃🁄🁅🁆🁇🁈🁉🁊🁋🁌🁍🁎🁏🁐🁑🁒🁓🁔🁕🁖🁗🁘🁙🁚🁛🁜🁝🁞🁟🁠🁡🁢🁣🁤🁥🁦🁧🁨🁩🁪🁫🁬🁭🁮🁯🁰🁱🁲🁳🁴🁵🁶🁷🁸🁹🁺🁻🁼🁽🁾🁿🂀🂁🂂🂃🂄🂅🂆🂇🂈🂉🂊🂋🂌🂍🂎🂏🂐🂑🂒🂓🂠🂡🂢🂣🂤🂥🂦🂧🂨🂩🂪🂫🂬🂭🂮🂱🂲🂳🂴🂵🂶🂷🂸🂹🂺🂻🂼🂽🂾🂿🃁🃂🃃🃄🃅🃆🃇🃈🃉🃊🃋🃌🃍🃎🃏🃑🃒🃓🃔🃕🃖🃗🃘🃙🃚🃛🃜🃝🃞🃟🃠🃡🃢🃣🃤🃥🃦🃧🃨🃩🃪🃫🃬🃭🃮🃯🃰🃱🃲🃳🃴🃵🄍🄎🄏🄐🄑🄒🄓🄔🄕🄖🄗🄘🄙🄚🄛🄜🄝🄞🄟🄠🄡🄢🄣🄤🄥🄦🄧🄨🄩🄪🄫🄬🄭🄮🄯🄰🄱🄲🄳🄴🄵🄶🄷🄸🄹🄺🄻🄼🄽🄾🄿🅀🅁🅂🅃🅄🅅🅆🅇🅈🅉🅊🅋🅌🅍🅎🅏🅐🅑🅒🅓🅔🅕🅖🅗🅘🅙🅚🅛🅜🅝🅞🅟🅠🅡🅢🅣🅤🅥🅦🅧🅨🅩🅪🅫🅬🅭🅮🅯🅰🅱🅲🅳🅴🅵🅶🅷🅸🅹🅺🅻🅼🅽🅾🅿🆀🆁🆂🆃🆄🆅🆆🆇🆈🆉🆊🆋🆌🆍🆎🆏🆐🆑🆒🆓🆔🆕🆖🆗🆘🆙🆚🆭🇦🇧🇨🇩🇪🇫🇬🇭🇮🇯🇰🇱🇲🇳🇴🇵🇶🇷🇸🇹🇺🇻🇼🇽🇾🇿🈀🈁🈂🈐🈑🈒🈓🈔🈕🈖🈗🈘🈙🈚🈛🈜🈝🈞🈟🈠🈡🈢🈣🈤🈥🈦🈧🈨🈩🈪🈫🈬🈭🈮🈯🈰🈱🈲🈳🈴🈵🈶🈷🈸🈹🈺🉀🉁🉂🉃🉄🉅🉆🉇🉈🉐🉑🉠🉡🉢🉣🉤🉥🌀🌁🌂🌃🌄🌅🌆🌇🌈🌉🌊🌋🌌🌍🌎🌏🌐🌑🌒🌓🌔🌕🌖🌗🌘🌙🌚🌛🌜🌝🌞🌟🌠🌡🌢🌣🌤🌥🌦🌧🌨🌩🌪🌫🌬🌭🌮🌯🌰🌱🌲🌳🌴🌵🌶🌷🌸🌹🌺🌻🌼🌽🌾🌿🍀🍁🍂🍃🍄🍅🍆🍇🍈🍉🍊🍋🍌🍍🍎🍏🍐🍑🍒🍓🍔🍕🍖🍗🍘🍙🍚🍛🍜🍝🍞🍟🍠🍡🍢🍣🍤🍥🍦🍧🍨🍩🍪🍫🍬🍭🍮🍯🍰🍱🍲🍳🍴🍵🍶🍷🍸🍹🍺🍻🍼🍽🍾🍿🎀🎁🎂🎃🎄🎅🎆🎇🎈🎉🎊🎋🎌🎍🎎🎏🎐🎑🎒🎓🎔🎕🎖🎗🎘🎙🎚🎛🎜🎝🎞🎟🎠🎡🎢🎣🎤🎥🎦🎧🎨🎩🎪🎫🎬🎭🎮🎯🎰🎱🎲🎳🎴🎵🎶🎷🎸🎹🎺🎻🎼🎽🎾🎿🏀🏁🏂🏃🏄🏅🏆🏇🏈🏉🏊🏋🏌🏍🏎🏏🏐🏑🏒🏓🏔🏕🏖🏗🏘🏙🏚🏛🏜🏝🏞🏟🏠🏡🏢🏣🏤🏥🏦🏧🏨🏩🏪🏫🏬🏭🏮🏯🏰🏱🏲🏳🏴🏵🏶🏷🏸🏹🏺🐀🐁🐂🐃🐄🐅🐆🐇🐈🐉🐊🐋🐌🐍🐎🐏🐐🐑🐒🐓🐔🐕🐖🐗🐘🐙🐚🐛🐜🐝🐞🐟🐠🐡🐢🐣🐤🐥🐦🐧🐨🐩🐪🐫🐬🐭🐮🐯🐰🐱🐲🐳🐴🐵🐶🐷🐸🐹🐺🐻🐼🐽🐾🐿👀👁👂👃👄👅👆👇👈👉👊👋👌👍👎👏👐👑👒👓👔👕👖👗👘👙👚👛👜👝👞👟👠👡👢👣👤👥👦👧👨👩👪👫👬👭👮👯👰👱👲👳👴👵👶👷👸👹👺👻👼👽👾👿💀💁💂💃💄💅💆💇💈💉💊💋💌💍💎💏💐💑💒💓💔💕💖💗💘💙💚💛💜💝💞💟💠💡💢💣💤💥💦💧💨💩💪💫💬💭💮💯💰💱💲💳💴💵💶💷💸💹💺💻💼💽💾💿📀📁📂📃📄📅📆📇📈📉📊📋📌📍📎📏📐📑📒📓📔📕📖📗📘📙📚📛📜📝📞📟📠📡📢📣📤📥📦📧📨📩📪📫📬📭📮📯📰📱📲📳📴📵📶📷📸📹📺📻📼📽📾📿🔀🔁🔂🔃🔄🔅🔆🔇🔈🔉🔊🔋🔌🔍🔎🔏🔐🔑🔒🔓🔔🔕🔖🔗🔘🔙🔚🔛🔜🔝🔞🔟🔠🔡🔢🔣🔤🔥🔦🔧🔨🔩🔪🔫🔬🔭🔮🔯🔰🔱🔲🔳🔴🔵🔶🔷🔸🔹🔺🔻🔼🔽🔾🔿🕀🕁🕂🕃🕄🕅🕆🕇🕈🕉🕊🕋🕌🕍🕎🕏🕐🕑🕒🕓🕔🕕🕖🕗🕘🕙🕚🕛🕜🕝🕞🕟🕠🕡🕢🕣🕤🕥🕦🕧🕨🕩🕪🕫🕬🕭🕮🕯🕰🕱🕲🕳🕴🕵🕶🕷🕸🕹🕺🕻🕼🕽🕾🕿🖀🖁🖂🖃🖄🖅🖆🖇🖈🖉🖊🖋🖌🖍🖎🖏🖐🖑🖒🖓🖔🖕🖖🖗🖘🖙🖚🖛🖜🖝🖞🖟🖠🖡🖢🖣🖤🖥🖦🖧🖨🖩🖪🖫🖬🖭🖮🖯🖰🖱🖲🖳🖴🖵🖶🖷🖸🖹🖺🖻🖼🖽🖾🖿🗀🗁🗂🗃🗄🗅🗆🗇🗈🗉🗊🗋🗌🗍🗎🗏🗐🗑🗒🗓🗔🗕🗖🗗🗘🗙🗚🗛🗜🗝🗞🗟🗠🗡🗢🗣🗤🗥🗦🗧🗨🗩🗪🗫🗬🗭🗮🗯🗰🗱🗲🗳🗴🗵🗶🗷🗸🗹🗺🗻🗼🗽🗾🗿😀😁😂😃😄😅😆😇😈😉😊😋😌😍😎😏😐😑😒😓😔😕😖😗😘😙😚😛😜😝😞😟😠😡😢😣😤😥😦😧😨😩😪😫😬😭😮😯😰😱😲😳😴😵😶😷😸😹😺😻😼😽😾😿🙀🙁🙂🙃🙄🙅🙆🙇🙈🙉🙊🙋🙌🙍🙎🙏🙐🙑🙒🙓🙔🙕🙖🙗🙘🙙🙚🙛🙜🙝🙞🙟🙠🙡🙢🙣🙤🙥🙦🙧🙨🙩🙪🙫🙬🙭🙮🙯🙰🙱🙲🙳🙴🙵🙶🙷🙸🙹🙺🙻🙼🙽🙾🙿🚀🚁🚂🚃🚄🚅🚆🚇🚈🚉🚊🚋🚌🚍🚎🚏🚐🚑🚒🚓🚔🚕🚖🚗🚘🚙🚚🚛🚜🚝🚞🚟🚠🚡🚢🚣🚤🚥🚦🚧🚨🚩🚪🚫🚬🚭🚮🚯🚰🚱🚲🚳🚴🚵🚶🚷🚸🚹🚺🚻🚼🚽🚾🚿🛀🛁🛂🛃🛄🛅🛆🛇🛈🛉🛊🛋🛌🛍🛎🛏🛐🛑🛒🛓🛔🛕🛖🛗🛘🛜🛝🛞🛟🛠🛡🛢🛣🛤🛥🛦🛧🛨🛩🛪🛫🛬🛰🛱🛲🛳🛴🛵🛶🛷🛸🛹🛺🛻🛼🜀🜁🜂🜃🜄🜅🜆🜇🜈🜉🜊🜋🜌🜍🜎🜏🜐🜑🜒🜓🜔🜕🜖🜗🜘🜙🜚🜛🜜🜝🜞🜟🜠🜡🜢🜣🜤🜥🜦🜧🜨🜩🜪🜫🜬🜭🜮🜯🜰🜱🜲🜳🜴🜵🜶🜷🜸🜹🜺🜻🜼🜽🜾🜿🝀🝁🝂🝃🝄🝅🝆🝇🝈🝉🝊🝋🝌🝍🝎🝏🝐🝑🝒🝓🝔🝕🝖🝗🝘🝙🝚🝛🝜🝝🝞🝟🝠🝡🝢🝣🝤🝥🝦🝧🝨🝩🝪🝫🝬🝭🝮🝯🝰🝱🝲🝳🝴🝵🝶🝷🝸🝹🝺🝻🝼🝽🝾🝿🞀🞁🞂🞃🞄🞅🞆🞇🞈🞉🞊🞋🞌🞍🞎🞏🞐🞑🞒🞓🞔🞕🞖🞗🞘🞙🞚🞛🞜🞝🞞🞟🞠🞡🞢🞣🞤🞥🞦🞧🞨🞩🞪🞫🞬🞭🞮🞯🞰🞱🞲🞳🞴🞵🞶🞷🞸🞹🞺🞻🞼🞽🞾🞿🟀🟁🟂🟃🟄🟅🟆🟇🟈🟉🟊🟋🟌🟍🟎🟏🟐🟑🟒🟓🟔🟕🟖🟗🟘🟙🟠🟡🟢🟣🟤🟥🟦🟧🟨🟩🟪🟫🟰🠀🠁🠂🠃🠄🠅🠆🠇🠈🠉🠊🠋🠐🠑🠒🠓🠔🠕🠖🠗🠘🠙🠚🠛🠜🠝🠞🠟🠠🠡🠢🠣🠤🠥🠦🠧🠨🠩🠪🠫🠬🠭🠮🠯🠰🠱🠲🠳🠴🠵🠶🠷🠸🠹🠺🠻🠼🠽🠾🠿🡀🡁🡂🡃🡄🡅🡆🡇🡐🡑🡒🡓🡔🡕🡖🡗🡘🡙🡠🡡🡢🡣🡤🡥🡦🡧🡨🡩🡪🡫🡬🡭🡮🡯🡰🡱🡲🡳🡴🡵🡶🡷🡸🡹🡺🡻🡼🡽🡾🡿🢀🢁🢂🢃🢄🢅🢆🢇🢐🢑🢒🢓🢔🢕🢖🢗🢘🢙🢚🢛🢜🢝🢞🢟🢠🢡🢢🢣🢤🢥🢦🢧🢨🢩🢪🢫🢬🢭🢰🢱🢲🢳🢴🢵🢶🢷🢸🢹🢺🢻🣀🣁🣐🣑🣒🣓🣔🣕🣖🣗🣘🤀🤁🤂🤃🤄🤅🤆🤇🤈🤉🤊🤋🤌🤍🤎🤏🤐🤑🤒🤓🤔🤕🤖🤗🤘🤙🤚🤛🤜🤝🤞🤟🤠🤡🤢🤣🤤🤥🤦🤧🤨🤩🤪🤫🤬🤭🤮🤯🤰🤱🤲🤳🤴🤵🤶🤷🤸🤹🤺🤻🤼🤽🤾🤿🥀🥁🥂🥃🥄🥅🥆🥇🥈🥉🥊🥋🥌🥍🥎🥏🥐🥑🥒🥓🥔🥕🥖🥗🥘🥙🥚🥛🥜🥝🥞🥟🥠🥡🥢🥣🥤🥥🥦🥧🥨🥩🥪🥫🥬🥭🥮🥯🥰🥱🥲🥳🥴🥵🥶🥷🥸🥹🥺🥻🥼🥽🥾🥿🦀🦁🦂🦃🦄🦅🦆🦇🦈🦉🦊🦋🦌🦍🦎🦏🦐🦑🦒🦓🦔🦕🦖🦗🦘🦙🦚🦛🦜🦝🦞🦟🦠🦡🦢🦣🦤🦥🦦🦧🦨🦩🦪🦫🦬🦭🦮🦯🦰🦱🦲🦳🦴🦵🦶🦷🦸🦹🦺🦻🦼🦽🦾🦿🧀🧁🧂🧃🧄🧅🧆🧇🧈🧉🧊🧋🧌🧍🧎🧏🧐🧑🧒🧓🧔🧕🧖🧗🧘🧙🧚🧛🧜🧝🧞🧟🧠🧡🧢🧣🧤🧥🧦🧧🧨🧩🧪🧫🧬🧭🧮🧯🧰🧱🧲🧳🧴🧵🧶🧷🧸🧹🧺🧻🧼🧽🧾🧿🨀🨁🨂🨃🨄🨅🨆🨇🨈🨉🨊🨋🨌🨍🨎🨏🨐🨑🨒🨓🨔🨕🨖🨗🨘🨙🨚🨛🨜🨝🨞🨟🨠🨡🨢🨣🨤🨥🨦🨧🨨🨩🨪🨫🨬🨭🨮🨯🨰🨱🨲🨳🨴🨵🨶🨷🨸🨹🨺🨻🨼🨽🨾🨿🩀🩁🩂🩃🩄🩅🩆🩇🩈🩉🩊🩋🩌🩍🩎🩏🩐🩑🩒🩓🩔🩕🩖🩗🩠🩡🩢🩣🩤🩥🩦🩧🩨🩩🩪🩫🩬🩭🩰🩱🩲🩳🩴🩵🩶🩷🩸🩹🩺🩻🩼🪀🪁🪂🪃🪄🪅🪆🪇🪈🪉🪊🪎🪏🪐🪑🪒🪓🪔🪕🪖🪗🪘🪙🪚🪛🪜🪝🪞🪟🪠🪡🪢🪣🪤🪥🪦🪧🪨🪩🪪🪫🪬🪭🪮🪯🪰🪱🪲🪳🪴🪵🪶🪷🪸🪹🪺🪻🪼🪽🪾🪿🫀🫁🫂🫃🫄🫅🫆🫈🫍🫎🫏🫐🫑🫒🫓🫔🫕🫖🫗🫘🫙🫚🫛🫜🫟🫠🫡🫢🫣🫤🫥🫦🫧🫨🫩🫪🫯🫰🫱🫲🫳🫴🫵🫶🫷🫸🬀🬁🬂🬃🬄🬅🬆🬇🬈🬉🬊🬋🬌🬍🬎🬏🬐🬑🬒🬓🬔🬕🬖🬗🬘🬙🬚🬛🬜🬝🬞🬟🬠🬡🬢🬣🬤🬥🬦🬧🬨🬩🬪🬫🬬🬭🬮🬯🬰🬱🬲🬳🬴🬵🬶🬷🬸🬹🬺🬻🬼🬽🬾🬿🭀🭁🭂🭃🭄🭅🭆🭇🭈🭉🭊🭋🭌🭍🭎🭏🭐🭑🭒🭓🭔🭕🭖🭗🭘🭙🭚🭛🭜🭝🭞🭟🭠🭡🭢🭣🭤🭥🭦🭧🭨🭩🭪🭫🭬🭭🭮🭯🭰🭱🭲🭳🭴🭵🭶🭷🭸🭹🭺🭻🭼🭽🭾🭿🮀🮁🮂🮃🮄🮅🮆🮇🮈🮉🮊🮋🮌🮍🮎🮏🮐🮑🮒🮔🮕🮖🮗🮘🮙🮚🮛🮜🮝🮞🮟🮠🮡🮢🮣🮤🮥🮦🮧🮨🮩🮪🮫🮬🮭🮮🮯🮰🮱🮲🮳🮴🮵🮶🮷🮸🮹🮺🮻🮼🮽🮾🮿🯀🯁🯂🯃🯄🯅🯆🯇🯈🯉🯊🯋🯌🯍🯎🯏🯐🯑🯒🯓🯔🯕🯖🯗🯘🯙🯚🯛🯜🯝🯞🯟🯠🯡🯢🯣🯤🯥🯦🯧🯨🯩🯪🯫🯬🯭🯮🯯🯺","𜳖=xay(boundary, end_boundary) 𜳗=xby(boundary, end_boundary) 𜳘=xcy(boundary, end_boundary) 𜳙=xdy(boundary, end_boundary) 𜳚=xey(boundary, end_boundary) 𜳛=xfy(boundary, end_boundary) 𜳜=xgy(boundary, end_boundary) 𜳝=xhy(boundary, end_boundary) 𜳞=xiy(boundary, end_boundary) 𜳟=xjy(boundary, end_boundary) 𜳠=xky(boundary, end_boundary) 𜳡=xly(boundary, end_boundary) 𜳢=xmy(boundary, end_boundary) 𜳣=xny(boundary, end_boundary) 𜳤=xoy(boundary, end_boundary) 𜳥=xpy(boundary, end_boundary) 𜳦=xqy(boundary, end_boundary) 𜳧=xry(boundary, end_boundary) 𜳨=xsy(boundary, end_boundary) 𜳩=xty(boundary, end_boundary) 𜳪=xuy(boundary, end_boundary) 𜳫=xvy(boundary, end_boundary) 𜳬=xwy(boundary, end_boundary) 𜳭=xxy(boundary, end_boundary) 𜳮=xyy(boundary, end_boundary) 𜳯=xzy(boundary, end_boundary) 𝅗𝅥=x(boundary), 𝅗𝅥, y(end_boundary) 𝅘𝅥=x(boundary), 𝅘𝅥, y(end_boundary) 𝅘𝅥𝅮=x(boundary), 𝅘𝅥𝅮, y(end_boundary) 𝅘𝅥𝅯=x(boundary), 𝅘𝅥𝅯, y(end_boundary) 𝅘𝅥𝅰=x(boundary), 𝅘𝅥𝅰, y(end_boundary) 𝅘𝅥𝅱=x(boundary), 𝅘𝅥𝅱, y(end_boundary) 𝅘𝅥𝅲=x(boundary), 𝅘𝅥𝅲, y(end_boundary) 𝆹𝅥=x(boundary), 𝆹𝅥, y(end_boundary) 𝆺𝅥=x(boundary), 𝆺𝅥, y(end_boundary) 𝆹𝅥𝅮=x(boundary), 𝆹𝅥𝅮, y(end_boundary) 𝆺𝅥𝅮=x(boundary), 𝆺𝅥𝅮, y(end_boundary) 𝆹𝅥𝅯=x(boundary), 𝆹𝅥𝅯, y(end_boundary) 𝆺𝅥𝅯=x(boundary), 𝆺𝅥𝅯, y(end_boundary) 🆛=x3dy(boundary, end_boundary) 🆜=x(boundary), \"2nd scr\", y(end_boundary) 🆝=x(boundary), \" 2k\", y(end_boundary) 🆞=x4ky(boundary, end_boundary) 🆟=x8ky(boundary, end_boundary) 🆠=x(boundary), \" 5.1 \", y(end_boundary) 🆡=x(boundary), \" 7.1 \", y(end_boundary) 🆢=x(boundary), \" 22.2 \", y(end_boundary) 🆣=x(boundary), \" 60p \", y(end_boundary) 🆤=x(boundary), \" 120p \", y(end_boundary) 🆥=xdy(boundary, end_boundary) 🆦=x(boundary), \" hc \", y(end_boundary) 🆧=x(boundary), \" hdr \", y(end_boundary) 🆨=x(boundary), \" hi-res \", y(end_boundary) 🆩=x(boundary), \" lossless \", y(end_boundary) 🆪=x(boundary), \" shv \", y(end_boundary) 🆫=x(boundary), \" uhd \", y(end_boundary) 🆬=x(boundary), \" vod \", y(end_boundary) 🈻=x配y(boundary, end_boundary)"]
+
+# Planes 2 and 3: CJK ideographs, which are letters, and unassigned code points.
+case classes_planes_2_3
+query:
+  SELECT
+    COUNTIF(d = 'x(boundary), y(end_boundary)') AS split_count,
+    STRING_AGG(IF(d = CONCAT('x(boundary), ', c, ', y(end_boundary)'), c, NULL), '' ORDER BY cp) AS own,
+    STRING_AGG(IF(d NOT IN ('x(boundary), y(end_boundary)', CONCAT('x(boundary), ', c, ', y(end_boundary)'), CONCAT('x', c, 'y(boundary, end_boundary)')), CONCAT(c, '=', d), NULL), ' ' ORDER BY cp) AS changed
+  FROM (
+    SELECT cp, c, DEBUG_TOKENLIST(TOKENIZE_FULLTEXT(CONCAT('x', c, 'y'))) AS d
+    FROM (SELECT cp, CODE_POINTS_TO_STRING([cp]) AS c FROM (SELECT 131072 + 256 * a + b AS cp FROM UNNEST(GENERATE_ARRAY(0, 511)) AS a, UNNEST(GENERATE_ARRAY(0, 255)) AS b) WHERE cp BETWEEN 131072 AND 262143 AND cp NOT BETWEEN 55296 AND 57343)
+    WHERE NOT REGEXP_CONTAINS(c, r'[\pL\pM\pN]')
+  )
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 6:17]
+expect@spanner:
+  columns: split_count INT64, own STRING, changed STRING
+  ["56130",null,null]
+
+# Planes 4 to 13: unassigned.
+case classes_planes_4_13
+query:
+  SELECT
+    COUNTIF(d = 'x(boundary), y(end_boundary)') AS split_count,
+    STRING_AGG(IF(d = CONCAT('x(boundary), ', c, ', y(end_boundary)'), c, NULL), '' ORDER BY cp) AS own,
+    STRING_AGG(IF(d NOT IN ('x(boundary), y(end_boundary)', CONCAT('x(boundary), ', c, ', y(end_boundary)'), CONCAT('x', c, 'y(boundary, end_boundary)')), CONCAT(c, '=', d), NULL), ' ' ORDER BY cp) AS changed
+  FROM (
+    SELECT cp, c, DEBUG_TOKENLIST(TOKENIZE_FULLTEXT(CONCAT('x', c, 'y'))) AS d
+    FROM (SELECT cp, CODE_POINTS_TO_STRING([cp]) AS c FROM (SELECT 262144 + 256 * a + b AS cp FROM UNNEST(GENERATE_ARRAY(0, 2559)) AS a, UNNEST(GENERATE_ARRAY(0, 255)) AS b) WHERE cp BETWEEN 262144 AND 917503 AND cp NOT BETWEEN 55296 AND 57343)
+    WHERE NOT REGEXP_CONTAINS(c, r'[\pL\pM\pN]')
+  )
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 6:17]
+expect@spanner:
+  columns: split_count INT64, own STRING, changed STRING
+  ["655360",null,null]
+
+# Plane 14 (tags and variation selectors) and the private use planes 15 and 16.
+case classes_planes_14_16
+query:
+  SELECT
+    COUNTIF(d = 'x(boundary), y(end_boundary)') AS split_count,
+    STRING_AGG(IF(d = CONCAT('x(boundary), ', c, ', y(end_boundary)'), c, NULL), '' ORDER BY cp) AS own,
+    STRING_AGG(IF(d NOT IN ('x(boundary), y(end_boundary)', CONCAT('x(boundary), ', c, ', y(end_boundary)'), CONCAT('x', c, 'y(boundary, end_boundary)')), CONCAT(c, '=', d), NULL), ' ' ORDER BY cp) AS changed
+  FROM (
+    SELECT cp, c, DEBUG_TOKENLIST(TOKENIZE_FULLTEXT(CONCAT('x', c, 'y'))) AS d
+    FROM (SELECT cp, CODE_POINTS_TO_STRING([cp]) AS c FROM (SELECT 917504 + 256 * a + b AS cp FROM UNNEST(GENERATE_ARRAY(0, 767)) AS a, UNNEST(GENERATE_ARRAY(0, 255)) AS b) WHERE cp BETWEEN 917504 AND 1114111 AND cp NOT BETWEEN 55296 AND 57343)
+    WHERE NOT REGEXP_CONTAINS(c, r'[\pL\pM\pN]')
+  )
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 6:17]
+expect@spanner:
+  columns: split_count INT64, own STRING, changed STRING
+  ["196368",null,null]
+
+case token_join
+query:
+  SELECT o, DEBUG_TOKENLIST(TOKENIZE_FULLTEXT(d)) AS t, JSON_VALUE(SNIPPET(d, 'qqq'), '$.snippets[0].snippet') AS s
+  FROM UNNEST([
+    'x‘y z', 'x y‘z', 'x ‘y', 'x‘ y', 'a‘b‘c', 'x‘‘y z', 'xy‘z w', 'x‘Y z',
+    'x٫y z', 'x y٫z', 'x ٫y', 'x٫ y', 'a٫b٫c', 'x٫٫y z', 'xy٫z w', 'x٫Y z',
+    'x·y z', 'x y·z', 'x ·y', 'x· y', 'a·b·c', 'x··y z', 'xy·z w', 'x·Y z',
+    'x©y z', 'x y©z', 'x ©y', 'x© y', 'a©b©c', 'x©©y z', 'xy©z w', 'x©Y z',
+    'x‐y z', 'x y‐z', 'x ‐y', 'x‐ y', 'a‐b‐c', 'x‐‐y z', 'xy‐z w', 'x‐Y z',
+    'x​y z', 'x y​z', 'x ​y', 'x​ y', 'a​b​c', 'x​​y z', 'xy​z w', 'x​Y z',
+    'xy z', 'x yz', 'x y', 'x y', 'abc', 'xy z', 'xyz w', 'xY z',
+    'x͸y z', 'x y͸z', 'x ͸y', 'x͸ y', 'a͸b͸c', 'x͸͸y z', 'xy͸z w', 'x͸Y z',
+    'x˘y z', 'x y˘z', 'x ˘y', 'x˘ y', 'a˘b˘c', 'x˘˘y z', 'xy˘z w', 'x˘Y z',
+    'x＄y z', 'x y＄z', 'x ＄y', 'x＄ y', 'a＄b＄c', 'x＄＄y z', 'xy＄z w', 'x＄Y z',
+    'x y z', 'x y z', 'x  y', 'x  y', 'a b c', 'x  y z', 'xy z w', 'x Y z',
+    'x　y z', 'x y　z', 'x 　y', 'x　 y', 'a　b　c', 'x　　y z', 'xy　z w', 'x　Y z',
+    'x⁄y z', 'x y⁄z', 'x ⁄y', 'x⁄ y', 'a⁄b⁄c', 'x⁄⁄y z', 'xy⁄z w', 'x⁄Y z',
+    'x€y z', 'x y€z', 'x €y', 'x€ y', 'a€b€c', 'x€€y z', 'xy€z w', 'x€Y z',
+    'x「y z', 'x y「z', 'x 「y', 'x「 y', 'a「b「c', 'x「「y z', 'xy「z w', 'x「Y z',
+    'x😀y z', 'x y😀z', 'x 😀y', 'x😀 y', 'a😀b😀c', 'x😀😀y z', 'xy😀z w', 'x😀Y z',
+    'x󠀁y z', 'x y󠀁z', 'x 󠀁y', 'x󠀁 y', 'a󠀁b󠀁c', 'x󠀁󠀁y z', 'xy󠀁z w', 'x󠀁Y z'
+  ]) AS d WITH OFFSET o
+  ORDER BY o
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:11]
+expect@spanner:
+  columns: o INT64, t STRING, s STRING
+  ["0","x(boundary), yz(end_boundary)","x'yz"]
+  ["1","xy(boundary), z(end_boundary)","xy'z"]
+  ["2","x(boundary), y(end_boundary)","x 'y"]
+  ["3","x(boundary), y(end_boundary)","x' y"]
+  ["4","a(boundary), b, c(end_boundary)","a'b'c"]
+  ["5","x(boundary), yz(end_boundary)","x''yz"]
+  ["6","xy(boundary), zw(end_boundary)","xy'zw"]
+  ["7","x(boundary), y, z(end_boundary)","x'Y z"]
+  ["8","x(boundary), yz(end_boundary)","x٫yz"]
+  ["9","xy(boundary), z(end_boundary)","xy٫z"]
+  ["10","x(boundary), y(end_boundary)","x ٫y"]
+  ["11","x(boundary), y(end_boundary)","x٫ y"]
+  ["12","a(boundary), b, c(end_boundary)","a٫b٫c"]
+  ["13","x(boundary), yz(end_boundary)","x٫٫yz"]
+  ["14","xy(boundary), zw(end_boundary)","xy٫zw"]
+  ["15","x(boundary), y, z(end_boundary)","x٫Y z"]
+  ["16","x(boundary), yz(end_boundary)","x·yz"]
+  ["17","xy(boundary), z(end_boundary)","xy·z"]
+  ["18","x(boundary), y(end_boundary)","x ·y"]
+  ["19","x(boundary), y(end_boundary)","x· y"]
+  ["20","a(boundary), b, c(end_boundary)","a·b·c"]
+  ["21","x(boundary), yz(end_boundary)","x··yz"]
+  ["22","xy(boundary), zw(end_boundary)","xy·zw"]
+  ["23","x(boundary), y, z(end_boundary)","x·Y z"]
+  ["24","x(boundary), yz(end_boundary)","x©yz"]
+  ["25","xy(boundary), z(end_boundary)","xy©z"]
+  ["26","x(boundary), y(end_boundary)","x ©y"]
+  ["27","x(boundary), y(end_boundary)","x© y"]
+  ["28","a(boundary), b, c(end_boundary)","a©b©c"]
+  ["29","x(boundary), yz(end_boundary)","x©©yz"]
+  ["30","xy(boundary), zw(end_boundary)","xy©zw"]
+  ["31","x(boundary), y, z(end_boundary)","x©Y z"]
+  ["32","x(boundary), yz(end_boundary)","x‐yz"]
+  ["33","xy(boundary), z(end_boundary)","xy‐z"]
+  ["34","x(boundary), y(end_boundary)","x ‐y"]
+  ["35","x(boundary), y(end_boundary)","x‐ y"]
+  ["36","a(boundary), b, c(end_boundary)","a‐b‐c"]
+  ["37","x(boundary), yz(end_boundary)","x‐‐yz"]
+  ["38","xy(boundary), zw(end_boundary)","xy‐zw"]
+  ["39","x(boundary), y, z(end_boundary)","x‐Y z"]
+  ["40","x(boundary), yz(end_boundary)","x​yz"]
+  ["41","xy(boundary), z(end_boundary)","xy​z"]
+  ["42","x(boundary), y(end_boundary)","x ​y"]
+  ["43","x(boundary), y(end_boundary)","x​ y"]
+  ["44","a(boundary), b, c(end_boundary)","a​b​c"]
+  ["45","x(boundary), yz(end_boundary)","x​​yz"]
+  ["46","xy(boundary), zw(end_boundary)","xy​zw"]
+  ["47","x(boundary), y, z(end_boundary)","x​Y z"]
+  ["48","x(boundary), yz(end_boundary)","xyz"]
+  ["49","xy(boundary), z(end_boundary)","xyz"]
+  ["50","x(boundary), y(end_boundary)","x y"]
+  ["51","x(boundary), y(end_boundary)","x y"]
+  ["52","a(boundary), b, c(end_boundary)","abc"]
+  ["53","x(boundary), yz(end_boundary)","xyz"]
+  ["54","xy(boundary), zw(end_boundary)","xyzw"]
+  ["55","x(boundary), y, z(end_boundary)","xY z"]
+  ["56","x(boundary), yz(end_boundary)","x͸yz"]
+  ["57","xy(boundary), z(end_boundary)","xy͸z"]
+  ["58","x(boundary), y(end_boundary)","x ͸y"]
+  ["59","x(boundary), y(end_boundary)","x͸ y"]
+  ["60","a(boundary), b, c(end_boundary)","a͸b͸c"]
+  ["61","x(boundary), yz(end_boundary)","x͸͸yz"]
+  ["62","xy(boundary), zw(end_boundary)","xy͸zw"]
+  ["63","x(boundary), y, z(end_boundary)","x͸Y z"]
+  ["64","x(boundary), yz(end_boundary)","x˘yz"]
+  ["65","xy(boundary), z(end_boundary)","xy˘z"]
+  ["66","x(boundary), y(end_boundary)","x ˘y"]
+  ["67","x(boundary), y(end_boundary)","x˘ y"]
+  ["68","a(boundary), b, c(end_boundary)","a˘b˘c"]
+  ["69","x(boundary), yz(end_boundary)","x˘˘yz"]
+  ["70","xy(boundary), zw(end_boundary)","xy˘zw"]
+  ["71","x(boundary), y, z(end_boundary)","x˘Y z"]
+  ["72","x(boundary), yz(end_boundary)","x＄yz"]
+  ["73","xy(boundary), z(end_boundary)","xy＄z"]
+  ["74","x(boundary), y(end_boundary)","x ＄y"]
+  ["75","x(boundary), y(end_boundary)","x＄ y"]
+  ["76","a(boundary), b, c(end_boundary)","a＄b＄c"]
+  ["77","x(boundary), yz(end_boundary)","x＄＄yz"]
+  ["78","xy(boundary), zw(end_boundary)","xy＄zw"]
+  ["79","x(boundary), y, z(end_boundary)","x＄Y z"]
+  ["80","x(boundary), yz(end_boundary)","x yz"]
+  ["81","xy(boundary), z(end_boundary)","xy z"]
+  ["82","x(boundary), y(end_boundary)","x y"]
+  ["83","x(boundary), y(end_boundary)","x y"]
+  ["84","a(boundary), b, c(end_boundary)","a b c"]
+  ["85","x(boundary), yz(end_boundary)","x yz"]
+  ["86","xy(boundary), zw(end_boundary)","xy zw"]
+  ["87","x(boundary), y, z(end_boundary)","x Y z"]
+  ["88","x(boundary), yz(end_boundary)","x yz"]
+  ["89","xy(boundary), z(end_boundary)","xy z"]
+  ["90","x(boundary), y(end_boundary)","x y"]
+  ["91","x(boundary), y(end_boundary)","x y"]
+  ["92","a(boundary), b, c(end_boundary)","a b c"]
+  ["93","x(boundary), yz(end_boundary)","x yz"]
+  ["94","xy(boundary), zw(end_boundary)","xy zw"]
+  ["95","x(boundary), y, z(end_boundary)","x Y z"]
+  ["96","x(boundary), ⁄, yz(end_boundary)","x⁄yz"]
+  ["97","xy(boundary), ⁄, z(end_boundary)","xy⁄z"]
+  ["98","x(boundary), ⁄, y(end_boundary)","x ⁄y"]
+  ["99","x(boundary), ⁄, y(end_boundary)","x⁄ y"]
+  ["100","a(boundary), ⁄, b, ⁄, c(end_boundary)","a⁄b⁄c"]
+  ["101","x(boundary), ⁄, ⁄, yz(end_boundary)","x⁄⁄yz"]
+  ["102","xy(boundary), ⁄, zw(end_boundary)","xy⁄zw"]
+  ["103","x(boundary), ⁄, y, z(end_boundary)","x⁄Y z"]
+  ["104","x(boundary), €, yz(end_boundary)","x€yz"]
+  ["105","xy(boundary), €, z(end_boundary)","xy€z"]
+  ["106","x(boundary), €, y(end_boundary)","x €y"]
+  ["107","x(boundary), €, y(end_boundary)","x€ y"]
+  ["108","a(boundary), €, b, €, c(end_boundary)","a€b€c"]
+  ["109","x(boundary), €, €, yz(end_boundary)","x€€yz"]
+  ["110","xy(boundary), €, zw(end_boundary)","xy€zw"]
+  ["111","x(boundary), €, y, z(end_boundary)","x€Y z"]
+  ["112","x(boundary), yz(end_boundary)","x「yz"]
+  ["113","xy(boundary), z(end_boundary)","xy「z"]
+  ["114","x(boundary), y(end_boundary)","x 「y"]
+  ["115","x(boundary), y(end_boundary)","x「 y"]
+  ["116","a(boundary), b, c(end_boundary)","a「b「c"]
+  ["117","x(boundary), yz(end_boundary)","x「「yz"]
+  ["118","xy(boundary), zw(end_boundary)","xy「zw"]
+  ["119","x(boundary), y, z(end_boundary)","x「Y z"]
+  ["120","x(boundary), 😀, yz(end_boundary)","x😀yz"]
+  ["121","xy(boundary), 😀, z(end_boundary)","xy😀z"]
+  ["122","x(boundary), 😀, y(end_boundary)","x 😀y"]
+  ["123","x(boundary), 😀, y(end_boundary)","x😀 y"]
+  ["124","a(boundary), 😀, b, 😀, c(end_boundary)","a😀b😀c"]
+  ["125","x(boundary), 😀, 😀, yz(end_boundary)","x😀😀yz"]
+  ["126","xy(boundary), 😀, zw(end_boundary)","xy😀zw"]
+  ["127","x(boundary), 😀, y, z(end_boundary)","x😀Y z"]
+  ["128","x(boundary), yz(end_boundary)","x󠀁yz"]
+  ["129","xy(boundary), z(end_boundary)","xy󠀁z"]
+  ["130","x(boundary), y(end_boundary)","x 󠀁y"]
+  ["131","x(boundary), y(end_boundary)","x󠀁 y"]
+  ["132","a(boundary), b, c(end_boundary)","a󠀁b󠀁c"]
+  ["133","x(boundary), yz(end_boundary)","x󠀁󠀁yz"]
+  ["134","xy(boundary), zw(end_boundary)","xy󠀁zw"]
+  ["135","x(boundary), y, z(end_boundary)","x󠀁Y z"]

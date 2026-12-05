@@ -474,7 +474,7 @@ pub(crate) fn layout_rows(cat: &SqlCatalog, table: &str) -> Result<Vec<Row>> {
                     Value::Null,
                 ]);
             }
-            for ix in managed_indexes(schema) {
+            for ix in managed_indexes(schema, compat) {
                 let (sch, tname) = split(&ix.table);
                 out.push(vec![
                     s(""),
@@ -520,7 +520,7 @@ pub(crate) fn layout_rows(cat: &SqlCatalog, table: &str) -> Result<Vec<Row>> {
         }
         "INDEX_COLUMNS" => {
             let pg = schema.dialect == spanbolt_ddl::Dialect::PostgreSql;
-            for ix in managed_indexes(schema) {
+            for ix in managed_indexes(schema, compat) {
                 let Some(t) = schema.table(&ix.table) else {
                     continue;
                 };
@@ -1095,8 +1095,8 @@ fn index_col_row(
 }
 
 /// The indexes the database manages for foreign keys: (table, index), both fully qualified.
-pub(crate) fn managed_index_names(schema: &Schema) -> Vec<(String, String)> {
-    managed_indexes(schema)
+pub(crate) fn managed_index_names(schema: &Schema, emulator: bool) -> Vec<(String, String)> {
+    managed_indexes(schema, emulator)
         .into_iter()
         .map(|ix| (ix.table, ix.name))
         .collect()
@@ -1105,8 +1105,11 @@ pub(crate) fn managed_index_names(schema: &Schema) -> Vec<(String, String)> {
 /// Cloud Spanner's `FILTER` of each null-filtered managed index on a PostgreSQL database: index
 /// name (unqualified), table (qualified) and `c1 IS NOT NULL AND c2 IS NOT NULL`. The emulator
 /// leaves it NULL.
-pub(crate) fn managed_index_filters(schema: &Schema) -> Vec<(String, String, String)> {
-    managed_indexes(schema)
+pub(crate) fn managed_index_filters(
+    schema: &Schema,
+    emulator: bool,
+) -> Vec<(String, String, String)> {
+    managed_indexes(schema, emulator)
         .into_iter()
         .filter(|ix| ix.null_filtered)
         .map(|ix| {
@@ -1127,8 +1130,9 @@ pub(crate) fn fk_managed_index_names(
     schema: &Schema,
     t: &Table,
     fk: &ForeignKey,
+    emulator: bool,
 ) -> (Option<String>, Option<String>) {
-    let (a, b) = fk_indexes(schema, t, fk);
+    let (a, b) = fk_indexes(schema, t, fk, emulator);
     (a.map(|i| i.name), b.map(|i| i.name))
 }
 
@@ -1196,7 +1200,7 @@ fn constraints(schema: &Schema, which: &str, compat: bool, out: &mut Vec<Row>) {
             // name. The emulator lists it once per foreign key using it, in the referencing
             // table's schema (TABLE_CONSTRAINTS: no schema), and names it with its schema in
             // TABLE_CONSTRAINTS and CONSTRAINT_TABLE_USAGE.
-            let unique = fk_indexes(schema, t, fk).0;
+            let unique = fk_indexes(schema, t, fk, compat).0;
             let unique_name = unique
                 .as_ref()
                 .map_or_else(|| format!("PK_{rname}"), |ix| split(&ix.name).1.to_string());

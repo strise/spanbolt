@@ -973,17 +973,17 @@ impl Schema {
 
     /// The first by name of the indexes backing a foreign key that index `column` of `t`: on its
     /// referencing columns (keys of `t`) or on its referenced ones (keys referencing `t`).
-    fn fk_backing_index_using(&self, t: &Table, column: &str) -> Option<String> {
+    fn fk_backing_index_using(&self, t: &Table, column: &str, compat: bool) -> Option<String> {
         let has = |cols: &[String]| cols.iter().any(|c| c.eq_ignore_ascii_case(column));
         let referencing = t
             .foreign_keys
             .iter()
             .filter(|f| has(&f.columns))
-            .filter_map(|f| crate::managed_index::fk_indexes(self, t, f).1);
+            .filter_map(|f| crate::managed_index::fk_indexes(self, t, f, compat).1);
         let referenced = self
             .fks_referencing(&t.name)
             .filter(|(_, f)| has(&f.ref_columns))
-            .filter_map(|(rt, f)| crate::managed_index::fk_indexes(self, rt, f).0);
+            .filter_map(|(rt, f)| crate::managed_index::fk_indexes(self, rt, f, compat).0);
         referencing.chain(referenced).map(|i| i.name).min()
     }
 
@@ -1097,7 +1097,7 @@ impl Schema {
     /// and in `taken` (names already given out by the same statement). The emulator's
     /// (`compat`) puts a table's schema in front (`sch.FK_T_R`); Cloud Spanner's has none, keeps
     /// the referenced table's schema in the base ([`names::spanner_base_name`]) and fits a
-    /// PostgreSQL database's names in 63 bytes. Both take the emulator's fingerprint.
+    /// PostgreSQL database's names in 63 bytes. Each uses its own fingerprint.
     fn generated_name(
         &self,
         table: &Table,
@@ -1125,7 +1125,6 @@ impl Schema {
                 } else {
                     names::spanner_sequenced_name(
                         &names::spanner_base_name("FK", &table.name, Some(referenced)),
-                        &names::make_base_name("FK", &[&table.name, referenced]),
                         max,
                         |n| !free(n),
                     )
@@ -1134,7 +1133,6 @@ impl Schema {
             None if compat => names::check_name(&table.name, |n| !free(n)),
             None => names::spanner_sequenced_name(
                 &names::spanner_base_name("CK", &table.name, None),
-                &names::make_base_name("CK", &[&table.name]),
                 max,
                 |n| !free(n),
             ),
@@ -1720,7 +1718,7 @@ impl Schema {
                 }
                 // Cloud Spanner names the index backing a foreign key on the column before any
                 // index of the user's (an informational key's referencing columns have none).
-                if !compat && let Some(i) = self.fk_backing_index_using(t, name) {
+                if !compat && let Some(i) = self.fk_backing_index_using(t, name, compat) {
                     return Err(inv(format!(
                         "Cannot drop column {cname} from table {tname} because it is used by index {i}."
                     )));

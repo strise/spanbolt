@@ -1,0 +1,134 @@
+# Which characters Cloud Spanner trims from the end of a snippet that runs to the end of the text
+# (#410). It drops whitespace and a fixed set of 182 characters, again and again, and keeps every
+# other character: mostly opening brackets and quotes, dashes and sentence punctuation are
+# dropped, but no Unicode property gives the set (`⁅`, `︵`, `⸗` are kept, `$`, `/`, `′` dropped).
+# The two sweeps cover every code point but controls and noncharacters (#412) in the BMP and in
+# planes 1 and 14; planes 2, 3 and 15–16 hold only letters and private use, which are kept.
+# `‘` and `’` print as `'` anywhere in the snippet. spanbolt follows it
+# (`SNIPPET_TRAILING_DROPPED` in crates/sql/src/search/eval.rs).
+tags: sql search
+schema:
+  CREATE TABLE W (
+    Id INT64 NOT NULL,
+    Body STRING(MAX),
+    Body_Tokens TOKENLIST AS (TOKENIZE_FULLTEXT(Body)) HIDDEN,
+  ) PRIMARY KEY (Id);
+  CREATE SEARCH INDEX WSearch ON W(Body_Tokens)
+
+case trailing_bmp
+query:
+  SELECT
+    STRING_AGG(IF(sn = 'fox x', c, NULL), '' ORDER BY cp) AS dropped,
+    STRING_AGG(IF(sn NOT IN ('fox x', CONCAT('fox x', c)), CONCAT(c, '=', SUBSTR(sn, 6)), NULL), ' ' ORDER BY cp) AS changed
+  FROM (
+    SELECT cp, CODE_POINTS_TO_STRING([cp]) AS c,
+      JSON_VALUE(SNIPPET(CONCAT('fox x', CODE_POINTS_TO_STRING([cp])), 'fox'), '$.snippets[0].snippet') AS sn
+    FROM (SELECT 256 * a + b AS cp FROM UNNEST(GENERATE_ARRAY(0, 255)) AS a, UNNEST(GENERATE_ARRAY(0, 255)) AS b)
+    WHERE cp BETWEEN 32 AND 65533 AND cp NOT BETWEEN 127 AND 159 AND cp NOT BETWEEN 55296 AND 57343 AND cp NOT BETWEEN 64976 AND 65007
+  )
+expect:
+  columns: dropped STRING, changed STRING
+  [null,null]
+expect@spanner:
+  columns: dropped STRING, changed STRING
+  [" !$%(*,-./:<=?@[\\^_{|~ ¡­·¿;·՜՞։֊־׃،؛؟٫٬۔܀܁܂܃܄܅܆܇܈܉܊܌।॥๚๛༈།༎༏༐༑༒၊။፡።፣፤፥፦፧፨᙭᙮ ᛫᛬᛭។៕៖៚᠂᠃᠄᠅᠆᠈᠉᥄᥅           ‐‑‒–—―‖‚‛„‟…   ′″‴‼‽⁀⁇⁈⁉⁓ ⁻⁽₋₍−⟦⟨⟪⦃⦅⦇⦉⦋⦍⦏⦑⦓⦕⦗⧘⧚⧼　、。〈《「『【〔〖〘〚〜〝〰・﴾︱︲﹁﹃﹐﹑﹒﹔﹕﹖﹗﹘﹙﹛﹡﹣﹨！（，－．／：；？［＼｛｡｢､･","‘=' ’='"]
+
+case trailing_supplementary
+query:
+  SELECT
+    STRING_AGG(IF(sn = 'fox x', c, NULL), '' ORDER BY cp) AS dropped,
+    STRING_AGG(IF(sn NOT IN ('fox x', CONCAT('fox x', c)), CONCAT(c, '=', SUBSTR(sn, 6)), NULL), ' ' ORDER BY cp) AS changed,
+    COUNT(*) AS n
+  FROM (
+    SELECT cp, CODE_POINTS_TO_STRING([cp]) AS c,
+      JSON_VALUE(SNIPPET(CONCAT('fox x', CODE_POINTS_TO_STRING([cp])), 'fox'), '$.snippets[0].snippet') AS sn
+    FROM (SELECT p + 256 * a + b AS cp
+      FROM UNNEST([65536, 917504]) AS p, UNNEST(GENERATE_ARRAY(0, 255)) AS a, UNNEST(GENERATE_ARRAY(0, 255)) AS b
+      WHERE p = 65536 OR a < 16)
+    WHERE cp NOT IN (131070, 131071)
+  )
+expect:
+  columns: dropped STRING, changed STRING, n INT64
+  [null,null,"69630"]
+expect@spanner:
+  same
+
+case trailing_runs
+query:
+  SELECT s, SNIPPET(s, 'fox') AS snippet
+  FROM UNNEST([
+    'fox x).', 'fox x.)', 'fox x(.', 'fox x©.', 'fox x.©', 'fox x‘.', 'fox x—©', 'fox x© —',
+    'fox x⟨⟩', 'fox x⟩⟨', 'fox x‛', 'fox x’', 'fox x́', 'fox x²', 'fox x‍', 'fox x⸗', 'fox x︵',
+    'fox ‘x’ y', 'fox x‘y', 'fox x‘y z', 'fox x’y z'
+  ]) AS s WITH OFFSET i
+  ORDER BY i
+expect:
+  columns: s STRING, snippet JSON
+  ["fox x).","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x).\"}]}"]
+  ["fox x.)","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x.)\"}]}"]
+  ["fox x(.","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x(.\"}]}"]
+  ["fox x©.","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x©.\"}]}"]
+  ["fox x.©","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x.©\"}]}"]
+  ["fox x‘.","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x‘.\"}]}"]
+  ["fox x—©","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x—©\"}]}"]
+  ["fox x© —","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x© —\"}]}"]
+  ["fox x⟨⟩","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x⟨⟩\"}]}"]
+  ["fox x⟩⟨","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x⟩⟨\"}]}"]
+  ["fox x‛","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x‛\"}]}"]
+  ["fox x’","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x’\"}]}"]
+  ["fox x́","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x́\"}]}"]
+  ["fox x²","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x²\"}]}"]
+  ["fox x‍","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x‍\"}]}"]
+  ["fox x⸗","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x⸗\"}]}"]
+  ["fox x︵","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x︵\"}]}"]
+  ["fox ‘x’ y","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox ‘x’ y\"}]}"]
+  ["fox x‘y","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x‘y\"}]}"]
+  ["fox x‘y z","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x‘y z\"}]}"]
+  ["fox x’y z","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x’y z\"}]}"]
+expect@spanner:
+  columns: s STRING, snippet JSON
+  ["fox x).","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x)\",\"source_begin\":1,\"source_end\":7}]}"]
+  ["fox x.)","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x.)\",\"source_begin\":1,\"source_end\":8}]}"]
+  ["fox x(.","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x\",\"source_begin\":1,\"source_end\":6}]}"]
+  ["fox x©.","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x©\",\"source_begin\":1,\"source_end\":7}]}"]
+  ["fox x.©","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x.©\",\"source_begin\":1,\"source_end\":8}]}"]
+  ["fox x‘.","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x'\",\"source_begin\":1,\"source_end\":7}]}"]
+  ["fox x—©","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x—©\",\"source_begin\":1,\"source_end\":8}]}"]
+  ["fox x© —","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x©\",\"source_begin\":1,\"source_end\":7}]}"]
+  ["fox x⟨⟩","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x⟨⟩\",\"source_begin\":1,\"source_end\":8}]}"]
+  ["fox x⟩⟨","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x⟩\",\"source_begin\":1,\"source_end\":7}]}"]
+  ["fox x‛","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x\",\"source_begin\":1,\"source_end\":6}]}"]
+  ["fox x’","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x'\",\"source_begin\":1,\"source_end\":7}]}"]
+  ["fox x́","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x́\",\"source_begin\":1,\"source_end\":7}]}"]
+  ["fox x²","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x²\",\"source_begin\":1,\"source_end\":7}]}"]
+  ["fox x‍","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x‍\",\"source_begin\":1,\"source_end\":7}]}"]
+  ["fox x⸗","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x⸗\",\"source_begin\":1,\"source_end\":7}]}"]
+  ["fox x︵","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x︵\",\"source_begin\":1,\"source_end\":7}]}"]
+  ["fox ‘x’ y","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox 'x' y\",\"source_begin\":1,\"source_end\":10}]}"]
+  ["fox x‘y","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x'y\",\"source_begin\":1,\"source_end\":8}]}"]
+  ["fox x‘y z","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x'yz\",\"source_begin\":1,\"source_end\":9}]}"]
+  ["fox x’y z","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x'y z\",\"source_begin\":1,\"source_end\":10}]}"]
+
+case trailing_html
+query:
+  SELECT s, SNIPPET(s, 'fox', content_type => 'text/html') AS snippet
+  FROM UNNEST([
+    'fox x&#xA9;', 'fox x&copy;.', 'fox x&mdash;', 'fox <b>x</b>&rsquo;', 'fox x&lsquo;y z', 'fox x<i>&#x2045;</i>'
+  ]) AS s WITH OFFSET i
+  ORDER BY i
+expect:
+  columns: s STRING, snippet JSON
+  ["fox x&#xA9;","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&#xA9;\"}]}"]
+  ["fox x&copy;.","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&copy;.\"}]}"]
+  ["fox x&mdash;","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&mdash;\"}]}"]
+  ["fox <b>x</b>&rsquo;","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox <b>x</b>&rsquo;\"}]}"]
+  ["fox x&lsquo;y z","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x&lsquo;y z\"}]}"]
+  ["fox x<i>&#x2045;</i>","{\"snippets\":[{\"highlights\":[{\"end_position\":4,\"start_position\":1}],\"snippet\":\"fox x<i>&#x2045;</i>\"}]}"]
+expect@spanner:
+  columns: s STRING, snippet JSON
+  ["fox x&#xA9;","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x©\",\"source_begin\":1,\"source_end\":8}]}"]
+  ["fox x&copy;.","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x©\",\"source_begin\":1,\"source_end\":12}]}"]
+  ["fox x&mdash;","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x\",\"source_begin\":1,\"source_end\":6}]}"]
+  ["fox <b>x</b>&rsquo;","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x'\",\"source_begin\":1,\"source_end\":14}]}"]
+  ["fox x&lsquo;y z","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x'yz\",\"source_begin\":1,\"source_end\":15}]}"]
+  ["fox x<i>&#x2045;</i>","{\"snippets\":[{\"highlights\":[{\"begin\":1,\"end\":4}],\"snippet\":\"fox x⁅\",\"source_begin\":1,\"source_end\":12}]}"]

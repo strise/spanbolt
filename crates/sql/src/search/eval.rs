@@ -1445,7 +1445,17 @@ fn snippet_prod(args: &[Value], cache: &SnippetCache) -> Result<Value> {
         while end > begin && !snippet_keeps_last(chars[end - 1]) {
             end -= 1;
         }
-        let snip: String = chars[begin..end].iter().collect();
+        // Prod prints the curly single quotes as `'`, in the snippet only.
+        let snip: String = chars[begin..end]
+            .iter()
+            .map(|&c| {
+                if matches!(c, '\u{2018}' | '\u{2019}') {
+                    '\''
+                } else {
+                    c
+                }
+            })
+            .collect();
         let highlights: Vec<String> = matches
             .iter()
             .filter(|(s, e, _)| *s >= begin && *e <= end)
@@ -1509,15 +1519,48 @@ const SNIPPET_STOPWORDS: [&str; 37] = [
     "was", "what", "when", "where", "which", "who", "why", "with", "www",
 ];
 
-/// Whether a snippet that ends at the end of the text keeps `c` as its last character: prod drops
-/// trailing `.`, `,`, `!`, `(` and the like, but keeps a closing `)` or `"` (`(xy).` is `(xy)`).
+/// Whether a snippet that ends at the end of the text keeps `c` as its last character. Prod drops
+/// whitespace and the characters in [`SNIPPET_TRAILING_DROPPED`], again and again (`x(.` is `x`),
+/// and keeps everything else: `x).` is `x)`, `x©` stays `x©`.
 fn snippet_keeps_last(c: char) -> bool {
-    c.is_alphanumeric()
-        || matches!(
-            c,
-            ';' | ')' | ']' | '}' | '"' | '\'' | '#' | '&' | '+' | '>' | '`'
-        )
+    let c = c as u32;
+    let i = SNIPPET_TRAILING_DROPPED.partition_point(|&(_, hi)| hi < c);
+    !char::from_u32(c).is_some_and(char::is_whitespace)
+        && !SNIPPET_TRAILING_DROPPED
+            .get(i)
+            .is_some_and(|&(lo, _)| lo <= c)
 }
+
+/// The characters prod drops from the end of a snippet, as inclusive code point ranges. No
+/// Unicode property gives this set: it is every character Cloud Spanner dropped when probed with
+/// `SNIPPET('fox x<c>', 'fox')` over every punctuation, symbol, mark, number, modifier letter,
+/// format and space character of Unicode 15 (12,800 characters; `sql/search_snippet_trailing`).
+/// Mostly opening brackets and quotes, dashes and sentence punctuation, but not all of them
+/// (`⁅`, `︵`, `⸗` are kept, `$`, `/`, `′` dropped), and none added after Unicode 4.0.
+#[rustfmt::skip]
+const SNIPPET_TRAILING_DROPPED: [(u32, u32); 105] = [
+    (0x0021, 0x0021), (0x0024, 0x0025), (0x0028, 0x0028), (0x002A, 0x002A), (0x002C, 0x002F),
+    (0x003A, 0x003A), (0x003C, 0x003D), (0x003F, 0x0040), (0x005B, 0x005C), (0x005E, 0x005F),
+    (0x007B, 0x007C), (0x007E, 0x007E), (0x00A1, 0x00A1), (0x00B7, 0x00B7), (0x00BF, 0x00BF),
+    (0x037E, 0x037E), (0x0387, 0x0387), (0x055C, 0x055C), (0x055E, 0x055E), (0x0589, 0x058A),
+    (0x05BE, 0x05BE), (0x05C3, 0x05C3), (0x060C, 0x060C), (0x061B, 0x061B), (0x061F, 0x061F),
+    (0x066B, 0x066C), (0x06D4, 0x06D4), (0x0700, 0x070A), (0x070C, 0x070C), (0x0964, 0x0965),
+    (0x0E5A, 0x0E5B), (0x0F08, 0x0F08), (0x0F0D, 0x0F12), (0x104A, 0x104B), (0x1361, 0x1368),
+    (0x166D, 0x166E), (0x16EB, 0x16ED), (0x17D4, 0x17D6), (0x17DA, 0x17DA), (0x1802, 0x1806),
+    (0x1808, 0x1809), (0x1944, 0x1945), (0x2010, 0x2016), (0x201A, 0x201B), (0x201E, 0x201F),
+    (0x2026, 0x2026), (0x2032, 0x2034), (0x203C, 0x203D), (0x2040, 0x2040), (0x2047, 0x2049),
+    (0x2053, 0x2053), (0x207B, 0x207B), (0x207D, 0x207D), (0x208B, 0x208B), (0x208D, 0x208D),
+    (0x2212, 0x2212), (0x27E6, 0x27E6), (0x27E8, 0x27E8), (0x27EA, 0x27EA), (0x2983, 0x2983),
+    (0x2985, 0x2985), (0x2987, 0x2987), (0x2989, 0x2989), (0x298B, 0x298B), (0x298D, 0x298D),
+    (0x298F, 0x298F), (0x2991, 0x2991), (0x2993, 0x2993), (0x2995, 0x2995), (0x2997, 0x2997),
+    (0x29D8, 0x29D8), (0x29DA, 0x29DA), (0x29FC, 0x29FC), (0x3001, 0x3002), (0x3008, 0x3008),
+    (0x300A, 0x300A), (0x300C, 0x300C), (0x300E, 0x300E), (0x3010, 0x3010), (0x3014, 0x3014),
+    (0x3016, 0x3016), (0x3018, 0x3018), (0x301A, 0x301A), (0x301C, 0x301D), (0x3030, 0x3030),
+    (0x30FB, 0x30FB), (0xFD3E, 0xFD3E), (0xFE31, 0xFE32), (0xFE41, 0xFE41), (0xFE43, 0xFE43),
+    (0xFE50, 0xFE52), (0xFE54, 0xFE59), (0xFE5B, 0xFE5B), (0xFE61, 0xFE61), (0xFE63, 0xFE63),
+    (0xFE68, 0xFE68), (0xFF01, 0xFF01), (0xFF08, 0xFF08), (0xFF0C, 0xFF0F), (0xFF1A, 0xFF1B),
+    (0xFF1F, 0xFF1F), (0xFF3B, 0xFF3C), (0xFF5B, 0xFF5B), (0xFF61, 0xFF62), (0xFF64, 0xFF65),
+];
 
 /// The width SNIPPET's `max_snippet_width` counts for `c`, in fifths of an average character:
 /// prod measures "average proportional-width characters" in Arial's advance widths, times 12 over

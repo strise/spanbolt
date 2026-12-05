@@ -715,8 +715,12 @@ fn snippet_joins(name: &str) -> bool {
 /// and ends paragraphs, headings and lists with `.` (list items with `;`, table cells with `,`, a
 /// list after text starts with `:`). That punctuation sits at the element's start tag: a snippet
 /// that ends with an element's text ends there in the source (`fox<p>brown</p>` ends at 4).
-pub fn snippet_source(html: &str) -> (String, Vec<usize>) {
+pub fn snippet_source(html: &str) -> (String, Vec<usize>, Vec<usize>) {
     let mut out = String::with_capacity(html.len());
+    // Tags the text joins across that still end a word (`fox<span>brown</span>`), and whether
+    // each open `a` has an href.
+    let mut splits: Vec<usize> = Vec::new();
+    let mut a_href: Vec<bool> = Vec::new();
     let mut src: Vec<usize> = Vec::with_capacity(html.len());
     let mut stack: Vec<(String, usize)> = Vec::new();
     let mut punct: Option<(char, usize)> = None;
@@ -841,8 +845,19 @@ pub fn snippet_source(html: &str) -> (String, Vec<usize>) {
         };
         i += name_at + len;
         let name = tag.name.as_str();
+        let has_href = match (name, end) {
+            ("a", true) => a_href.pop().unwrap_or(false),
+            ("a", false) => {
+                let h = tag.attrs.iter().any(|(k, _)| k == "href");
+                a_href.push(h);
+                h
+            }
+            _ => false,
+        };
         if !snippet_joins(name) {
             space = space.or(Some(at));
+        } else if kind(name, false, false, has_href) != Kind::Inline {
+            splits.push(at);
         }
         if end {
             if let Some(k) = stack.iter().rposition(|(n, _)| n == name) {
@@ -924,7 +939,11 @@ pub fn snippet_source(html: &str) -> (String, Vec<usize>) {
     for (k, (bi, _)) in html.char_indices().enumerate() {
         char_at[bi] = k;
     }
-    (out, src.into_iter().map(|b| char_at[b]).collect())
+    (
+        out,
+        src.into_iter().map(|b| char_at[b]).collect(),
+        splits.into_iter().map(|b| char_at[b]).collect(),
+    )
 }
 
 /// A run of text in one style, the unit tokens are read from.
@@ -1188,8 +1207,15 @@ mod tests {
             snippet_source("fox<p>brown</p>"),
             (
                 "fox brown.".to_string(),
-                vec![0, 1, 2, 3, 6, 7, 8, 9, 10, 3]
+                vec![0, 1, 2, 3, 6, 7, 8, 9, 10, 3],
+                vec![]
             )
         );
+        // `span` joins the text but still ends a word; `b` doesn't, nor does an `a` without href.
+        assert_eq!(
+            snippet_source("fox<span>b<b>r</b>own</span>").2,
+            vec![3, 21]
+        );
+        assert_eq!(snippet_source("x<a>y</a><a href=z>w</a>").2, vec![9, 20]);
     }
 }

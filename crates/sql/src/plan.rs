@@ -2029,14 +2029,22 @@ impl<'c> Planner<'c> {
                         let mut p = key_preds(conj, layout);
                         let ch = choose_key(&index_key(ix), &mut p);
                         // Every column whose NULL leaves rows out of the index must be a key
-                        // part the chosen predicates prove non-NULL.
-                        let usable = !ch.parts.is_empty()
-                            && im.null_filter.iter().all(|c| {
-                                im.key[..ch.parts.len()]
-                                    .iter()
-                                    .zip(&ch.parts)
-                                    .any(|(k, p)| k == c && !matches!(p, Pred::IsNull))
-                            });
+                        // part the chosen predicates prove non-NULL. A range on the index's
+                        // first key column is enough too, however wide, with or without
+                        // statistics: Cloud Spanner seeks the index for it
+                        // (sql/partition_query_statistics.case). The range's bounds prove that
+                        // column non-NULL.
+                        let ranged = ch.parts.is_empty()
+                            && ch.range.is_some()
+                            && im.null_filter.iter().all(|c| im.key.first() == Some(c));
+                        let usable = ranged
+                            || !ch.parts.is_empty()
+                                && im.null_filter.iter().all(|c| {
+                                    im.key[..ch.parts.len()]
+                                        .iter()
+                                        .zip(&ch.parts)
+                                        .any(|(k, p)| k == c && !matches!(p, Pred::IsNull))
+                                });
                         if usable
                             && best
                                 .as_ref()

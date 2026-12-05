@@ -106,37 +106,48 @@ fn needs_refresh(t: &Token, now: SystemTime) -> bool {
     now + MARGIN >= t.expires
 }
 
+type Fetch = Arc<dyn Fn() -> Result<Token, String> + Send + Sync>;
+
 /// The current token, shared by every call of a run.
 pub struct Tokens {
-    source: Source,
+    fetch: Fetch,
     current: RwLock<Token>,
     /// Held while fetching, so callers that saw the same stale token fetch once.
     fetching: tokio::sync::Mutex<()>,
 }
 
 impl Tokens {
-    /// Fetches a first token and starts the refresher.
+    /// Fetches a first token from gcloud and starts the refresher.
     pub fn start() -> Result<Arc<Self>, String> {
         let source =
             Source::from_env(std::env::var("SPANBOLT_ORACLE_CREDENTIALS").ok().as_deref())?;
-        let tokens = Arc::new(Self {
-            source,
-            current: RwLock::new(source.fetch()?),
-            fetching: tokio::sync::Mutex::new(()),
-        });
+        let tokens = Self::new(Arc::new(move || source.fetch()))?;
         let refresher = tokens.clone();
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(TICK).await;
-                let cur = refresher.current();
-                if needs_refresh(&cur, SystemTime::now())
-                    && let Err(e) = refresher.refresh(&cur.value).await
-                {
-                    eprintln!("token refresh failed: {e}");
-                }
+                refresher.tick(SystemTime::now()).await;
             }
         });
         Ok(tokens)
+    }
+
+    fn new(fetch: Fetch) -> Result<Arc<Self>, String> {
+        Ok(Arc::new(Self {
+            current: RwLock::new(fetch()?),
+            fetch,
+            fetching: tokio::sync::Mutex::new(()),
+        }))
+    }
+
+    /// The refresher's check at wall-clock time `now`.
+    async fn tick(&self, now: SystemTime) {
+        let cur = self.current();
+        if needs_refresh(&cur, now)
+            && let Err(e) = self.refresh(&cur.value).await
+        {
+            eprintln!("token refresh failed: {e}");
+        }
     }
 
     fn current(&self) -> Token {
@@ -156,8 +167,8 @@ impl Tokens {
         if self.value() != stale {
             return Ok(());
         }
-        let source = self.source;
-        let token = tokio::task::spawn_blocking(move || source.fetch())
+        let fetch = self.fetch.clone();
+        let token = tokio::task::spawn_blocking(move || fetch())
             .await
             .map_err(|e| e.to_string())??;
         let left = token
@@ -175,6 +186,8 @@ impl Tokens {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
 
     #[test]
@@ -213,6 +226,64 @@ mod tests {
         let t = Source::Adc.parse("ya29.y\n", now).unwrap();
         assert_eq!(t.value, "ya29.y");
         assert_eq!(t.expires, now + ADC_LIFETIME);
+    }
+
+    /// Tokens whose fetch mints `t<n>`, valid for an hour from the wall clock `clock` shows.
+    fn fake(clock: &Arc<std::sync::Mutex<SystemTime>>) -> (Arc<Tokens>, Arc<AtomicUsize>) {
+        let fetches = Arc::new(AtomicUsize::new(0));
+        let (c, f) = (clock.clone(), fetches.clone());
+        let tokens = Tokens::new(Arc::new(move || {
+            let n = f.fetch_add(1, Ordering::SeqCst) + 1;
+            Ok(Token {
+                value: format!("t{n}"),
+                expires: *c.lock().unwrap() + Duration::from_secs(3600),
+            })
+        }))
+        .unwrap();
+        (tokens, fetches)
+    }
+
+    #[tokio::test]
+    async fn refresh_after_a_sleep_follows_the_wall_clock() {
+        let start = UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let clock = Arc::new(std::sync::Mutex::new(start));
+        let (tokens, fetches) = fake(&clock);
+        let mins = |m: u64| start + Duration::from_secs(m * 60);
+        // Awake: ticks every 30 s; nothing to do until 15 minutes before expiry.
+        for m in [1, 20, 40] {
+            tokens.tick(mins(m)).await;
+        }
+        assert_eq!(
+            (tokens.value(), fetches.load(Ordering::SeqCst)),
+            ("t1".into(), 1)
+        );
+        // The machine sleeps from minute 40 to minute 82. The refresher's tokio timer stood
+        // still, so its next tick comes 30 s after the wake, and the wall clock shows the token
+        // expired: it fetches a new one.
+        *clock.lock().unwrap() = mins(82);
+        tokens.tick(mins(82)).await;
+        assert_eq!(
+            (tokens.value(), fetches.load(Ordering::SeqCst)),
+            ("t2".into(), 2)
+        );
+        // The new token lasts from the wake.
+        tokens.tick(mins(82 + 44)).await;
+        assert_eq!(fetches.load(Ordering::SeqCst), 2);
+        tokens.tick(mins(82 + 45)).await;
+        assert_eq!(tokens.value(), "t3");
+    }
+
+    #[tokio::test]
+    async fn callers_refused_with_the_same_token_fetch_once() {
+        let clock = Arc::new(std::sync::Mutex::new(UNIX_EPOCH));
+        let (tokens, fetches) = fake(&clock);
+        tokens.refresh("t1").await.unwrap();
+        // A second call that was refused with t1 finds t2 in place and keeps it.
+        tokens.refresh("t1").await.unwrap();
+        assert_eq!(
+            (tokens.value(), fetches.load(Ordering::SeqCst)),
+            ("t2".into(), 2)
+        );
     }
 
     #[test]

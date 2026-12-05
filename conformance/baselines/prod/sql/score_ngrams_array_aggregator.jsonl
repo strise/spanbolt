@@ -1,0 +1,5 @@
+{"name":"sql/score_ngrams_array_aggregator/aggregator_values","status":"pass"}
+{"name":"sql/score_ngrams_array_aggregator/algorithm","status":"pass"}
+{"name":"sql/score_ngrams_array_aggregator/flatten_and_max_element","status":"pass"}
+{"name":"sql/score_ngrams_array_aggregator/null_element","status":"pass"}
+{"name":"sql/score_ngrams_array_aggregator/scalar_and_inline_lists","status":"pass"}

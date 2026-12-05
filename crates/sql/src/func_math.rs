@@ -6,6 +6,7 @@ use std::sync::Arc;
 use spanbolt_storage::{Error, Numeric, Result, Value};
 
 use crate::cast::numeric_string;
+use crate::fdlibm;
 use crate::func::{NUMERIC_MAX, ScalarFn, Sig, numeric_checked, numeric_div, numeric_mul, strict};
 use crate::func_trig;
 use crate::types::Type;
@@ -580,13 +581,11 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
         "tanh" if all_float(sig) => float_fn("tanh", false, |x| x[0].tanh()),
         "acosh" if all_float(sig) => float_fn("acosh", false, |x| x[0].acosh()),
         "asinh" if all_float(sig) => float_fn("asinh", false, |x| x[0].asinh()),
-        "atanh" if all_float(sig) => float_fn("atanh", false, |x| {
-            if x[0].abs() >= 1.0 {
-                f64::NAN
-            } else {
-                atanh(x[0])
-            }
-        }),
+        // glibc's digits: its baseline build in production, its FMA build in the emulator (#369).
+        "atanh" if all_float(sig) && sig.emulator_compat => {
+            float_fn("atanh", false, |x| atanh(x[0], fdlibm::atanh_fma))
+        }
+        "atanh" if all_float(sig) => float_fn("atanh", false, |x| atanh(x[0], fdlibm::atanh)),
         "greatest" => greatest(Ordering::Greater),
         "least" => greatest(Ordering::Less),
         "ieee_divide" if all_float(sig) => strict(|a| Ok(Value::Float64(fl(&a[0]) / fl(&a[1])))),
@@ -658,23 +657,11 @@ fn ln(x: f64) -> f64 {
     if x <= 0.0 { f64::NAN } else { x.ln() }
 }
 
-/// ATANH as glibc's libm computes it, as both the emulator and Cloud Spanner answer
-/// (`sql/functions/math_134`). `f64::atanh` is Rust's own formula over the platform's log1p, an
-/// ulp off glibc on many inputs. A glibc build calls glibc's atanh; others use the fdlibm port glibc's
-/// descends from.
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
-fn atanh(x: f64) -> f64 {
-    unsafe extern "C" {
-        #[link_name = "atanh"]
-        fn libm_atanh(x: f64) -> f64;
-    }
-    // SAFETY: a pure function of a double, from the libm every glibc build links.
-    unsafe { libm_atanh(x) }
-}
-
-#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
-fn atanh(x: f64) -> f64 {
-    crate::fdlibm::atanh(x)
+/// ATANH, NaN (an error) for |x| >= 1, else `g`: glibc's digits as Cloud Spanner
+/// (`fdlibm::atanh`) or the emulator (`fdlibm::atanh_fma`) give them. `f64::atanh` is Rust's own
+/// formula over the platform's log1p, an ulp off glibc on many inputs.
+fn atanh(x: f64, g: fn(f64) -> f64) -> f64 {
+    if x.abs() >= 1.0 { f64::NAN } else { g(x) }
 }
 
 /// BIT_REVERSE: the 64 bits in reverse order, or with `keep_sign` the sign bit kept and the other
@@ -692,8 +679,11 @@ mod tests {
     #[test]
     fn atanh_follows_glibc() {
         // Both oracles (sql/functions/math_134); the correctly rounded value ends in 9.
-        assert_eq!(super::atanh(0.5), 0.5493061443340548);
-        assert_eq!(super::atanh(-0.9), -1.4722194895832204);
+        for g in [super::fdlibm::atanh, super::fdlibm::atanh_fma] {
+            assert_eq!(super::atanh(0.5, g), 0.5493061443340548);
+            assert_eq!(super::atanh(-0.9, g), -1.4722194895832204);
+            assert!(super::atanh(-1.0, g).is_nan());
+        }
     }
 
     #[test]

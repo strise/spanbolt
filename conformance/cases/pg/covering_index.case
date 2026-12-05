@@ -1,0 +1,110 @@
+# Which index Cloud Spanner scans when nothing narrows a scan, on a PostgreSQL database (#345);
+# see sql/covering_index.case.
+tags: plan
+dialect: postgresql
+schema:
+  CREATE TABLE singers (
+    singer_id bigint NOT NULL,
+    name varchar,
+    age bigint,
+    PRIMARY KEY (singer_id)
+  );
+  CREATE INDEX singers_by_name ON singers(name);
+  CREATE TABLE filtered (k bigint NOT NULL, a bigint, b bigint, PRIMARY KEY (k));
+  CREATE INDEX filtered_by_a ON filtered(a) WHERE a IS NOT NULL;
+  CREATE TABLE stored (k bigint NOT NULL, a bigint, b bigint, c bigint, PRIMARY KEY (k));
+  CREATE INDEX stored_by_a ON stored(a) INCLUDE (b)
+insert singers cols=singer_id,name,age:
+  [1, "Marc", 30]
+  [2, "Catalina", 41]
+  [3, "Alice", 25]
+
+case count_star
+query explain:
+  SELECT COUNT(*) FROM singers
+expect:
+  columns: count INT64
+  plan: No query plan
+expect@spanner:
+  columns: count INT64
+  plan: relational; scans: singers_by_name IndexScan
+
+case select_key
+query explain:
+  SELECT singer_id FROM singers
+expect:
+  columns: singer_id INT64
+  plan: No query plan
+expect@spanner:
+  columns: singer_id INT64
+  plan: relational; scans: singers_by_name IndexScan
+
+case select_uncovered
+query explain:
+  SELECT age FROM singers
+expect:
+  columns: age INT64
+  plan: No query plan
+expect@spanner:
+  columns: age INT64
+  plan: relational; scans: singers TableScan
+
+case order_by_key
+query explain:
+  SELECT singer_id FROM singers ORDER BY singer_id
+expect:
+  columns: singer_id INT64
+  plan: No query plan
+expect@spanner:
+  columns: singer_id INT64
+  plan: relational; scans: singers TableScan
+
+case filtered_index
+query explain:
+  SELECT COUNT(*) FROM filtered
+expect:
+  columns: count INT64
+  plan: No query plan
+expect@spanner:
+  columns: count INT64
+  plan: relational; scans: filtered TableScan
+
+case filtered_index_is_not_null
+query explain:
+  SELECT COUNT(*) FROM filtered WHERE a IS NOT NULL
+expect:
+  columns: count INT64
+  plan: No query plan
+expect@spanner:
+  columns: count INT64
+  plan: relational; scans: filtered_by_a IndexScan
+
+case include_covered
+query explain:
+  SELECT k, b FROM stored
+expect:
+  columns: k INT64, b INT64
+  plan: No query plan
+expect@spanner:
+  columns: k INT64, b INT64
+  plan: relational; scans: stored_by_a IndexScan
+
+case include_uncovered
+query explain:
+  SELECT k, c FROM stored
+expect:
+  columns: k INT64, c INT64
+  plan: No query plan
+expect@spanner:
+  columns: k INT64, c INT64
+  plan: relational; scans: stored TableScan
+
+case unordered_rows_follow_the_index
+skip@emulator: the emulator scans the table, in an order of its own
+query ordered:
+  SELECT singer_id, name FROM singers
+expect@spanner:
+  columns: singer_id INT64, name STRING
+  ["3","Alice"]
+  ["2","Catalina"]
+  ["1","Marc"]

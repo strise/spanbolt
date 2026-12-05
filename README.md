@@ -126,6 +126,11 @@ suite and the conformance cases exercise.
   matches `car` and `vehicle`, `vessel` matches `boat`), and `SCORE` weights each word by the
   model, not by the data. So the rows and scores differ, and the `enhance_query` cases fail in
   the production baseline (#160, #359).
+- `TOKENIZE_FULLTEXT` keeps a run of Chinese, Japanese or Korean characters as one token, where
+  Cloud Spanner cuts it into words with Google's own segmenter (`日本語` is `日本, 語`), so a SEARCH
+  for a word inside such a run finds nothing. No permissively licensed segmenter we tried (ICU,
+  Sudachi, jieba, TinySegmenter) matched Cloud Spanner's words; 8 cases fail in production mode
+  (#360).
 - Real Spanner takes locks where spanbolt aborts and lets the client retry. Both are outcomes the
   client libraries already handle, but the timing differs.
 - Tested on macOS (arm64) and in the linux/arm64 image. CI smoke-tests the linux/amd64 image; the
@@ -213,17 +218,13 @@ spanbolt doesn't take the emulator's flags. What each one maps to:
 production disagree and we have recorded both (error messages, full-text search details,
 INFORMATION_SCHEMA views). Use it if your tests assert on the emulator's exact answers.
 
-Three places where it can't match every last digit:
+Two places where it can't match every last digit:
 
 - SIN, COS, TAN, ASIN, ACOS, ATAN and ATAN2 come from glibc's libm in the emulator, which is an ulp
   off the correctly rounded answer on about 0.2% of inputs. A Linux glibc build of spanbolt (the
   Docker image, the Linux release binaries) uses the same libm and gives the emulator's digits.
   macOS and musl builds give the correctly rounded answers there, as production does. glibc's
   algorithms are LGPL, so spanbolt doesn't carry a copy (#320).
-- ATANH comes from glibc's libm in both the emulator and production. A Linux glibc build calls
-  glibc's atanh and gives the same digits. macOS and musl builds use a port of fdlibm's atanh, the
-  code glibc's descends from, which agrees with glibc on all but about 1 input in 2,000. This holds
-  with and without `--emulator-compat`, since production gives glibc's digits too.
 - The emulator's AVG over FLOAT64, FLOAT32 and INT64 keeps a running mean in extended precision
   over rows in a scrambled order. spanbolt divides an extended-precision sum by the count. That
   gives the same edges (a finite sum doesn't overflow, two infinities give NaN) and usually the
@@ -232,7 +233,10 @@ Three places where it can't match every last digit:
 ### Row order
 
 A table or index scan without `ORDER BY` returns rows in key order, because tables and indexes are
-ordered maps and nothing shuffles them (joins and aggregates make no such promise). That is what production does in practice for
+ordered maps and nothing shuffles them (joins and aggregates make no such promise). As in
+production, a full scan reads the narrowest secondary index that covers the columns it reads
+(#345), so `SELECT SingerId FROM Singers` with an index on `Name` returns rows in `Name` order;
+`--emulator-compat` scans the table. That is what production does in practice for
 simple scans, so tests that wrongly depend on it pass on spanbolt and on Spanner alike. The
 emulator shuffles unordered results on purpose to flush those tests out
 (GoogleCloudPlatform/cloud-spanner-emulator#14). We decided to keep key order: following

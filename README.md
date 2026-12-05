@@ -232,7 +232,10 @@ Three places where it can't match every last digit:
 ### Row order
 
 A table or index scan without `ORDER BY` returns rows in key order, because tables and indexes are
-ordered maps and nothing shuffles them (joins and aggregates make no such promise). That is what production does in practice for
+ordered maps and nothing shuffles them (joins and aggregates make no such promise). As in
+production, a full scan reads the narrowest secondary index that covers the columns it reads
+(#345), so `SELECT SingerId FROM Singers` with an index on `Name` returns rows in `Name` order;
+`--emulator-compat` scans the table. That is what production does in practice for
 simple scans, so tests that wrongly depend on it pass on spanbolt and on Spanner alike. The
 emulator shuffles unordered results on purpose to flush those tests out
 (GoogleCloudPlatform/cloud-spanner-emulator#14). We decided to keep key order: following

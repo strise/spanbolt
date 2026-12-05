@@ -14,6 +14,6 @@
 {"name":"sql/query_plan/profile_order_limit","status":"pass"}
 {"name":"sql/query_plan/profile_point_lookup","status":"pass"}
 {"name":"sql/query_plan/profile_point_lookup_param","status":"pass"}
-{"name":"sql/query_plan/profile_scalar_aggregate","status":"fail","detail":"line 115:\n  plan:\n    - relational; scans: SingersByName IndexScan; root rows: 1\n    + relational; scans: Singers TableScan; root rows: 1"}
-{"name":"sql/query_plan/profile_stream","status":"fail","detail":"line 177:\n  plan:\n    - relational; scans: SingersByName IndexScan; root rows: 3\n    + relational; scans: Singers TableScan; root rows: 3"}
+{"name":"sql/query_plan/profile_scalar_aggregate","status":"pass"}
+{"name":"sql/query_plan/profile_stream","status":"pass"}
 {"name":"sql/query_plan/profile_update","status":"pass"}

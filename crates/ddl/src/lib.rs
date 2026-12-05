@@ -3,6 +3,7 @@
 mod apply;
 mod bundle;
 mod lexer;
+pub mod managed_index;
 pub mod names;
 mod parser;
 mod printer;

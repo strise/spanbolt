@@ -128,3 +128,129 @@ expect:
   ok
 expect@spanner:
   same
+
+case optimizer_version_bounds
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (optimizer_version = 1)
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: ALTER DATABASE `<dbid>` SET OPTIONS (optimizer_version = 1) : Option: optimizer_version is unknown.
+expect@spanner:
+  ok
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (optimizer_version = 8)
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: ALTER DATABASE `<dbid>` SET OPTIONS (optimizer_version = 8) : Option: optimizer_version is unknown.
+expect@spanner:
+  ok
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (optimizer_version = 9)
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: ALTER DATABASE `<dbid>` SET OPTIONS (optimizer_version = 9) : Option: optimizer_version is unknown.
+expect@spanner:
+  ok
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (optimizer_version = 10)
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: ALTER DATABASE `<dbid>` SET OPTIONS (optimizer_version = 10) : Option: optimizer_version is unknown.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: 
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (optimizer_version = 0)
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: ALTER DATABASE `<dbid>` SET OPTIONS (optimizer_version = 0) : Option: optimizer_version is unknown.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: 
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (optimizer_version = -1)
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: ALTER DATABASE `<dbid>` SET OPTIONS (optimizer_version = -1) : Option: optimizer_version is unknown.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: 
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (optimizer_version = NULL)
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: ALTER DATABASE `<dbid>` SET OPTIONS (optimizer_version = NULL) : Option: optimizer_version is unknown.
+expect@spanner:
+  ok
+
+case optimizer_statistics_package_null
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (optimizer_statistics_package = NULL)
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: ALTER DATABASE `<dbid>` SET OPTIONS (optimizer_statistics_package = NULL) : Option: optimizer_statistics_package is unknown.
+expect@spanner:
+  ok
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (optimizer_statistics_package = '')
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: ALTER DATABASE `<dbid>` SET OPTIONS (optimizer_statistics_package = '') : Option: optimizer_statistics_package is unknown.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: 
+
+case sequence_kind_uppercase
+ddl:
+  CREATE SEQUENCE S OPTIONS (sequence_kind = 'BIT_REVERSED_POSITIVE')
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: CREATE SEQUENCE S OPTIONS (sequence_kind = 'BIT_REVERSED_POSITIVE') : Unsupported sequence kind: BIT_REVERSED_POSITIVE
+expect@spanner:
+  same
+
+case sequence_kind_unknown_and_unknown_option
+ddl:
+  CREATE SEQUENCE S OPTIONS (no_such_option = 1, sequence_kind = 'no_such_kind')
+expect:
+  error: INVALID_ARGUMENT
+  message: Errors parsing Spanner DDL statement: CREATE SEQUENCE S OPTIONS (no_such_option = 1, sequence_kind = 'no_such_kind') has errors: -Option: no_such_option is unknown. -Unsupported sequence kind: no_such_kind
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Errors parsing Spanner DDL statement: CREATE SEQUENCE S OPTIONS (no_such_option = 1, sequence_kind = \'no_such_kind\') : Option: no_such_option is unknown.\nUnsupported sequence kind: no_such_kind
+
+case sequence_kind_unknown_with_database_default
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (default_sequence_kind = 'bit_reversed_positive');
+  CREATE SEQUENCE S OPTIONS (sequence_kind = 'no_such_kind')
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: CREATE SEQUENCE S OPTIONS (sequence_kind = 'no_such_kind') : Unsupported sequence kind: no_such_kind
+expect@spanner:
+  same
+
+case sequence_known_options
+ddl:
+  CREATE SEQUENCE S OPTIONS (sequence_kind = 'bit_reversed_positive', skip_range_min = 1, skip_range_max = 10, start_with_counter = 5)
+
+case alter_sequence_unknown_option
+ddl:
+  CREATE SEQUENCE S OPTIONS (sequence_kind = 'bit_reversed_positive')
+ddl:
+  ALTER SEQUENCE S SET OPTIONS (no_such_option = 1)
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: ALTER SEQUENCE S SET OPTIONS (no_such_option = 1) : Option: no_such_option is unknown.
+expect@spanner:
+  same
+
+case alter_sequence_kind_unknown
+ddl:
+  CREATE SEQUENCE S OPTIONS (sequence_kind = 'bit_reversed_positive')
+ddl:
+  ALTER SEQUENCE S SET OPTIONS (sequence_kind = 'no_such_kind')
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: ALTER SEQUENCE S SET OPTIONS (sequence_kind = 'no_such_kind') : Unsupported sequence kind: no_such_kind
+expect@spanner:
+  same

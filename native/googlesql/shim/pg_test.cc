@@ -610,4 +610,69 @@ TEST(ChangeStream, ReadFunctionsResolveInBothDialects) {
   gsql_catalog_free(catalog);
 }
 
+// A queue's functions, as the emulator declares them: RECEIVE_<queue> and
+// RENEWLEASE_<queue> for GoogleSQL, spanner.receive_<queue> and
+// spanner.renewlease_<queue> for PostgreSQL. With optional_args false (Cloud
+// Spanner's PostgreSQL dialect) every receive argument must be given.
+TEST(Queue, FunctionsResolveInBothDialects) {
+  gsql_catalog* catalog = NewCatalog();
+  ASSERT_NE(catalog, nullptr);
+  gsql_buf error{nullptr, 0};
+  const std::string gsql =
+      R"({"receive":"RECEIVE_Q","renew":"RENEWLEASE_Q","columns":[)"
+      R"({"name":"Id","type":"INT64"},{"name":"Payload","type":"STRING"},)"
+      R"({"name":"DeliverTime","type":"TIMESTAMP"}]})";
+  ASSERT_EQ(gsql_catalog_add_queue(catalog, gsql.data(), gsql.size(), &error),
+            0);
+  const std::string pg_json =
+      R"({"receive":"receive_q","renew":"renewlease_q","pg":true,)"
+      R"("optional_args":false,"columns":[{"name":"id","type":"INT64"},)"
+      R"({"name":"payload","type":"STRING"},)"
+      R"({"name":"deliver_time","type":"TIMESTAMP"}]})";
+  gsql_catalog* pg_catalog = NewCatalog();
+  ASSERT_NE(pg_catalog, nullptr);
+  ASSERT_EQ(gsql_catalog_add_queue(pg_catalog, pg_json.data(), pg_json.size(),
+                                   &error),
+            0);
+  for (const std::string sql :
+       {"SELECT * FROM RECEIVE_Q()", "SELECT * FROM RECEIVE_Q(2, NULL, '1s')",
+        "SELECT * FROM RECEIVE_Q(max_duration => '1s')"}) {
+    Result r = Take(gsql_analyze(catalog, sql.data(), sql.size(), "{}", 2));
+    ASSERT_EQ(r.code, 0) << sql << ": " << r.error;
+    googlesql::AnyResolvedStatementProto proto;
+    ASSERT_TRUE(proto.ParseFromString(r.proto));
+    const auto& query = proto.resolved_query_stmt_node();
+    ASSERT_EQ(query.output_column_list_size(), 6);
+    EXPECT_EQ(query.output_column_list(0).name(), "Id");
+    EXPECT_EQ(query.output_column_list(3).name(),
+              "SpannerLeaseExpirationTimestamp");
+    EXPECT_EQ(query.output_column_list(5).name(), "SpannerLastBatchMessage");
+  }
+  const std::string renew =
+      "SELECT * FROM RENEWLEASE_Q(lease_tokens => ['x'])";
+  Result r = Take(gsql_analyze(catalog, renew.data(), renew.size(), "{}", 2));
+  ASSERT_EQ(r.code, 0) << r.error;
+  Result pg = PgAnalyze(
+      pg_catalog,
+      "SELECT * FROM spanner.receive_q(max_batch_size => NULL, "
+      "priority => NULL, max_duration => '1s')",
+      "{}");
+  ASSERT_EQ(pg.code, 0) << pg.error;
+  googlesql::AnyResolvedStatementProto proto;
+  ASSERT_TRUE(proto.ParseFromString(pg.proto));
+  ASSERT_EQ(proto.resolved_query_stmt_node().output_column_list_size(), 6);
+  EXPECT_EQ(proto.resolved_query_stmt_node().output_column_list(5).name(),
+            "spanner_last_batch_message");
+  Result short_pg =
+      PgAnalyze(pg_catalog, "SELECT * FROM spanner.receive_q(NULL, NULL)", "{}");
+  EXPECT_NE(short_pg.code, 0);
+  EXPECT_NE(short_pg.error.find("does not exist"), std::string::npos)
+      << short_pg.error;
+  Result renew_pg = PgAnalyze(
+      pg_catalog, "SELECT * FROM spanner.renewlease_q(ARRAY['x'])", "{}");
+  ASSERT_EQ(renew_pg.code, 0) << renew_pg.error;
+  gsql_catalog_free(pg_catalog);
+  gsql_catalog_free(catalog);
+}
+
 }  // namespace

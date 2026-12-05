@@ -1,0 +1,11 @@
+{"name":"ddl/queues_receive/apis_and_transactions","status":"pass"}
+{"name":"ddl/queues_receive/arguments","status":"pass"}
+{"name":"ddl/queues_receive/batch_size","status":"pass"}
+{"name":"ddl/queues_receive/combined","status":"pass"}
+{"name":"ddl/queues_receive/deliver_order","status":"pass"}
+{"name":"ddl/queues_receive/lease_expiry","status":"pass"}
+{"name":"ddl/queues_receive/lease_hides_from_others","status":"pass"}
+{"name":"ddl/queues_receive/projections","status":"pass"}
+{"name":"ddl/queues_receive/receive_columns","status":"pass"}
+{"name":"ddl/queues_receive/renew_lease","status":"pass"}
+{"name":"ddl/queues_receive/waits_for_messages","status":"pass"}

@@ -831,7 +831,13 @@ pub fn tokenize_ngrams(args: &[Value], emulator: bool) -> Result<Value> {
     let min = as_int(int_arg(args, 2, 1));
     validate_ngram_size(min, max)?;
     let remove_diacritics = matches!(arg(args, 3), Some(Value::Bool(true)));
-    let text = &args[0];
+    let mut text = &args[0];
+    // Cloud Spanner leaves NULL elements out of an array (SCORE_NGRAMS doesn't see them).
+    let without_nulls;
+    if !emulator && let Value::Array(a) = text {
+        without_nulls = Value::Array(a.iter().filter(|e| !e.is_null()).cloned().collect());
+        text = &without_nulls;
+    }
     let toks = std::cell::RefCell::new(vec![
         format!("{NGRAMS}-{max}-{min}-{}", bool_digit(text.is_null())).into_bytes(),
     ]);
@@ -840,15 +846,20 @@ pub fn tokenize_ngrams(args: &[Value], emulator: bool) -> Result<Value> {
         |s| {
             if emulator {
                 ngrams_of(lower(s).as_bytes(), min, max, &mut toks.borrow_mut());
-            } else if remove_diacritics {
-                char_ngrams_of(
-                    &super::fold::remove_diacritics(s),
-                    min,
-                    max,
-                    &mut toks.borrow_mut(),
-                );
+                return Ok(());
+            }
+            let s = if remove_diacritics {
+                super::fold::remove_diacritics(s)
             } else {
-                char_ngrams_of(s, min, max, &mut toks.borrow_mut());
+                std::borrow::Cow::Borrowed(s)
+            };
+            char_ngrams_of(&s, min, max, &mut toks.borrow_mut());
+            // A value shorter than the n-grams keeps its text for SCORE_NGRAMS.
+            let chars = s.chars().count() as i64;
+            if chars > 0 && chars < min {
+                let mut t = vec![VALUE];
+                t.extend_from_slice(s.as_bytes());
+                toks.borrow_mut().push(t);
             }
             Ok(())
         },
@@ -940,7 +951,8 @@ pub const JSON: &str = "json";
 
 /// Prefix of the token after the signature that keeps the value behind a TOKEN, TOKENIZE_BOOL,
 /// TOKENIZE_NUMBER or TOKENIZE_JSON list, for DEBUG_TOKENLIST (`super::debug`). Absent for NULL.
-/// Nothing else reads it: search functions reject these lists.
+/// Nothing else reads it: search functions reject these lists. In Cloud Spanner's TOKENIZE_NGRAMS
+/// it keeps a value too short for any n-gram, which only SCORE_NGRAMS reads.
 pub const VALUE: u8 = 0x03;
 
 /// `value` starts with VALUE.

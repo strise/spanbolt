@@ -1,0 +1,420 @@
+# SCORE_NGRAMS over a TOKENLIST of an ARRAY<STRING> column, and its array_aggregator argument
+# (#364), which only Cloud Spanner's signature has.
+# Cloud Spanner: the default ('flatten') scores the elements as one text, each element after a
+# space; 'max_element' scores each element alone and takes the best. The value is checked at run
+# time ('flatten' or 'max_element', any case); a TOKENLIST column of a scalar column refuses it
+# first.
+tags: sql search
+schema:
+  CREATE TABLE A (
+    Id INT64 NOT NULL,
+    Names ARRAY<STRING(MAX)>,
+    Name STRING(MAX),
+    Names_Tri TOKENLIST AS (TOKENIZE_NGRAMS(Names, ngram_size_min => 3, ngram_size_max => 3)) HIDDEN,
+    Names_Ng TOKENLIST AS (TOKENIZE_NGRAMS(Names)) HIDDEN,
+    Names_Sub TOKENLIST AS (TOKENIZE_SUBSTRING(Names)) HIDDEN,
+    Name_Tri TOKENLIST AS (TOKENIZE_NGRAMS(Name, ngram_size_min => 3, ngram_size_max => 3)) HIDDEN,
+  ) PRIMARY KEY (Id);
+  CREATE SEARCH INDEX ASearch ON A(Names_Tri, Names_Ng, Names_Sub, Name_Tri)
+insert A cols=Id,Names,Name:
+  [1, ["alpha"], "alpha"]
+  [2, ["alpha", "beta"], "alpha beta"]
+  [3, ["alpha", "alphabet", "zzz"], "alphabet"]
+  [4, ["beta", "gamma"], "gamma"]
+  [5, [], null]
+  [6, null, "ab"]
+  [7, ["abc"], "abc"]
+  [8, ["ab"], "a"]
+  [9, ["a"], ""]
+  [10, ["alpha", "alpha"], null]
+  [11, ["beta", "alpha"], null]
+  [12, ["alphx", "alpha"], null]
+  [14, ["", "alpha"], null]
+  [15, ["alpha beta"], null]
+  [16, ["ALPHA"], null]
+
+case flatten_and_max_element
+query:
+  SELECT Id, SCORE_NGRAMS(Names_Tri, 'alpha') AS d, SCORE_NGRAMS(Names_Tri, 'alpha', array_aggregator => 'flatten') AS f, SCORE_NGRAMS(Names_Tri, 'alpha', array_aggregator => 'max_element') AS m FROM A ORDER BY Id
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function SPANNER:SCORE_NGRAMS Argument types: TOKENLIST, STRING, array_aggregator => STRING Signature: SCORE_NGRAMS([tokens=>]TOKENLIST, [ngrams_query=>]STRING, [algorithm => STRING], [language_tag => STRING]) Named argument `array_aggregator` does not exist in signature [at 1:51]
+expect@spanner:
+  columns: Id INT64, d FLOAT64, f FLOAT64, m FLOAT64
+  ["1",0.4444444444444444,0.4444444444444444,1.0]
+  ["2",0.2,0.2,1.0]
+  ["3",0.15789473684210525,0.15789473684210525,1.0]
+  ["4",0.0,0.0,0.0]
+  ["5",0.0,0.0,0.0]
+  ["6",0.0,0.0,0.0]
+  ["7",0.0,0.0,0.1111111111111111]
+  ["8",0.0,0.0,0.125]
+  ["9",0.0,0.0,0.14285714285714285]
+  ["10",0.36363636363636365,0.36363636363636365,1.0]
+  ["11",0.2857142857142857,0.2857142857142857,1.0]
+  ["12",0.3333333333333333,0.3333333333333333,1.0]
+  ["14",0.4,0.4,1.0]
+  ["15",0.2,0.2,0.4166666666666667]
+  ["16",0.0,0.0,0.0]
+query:
+  SELECT Id, SCORE_NGRAMS(Names_Ng, 'alpha') AS d, SCORE_NGRAMS(Names_Ng, 'alpha', array_aggregator => 'flatten') AS f, SCORE_NGRAMS(Names_Ng, 'alpha', array_aggregator => 'max_element') AS m FROM A ORDER BY Id
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function SPANNER:SCORE_NGRAMS Argument types: TOKENLIST, STRING, array_aggregator => STRING Signature: SCORE_NGRAMS([tokens=>]TOKENLIST, [ngrams_query=>]STRING, [algorithm => STRING], [language_tag => STRING]) Named argument `array_aggregator` does not exist in signature [at 1:50]
+expect@spanner:
+  columns: Id INT64, d FLOAT64, f FLOAT64, m FLOAT64
+  ["1",0.4444444444444444,0.4444444444444444,1.0]
+  ["2",0.2,0.2,1.0]
+  ["3",0.15789473684210525,0.15789473684210525,1.0]
+  ["4",0.0,0.0,0.0]
+  ["5",0.0,0.0,0.0]
+  ["6",0.0,0.0,0.0]
+  ["7",0.0,0.0,0.1111111111111111]
+  ["8",0.0,0.0,0.125]
+  ["9",0.0,0.0,0.14285714285714285]
+  ["10",0.36363636363636365,0.36363636363636365,1.0]
+  ["11",0.2857142857142857,0.2857142857142857,1.0]
+  ["12",0.3333333333333333,0.3333333333333333,1.0]
+  ["14",0.4,0.4,1.0]
+  ["15",0.2,0.2,0.4166666666666667]
+  ["16",0.0,0.0,0.0]
+query:
+  SELECT Id, SCORE_NGRAMS(Names_Sub, 'alpha') AS d, SCORE_NGRAMS(Names_Sub, 'alpha', array_aggregator => 'flatten') AS f, SCORE_NGRAMS(Names_Sub, 'alpha', array_aggregator => 'max_element') AS m FROM A ORDER BY Id
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function SPANNER:SCORE_NGRAMS Argument types: TOKENLIST, STRING, array_aggregator => STRING Signature: SCORE_NGRAMS([tokens=>]TOKENLIST, [ngrams_query=>]STRING, [algorithm => STRING], [language_tag => STRING]) Named argument `array_aggregator` does not exist in signature [at 1:51]
+expect@spanner:
+  columns: Id INT64, d FLOAT64, f FLOAT64, m FLOAT64
+  ["1",1.0,1.0,1.0]
+  ["2",0.5454545454545454,0.5454545454545454,1.0]
+  ["3",0.4,0.4,1.0]
+  ["4",0.0,0.0,0.0]
+  ["5",0.0,0.0,0.0]
+  ["6",0.0,0.0,0.0]
+  ["7",0.1111111111111111,0.1111111111111111,0.1111111111111111]
+  ["8",0.125,0.125,0.125]
+  ["9",0.14285714285714285,0.14285714285714285,0.14285714285714285]
+  ["10",0.8571428571428571,0.8571428571428571,1.0]
+  ["11",0.4166666666666667,0.4166666666666667,1.0]
+  ["12",0.6666666666666666,0.6666666666666666,1.0]
+  ["14",1.0,1.0,1.0]
+  ["15",0.5454545454545454,0.5454545454545454,0.5454545454545454]
+  ["16",1.0,1.0,1.0]
+query:
+  SELECT Id, SCORE_NGRAMS(Names_Tri, 'abc') AS d, SCORE_NGRAMS(Names_Tri, 'abc', array_aggregator => 'max_element') AS m FROM A ORDER BY Id
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function SPANNER:SCORE_NGRAMS Argument types: TOKENLIST, STRING, array_aggregator => STRING Signature: SCORE_NGRAMS([tokens=>]TOKENLIST, [ngrams_query=>]STRING, [algorithm => STRING], [language_tag => STRING]) Named argument `array_aggregator` does not exist in signature [at 1:49]
+expect@spanner:
+  columns: Id INT64, d FLOAT64, m FLOAT64
+  ["1",0.0,0.1111111111111111]
+  ["2",0.0,0.1111111111111111]
+  ["3",0.0,0.1111111111111111]
+  ["4",0.0,0.0]
+  ["5",0.0,0.0]
+  ["6",0.0,0.0]
+  ["7",0.2857142857142857,1.0]
+  ["8",0.0,0.4]
+  ["9",0.0,0.2]
+  ["10",0.0,0.1111111111111111]
+  ["11",0.0,0.1111111111111111]
+  ["12",0.0,0.1111111111111111]
+  ["14",0.0,0.1111111111111111]
+  ["15",0.0,0.07142857142857142]
+  ["16",0.0,0.0]
+query:
+  SELECT Id, SCORE_NGRAMS(Names_Tri, 'alpha beta') AS d, SCORE_NGRAMS(Names_Tri, 'alpha beta', array_aggregator => 'max_element') AS m FROM A ORDER BY Id
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function SPANNER:SCORE_NGRAMS Argument types: TOKENLIST, STRING, array_aggregator => STRING Signature: SCORE_NGRAMS([tokens=>]TOKENLIST, [ngrams_query=>]STRING, [algorithm => STRING], [language_tag => STRING]) Named argument `array_aggregator` does not exist in signature [at 1:56]
+expect@spanner:
+  columns: Id INT64, d FLOAT64, m FLOAT64
+  ["1",0.2,0.4166666666666667]
+  ["2",0.6428571428571429,0.4166666666666667]
+  ["3",0.22727272727272727,0.42857142857142855]
+  ["4",0.15,0.23076923076923078]
+  ["5",0.0,0.0]
+  ["6",0.0,0.0]
+  ["7",0.0,0.07142857142857142]
+  ["8",0.0,0.07692307692307693]
+  ["9",0.0,0.08333333333333333]
+  ["10",0.25,0.4166666666666667]
+  ["11",0.35294117647058826,0.4166666666666667]
+  ["12",0.16666666666666666,0.4166666666666667]
+  ["14",0.1875,0.4166666666666667]
+  ["15",0.6428571428571429,1.0]
+  ["16",0.0,0.0]
+query:
+  SELECT Id, SCORE_NGRAMS(Name_Tri, 'abc') AS a, SCORE_NGRAMS(Name_Tri, 'alpha') AS b FROM A ORDER BY Id
+expect:
+  columns: Id INT64, a FLOAT64, b FLOAT64
+  ["1",0.0,1.0]
+  ["2",0.0,0.375]
+  ["3",0.0,0.5]
+  ["4",0.0,0.0]
+  ["5",0.0,0.0]
+  ["6",0.0,0.0]
+  ["7",1.0,0.0]
+  ["8",0.0,0.0]
+  ["9",0.0,0.0]
+  ["10",0.0,0.0]
+  ["11",0.0,0.0]
+  ["12",0.0,0.0]
+  ["14",0.0,0.0]
+  ["15",0.0,0.0]
+  ["16",0.0,0.0]
+expect@spanner:
+  columns: Id INT64, a FLOAT64, b FLOAT64
+  ["1",0.1111111111111111,1.0]
+  ["2",0.07142857142857142,0.4166666666666667]
+  ["3",0.08333333333333333,0.5]
+  ["4",0.0,0.0]
+  ["5",0.0,0.0]
+  ["6",0.4,0.125]
+  ["7",1.0,0.1111111111111111]
+  ["8",0.2,0.14285714285714285]
+  ["9",0.0,0.0]
+  ["10",0.0,0.0]
+  ["11",0.0,0.0]
+  ["12",0.0,0.0]
+  ["14",0.0,0.0]
+  ["15",0.0,0.0]
+  ["16",0.0,0.0]
+query:
+  SELECT Id, SCORE_NGRAMS(Names_Tri, 'alpha', array_aggregator => 'max_element') AS s FROM A WHERE SEARCH_NGRAMS(Names_Tri, 'alpha') ORDER BY Id
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function SPANNER:SCORE_NGRAMS Argument types: TOKENLIST, STRING, array_aggregator => STRING Signature: SCORE_NGRAMS([tokens=>]TOKENLIST, [ngrams_query=>]STRING, [algorithm => STRING], [language_tag => STRING]) Named argument `array_aggregator` does not exist in signature [at 1:12]
+expect@spanner:
+  columns: Id INT64, s FLOAT64
+  ["1",1.0]
+  ["2",1.0]
+  ["3",1.0]
+  ["10",1.0]
+  ["11",1.0]
+  ["12",1.0]
+  ["14",1.0]
+  ["15",0.4166666666666667]
+query:
+  SELECT Id, SCORE_NGRAMS(Names_Tri, NULL, array_aggregator => 'max_element') AS s FROM A WHERE Id <= 2 ORDER BY Id
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function SPANNER:SCORE_NGRAMS Argument types: TOKENLIST, NULL, array_aggregator => STRING Signature: SCORE_NGRAMS([tokens=>]TOKENLIST, [ngrams_query=>]STRING, [algorithm => STRING], [language_tag => STRING]) Named argument `array_aggregator` does not exist in signature [at 1:12]
+expect@spanner:
+  columns: Id INT64, s FLOAT64
+  ["1",0.0]
+  ["2",0.0]
+query:
+  SELECT Id, SCORE_NGRAMS(Names_Tri, 'alpha', language_tag => 'en', array_aggregator => 'max_element') AS s FROM A WHERE Id = 2
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function SPANNER:SCORE_NGRAMS Argument types: TOKENLIST, STRING, language_tag => STRING, array_aggregator => STRING Signature: SCORE_NGRAMS([tokens=>]TOKENLIST, [ngrams_query=>]STRING, [algorithm => STRING], [language_tag => STRING]) Named argument `array_aggregator` does not exist in signature [at 1:12]
+expect@spanner:
+  columns: Id INT64, s FLOAT64
+  ["2",1.0]
+
+case aggregator_values
+query:
+  SELECT Id, SCORE_NGRAMS(Names_Tri, 'alpha', array_aggregator => 'FLATTEN') AS f, SCORE_NGRAMS(Names_Tri, 'alpha', array_aggregator => 'Max_Element') AS m FROM A WHERE Id <= 3 ORDER BY Id
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function SPANNER:SCORE_NGRAMS Argument types: TOKENLIST, STRING, array_aggregator => STRING Signature: SCORE_NGRAMS([tokens=>]TOKENLIST, [ngrams_query=>]STRING, [algorithm => STRING], [language_tag => STRING]) Named argument `array_aggregator` does not exist in signature [at 1:12]
+expect@spanner:
+  columns: Id INT64, f FLOAT64, m FLOAT64
+  ["1",0.4444444444444444,1.0]
+  ["2",0.2,1.0]
+  ["3",0.15789473684210525,1.0]
+query:
+  SELECT Id, SCORE_NGRAMS(Names_Tri, 'alpha', array_aggregator => NULL) AS s FROM A WHERE Id <= 3 ORDER BY Id
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function SPANNER:SCORE_NGRAMS Argument types: TOKENLIST, STRING, array_aggregator => NULL Signature: SCORE_NGRAMS([tokens=>]TOKENLIST, [ngrams_query=>]STRING, [algorithm => STRING], [language_tag => STRING]) Named argument `array_aggregator` does not exist in signature [at 1:12]
+expect@spanner:
+  columns: Id INT64, s FLOAT64
+  ["1",0.4444444444444444]
+  ["2",0.2]
+  ["3",0.15789473684210525]
+query:
+  SELECT Id, SCORE_NGRAMS(Names_Tri, 'alpha', array_aggregator => @a) AS s FROM A WHERE Id <= 3 ORDER BY Id
+params:
+  @a STRING = "max_element"
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function SPANNER:SCORE_NGRAMS Argument types: TOKENLIST, STRING, array_aggregator => STRING Signature: SCORE_NGRAMS([tokens=>]TOKENLIST, [ngrams_query=>]STRING, [algorithm => STRING], [language_tag => STRING]) Named argument `array_aggregator` does not exist in signature [at 1:12]
+expect@spanner:
+  columns: Id INT64, s FLOAT64
+  ["1",1.0]
+  ["2",1.0]
+  ["3",1.0]
+query:
+  SELECT Id, SCORE_NGRAMS(Names_Tri, 'alpha', array_aggregator => @a) AS s FROM A ORDER BY Id
+params:
+  @a STRING = "max"
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function SPANNER:SCORE_NGRAMS Argument types: TOKENLIST, STRING, array_aggregator => STRING Signature: SCORE_NGRAMS([tokens=>]TOKENLIST, [ngrams_query=>]STRING, [algorithm => STRING], [language_tag => STRING]) Named argument `array_aggregator` does not exist in signature [at 1:12]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SCORE_NGRAMS: unsupported array_aggregator value 'max'. Supported array_aggregator values are: 'flatten', 'max_element'
+query:
+  SELECT Id, SCORE_NGRAMS(Names_Tri, 'alpha', array_aggregator => 'sum') AS s FROM A ORDER BY Id
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function SPANNER:SCORE_NGRAMS Argument types: TOKENLIST, STRING, array_aggregator => STRING Signature: SCORE_NGRAMS([tokens=>]TOKENLIST, [ngrams_query=>]STRING, [algorithm => STRING], [language_tag => STRING]) Named argument `array_aggregator` does not exist in signature [at 1:12]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SCORE_NGRAMS: unsupported array_aggregator value 'sum'. Supported array_aggregator values are: 'flatten', 'max_element'
+query:
+  SELECT Id, SCORE_NGRAMS(Names_Tri, 'alpha', array_aggregator => '') AS s FROM A ORDER BY Id
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function SPANNER:SCORE_NGRAMS Argument types: TOKENLIST, STRING, array_aggregator => STRING Signature: SCORE_NGRAMS([tokens=>]TOKENLIST, [ngrams_query=>]STRING, [algorithm => STRING], [language_tag => STRING]) Named argument `array_aggregator` does not exist in signature [at 1:12]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SCORE_NGRAMS: unsupported array_aggregator value ''. Supported array_aggregator values are: 'flatten', 'max_element'
+query:
+  SELECT Id, SCORE_NGRAMS(Names_Tri, 'alpha', array_aggregator => 'x') AS s FROM A WHERE FALSE
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function SPANNER:SCORE_NGRAMS Argument types: TOKENLIST, STRING, array_aggregator => STRING Signature: SCORE_NGRAMS([tokens=>]TOKENLIST, [ngrams_query=>]STRING, [algorithm => STRING], [language_tag => STRING]) Named argument `array_aggregator` does not exist in signature [at 1:12]
+expect@spanner:
+  columns: Id INT64, s FLOAT64
+query:
+  SELECT Id, SCORE_NGRAMS(Names_Tri, 'alpha', array_aggregator => IF(Id = 1, 'flatten', 'max_element')) AS s FROM A ORDER BY Id
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function SPANNER:SCORE_NGRAMS Argument types: TOKENLIST, STRING, array_aggregator => STRING Signature: SCORE_NGRAMS([tokens=>]TOKENLIST, [ngrams_query=>]STRING, [algorithm => STRING], [language_tag => STRING]) Named argument `array_aggregator` does not exist in signature [at 1:12]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Argument \'array_aggregator\' to SPANNER:SCORE_NGRAMS must be a literal or query parameter [at 1:45]
+
+case scalar_and_inline_lists
+query:
+  SELECT Id, SCORE_NGRAMS(Name_Tri, 'alpha', array_aggregator => 'max_element') AS s FROM A ORDER BY Id
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function SPANNER:SCORE_NGRAMS Argument types: TOKENLIST, STRING, array_aggregator => STRING Signature: SCORE_NGRAMS([tokens=>]TOKENLIST, [ngrams_query=>]STRING, [algorithm => STRING], [language_tag => STRING]) Named argument `array_aggregator` does not exist in signature [at 1:12]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SCORE_NGRAMS: array_aggregator can only be used with a TOKENLIST generated from array columns.
+query:
+  SELECT Id, SCORE_NGRAMS(Name_Tri, 'alpha', array_aggregator => 'x') AS s FROM A ORDER BY Id
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function SPANNER:SCORE_NGRAMS Argument types: TOKENLIST, STRING, array_aggregator => STRING Signature: SCORE_NGRAMS([tokens=>]TOKENLIST, [ngrams_query=>]STRING, [algorithm => STRING], [language_tag => STRING]) Named argument `array_aggregator` does not exist in signature [at 1:12]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SCORE_NGRAMS: array_aggregator can only be used with a TOKENLIST generated from array columns.
+query:
+  SELECT Id, SCORE_NGRAMS(Name_Tri, 'alpha', array_aggregator => NULL) AS s FROM A WHERE Id <= 2 ORDER BY Id
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function SPANNER:SCORE_NGRAMS Argument types: TOKENLIST, STRING, array_aggregator => NULL Signature: SCORE_NGRAMS([tokens=>]TOKENLIST, [ngrams_query=>]STRING, [algorithm => STRING], [language_tag => STRING]) Named argument `array_aggregator` does not exist in signature [at 1:12]
+expect@spanner:
+  columns: Id INT64, s FLOAT64
+  ["1",1.0]
+  ["2",0.4166666666666667]
+query:
+  SELECT Id, SCORE_NGRAMS(Name_Tri, 'alpha', array_aggregator => 'x') AS s FROM A WHERE FALSE
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function SPANNER:SCORE_NGRAMS Argument types: TOKENLIST, STRING, array_aggregator => STRING Signature: SCORE_NGRAMS([tokens=>]TOKENLIST, [ngrams_query=>]STRING, [algorithm => STRING], [language_tag => STRING]) Named argument `array_aggregator` does not exist in signature [at 1:12]
+expect@spanner:
+  columns: Id INT64, s FLOAT64
+query:
+  SELECT SCORE_NGRAMS(TOKENIZE_NGRAMS(['alpha', 'beta']), 'alpha') AS s
+expect:
+  columns: s FLOAT64
+  [0.6]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SCORE_NGRAMS function can only be used with TOKENLIST values generated by TOKENIZE_SUBSTRING or TOKENIZE_NGRAMS
+query:
+  SELECT SCORE_NGRAMS(TOKENIZE_NGRAMS(['alpha', 'beta']), 'alpha', array_aggregator => 'max_element') AS s
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function SPANNER:SCORE_NGRAMS Argument types: TOKENLIST, STRING, array_aggregator => STRING Signature: SCORE_NGRAMS([tokens=>]TOKENLIST, [ngrams_query=>]STRING, [algorithm => STRING], [language_tag => STRING]) Named argument `array_aggregator` does not exist in signature [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SCORE_NGRAMS function can only be used with TOKENLIST values generated by TOKENIZE_SUBSTRING or TOKENIZE_NGRAMS
+query:
+  SELECT SCORE_NGRAMS(TOKENIZE_NGRAMS('alpha'), 'alpha', array_aggregator => 'max_element') AS s
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function SPANNER:SCORE_NGRAMS Argument types: TOKENLIST, STRING, array_aggregator => STRING Signature: SCORE_NGRAMS([tokens=>]TOKENLIST, [ngrams_query=>]STRING, [algorithm => STRING], [language_tag => STRING]) Named argument `array_aggregator` does not exist in signature [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SCORE_NGRAMS function can only be used with TOKENLIST values generated by TOKENIZE_SUBSTRING or TOKENIZE_NGRAMS
+query:
+  SELECT SCORE_NGRAMS(TOKENIZE_FULLTEXT(['alpha']), 'alpha', array_aggregator => 'max_element') AS s
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function SPANNER:SCORE_NGRAMS Argument types: TOKENLIST, STRING, array_aggregator => STRING Signature: SCORE_NGRAMS([tokens=>]TOKENLIST, [ngrams_query=>]STRING, [algorithm => STRING], [language_tag => STRING]) Named argument `array_aggregator` does not exist in signature [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SCORE_NGRAMS function can only be used with TOKENLIST values generated by TOKENIZE_SUBSTRING or TOKENIZE_NGRAMS
+query:
+  SELECT SCORE_NGRAMS(TOKENLIST_CONCAT([Names_Tri, Names_Tri]), 'alpha', array_aggregator => 'max_element') AS s FROM A WHERE Id = 2
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function SPANNER:SCORE_NGRAMS Argument types: TOKENLIST, STRING, array_aggregator => STRING Signature: SCORE_NGRAMS([tokens=>]TOKENLIST, [ngrams_query=>]STRING, [algorithm => STRING], [language_tag => STRING]) Named argument `array_aggregator` does not exist in signature [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: TOKENLIST_CONCAT can only be used with TOKENLIST values generated by TOKENIZE_FULLTEXT or TOKENIZE_SUBSTRING.
+
+case algorithm
+query:
+  SELECT Id, SCORE_NGRAMS(Names_Tri, 'alpha', algorithm => 'jaccard', array_aggregator => 'max_element') AS s FROM A ORDER BY Id
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function SPANNER:SCORE_NGRAMS Argument types: TOKENLIST, STRING, algorithm => STRING, array_aggregator => STRING Signature: SCORE_NGRAMS([tokens=>]TOKENLIST, [ngrams_query=>]STRING, [algorithm => STRING], [language_tag => STRING]) Named argument `array_aggregator` does not exist in signature [at 1:12]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SCORE_NGRAMS function only supports 'trigrams' algorithm as a literal value
+query:
+  SELECT Id, SCORE_NGRAMS(Names_Tri, 'alpha', algorithm => 'TRIGRAMS', array_aggregator => 'max_element') AS s FROM A WHERE Id <= 2 ORDER BY Id
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function SPANNER:SCORE_NGRAMS Argument types: TOKENLIST, STRING, algorithm => STRING, array_aggregator => STRING Signature: SCORE_NGRAMS([tokens=>]TOKENLIST, [ngrams_query=>]STRING, [algorithm => STRING], [language_tag => STRING]) Named argument `array_aggregator` does not exist in signature [at 1:12]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SCORE_NGRAMS function only supports 'trigrams' algorithm as a literal value
+query:
+  SELECT Id, SCORE_NGRAMS(Names_Tri, 'alpha', algorithm => @g) AS s FROM A WHERE Id <= 2 ORDER BY Id
+params:
+  @g STRING = "trigrams"
+expect:
+  columns: Id INT64, s FLOAT64
+  ["1",1.0]
+  ["2",0.6]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: SCORE_NGRAMS function only supports 'trigrams' algorithm as a literal value
+query:
+  SELECT Id, SCORE_NGRAMS(Names_Tri, 'alpha', algorithm => NULL) AS s FROM A WHERE Id <= 2 ORDER BY Id
+expect:
+  columns: Id INT64, s FLOAT64
+  ["1",1.0]
+  ["2",0.6]
+expect@spanner:
+  columns: Id INT64, s FLOAT64
+  ["1",0.4444444444444444]
+  ["2",0.2]
+query:
+  SELECT Id, SCORE_NGRAMS(Names_Tri, 'alpha', 'trigrams', 'en', 'max_element') AS s FROM A ORDER BY Id
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function SPANNER:SCORE_NGRAMS Argument types: TOKENLIST, STRING, STRING, STRING, STRING Signature: SCORE_NGRAMS(TOKENLIST, STRING, [algorithm => STRING], [language_tag => STRING]) Signature accepts at most 4 arguments, found 5 arguments [at 1:12]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function SPANNER:SCORE_NGRAMS\n Argument types: TOKENLIST, STRING, STRING, STRING, STRING\n Signature: SCORE_NGRAMS(TOKENLIST, STRING, [algorithm => STRING], [language_tag => STRING], [array_aggregator => STRING])\n Positional argument at 3 is invalid because argument `algorithm` can only be referred to by name [at 1:12]
+
+case null_element
+skip@emulator: the emulator aborts on a NULL element of an array it tokenizes
+insert A cols=Id,Names,Name:
+  [13, [null, "alpha"], null]
+query:
+  SELECT Id, SCORE_NGRAMS(Names_Tri, 'alpha') AS d, SCORE_NGRAMS(Names_Tri, 'alpha', array_aggregator => 'max_element') AS m, SCORE_NGRAMS(Names_Sub, 'alpha') AS s FROM A WHERE Id = 13
+expect@spanner:
+  columns: Id INT64, d FLOAT64, m FLOAT64, s FLOAT64
+  ["13",0.4444444444444444,1.0,1.0]

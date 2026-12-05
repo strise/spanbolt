@@ -1,0 +1,11 @@
+{"name":"sql/net_idna/bidi","status":"pass"}
+{"name":"sql/net_idna/deviations","status":"pass"}
+{"name":"sql/net_idna/dot_variants","status":"pass"}
+{"name":"sql/net_idna/emoji_and_cjk","status":"pass"}
+{"name":"sql/net_idna/idn_suffix_rules","status":"pass"}
+{"name":"sql/net_idna/invalid_labels","status":"pass"}
+{"name":"sql/net_idna/lengths","status":"pass"}
+{"name":"sql/net_idna/symbols","status":"pass"}
+{"name":"sql/net_idna/umlaut_upper","status":"pass"}
+{"name":"sql/net_idna/urls","status":"pass"}
+{"name":"sql/net_idna/xn_labels_with_unicode","status":"pass"}

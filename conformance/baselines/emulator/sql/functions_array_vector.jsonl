@@ -1,12 +1,12 @@
-{"name":"sql/functions_array_vector/approx_cosine_distance_column","status":"unimplemented","detail":"line 1914: UNIMPLEMENTED: Function APPROX_COSINE_DISTANCE is not supported by spanbolt yet."}
+{"name":"sql/functions_array_vector/approx_cosine_distance_column","status":"pass"}
 {"name":"sql/functions_array_vector/approx_cosine_distance_no_options","status":"pass"}
-{"name":"sql/functions_array_vector/approx_cosine_distance_options","status":"unimplemented","detail":"line 1907: UNIMPLEMENTED: Function APPROX_COSINE_DISTANCE is not supported by spanbolt yet."}
-{"name":"sql/functions_array_vector/approx_dot_product_column","status":"unimplemented","detail":"line 1956: UNIMPLEMENTED: Function APPROX_DOT_PRODUCT is not supported by spanbolt yet."}
+{"name":"sql/functions_array_vector/approx_cosine_distance_options","status":"pass"}
+{"name":"sql/functions_array_vector/approx_dot_product_column","status":"pass"}
 {"name":"sql/functions_array_vector/approx_dot_product_no_options","status":"pass"}
-{"name":"sql/functions_array_vector/approx_dot_product_options","status":"unimplemented","detail":"line 1949: UNIMPLEMENTED: Function APPROX_DOT_PRODUCT is not supported by spanbolt yet."}
-{"name":"sql/functions_array_vector/approx_euclidean_distance_column","status":"unimplemented","detail":"line 1935: UNIMPLEMENTED: Function APPROX_EUCLIDEAN_DISTANCE is not supported by spanbolt yet."}
+{"name":"sql/functions_array_vector/approx_dot_product_options","status":"pass"}
+{"name":"sql/functions_array_vector/approx_euclidean_distance_column","status":"pass"}
 {"name":"sql/functions_array_vector/approx_euclidean_distance_no_options","status":"pass"}
-{"name":"sql/functions_array_vector/approx_euclidean_distance_options","status":"unimplemented","detail":"line 1928: UNIMPLEMENTED: Function APPROX_EUCLIDEAN_DISTANCE is not supported by spanbolt yet."}
+{"name":"sql/functions_array_vector/approx_euclidean_distance_options","status":"pass"}
 {"name":"sql/functions_array_vector/array_filter_basic","status":"pass"}
 {"name":"sql/functions_array_vector/array_filter_captured_param","status":"pass"}
 {"name":"sql/functions_array_vector/array_filter_column","status":"pass"}

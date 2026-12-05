@@ -49,7 +49,7 @@
 {"name":"sql/functions_net/psl_sample_09","status":"pass"}
 {"name":"sql/functions_net/public_suffix_basic","status":"pass"}
 {"name":"sql/functions_net/public_suffix_lowercase_odd","status":"pass"}
-{"name":"sql/functions_net/public_suffix_non_ascii","status":"unimplemented","detail":"line 2071: UNIMPLEMENTED: NET.PUBLIC_SUFFIX and NET.REG_DOMAIN on a host with non-ASCII characters is not supported by spanbolt yet."}
+{"name":"sql/functions_net/public_suffix_non_ascii","status":"pass"}
 {"name":"sql/functions_net/public_suffix_null","status":"pass"}
 {"name":"sql/functions_net/public_suffix_upper_edge","status":"pass"}
 {"name":"sql/functions_net/public_suffix_upper_errors","status":"pass"}

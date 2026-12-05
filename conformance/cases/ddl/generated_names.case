@@ -155,6 +155,8 @@ ddl:
 expect:
   error: UNIMPLEMENTED
   message: not yet supported in named schema: sch.CK_Items_D34EFD3F812532C3_1.
+expect@spanner:
+  ok
 
 case alter_adds_the_next_free_number
 ddl:

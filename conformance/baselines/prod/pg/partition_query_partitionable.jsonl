@@ -1,6 +1,14 @@
+{"name":"pg/partition_query_partitionable/correlated_subquery_child","status":"pass"}
 {"name":"pg/partition_query_partitionable/count_star","status":"pass"}
+{"name":"pg/partition_query_partitionable/derived_table","status":"pass"}
+{"name":"pg/partition_query_partitionable/distinct_on","status":"pass"}
 {"name":"pg/partition_query_partitionable/emulator_hint_order_by","status":"pass"}
+{"name":"pg/partition_query_partitionable/fetch_first","status":"pass"}
 {"name":"pg/partition_query_partitionable/filter","status":"pass"}
+{"name":"pg/partition_query_partitionable/force_index_hint","status":"pass"}
+{"name":"pg/partition_query_partitionable/in_subquery_same_family","status":"pass"}
 {"name":"pg/partition_query_partitionable/join_interleaved","status":"pass"}
+{"name":"pg/partition_query_partitionable/join_using","status":"pass"}
+{"name":"pg/partition_query_partitionable/offset","status":"pass"}
 {"name":"pg/partition_query_partitionable/order_by_limit","status":"pass"}
 {"name":"pg/partition_query_partitionable/table_scan","status":"pass"}

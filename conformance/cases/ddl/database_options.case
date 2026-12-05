@@ -232,6 +232,10 @@ expect@spanner:
 case sequence_known_options
 ddl:
   CREATE SEQUENCE S OPTIONS (sequence_kind = 'bit_reversed_positive', skip_range_min = 1, skip_range_max = 10, start_with_counter = 5)
+expect:
+  ok
+expect@spanner:
+  same
 
 case alter_sequence_unknown_option
 ddl:

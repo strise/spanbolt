@@ -36,6 +36,10 @@ expect@spanner:
 case fixed_offset_zone_empty_database
 ddl:
   ALTER DATABASE `<dbid>` SET OPTIONS (default_time_zone = 'Etc/GMT+5')
+expect:
+  ok
+expect@spanner:
+  same
 
 case unknown_zone_before_table_same_batch
 ddl:
@@ -87,6 +91,10 @@ ddl:
   CREATE SEQUENCE S OPTIONS (sequence_kind = 'bit_reversed_positive')
 ddl:
   ALTER DATABASE `<dbid>` SET OPTIONS (default_time_zone = 'Europe/Oslo')
+expect:
+  ok
+expect@spanner:
+  same
 
 case zone_after_dropped_table
 ddl:
@@ -95,6 +103,10 @@ ddl:
   DROP TABLE A
 ddl:
   ALTER DATABASE `<dbid>` SET OPTIONS (default_time_zone = 'Europe/Oslo')
+expect:
+  ok
+expect@spanner:
+  same
 
 case null_zone_after_set_zone_and_table
 ddl:

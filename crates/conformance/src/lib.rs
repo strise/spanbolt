@@ -10,4 +10,5 @@ pub mod protos;
 pub mod record;
 pub mod report;
 pub mod runner;
+mod token;
 pub mod value;

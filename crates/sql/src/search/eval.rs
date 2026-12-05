@@ -1412,6 +1412,7 @@ fn snippet_prod(args: &[Value], cache: &SnippetCache) -> Result<Value> {
         .chars()
         .zip(source)
         .filter(|&(c, _)| c != '\u{ad}')
+        .map(|(c, s)| (snippet_shown_char(c), s))
         .unzip();
     // Spanner shows runs of single letters joined, as its tokenizer reads them (`x-y z` is
     // `xy z`), trims the text and collapses each run of whitespace to one space; the source
@@ -1511,6 +1512,27 @@ fn snippet_prod(args: &[Value], cache: &SnippetCache) -> Result<Value> {
     ))))
 }
 
+/// How prod shows a character of the text in a snippet: a control character is a space (so it
+/// separates words, and the end of the snippet trims it), except that DEL and the C1 controls are
+/// read as Windows-1252 bytes, and a noncharacter is U+FFFD. The five bytes Windows-1252 leaves
+/// undefined are spaces too (`sql/snippet_controls`).
+fn snippet_shown_char(c: char) -> char {
+    const CP1252: [char; 32] = [
+        '\u{20ac}', ' ', '\u{201a}', '\u{192}', '\u{201e}', '\u{2026}', '\u{2020}', '\u{2021}',
+        '\u{2c6}', '\u{2030}', '\u{160}', '\u{2039}', '\u{152}', ' ', '\u{17d}', ' ', ' ',
+        '\u{2018}', '\u{2019}', '\u{201c}', '\u{201d}', '\u{2022}', '\u{2013}', '\u{2014}',
+        '\u{2dc}', '\u{2122}', '\u{161}', '\u{203a}', '\u{153}', ' ', '\u{17e}', '\u{178}',
+    ];
+    match c as u32 {
+        0x09 | 0x0a | 0x0c | 0x0d => c,
+        0x00..=0x1f | 0x7f => ' ',
+        n @ 0x80..=0x9f => CP1252[(n - 0x80) as usize],
+        0xfdd0..=0xfdef => '\u{fffd}',
+        n if n & 0xfffe == 0xfffe => '\u{fffd}',
+        _ => c,
+    }
+}
+
 /// Where a snippet that runs to the end of the text ends in the source. Production
 /// counts the last word from its first character's byte in the document, by the UTF-8 length of
 /// its decoded text, and turns that byte back into a character position. So tags inside the
@@ -1534,16 +1556,43 @@ fn snippet_end(target: &str, chars: &[char], source: &[usize], brk: &[bool]) -> 
             first -= 1;
         }
     }
-    let Some((byte, _)) = target.char_indices().nth(source[first]) else {
+    if source[first] >= target.chars().count() {
         return source[last] + 2;
-    };
+    }
+    let original: Vec<char> = target.chars().take(source[last] + 1).collect();
+    let byte: usize = original[..source[first]]
+        .iter()
+        .map(|&c| snippet_mapped_len(c))
+        .sum();
     // A curly single quote counts as the `'` the snippet prints (`x&rsquo;` ends a byte after `x`).
-    let len = |c: &char| match c {
+    let len = |(&c, &s): (&char, &usize)| match c {
         '\u{2018}' | '\u{2019}' => 1,
-        c => c.len_utf8(),
+        c => match original.get(s) {
+            Some(&o) if snippet_shown_char(o) != o => snippet_mapped_len(o),
+            _ => c.len_utf8(),
+        },
     };
-    let end = byte + chars[first..].iter().map(len).sum::<usize>();
+    let end = byte
+        + chars[first..]
+            .iter()
+            .zip(&source[first..])
+            .map(len)
+            .sum::<usize>();
     target.char_indices().take_while(|&(b, _)| b < end).count() + 1
+}
+
+/// How many bytes prod counts for a character of the text when it works out where a snippet ends:
+/// its UTF-8 length, but a C1 control read as Windows-1252 counts one more than the character it
+/// stands for (`\u{80}` four, as `€` and one), and a noncharacter two more than itself (U+FFFF
+/// five). Measured on Cloud Spanner (`sql/snippet_controls`); prod then reads that many bytes in
+/// the original text, so a snippet after such a character ends further on.
+fn snippet_mapped_len(c: char) -> usize {
+    match snippet_shown_char(c) {
+        ' ' => c.len_utf8(),
+        shown if shown == c => c.len_utf8(),
+        shown if ('\u{80}'..='\u{9f}').contains(&c) => shown.len_utf8() + 1,
+        _ => c.len_utf8() + 2,
+    }
 }
 
 /// `query` without its negated words (`-x`, `-"x y"`), which SNIPPET doesn't highlight.

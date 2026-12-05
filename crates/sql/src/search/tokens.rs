@@ -156,7 +156,14 @@ pub fn snippet_joined_letters(chars: &[char]) -> Vec<bool> {
 
 /// `joined_letters`, with `spaces` deciding which gaps between single letters are spaces.
 fn joined_letters_across(chars: &[char], spaces: impl Fn(&[char]) -> bool) -> Vec<bool> {
-    let delim = |c: char| c.is_ascii() && is_delimiter(c as u8);
+    // A character that splits a word or is a token of its own separates letters like ASCII
+    // punctuation (`x‘y z` is `x, yz`, `x€y z` is `x, €, yz`); `’` is an apostrophe (`x’y z`
+    // stays `x, y, z`, like `x'y z`).
+    let delim = |c: char| match c {
+        '\u{2019}' => is_delimiter(b'\''),
+        c if c.is_ascii() => is_delimiter(c as u8),
+        c => unicode_break(c) || symbol_token(c),
+    };
     let mut toks: Vec<(usize, usize)> = Vec::new();
     let mut start = None;
     for (i, &c) in chars.iter().enumerate() {
@@ -221,7 +228,7 @@ fn joined_letters_across(chars: &[char], spaces: impl Fn(&[char]) -> bool) -> Ve
         i = j + 1;
     }
     // A letter next to `'`, `_`, `&` or `+` is part of a word (`xy's z`, `xy_z q`, `y+`).
-    let inner = |c: Option<&char>| matches!(c, Some('\'' | '_' | '&' | '+'));
+    let inner = |c: Option<&char>| matches!(c, Some('\'' | '\u{2019}' | '_' | '&' | '+'));
     let in_word = |i: usize| {
         inner(toks[i].0.checked_sub(1).and_then(|k| chars.get(k))) || inner(chars.get(toks[i].1))
     };
@@ -419,25 +426,52 @@ pub const SYMBOL_TOKENS: &[&str] = &[
     "&-", "-&", "&>", "&<", "@@", "||", "::", "++", "##",
 ];
 
-/// Non-ASCII symbols Cloud Spanner keeps as tokens of their own (`foo€bar` is `foo, €, bar`):
-/// currency, letterlike, arrows, math and other symbols, and emoji.
-fn symbol_token(c: char) -> bool {
-    !c.is_alphanumeric()
-        && matches!(c,
-            '\u{20a0}'..='\u{20cf}' | '\u{2100}'..='\u{214f}' | '\u{2190}'..='\u{2bff}'
-            | '\u{1f000}'..='\u{1faff}')
+/// Whether `c` is in one of the sorted `(first, last)` ranges of `table`.
+fn in_ranges(table: &[(u32, u32)], c: char) -> bool {
+    let c = c as u32;
+    table
+        .binary_search_by(|&(first, last)| {
+            if last < c {
+                std::cmp::Ordering::Less
+            } else if first > c {
+                std::cmp::Ordering::Greater
+            } else {
+                std::cmp::Ordering::Equal
+            }
+        })
+        .is_ok()
 }
 
-/// Non-ASCII characters that split tokens in Cloud Spanner: spaces, format characters, Latin-1
-/// symbols and punctuation (`©`, `±`, `·`), general and CJK punctuation. Letters, digits and
+/// Non-ASCII characters Cloud Spanner keeps as tokens of their own
+/// (`foo€bar` is `foo, €, bar`): mostly symbols (`Sc`, `Sm`, `So`), measured over every code
+/// point (`super::token_classes`, #415).
+fn symbol_token(c: char) -> bool {
+    !c.is_ascii() && in_ranges(super::token_classes::OWN_TOKENS, c)
+}
+
+/// Non-ASCII characters that split tokens in Cloud Spanner and are dropped: C1 controls, then
+/// punctuation, separators, format characters, private use, unassigned code points and modifier
+/// symbols, measured over every code point (`super::token_classes`, #415). Letters, digits and
 /// marks stay in the token (`½`, `x́`).
 fn unicode_break(c: char) -> bool {
     c.is_whitespace()
-        || (matches!(c, '\u{80}'..='\u{bf}' | '\u{d7}' | '\u{f7}') && !c.is_alphanumeric())
-        || matches!(c,
-            '\u{2000}'..='\u{206f}' | '\u{3000}'..='\u{303f}' | '\u{fe10}'..='\u{fe1f}'
-            | '\u{fe30}'..='\u{fe4f}' | '\u{feff}' | '\u{ff01}'..='\u{ff0f}'
-            | '\u{ff1a}'..='\u{ff20}' | '\u{ff3b}'..='\u{ff40}' | '\u{ff5b}'..='\u{ff65}')
+        || matches!(c, '\u{80}'..='\u{9f}')
+        || (!c.is_ascii() && in_ranges(super::token_classes::BREAKS, c))
+}
+
+/// The text `c` folds to in a token where no Unicode decomposition gives it (`x㋿y` is `x令和y`,
+/// `＋` is `+`), measured over every code point (`super::token_classes`, #415).
+fn token_fold(c: char) -> Option<&'static str> {
+    let folds = super::token_classes::FOLDS;
+    folds
+        .binary_search_by_key(&c, |&(f, _)| f)
+        .ok()
+        .map(|i| folds[i].1)
+}
+
+/// Characters the fulltext tokenizer drops from inside a word: the soft hyphen, ZWNJ and ZWJ.
+fn dropped_in_word(c: char) -> bool {
+    matches!(c, '\u{ad}' | '\u{200c}' | '\u{200d}')
 }
 
 /// Whether `c` is part of a word for the fulltext tokenizer (letters, digits, `_`, and the
@@ -450,7 +484,7 @@ pub fn fulltext_word_char(c: char) -> bool {
 /// Whether `fulltext_tokens` keeps `c` in the run of words and ASCII symbols it is reading, so
 /// that a run of these characters is tokenized on its own (anything else ends the run).
 pub fn fulltext_chunk_char(c: char) -> bool {
-    if matches!(c, '\u{ad}' | '\u{2019}') {
+    if matches!(c, '\u{2019}') || dropped_in_word(c) {
         return true;
     }
     let word = (c == '_' || c.is_ascii_alphanumeric() || (!c.is_ascii() && !unicode_break(c)))
@@ -504,7 +538,9 @@ fn fulltext_tokens_of(s: &str, join: bool) -> Vec<(String, bool)> {
     // Prod reads tokens from the text as written and normalises their characters (`ŀ` is `l·`,
     // where `·` splits tokens), then each token to NFC.
     let fold = |c: char, out: &mut String| {
-        if c.is_ascii() {
+        if let Some(text) = token_fold(c) {
+            out.push_str(text);
+        } else if c.is_ascii() {
             out.push(c.to_ascii_lowercase());
         } else {
             super::fold::push_folded(c, out);
@@ -519,7 +555,7 @@ fn fulltext_tokens_of(s: &str, join: bool) -> Vec<(String, bool)> {
             continue;
         }
         let c = if c == '\u{2019}' { '\'' } else { c };
-        if c == '\u{ad}' {
+        if dropped_in_word(c) {
             continue;
         }
         let word = c == '_' || c.is_ascii_alphanumeric() || (!c.is_ascii() && !unicode_break(c));

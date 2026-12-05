@@ -23,6 +23,7 @@ use tonic::{Code, Request, Status};
 
 use crate::case::{Case, Dialect, Step, Verb, WriteKind, split_statements};
 use crate::observe::{DB_ID, Observation};
+use crate::token::Tokens;
 use crate::{change_stream, value};
 
 const PROJECT: &str = "projects/conformance";
@@ -35,12 +36,18 @@ pub(crate) type Chan = InterceptedService<Channel, Auth>;
 
 /// Adds `authorization: Bearer <token>` when talking to real Spanner.
 #[derive(Clone, Default)]
-pub struct Auth(Option<Arc<std::sync::RwLock<String>>>);
+pub struct Auth(Option<Arc<Tokens>>);
+
+impl Auth {
+    /// The token calls send now, for [`Target::reauthenticate`] after one is refused.
+    fn token(&self) -> Option<String> {
+        self.0.as_ref().map(|t| t.value())
+    }
+}
 
 impl tonic::service::Interceptor for Auth {
     fn call(&mut self, mut req: Request<()>) -> Result<Request<()>, Status> {
-        if let Some(token) = &self.0 {
-            let token = token.read().map(|t| t.clone()).unwrap_or_default();
+        if let Some(token) = self.token() {
             let value = MetadataValue::try_from(format!("Bearer {token}"))
                 .map_err(|_| Status::unauthenticated("bad access token"))?;
             req.metadata_mut().insert("authorization", value);
@@ -57,35 +64,6 @@ pub struct SpannerOracle {
     pub instance: String,
     /// Append-only log of every database created and dropped.
     pub db_log: std::path::PathBuf,
-}
-
-/// The gcloud arguments that print an access token: the application-default credentials, or with
-/// `SPANBOLT_ORACLE_CREDENTIALS=gcloud` the gcloud CLI login (which also honours
-/// `CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT`).
-fn token_args(credentials: Option<&str>) -> Result<&'static [&'static str], String> {
-    match credentials {
-        None | Some("") | Some("adc") => Ok(&["auth", "application-default", "print-access-token"]),
-        Some("gcloud") => Ok(&["auth", "print-access-token"]),
-        Some(other) => Err(format!(
-            "SPANBOLT_ORACLE_CREDENTIALS={other}: expected `adc` or `gcloud`"
-        )),
-    }
-}
-
-fn access_token() -> Result<String, String> {
-    let args = token_args(std::env::var("SPANBOLT_ORACLE_CREDENTIALS").ok().as_deref())?;
-    let out = std::process::Command::new("gcloud")
-        .args(args)
-        .output()
-        .map_err(|e| format!("gcloud: {e}"))?;
-    if !out.status.success() {
-        return Err(format!(
-            "gcloud {}: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
 /// `YYYYMMDD` (UTC) for a unix time.
@@ -193,25 +171,10 @@ impl Target {
         Ok(t)
     }
 
-    /// Connects to real Cloud Spanner with local gcloud credentials (`access_token`). Never
+    /// Connects to real Cloud Spanner with local gcloud credentials ([`Tokens`]). Never
     /// creates instances and never touches databases outside `spanbolt-oracle-<mmdd><run>-<n>`.
     pub async fn connect_spanner(oracle: SpannerOracle) -> Result<Self, String> {
-        let token = Arc::new(std::sync::RwLock::new(access_token()?));
-        let refresh = token.clone();
-        tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(Duration::from_secs(20 * 60)).await;
-                match tokio::task::spawn_blocking(access_token).await {
-                    Ok(Ok(t)) => {
-                        if let Ok(mut w) = refresh.write() {
-                            *w = t;
-                        }
-                    }
-                    Ok(Err(e)) => eprintln!("token refresh failed: {e}"),
-                    Err(e) => eprintln!("token refresh failed: {e}"),
-                }
-            }
-        });
+        let tokens = Tokens::start()?;
         let channel = Channel::from_static(SPANNER_ENDPOINT)
             .tls_config(ClientTlsConfig::new().with_native_roots())
             .map_err(|e| e.to_string())?
@@ -226,7 +189,7 @@ impl Target {
         let instance = format!("projects/{}/instances/{}", oracle.project, oracle.instance);
         Ok(Self {
             channel,
-            auth: Auth(Some(token)),
+            auth: Auth(Some(tokens)),
             instance,
             spanner: Some(oracle),
             db_prefix,
@@ -411,7 +374,13 @@ impl Target {
                 })
                 .await
         };
+        let token = self.auth.token();
         let mut res = drop().await;
+        if matches!(&res, Err(s) if s.code() == Code::Unauthenticated)
+            && self.reauthenticate(token).await
+        {
+            res = drop().await;
+        }
         // A case that turned drop protection on (`update_database drop_protection=true`) leaves
         // a database DropDatabase refuses: turn it off and drop again.
         if matches!(&res, Err(s) if s.code() == Code::FailedPrecondition)
@@ -527,8 +496,16 @@ impl Target {
         // failures on a fresh database before counting the case as a harness problem.
         const RETRY_DELAYS: &[Duration] = &[Duration::from_secs(1), Duration::from_secs(3)];
         let mut attempt = 0;
+        let mut reauthenticated = false;
         loop {
+            let token = self.auth.token();
             let run = self.run_case_once(case).await;
+            // A refused token (expired, say, while the machine slept) fails setup or steps
+            // alike: get a new one and run the whole case again, once.
+            if !reauthenticated && unauthenticated(&run) && self.reauthenticate(token).await {
+                reauthenticated = true;
+                continue;
+            }
             let retryable = self.is_spanner()
                 && matches!(&run.setup, Err(e) if is_transient_setup_error(e))
                 && attempt < RETRY_DELAYS.len();
@@ -538,6 +515,18 @@ impl Target {
             tokio::time::sleep(RETRY_DELAYS[attempt]).await;
             attempt += 1;
         }
+    }
+
+    /// After a call with `token` came back UNAUTHENTICATED, replaces it with a new token (unless
+    /// another call already has). False when the target takes no token.
+    async fn reauthenticate(&self, token: Option<String>) -> bool {
+        let (Some(tokens), Some(token)) = (&self.auth.0, token) else {
+            return false;
+        };
+        if let Err(e) = tokens.refresh(&token).await {
+            eprintln!("token refresh failed: {e}");
+        }
+        true
     }
 
     async fn run_case_once(&self, case: &Case) -> CaseRun {
@@ -619,10 +608,24 @@ fn create_requests(
 }
 
 fn is_transient_setup_error(e: &SetupError) -> bool {
-    matches!(
-        e.code,
-        Some(Code::Cancelled | Code::Unavailable | Code::DeadlineExceeded | Code::Aborted)
-    )
+    match e.code {
+        Some(Code::Cancelled | Code::Unavailable | Code::DeadlineExceeded | Code::Aborted) => true,
+        // A connection reset (the network going away, as when the machine sleeps) surfaces as
+        // `UNKNOWN: transport error`.
+        Some(Code::Unknown) => e.message.contains("transport error"),
+        _ => false,
+    }
+}
+
+/// Whether the target refused the token during the case's setup or any of its steps.
+fn unauthenticated(run: &CaseRun) -> bool {
+    match &run.setup {
+        Err(e) => e.code == Some(Code::Unauthenticated),
+        Ok(()) => run
+            .steps
+            .iter()
+            .any(|s| matches!(s, Ok(o) if o.error_code() == Some("UNAUTHENTICATED"))),
+    }
 }
 
 /// One more than the highest `<n>` the log has for `prefix` (1 for an empty log).
@@ -2259,19 +2262,6 @@ mod tests {
     }
 
     #[test]
-    fn oracle_token_source() {
-        let adc: &[&str] = &["auth", "application-default", "print-access-token"];
-        assert_eq!(token_args(None).unwrap(), adc);
-        assert_eq!(token_args(Some("")).unwrap(), adc);
-        assert_eq!(token_args(Some("adc")).unwrap(), adc);
-        assert_eq!(
-            token_args(Some("gcloud")).unwrap(),
-            &["auth", "print-access-token"]
-        );
-        assert!(token_args(Some("key.json")).is_err());
-    }
-
-    #[test]
     fn create_requests_by_dialect() {
         let schema = vec!["CREATE TABLE t (id bigint PRIMARY KEY)".to_string()];
         let (create, ddl) = create_requests(
@@ -2369,5 +2359,44 @@ mod tests {
             assert!(!is_transient_setup_error(&err), "{code:?}");
         }
         assert!(!is_transient_setup_error(&SetupError::harness("bad case")));
+        let reset = Status::new(Code::Unknown, "transport error");
+        assert!(is_transient_setup_error(&SetupError::status(
+            "CreateDatabase",
+            &reset
+        )));
+        let unknown = Status::new(Code::Unknown, "boom");
+        assert!(!is_transient_setup_error(&SetupError::status(
+            "CreateDatabase",
+            &unknown
+        )));
+    }
+
+    #[test]
+    fn unauthenticated_in_setup_or_steps() {
+        let refused = Status::new(Code::Unauthenticated, "expired");
+        let run = |setup, steps| CaseRun { setup, steps };
+        assert!(unauthenticated(&run(
+            Err(SetupError::status("CreateDatabase", &refused)),
+            vec![]
+        )));
+        assert!(unauthenticated(&run(
+            Ok(()),
+            vec![
+                Ok(Observation::default()),
+                Ok(Observation::from_status(&refused))
+            ]
+        )));
+        let denied = Status::new(Code::PermissionDenied, "no");
+        assert!(!unauthenticated(&run(
+            Ok(()),
+            vec![
+                Ok(Observation::from_status(&denied)),
+                Err("bad case".into())
+            ]
+        )));
+        assert!(!unauthenticated(&run(
+            Err(SetupError::status("CreateDatabase", &denied)),
+            vec![]
+        )));
     }
 }

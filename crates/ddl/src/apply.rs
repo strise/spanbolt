@@ -971,6 +971,70 @@ impl Schema {
         })
     }
 
+    /// The first by name of the indexes backing a foreign key that index `column` of `t`: on its
+    /// referencing columns (keys of `t`) or on its referenced ones (keys referencing `t`).
+    fn fk_backing_index_using(&self, t: &Table, column: &str, compat: bool) -> Option<String> {
+        let has = |cols: &[String]| cols.iter().any(|c| c.eq_ignore_ascii_case(column));
+        let referencing = t
+            .foreign_keys
+            .iter()
+            .filter(|f| has(&f.columns))
+            .filter_map(|f| crate::managed_index::fk_indexes(self, t, f, compat).1);
+        let referenced = self
+            .fks_referencing(&t.name)
+            .filter(|(_, f)| has(&f.ref_columns))
+            .filter_map(|(rt, f)| crate::managed_index::fk_indexes(self, rt, f, compat).0);
+        referencing.chain(referenced).map(|i| i.name).min()
+    }
+
+    /// The values of `ALTER DATABASE SET OPTIONS` that are checked against the database: the
+    /// time zone, which must name a zone and can't change once there is a table, and the
+    /// optimizer statistics package, which must exist (spanbolt has none). The emulator checks
+    /// for tables first and refuses even a value that leaves the zone as it is.
+    fn check_database_options(&self, options: &[(String, String)], compat: bool) -> R<()> {
+        for (k, v) in options {
+            let value = (v != "NULL").then(|| unquote(v).unwrap_or_else(|| v.clone()));
+            if k.eq_ignore_ascii_case("default_time_zone") {
+                let tables = !self.tables.is_empty();
+                let unchanged = value.as_deref() == self.default_time_zone();
+                // The emulator prints a zone set back to NULL as '', which a snapshot replays.
+                let valid = value
+                    .as_deref()
+                    .is_none_or(|z| (compat && z.is_empty()) || z.parse::<chrono_tz::Tz>().is_ok());
+                let fixed = "The 'default_time_zone' database option cannot be changed on a database with user defined tables.";
+                if tables && compat {
+                    return Err(pre(fixed.to_string()));
+                }
+                if !valid {
+                    let z = value.unwrap_or_default();
+                    return Err(pre(match (compat, z.is_empty()) {
+                        (true, _) => format!(
+                            "Database has invalid default_time_zone option. Invalid time zone name: {z}"
+                        ),
+                        (false, true) => {
+                            "Database has invalid default_time_zone option. Invalid time zone name."
+                                .to_string()
+                        }
+                        (false, false) => format!(
+                            "Database has invalid default_time_zone option: {z}. Invalid time zone name."
+                        ),
+                    }));
+                }
+                if tables && !unchanged {
+                    return Err(pre(fixed.to_string()));
+                }
+            } else if k.eq_ignore_ascii_case("optimizer_statistics_package")
+                && !compat
+                && let Some(package) = value.filter(|p| !p.is_empty())
+            {
+                return Err(pre(format!(
+                    "Optimizer statistics package not found: {package}."
+                )));
+            }
+        }
+        Ok(())
+    }
+
     /// Validates a foreign key declared on `table` (which may be a table being created).
     fn validate_fk(&self, table: &Table, fk: &ForeignKey, compat: bool) -> R<()> {
         let referenced = if fk.ref_table == table.name {
@@ -1652,6 +1716,13 @@ impl Schema {
                         count_streams(&streams)
                     )));
                 }
+                // Cloud Spanner names the index backing a foreign key on the column before any
+                // index of the user's (an informational key's referencing columns have none).
+                if !compat && let Some(i) = self.fk_backing_index_using(t, name, compat) {
+                    return Err(inv(format!(
+                        "Cannot drop column {cname} from table {tname} because it is used by index {i}."
+                    )));
+                }
                 // A column an expression key reads, even (under the emulator) once its index is
                 // gone.
                 if let Some(i) = t
@@ -1694,11 +1765,11 @@ impl Schema {
                     )
                     .collect();
                 users.sort();
-                if let Some(i) = users.first() {
-                    return Err(pre(format!(
+                let index_user = users.first().map(|i| {
+                    pre(format!(
                         "Cannot drop column {cname} from table {tname} because it is used by index {i}."
-                    )));
-                }
+                    ))
+                });
                 let fks: Vec<&str> = t
                     .foreign_keys
                     .iter()
@@ -1712,11 +1783,20 @@ impl Schema {
                             .map(|(_, f)| f.name.as_str()),
                     )
                     .collect();
-                if !fks.is_empty() {
-                    return Err(pre(format!(
+                let fk_user = (!fks.is_empty()).then(|| {
+                    pre(format!(
                         "Cannot drop column `{cname}` from table `{tname}`. It is used by one or more foreign keys: {}. You must drop the foreign keys before dropping the column.",
                         backquoted(&fks)
-                    )));
+                    ))
+                });
+                // The emulator names the foreign keys before an index of the user's.
+                let first = if compat {
+                    fk_user.or(index_user)
+                } else {
+                    index_user.or(fk_user)
+                };
+                if let Some(e) = first {
+                    return Err(e);
                 }
                 // Cloud Spanner names the reader first by name in a PostgreSQL database (recorded
                 // there); the emulator the first in column order.
@@ -3607,6 +3687,7 @@ impl Schema {
                     .retain(|g| g.object != GrantObject::View(view.name.clone()));
             }
             Statement::AlterDatabase { options, name } => {
+                self.check_database_options(options, compat)?;
                 for (k, v) in options {
                     if !k.eq_ignore_ascii_case("default_sequence_kind") {
                         continue;

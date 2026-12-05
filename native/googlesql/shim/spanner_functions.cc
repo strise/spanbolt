@@ -17,6 +17,8 @@
 #include "googlesql/public/language_options.h"
 #include "googlesql/public/types/type_factory.h"
 #include "googlesql/public/value.h"
+#include "google/protobuf/descriptor.h"
+#include "google/protobuf/descriptor.pb.h"
 #include "re2/re2.h"
 
 namespace spanbolt {
@@ -93,6 +95,73 @@ absl::Status CheckSpannerFormat(
     out.SetPayload(url, payload);
   });
   return out;
+}
+
+// Cloud Spanner's options proto for APPROX_ distance functions. Only the names
+// and types are observable (text format casts, signatures, errors); the field
+// numbers are spanbolt's.
+const google::protobuf::Descriptor* ApproxDistanceOptions() {
+  static const google::protobuf::Descriptor* descriptor = [] {
+    using google::protobuf::FieldDescriptorProto;
+    auto* pool = new google::protobuf::DescriptorPool();
+    google::protobuf::FileDescriptorProto file;
+    file.set_name("spanbolt/approx_distance_options.proto");
+    file.set_package("spanner");
+    file.set_syntax("proto2");
+    google::protobuf::DescriptorProto* message = file.add_message_type();
+    message->set_name("ApproxDistanceOptions");
+    auto field = [message](const char* name, int number,
+                           FieldDescriptorProto::Type type) {
+      FieldDescriptorProto* f = message->add_field();
+      f->set_name(name);
+      f->set_number(number);
+      f->set_label(FieldDescriptorProto::LABEL_OPTIONAL);
+      f->set_type(type);
+    };
+    field("num_leaves_to_search", 1, FieldDescriptorProto::TYPE_UINT64);
+    field("pct_leaves_to_search", 2, FieldDescriptorProto::TYPE_DOUBLE);
+    const google::protobuf::FileDescriptor* built = pool->BuildFile(file);
+    return built == nullptr ? nullptr : built->message_type(0);
+  }();
+  return descriptor;
+}
+
+// Cloud Spanner's APPROX_COSINE_DISTANCE, APPROX_EUCLIDEAN_DISTANCE and
+// APPROX_DOT_PRODUCT also take `options => spanner.ApproxDistanceOptions`
+// over ARRAY<FLOAT64> and ARRAY<FLOAT32>, after the builtin signatures (a
+// STRING literal is cast to it as text format).
+void AddApproxProtoSignatures(googlesql::SimpleCatalog* catalog,
+                              googlesql::TypeFactory* types) {
+  const google::protobuf::Descriptor* descriptor = ApproxDistanceOptions();
+  const Type* proto = nullptr;
+  if (descriptor == nullptr || !types->MakeProtoType(descriptor, &proto).ok()) {
+    return;
+  }
+  for (const char* name : {"approx_cosine_distance", "approx_euclidean_distance",
+                           "approx_dot_product"}) {
+    const Function* fn = nullptr;
+    if (!catalog->GetFunction(name, &fn).ok() || fn == nullptr) continue;
+    std::vector<FunctionSignature> sigs = fn->signatures();
+    for (const Type* element : {types->get_double(), types->get_float()}) {
+      for (const FunctionSignature& sig : fn->signatures()) {
+        const FunctionArgumentTypeList& args = sig.arguments();
+        if (args.size() != 3 || args[0].type() == nullptr ||
+            !args[0].type()->IsArray() ||
+            !args[0].type()->AsArray()->element_type()->Equals(element) ||
+            args[2].type() == nullptr || !args[2].type()->IsJson()) {
+          continue;
+        }
+        FunctionArgumentTypeList with_proto = args;
+        with_proto[2] = FunctionArgumentType(proto, args[2].options());
+        sigs.emplace_back(sig.result_type(), with_proto, sig.context_id(),
+                          sig.options());
+      }
+    }
+    auto replacement = std::make_unique<Function>(
+        fn->Name(), fn->GetGroup(), fn->mode(), sigs, fn->function_options());
+    catalog->RemoveFunctions([fn](const Function* f) { return f == fn; });
+    catalog->AddOwnedFunction(std::move(replacement));
+  }
 }
 
 }  // namespace
@@ -296,6 +365,8 @@ void AddSpannerFunctions(googlesql::SimpleCatalog* catalog,
       /*coercible=*/true));
   catalog->AddOwnedFunction(Scalar(
       "tokenize_json", {FunctionSignature{tok, {{js, Req("value", false)}}, nullptr}}));
+
+  if (production) AddApproxProtoSignatures(catalog, types);
 
   // Only Cloud Spanner has DEBUG_TOKENLIST: the emulator answers "Function not found".
   if (production) {

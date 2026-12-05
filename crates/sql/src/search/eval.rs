@@ -1636,9 +1636,9 @@ fn snippet_keeps_last(c: char) -> bool {
     let c = c as u32;
     let i = SNIPPET_TRAILING_DROPPED.partition_point(|&(_, hi)| hi < c);
     !char::from_u32(c).is_some_and(char::is_whitespace)
-        && !SNIPPET_TRAILING_DROPPED
+        && SNIPPET_TRAILING_DROPPED
             .get(i)
-            .is_some_and(|&(lo, _)| lo <= c)
+            .is_none_or(|&(lo, _)| lo > c)
 }
 
 /// The characters prod drops from the end of a snippet, as inclusive code point ranges. No

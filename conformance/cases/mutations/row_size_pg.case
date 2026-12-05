@@ -14,7 +14,7 @@ schema:
 
 case bytea_fits
 dml:
-  INSERT INTO t (k, b) VALUES (1, CAST(repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048569) AS bytea))
+  INSERT INTO t (k, b) VALUES (1, CAST(repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || (repeat(repeat('a', 1024), 1023) || repeat('a', 1017)) AS bytea))
 expect:
   count: 1
 expect@spanner:
@@ -22,7 +22,7 @@ expect@spanner:
 
 case bytea_over
 dml:
-  INSERT INTO t (k, b) VALUES (1, CAST(repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048570) AS bytea))
+  INSERT INTO t (k, b) VALUES (1, CAST(repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || (repeat(repeat('a', 1024), 1023) || repeat('a', 1018)) AS bytea))
 expect:
   count: 1
 expect@spanner:
@@ -31,7 +31,7 @@ expect@spanner:
 
 case numeric_one_fits
 dml:
-  INSERT INTO t (k, b, n) VALUES (1, CAST(repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048562) AS bytea), 1::numeric)
+  INSERT INTO t (k, b, n) VALUES (1, CAST(repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || (repeat(repeat('a', 1024), 1023) || repeat('a', 1010)) AS bytea), 1::numeric)
 expect:
   count: 1
 expect@spanner:
@@ -39,7 +39,7 @@ expect@spanner:
 
 case numeric_one_over
 dml:
-  INSERT INTO t (k, b, n) VALUES (1, CAST(repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048563) AS bytea), 1::numeric)
+  INSERT INTO t (k, b, n) VALUES (1, CAST(repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || (repeat(repeat('a', 1024), 1023) || repeat('a', 1011)) AS bytea), 1::numeric)
 expect:
   count: 1
 expect@spanner:
@@ -48,7 +48,7 @@ expect@spanner:
 
 case numeric_fraction_fits
 dml:
-  INSERT INTO t (k, b, n) VALUES (1, CAST(repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048558) AS bytea), 1.5::numeric)
+  INSERT INTO t (k, b, n) VALUES (1, CAST(repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || (repeat(repeat('a', 1024), 1023) || repeat('a', 1006)) AS bytea), 1.5::numeric)
 expect:
   count: 1
 expect@spanner:
@@ -56,7 +56,7 @@ expect@spanner:
 
 case numeric_fraction_over
 dml:
-  INSERT INTO t (k, b, n) VALUES (1, CAST(repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048559) AS bytea), 1.5::numeric)
+  INSERT INTO t (k, b, n) VALUES (1, CAST(repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || (repeat(repeat('a', 1024), 1023) || repeat('a', 1007)) AS bytea), 1.5::numeric)
 expect:
   count: 1
 expect@spanner:
@@ -65,7 +65,7 @@ expect@spanner:
 
 case numeric_zero_fits
 dml:
-  INSERT INTO t (k, b, n) VALUES (1, CAST(repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048566) AS bytea), 0::numeric)
+  INSERT INTO t (k, b, n) VALUES (1, CAST(repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || (repeat(repeat('a', 1024), 1023) || repeat('a', 1014)) AS bytea), 0::numeric)
 expect:
   count: 1
 expect@spanner:
@@ -73,7 +73,7 @@ expect@spanner:
 
 case numeric_zero_over
 dml:
-  INSERT INTO t (k, b, n) VALUES (1, CAST(repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048567) AS bytea), 0::numeric)
+  INSERT INTO t (k, b, n) VALUES (1, CAST(repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || (repeat(repeat('a', 1024), 1023) || repeat('a', 1015)) AS bytea), 0::numeric)
 expect:
   count: 1
 expect@spanner:
@@ -82,7 +82,7 @@ expect@spanner:
 
 case numeric_nan_fits
 dml:
-  INSERT INTO t (k, b, n) VALUES (1, CAST(repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048566) AS bytea), 'NaN'::numeric)
+  INSERT INTO t (k, b, n) VALUES (1, CAST(repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || (repeat(repeat('a', 1024), 1023) || repeat('a', 1014)) AS bytea), 'NaN'::numeric)
 expect:
   count: 1
 expect@spanner:
@@ -90,7 +90,7 @@ expect@spanner:
 
 case numeric_nan_over
 dml:
-  INSERT INTO t (k, b, n) VALUES (1, CAST(repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048567) AS bytea), 'NaN'::numeric)
+  INSERT INTO t (k, b, n) VALUES (1, CAST(repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || (repeat(repeat('a', 1024), 1023) || repeat('a', 1015)) AS bytea), 'NaN'::numeric)
 expect:
   count: 1
 expect@spanner:
@@ -99,7 +99,7 @@ expect@spanner:
 
 case numeric_long_fraction_fits
 dml:
-  INSERT INTO t (k, b, n) VALUES (1, CAST(repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048554) AS bytea), 1.123456789012345678::numeric)
+  INSERT INTO t (k, b, n) VALUES (1, CAST(repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || (repeat(repeat('a', 1024), 1023) || repeat('a', 1002)) AS bytea), 1.123456789012345678::numeric)
 expect:
   count: 1
 expect@spanner:
@@ -107,7 +107,7 @@ expect@spanner:
 
 case numeric_long_fraction_over
 dml:
-  INSERT INTO t (k, b, n) VALUES (1, CAST(repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048555) AS bytea), 1.123456789012345678::numeric)
+  INSERT INTO t (k, b, n) VALUES (1, CAST(repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || (repeat(repeat('a', 1024), 1023) || repeat('a', 1003)) AS bytea), 1.123456789012345678::numeric)
 expect:
   count: 1
 expect@spanner:
@@ -116,7 +116,7 @@ expect@spanner:
 
 case jsonb_fits
 dml:
-  INSERT INTO t (k, b, j) VALUES (1, CAST(repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048559) AS bytea), '{"a": 1}'::jsonb)
+  INSERT INTO t (k, b, j) VALUES (1, CAST(repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || (repeat(repeat('a', 1024), 1023) || repeat('a', 1007)) AS bytea), '{"a": 1}'::jsonb)
 expect:
   count: 1
 expect@spanner:
@@ -124,7 +124,7 @@ expect@spanner:
 
 case jsonb_over
 dml:
-  INSERT INTO t (k, b, j) VALUES (1, CAST(repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048560) AS bytea), '{"a": 1}'::jsonb)
+  INSERT INTO t (k, b, j) VALUES (1, CAST(repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || (repeat(repeat('a', 1024), 1023) || repeat('a', 1008)) AS bytea), '{"a": 1}'::jsonb)
 expect:
   count: 1
 expect@spanner:
@@ -133,7 +133,7 @@ expect@spanner:
 
 case numeric_array_fits
 dml:
-  INSERT INTO t (k, b, an) VALUES (1, CAST(repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048557) AS bytea), ARRAY[1.5]::numeric[])
+  INSERT INTO t (k, b, an) VALUES (1, CAST(repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || (repeat(repeat('a', 1024), 1023) || repeat('a', 1005)) AS bytea), ARRAY[1.5]::numeric[])
 expect:
   count: 1
 expect@spanner:
@@ -141,7 +141,7 @@ expect@spanner:
 
 case numeric_array_over
 dml:
-  INSERT INTO t (k, b, an) VALUES (1, CAST(repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048576) || repeat('a', 1048558) AS bytea), ARRAY[1.5]::numeric[])
+  INSERT INTO t (k, b, an) VALUES (1, CAST(repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || repeat(repeat('a', 1024), 1024) || (repeat(repeat('a', 1024), 1023) || repeat('a', 1006)) AS bytea), ARRAY[1.5]::numeric[])
 expect:
   count: 1
 expect@spanner:

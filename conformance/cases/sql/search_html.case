@@ -169,13 +169,12 @@ expect@spanner:
   same
 
 case html_search_phrase_quick_brown
+skip@emulator: emulator 1.5.59 sometimes finds no row for this phrase (once in 26 fresh-container runs locally, and once in CI); the other phrase cases cover the emulator
 query:
   SELECT Id FROM Docs WHERE SEARCH(Tok, '"quick brown"') ORDER BY Id
-expect:
+expect@spanner:
   columns: Id INT64
   ["1"]
-expect@spanner:
-  same
 
 case html_search_phrase_lazy_dog
 query:

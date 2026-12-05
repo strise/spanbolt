@@ -113,6 +113,12 @@ unsafe extern "C" {
         is_pg: i32,
         error: *mut Buf,
     ) -> i32;
+    fn gsql_catalog_add_queue(
+        catalog: *mut RawCatalog,
+        json: *const c_char,
+        json_len: usize,
+        error: *mut Buf,
+    ) -> i32;
     fn gsql_catalog_set_time_zone(
         catalog: *mut RawCatalog,
         name: *const c_char,
@@ -436,6 +442,28 @@ impl Catalog {
                 name.as_ptr().cast(),
                 name.len(),
                 i32::from(pg),
+                &mut err,
+            )
+        };
+        let message = String::from_utf8_lossy(&take(err)).into_owned();
+        if code == 0 {
+            Ok(())
+        } else {
+            Err(AnalyzeError { code, message })
+        }
+    }
+
+    /// Adds a queue's functions, `RECEIVE_<queue>` and `RENEWLEASE_<queue>` (PostgreSQL:
+    /// `receive_<queue>`, `renewlease_<queue>`), from the shim's queue JSON
+    /// (`googlesql_shim.h`). Takes `&mut self`: functions are added before the catalog is shared.
+    pub fn add_queue(&mut self, json: &str) -> Result<(), AnalyzeError> {
+        let mut err = empty_buf();
+        // SAFETY: catalog pointer is live and exclusively borrowed; json valid for its length.
+        let code = unsafe {
+            gsql_catalog_add_queue(
+                self.raw.as_ptr(),
+                json.as_ptr().cast(),
+                json.len(),
                 &mut err,
             )
         };

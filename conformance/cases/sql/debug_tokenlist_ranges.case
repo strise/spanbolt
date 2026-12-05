@@ -1,0 +1,203 @@
+# DEBUG_TOKENLIST over the formats of #374 beyond debug_tokenlist_formats.case: TOKENIZE_NUMBER
+# over DOUBLE values (floatingpoint ranges, precision, equality, specials), prefix trees over
+# INT64, TOKENIZE_JSON numbers above INT64 and TOKENIZE_SUBSTRING with relative search types.
+# Only Cloud Spanner has DEBUG_TOKENLIST.
+tags: sql search
+
+case float_values
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_NUMBER(3.14159)) AS a, DEBUG_TOKENLIST(TOKENIZE_NUMBER(9.95)) AS b,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER(100000.0)) AS c, DEBUG_TOKENLIST(TOKENIZE_NUMBER(0.001234)) AS d,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER(1e300)) AS e, DEBUG_TOKENLIST(TOKENIZE_NUMBER(1.7976931348623157e308)) AS f
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  columns: a STRING, b STRING, c STRING, d STRING, e STRING, f STRING
+  ["==3.14159, [1e-323, 1e189), [1e-323, 1e701), [0, 4.00000000000001e0), [2e0, 4.00000000000001e0), [3e0, 4.00000000000001e0), [3.0e0, 3.20000000000001e0), [3.0e0, 3.40000000000001e0), [3.1e0, 3.20000000000001e0), [3.14e0, 3.15000000000001e0), [3.14e0, 3.16000000000001e0), [3.14e0, 3.18000000000001e0), [3.140e0, 3.14200000000001e0), [3.140e0, 3.14400000000001e0), [3.141e0, 3.14200000000001e0), [3.1414e0, 3.14160000000001e0), [3.1414e0, 3.14180000000001e0), [3.1415e0, 3.14160000000001e0), [3.14158e0, 3.14159000000001e0), [3.14158e0, 3.14160000000001e0), [3.14159e0, 3.14159000000001e0), [3.14159e0, 3.14160000000001e0), [1e-67, 1e61), [1e-67, 1e189), [1e-3, 1e1), [1e-3, 1e5), [1e-3, 1e13), [1e-3, 1e29), [1e-3, 1e61), [1e-1, 1e1), [1e0, 1e1), <warning(printed values for DOUBLE tokens are approximate)>","==9.95, [1e-323, 1e189), [1e-323, 1e701), [8e0, 10.00000000000001e0), [9e0, 10.00000000000001e0), [9.8e0, 10.00000000000001e0), [9.9e0, 10.00000000000001e0), [9.94e0, 9.95000000000001e0), [9.94e0, 9.96000000000001e0), [9.94e0, 9.98000000000001e0), [9.95e0, 9.95000000000001e0), [9.95e0, 9.96000000000001e0), [1e-67, 1e61), [1e-67, 1e189), [1e-3, 1e1), [1e-3, 1e5), [1e-3, 1e13), [1e-3, 1e29), [1e-3, 1e61), [1e-1, 1e1), [1e0, 1e1), <warning(printed values for DOUBLE tokens are approximate)>","==100000, [1e-323, 1e189), [1e-323, 1e701), [0, 1.00000000000001e5), [0, 2.00000000000001e5), [0, 4.00000000000001e5), [1e5, 1.00000000000001e5), [1e5, 2.00000000000001e5), [1e-67, 1e61), [1e-67, 1e189), [1e-3, 1e13), [1e-3, 1e29), [1e-3, 1e61), [1e5, 1e6), [1e5, 1e7), [1e5, 1e9), [1e5, 1e13), <warning(printed values for DOUBLE tokens are approximate)>","==0.001234, [1e-323, 1e189), [1e-323, 1e701), [0, 2.00000000000001e-3), [0, 4.00000000000001e-3), [1e-3, 2.00000000000001e-3), [1.0e-3, 1.40000000000001e-3), [1.2e-3, 1.30000000000001e-3), [1.2e-3, 1.40000000000001e-3), [1.20e-3, 1.24000000000001e-3), [1.22e-3, 1.24000000000001e-3), [1.23e-3, 1.24000000000001e-3), [1.230e-3, 1.23400000000001e-3), [1.232e-3, 1.23400000000001e-3), [1.233e-3, 1.23400000000001e-3), [1.234e-3, 1.23400000000001e-3), [1.234e-3, 1.23500000000001e-3), [1.234e-3, 1.23600000000001e-3), [1.234e-3, 1.23800000000001e-3), [1e-67, 1e61), [1e-67, 1e189), [1e-3, 1e-2), [1e-3, 1e-1), [1e-3, 1e1), [1e-3, 1e5), [1e-3, 1e13), [1e-3, 1e29), [1e-3, 1e61), <warning(printed values for DOUBLE tokens are approximate)>","==1e+300, [1e-323, 1e701), [1e189, 1e317), [1e189, 1e445), [1e189, 1e701), [1e253, 1e317), [1e285, 1e301), [1e285, 1e317), [1e293, 1e301), [0, 1.00000000000001e300), [0, 2.00000000000001e300), [0, 4.00000000000001e300), [1e300, 1.00000000000001e300), [1e300, 2.00000000000001e300), [1e297, 1e301), [1e299, 1e301), [1e300, 1e301), <warning(printed values for DOUBLE tokens are approximate)>","==1.79769e+308, [1e-323, 1e701), [1e189, 1e317), [1e189, 1e445), [1e189, 1e701), [1e253, 1e317), [1e285, 1e317), [1e301, 1e309), [1e301, 1e317), [0, 2.00000000000001e308), [0, 4.00000000000001e308), [1e308, 2.00000000000001e308), [1.4e308, 1.80000000000001e308), [1.6e308, 1.80000000000001e308), [1.7e308, 1.80000000000001e308), [1.78e308, 1.80000000000001e308), [1.79e308, 1.80000000000001e308), [1.794e308, 1.79800000000001e308), [1.796e308, 1.79800000000001e308), [1.797e308, 1.79800000000001e308), [1.7974e308, 1.79780000000001e308), [1.7976e308, 1.79770000000001e308), [1.7976e308, 1.79780000000001e308), [1.79768e308, 1.79770000000001e308), [1.79769e308, 1.79770000000001e308), [1.797690e308, 1.79769400000001e308), [1.797692e308, 1.79769400000001e308), [1.797693e308, 1.79769400000001e308), [1.7976930e308, 1.79769320000001e308), [1.7976930e308, 1.79769340000001e308), [1.7976931e308, 1.79769320000001e308), [1.79769310e308, 1.79769314000001e308), [1.79769312e308, 1.79769314000001e308), [1.79769313e308, 1.79769314000001e308), [1.797693134e308, 1.79769313500001e308), [1.797693134e308, 1.79769313600001e308), [1.797693134e308, 1.79769313800001e308), [1.7976931348e308, 1.79769313490001e308), [1.7976931348e308, 1.79769313500001e308), [1.79769313484e308, 1.79769313488001e308), [1.79769313486e308, 1.79769313487001e308), [1.79769313486e308, 1.79769313488001e308), [1.797693134860e308, 1.79769313486401e308), [1.797693134862e308, 1.79769313486301e308), [1.797693134862e308, 1.79769313486401e308), [1.7976931348620e308, 1.79769313486241e308), [1.7976931348622e308, 1.79769313486241e308), [1.7976931348623e308, 1.79769313486241e308), [1.79769313486230e308, 1.79769313486233e308), [1.79769313486230e308, 1.79769313486235e308), [1.79769313486231e308, 1.79769313486233e308), [1.79769313486232e308, 1.79769313486233e308), [1.79769313486232e308, 1.79769313486234e308), [1.79769313486232e308, 1.79769313486235e308), [1e305, 1e309), [1e307, 1e309), [1e308, 1e309), <warning(printed values for DOUBLE tokens are approximate)>"]
+
+case float_zero_and_tiny
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_NUMBER(0.0)) AS a, DEBUG_TOKENLIST(TOKENIZE_NUMBER(CAST('-0.0' AS FLOAT64))) AS b,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER(5e-324)) AS c, DEBUG_TOKENLIST(TOKENIZE_NUMBER(1e-323)) AS d,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER(2.5e-308)) AS e
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  columns: a STRING, b STRING, c STRING, d STRING, e STRING
+  ["==0, [1e-323, 1e-322), [1e-323, 1e-321), [1e-323, 1e-319), [1e-323, 1e-315), [1e-323, 1e-307), [1e-323, 1e-291), [1e-323, 1e-259), [1e-323, 1e-195), [1e-323, 1e-67), [1e-323, 1e189), [1e-323, 1e701), [0, 0.00000000000001e-323), [0, 1.00000000000001e-323), [0, 2.00000000000001e-323), [0, 4.00000000000001e-323), <warning(printed values for DOUBLE tokens are approximate)>","==-0, [1e-323, 1e-322), [1e-323, 1e-321), [1e-323, 1e-319), [1e-323, 1e-315), [1e-323, 1e-307), [1e-323, 1e-291), [1e-323, 1e-259), [1e-323, 1e-195), [1e-323, 1e-67), [1e-323, 1e189), [1e-323, 1e701), [0, 0.00000000000001e-323), [0, 1.00000000000001e-323), [0, 2.00000000000001e-323), [0, 4.00000000000001e-323), <warning(printed values for DOUBLE tokens are approximate)>","==4.94066e-324, [1e-323, 1e-322), [1e-323, 1e-321), [1e-323, 1e-319), [1e-323, 1e-315), [1e-323, 1e-307), [1e-323, 1e-291), [1e-323, 1e-259), [1e-323, 1e-195), [1e-323, 1e-67), [1e-323, 1e189), [1e-323, 1e701), [0, 0.00000000000001e-323), [0, 1.00000000000001e-323), [0, 2.00000000000001e-323), [0, 4.00000000000001e-323), <warning(printed values for DOUBLE tokens are approximate)>","==9.88131e-324, [1e-323, 1e-322), [1e-323, 1e-321), [1e-323, 1e-319), [1e-323, 1e-315), [1e-323, 1e-307), [1e-323, 1e-291), [1e-323, 1e-259), [1e-323, 1e-195), [1e-323, 1e-67), [1e-323, 1e189), [1e-323, 1e701), [0, 0.00000000000001e-323), [0, 1.00000000000001e-323), [0, 2.00000000000001e-323), [0, 4.00000000000001e-323), <warning(printed values for DOUBLE tokens are approximate)>","==2.5e-308, [1e-323, 1e-307), [1e-323, 1e-291), [1e-323, 1e-259), [1e-323, 1e-195), [1e-323, 1e-67), [1e-323, 1e189), [1e-323, 1e701), [1e-315, 1e-307), [1e-311, 1e-307), [1e-309, 1e-307), [1e-308, 1e-307), [0, 4.00000000000001e-308), [2e-308, 3.00000000000001e-308), [2e-308, 4.00000000000001e-308), [2.4e-308, 2.50000000000001e-308), [2.4e-308, 2.60000000000001e-308), [2.4e-308, 2.80000000000001e-308), [2.5e-308, 2.50000000000001e-308), [2.5e-308, 2.60000000000001e-308), <warning(printed values for DOUBLE tokens are approximate)>"]
+
+case float_negative
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_NUMBER(-1.5)) AS a, DEBUG_TOKENLIST(TOKENIZE_NUMBER(-0.001)) AS b,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER(-123456.789)) AS c, DEBUG_TOKENLIST(TOKENIZE_NUMBER(-1e300)) AS d
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  columns: a STRING, b STRING, c STRING, d STRING
+  ["==-1.5, [-1e189, -1e-323), [-1e701, -1e-323), [-2.00000000000001e0, -0), [-4.00000000000001e0, -0), [-2.00000000000001e0, -1e0), [-1.50000000000001e0, -1.4e0), [-1.60000000000001e0, -1.4e0), [-1.80000000000001e0, -1.4e0), [-1.50000000000001e0, -1.5e0), [-1.60000000000001e0, -1.5e0), [-1e61, -1e-67), [-1e189, -1e-67), [-1e1, -1e-3), [-1e5, -1e-3), [-1e13, -1e-3), [-1e29, -1e-3), [-1e61, -1e-3), [-1e1, -1e-1), [-1e1, -1e0), <warning(printed values for DOUBLE tokens are approximate)>","==-0.001, [-1e189, -1e-323), [-1e701, -1e-323), [-1.00000000000001e-3, -0), [-2.00000000000001e-3, -0), [-4.00000000000001e-3, -0), [-1.00000000000001e-3, -1e-3), [-2.00000000000001e-3, -1e-3), [-1e61, -1e-67), [-1e189, -1e-67), [-1e-2, -1e-3), [-1e-1, -1e-3), [-1e1, -1e-3), [-1e5, -1e-3), [-1e13, -1e-3), [-1e29, -1e-3), [-1e61, -1e-3), <warning(printed values for DOUBLE tokens are approximate)>","==-123457, [-1e189, -1e-323), [-1e701, -1e-323), [-2.00000000000001e5, -0), [-4.00000000000001e5, -0), [-2.00000000000001e5, -1e5), [-1.40000000000001e5, -1.0e5), [-1.30000000000001e5, -1.2e5), [-1.40000000000001e5, -1.2e5), [-1.24000000000001e5, -1.20e5), [-1.24000000000001e5, -1.22e5), [-1.24000000000001e5, -1.23e5), [-1.23500000000001e5, -1.234e5), [-1.23600000000001e5, -1.234e5), [-1.23800000000001e5, -1.234e5), [-1.23460000000001e5, -1.2344e5), [-1.23480000000001e5, -1.2344e5), [-1.23460000000001e5, -1.2345e5), [-1.23458000000001e5, -1.23454e5), [-1.23457000000001e5, -1.23456e5), [-1.23458000000001e5, -1.23456e5), [-1.23456800000001e5, -1.234564e5), [-1.23456800000001e5, -1.234566e5), [-1.23456800000001e5, -1.234567e5), [-1.23456790000001e5, -1.2345678e5), [-1.23456800000001e5, -1.2345678e5), [-1.23456789000001e5, -1.23456788e5), [-1.23456790000001e5, -1.23456788e5), [-1.23456789000001e5, -1.23456789e5), [-1.23456790000001e5, -1.23456789e5), [-1e61, -1e-67), [-1e189, -1e-67), [-1e13, -1e-3), [-1e29, -1e-3), [-1e61, -1e-3), [-1e6, -1e5), [-1e7, -1e5), [-1e9, -1e5), [-1e13, -1e5), <warning(printed values for DOUBLE tokens are approximate)>","==-1e+300, [-1e701, -1e-323), [-1e317, -1e189), [-1e445, -1e189), [-1e701, -1e189), [-1e317, -1e253), [-1e301, -1e285), [-1e317, -1e285), [-1e301, -1e293), [-1.00000000000001e300, -0), [-2.00000000000001e300, -0), [-4.00000000000001e300, -0), [-1.00000000000001e300, -1e300), [-2.00000000000001e300, -1e300), [-1e301, -1e297), [-1e301, -1e299), [-1e301, -1e300), <warning(printed values for DOUBLE tokens are approximate)>"]
+
+case float_specials
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_NUMBER(CAST('inf' AS FLOAT64))) AS a,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER(CAST('-inf' AS FLOAT64))) AS b,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER(CAST('nan' AS FLOAT64))) AS c,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER(CAST(NULL AS FLOAT64))) AS d
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  columns: a STRING, b STRING, c STRING, d STRING
+  ["==inf, [+inf, +inf], <warning(printed values for DOUBLE tokens are approximate)>","==-inf, [-inf, -inf], <warning(printed values for DOUBLE tokens are approximate)>","<warning(printed values for DOUBLE tokens are approximate)>",null]
+
+case float_precision
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_NUMBER(3.14159, precision => 3)) AS a,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER(9.95, precision => 1)) AS b,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER(-2.75, algorithm => 'floatingpoint', precision => 2)) AS c,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER(0.0, precision => 5)) AS d
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  columns: a STRING, b STRING, c STRING, d STRING
+  ["==3.14159, [1e-323, 1e189), [1e-323, 1e701), [0, 4.01e0), [2e0, 4.01e0), [3e0, 4.01e0), [3.0e0, 3.21e0), [3.0e0, 3.41e0), [3.1e0, 3.21e0), [3.10e0, 3.15e0), [3.12e0, 3.15e0), [3.13e0, 3.15e0), [3.14e0, 3.15e0), [3.14e0, 3.16e0), [3.14e0, 3.17e0), [3.14e0, 3.19e0), [1e-67, 1e61), [1e-67, 1e189), [1e-3, 1e1), [1e-3, 1e5), [1e-3, 1e13), [1e-3, 1e29), [1e-3, 1e61), [1e-1, 1e1), [1e0, 1e1), <warning(printed values for DOUBLE tokens are approximate)>","==9.95, [1e-323, 1e189), [1e-323, 1e701), [0, 2e1), [0, 3e1), [0, 5e1), [1e1, 2e1), [1e1, 3e1), [1e-67, 1e61), [1e-67, 1e189), [1e-3, 1e5), [1e-3, 1e13), [1e-3, 1e29), [1e-3, 1e61), [1e1, 1e2), [1e1, 1e3), [1e1, 1e5), <warning(printed values for DOUBLE tokens are approximate)>","==-2.75, [-1e189, -1e-323), [-1e701, -1e-323), [-4.1e0, -0), [-3.1e0, -2e0), [-4.1e0, -2e0), [-2.9e0, -2.4e0), [-2.9e0, -2.6e0), [-2.9e0, -2.7e0), [-2.9e0, -2.8e0), [-3.0e0, -2.8e0), [-3.1e0, -2.8e0), [-1e61, -1e-67), [-1e189, -1e-67), [-1e1, -1e-3), [-1e5, -1e-3), [-1e13, -1e-3), [-1e29, -1e-3), [-1e61, -1e-3), [-1e1, -1e-1), [-1e1, -1e0), <warning(printed values for DOUBLE tokens are approximate)>","==0, [1e-323, 1e-322), [1e-323, 1e-321), [1e-323, 1e-319), [1e-323, 1e-315), [1e-323, 1e-307), [1e-323, 1e-291), [1e-323, 1e-259), [1e-323, 1e-195), [1e-323, 1e-67), [1e-323, 1e189), [1e-323, 1e701), [0, 0.0001e-323), [0, 1.0001e-323), [0, 2.0001e-323), [0, 4.0001e-323), <warning(printed values for DOUBLE tokens are approximate)>"]
+
+case float_equality
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_NUMBER(-2.5, comparison_type => 'equality')) AS a,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER(0.0, comparison_type => 'equality')) AS b,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER(1234567.0, comparison_type => 'equality')) AS c,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER(1e-5, comparison_type => 'equality')) AS d,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER(CAST('inf' AS FLOAT64), comparison_type => 'equality')) AS e
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  columns: a STRING, b STRING, c STRING, d STRING, e STRING
+  ["==-2.5, <warning(printed values for DOUBLE tokens are approximate)>","==0, <warning(printed values for DOUBLE tokens are approximate)>","==1.23457e+06, <warning(printed values for DOUBLE tokens are approximate)>","==1e-05, <warning(printed values for DOUBLE tokens are approximate)>","==inf, <warning(printed values for DOUBLE tokens are approximate)>"]
+
+case float_equality_nan
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_NUMBER(CAST('nan' AS FLOAT64), comparison_type => 'equality')) AS a
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  columns: a STRING
+  ["<warning(printed values for DOUBLE tokens are approximate)>"]
+
+case prefixtree_bounds
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_NUMBER(42, algorithm => 'prefixtree', min => 10, max => 100)) AS a,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER(10, algorithm => 'prefixtree', min => 10, max => 100)) AS b,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER(100, algorithm => 'prefixtree', min => 10, max => 100)) AS c,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER(5, algorithm => 'prefixtree', min => 10, max => 100)) AS d,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER(500, algorithm => 'prefixtree', min => 10, max => 100)) AS e
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  columns: a STRING, b STRING, c STRING, d STRING, e STRING
+  ["==42, [12, 9223372036854775807], [14, 9223372036854775807], [18, 9223372036854775807], [26, 9223372036854775807], [42, 9223372036854775807], [42, 42], [42, 43], [42, 45], [42, 49], [42, 57], [42, 73]","==10, [10, 10]","==100, [12, 9223372036854775807], [14, 9223372036854775807], [18, 9223372036854775807], [26, 9223372036854775807], [42, 9223372036854775807], [74, 9223372036854775807], [74, 105], [74, 137], [90, 105], [98, 101], [98, 105], [100, 100], [100, 101]","==5, [10, 10]","==500, [12, 9223372036854775807], [14, 9223372036854775807], [18, 9223372036854775807], [26, 9223372036854775807], [42, 9223372036854775807], [74, 9223372036854775807], [74, 105], [74, 137], [90, 105], [98, 101], [98, 105], [100, 100], [100, 101]"]
+
+case prefixtree_options
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_NUMBER(70000, algorithm => 'prefixtree', min => 0, max => 100000)) AS a,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER(42, algorithm => 'prefixtree', min => 0, max => 1000, granularity => 10)) AS b,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER(300, algorithm => 'prefixtree', min => 0, max => 1000, tree_base => 4)) AS c,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER(777, algorithm => 'prefixtree', min => -1000, max => 1000, tree_base => 10)) AS d,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER(-7, algorithm => 'prefixtree', min => -100, max => 100, granularity => 5)) AS e
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  columns: a STRING, b STRING, c STRING, d STRING, e STRING
+  ["==70000, [2, 9223372036854775807], [65536, 73727], [65536, 81919], [65536, 98303], [65536, 131071], [69632, 70143], [69632, 70655], [69632, 71679], [69632, 73727], [69888, 70015], [69888, 70143], [69952, 70015], [69984, 70015], [70000, 70000], [70000, 70001], [70000, 70003], [70000, 70007], [70000, 70015], [4, 9223372036854775807], [8, 9223372036854775807], [16, 9223372036854775807], [32, 9223372036854775807], [64, 9223372036854775807], [128, 9223372036854775807], [256, 9223372036854775807], [512, 9223372036854775807], [1024, 9223372036854775807], [2048, 9223372036854775807], [4096, 9223372036854775807], [8192, 9223372036854775807], [16384, 9223372036854775807], [32768, 9223372036854775807], [65536, 9223372036854775807]","==42, [15, 9223372036854775807], [35, 9223372036854775807], [35, 44], [35, 54], [35, 74]","==300, [4, 9223372036854775807], [256, 319], [256, 511], [288, 303], [300, 300], [300, 303], [16, 9223372036854775807], [64, 9223372036854775807], [256, 9223372036854775807]","==777, [-990, 9223372036854775807], [-900, 9223372036854775807], [0, 9223372036854775807], [0, 999], [700, 799], [770, 779], [777, 777]","==-7, [-92, 9223372036854775807], [-82, 9223372036854775807], [-62, 9223372036854775807], [-22, 9223372036854775807], [-22, -3], [-22, 17], [-22, 57], [-12, -3], [-7, -3]"]
+
+case prefixtree_extremes
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_NUMBER(-1, algorithm => 'prefixtree', tree_base => 10)) AS a,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER(-9223372036854775808, algorithm => 'prefixtree', tree_base => 10)) AS b,
+    DEBUG_TOKENLIST(TOKENIZE_NUMBER(9223372036854775807, algorithm => 'prefixtree', tree_base => 10)) AS c
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  columns: a STRING, b STRING, c STRING
+  ["==-1, [-9223372036854775798, 9223372036854775807], [-9223372036854775708, 9223372036854775807], [-9223372036854774808, 9223372036854775807], [-9223372036854765808, 9223372036854775807], [-9223372036854675808, 9223372036854775807], [-9223372036853775808, 9223372036854775807], [-9223372036844775808, 9223372036854775807], [-9223372036754775808, 9223372036854775807], [-9223372035854775808, 9223372036854775807], [-9223372026854775808, 9223372036854775807], [-9223371936854775808, 9223372036854775807], [-9223371036854775808, 9223372036854775807], [-9223362036854775808, 9223372036854775807], [-9223272036854775808, 9223372036854775807], [-9222372036854775808, 9223372036854775807], [-9213372036854775808, 9223372036854775807], [-9123372036854775808, 9223372036854775807], [-8223372036854775808, 9223372036854775807], [-223372036854775808, 776627963145224191], [-23372036854775808, 76627963145224191], [-3372036854775808, 6627963145224191], [-372036854775808, 627963145224191], [-72036854775808, 27963145224191], [-2036854775808, 7963145224191], [-36854775808, 63145224191], [-36854775808, 963145224191], [-6854775808, 3145224191], [-854775808, 145224191], [-54775808, 45224191], [-4775808, 5224191], [-775808, 224191], [-75808, 24191], [-5808, 4191], [-808, 191], [-8, 1], [-8, 91], [-1, -1]","==-9223372036854775808, [-9223372036854775808, -9223372036854775808]","==9223372036854775807, [-9223372036854775798, 9223372036854775807], [-9223372036854775708, 9223372036854775807], [-9223372036854774808, 9223372036854775807], [-9223372036854765808, 9223372036854775807], [-9223372036854675808, 9223372036854775807], [-9223372036853775808, 9223372036854775807], [-9223372036844775808, 9223372036854775807], [-9223372036754775808, 9223372036854775807], [-9223372035854775808, 9223372036854775807], [-9223372026854775808, 9223372036854775807], [-9223371936854775808, 9223372036854775807], [-9223371036854775808, 9223372036854775807], [-9223362036854775808, 9223372036854775807], [-9223272036854775808, 9223372036854775807], [-9222372036854775808, 9223372036854775807], [-9213372036854775808, 9223372036854775807], [-9123372036854775808, 9223372036854775807], [-8223372036854775808, 9223372036854775807], [776627963145224192, 9223372036854775807], [776627963145224192, 9223372036854775807], [8776627963145224192, 9223372036854775807], [9176627963145224192, 9223372036854775807], [9216627963145224192, 9223372036854775807], [9222627963145224192, 9223372036854775807], [9223327963145224192, 9223372036854775807], [9223367963145224192, 9223372036854775807], [9223371963145224192, 9223372036854775807], [9223371963145224192, 9223372036854775807], [9223372033145224192, 9223372036854775807], [9223372036145224192, 9223372036854775807], [9223372036845224192, 9223372036854775807], [9223372036845224192, 9223372036854775807], [9223372036854224192, 9223372036854775807], [9223372036854724192, 9223372036854775807], [9223372036854774192, 9223372036854775807], [9223372036854775192, 9223372036854775807], [9223372036854775792, 9223372036854775807], [9223372036854775802, 9223372036854775807], [9223372036854775807, 9223372036854775807]"]
+
+case json_u64
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_JSON(JSON '[9223372036854775808, 18446744073709551615, {"a": 10000000000000000000}]')) AS a
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  columns: a STRING
+  ["\\x10, \\x10?\\x00\\x00\\x00\\x00\\x00\\x00\\x00?, \\x10?????????, \\x10\\x0c, \\x10\\x0c\\x01\\x61, \\x10\\x0c\\x01\\x61?\\x00\\x00??\\x04#Ǌ"]
+
+case substring_relative_types
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_SUBSTRING('alpha beta', relative_search_types => ['phrase'])) AS a,
+    DEBUG_TOKENLIST(TOKENIZE_SUBSTRING('alpha beta', relative_search_types => ['word_suffix'])) AS b,
+    DEBUG_TOKENLIST(TOKENIZE_SUBSTRING('alpha beta', relative_search_types => ['value_prefix'])) AS c,
+    DEBUG_TOKENLIST(TOKENIZE_SUBSTRING('alpha beta', relative_search_types => ['word_prefix', 'word_suffix'])) AS d,
+    DEBUG_TOKENLIST(TOKENIZE_SUBSTRING('alpha beta', relative_search_types => ['value_prefix', 'value_suffix', 'word_prefix'])) AS e
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  columns: a STRING, b STRING, c STRING, d STRING, e STRING
+  ["[^, ^b, ^be, a, a^, a^b, al, alp, b, be, bet, e, et, eta, h, ha, ha^, l, lp, lph, p, ph, pha, t, ta], alph, lpha, pha^, ha^b, a^be, ^bet, beta","[a, a^, al, alp, b, be, bet, e, et, eta, h, ha, ha^, l, lp, lph, p, ph, pha, t, ta, ta^], alph, lpha, pha^, <gap(1)>, beta, eta^","[^^a, ^^alp, a, al, alp, b, be, bet, e, et, eta, h, ha, l, lp, lph, p, ph, pha, t, ta], ^^al, ^alp, alph, lpha, <gap(1)>, beta","[^a, ^al, ^b, ^be, a, a^, al, alp, b, be, bet, e, et, eta, h, ha, ha^, l, lp, lph, p, ph, pha, t, ta, ta^], ^alp, alph, lpha, pha^, <gap(1)>, ^bet, beta, eta^","[^^a, ^^alp, ^a, ^al, ^b, ^be, a, a^^, al, alp, b, be, bet, e, et, eta, eta^^, h, ha, l, lp, lph, p, ph, pha, t, ta], ^^al, ^alp, alph, lpha, <gap(1)>, ^bet, beta, eta^, ta^^"]
+
+case substring_relative_phrase_mixes
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_SUBSTRING('one two three', relative_search_types => ['phrase', 'value_prefix'])) AS a,
+    DEBUG_TOKENLIST(TOKENIZE_SUBSTRING('one two three', relative_search_types => ['phrase', 'word_suffix'])) AS b,
+    DEBUG_TOKENLIST(TOKENIZE_SUBSTRING('one two three', support_relative_search => true)) AS c
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  columns: a STRING, b STRING, c STRING
+  ["[^, ^^o, ^^one, ^t, ^th, ^tw, e, e^, e^t, ee, h, hr, hre, n, ne, ne^, o, o^, o^t, on, one, r, re, ree, t, th, thr, tw, two, w, wo, wo^], ^^on, ^one, one^, ne^t, e^tw, ^two, two^, wo^t, o^th, ^thr, thre, hree","[^, ^t, ^th, ^tw, e, e^, e^t, ee, ee^, h, hr, hre, n, ne, ne^, o, o^, o^t, on, one, r, re, ree, t, th, thr, tw, two, w, wo, wo^], one^, ne^t, e^tw, ^two, two^, wo^t, o^th, ^thr, thre, hree, ree^","[^, ^^o, ^^one, ^o, ^on, ^t, ^th, ^tw, e, e^, e^^, e^t, ee, ee^, h, hr, hre, n, ne, ne^, o, o^, o^t, on, one, r, re, ree, ree^^, t, th, thr, tw, two, w, wo, wo^], ^^on, ^one, one^, ne^t, e^tw, ^two, two^, wo^t, o^th, ^thr, thre, hree, ree^, ee^^"]
+
+case substring_relative_short_words
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_SUBSTRING('a bc def', relative_search_types => ['all'])) AS a,
+    DEBUG_TOKENLIST(TOKENIZE_SUBSTRING('a bc def', relative_search_types => ['word_prefix', 'value_suffix'])) AS b,
+    DEBUG_TOKENLIST(TOKENIZE_SUBSTRING('x', relative_search_types => ['all'])) AS c
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  columns: a STRING, b STRING, c STRING
+  ["[^, ^^a, ^^a^b, ^a, ^a^, ^b, ^bc, ^d, ^de, a, a^, a^b, b, bc, bc^, c, c^, c^d, d, de, def, def^^, e, ef, ef^, f, f^, f^^], ^^a^, ^a^b, a^bc, ^bc^, bc^d, c^de, ^def, def^, ef^^","[^a, ^b, ^bc, ^d, ^de, ^def, b, c, d, de, def^^, e, ef, ef^^, f, f^^], a, <gap(1)>, bc, <gap(1)>, def","[^^x, ^x, x^, x^^], x"]
+
+case substring_relative_sizes
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_SUBSTRING('alpha beta', ngram_size_min => 2, ngram_size_max => 3, relative_search_types => ['all'])) AS a,
+    DEBUG_TOKENLIST(TOKENIZE_SUBSTRING('alphabet', ngram_size_max => 6, relative_search_types => ['word_prefix', 'word_suffix'])) AS b,
+    DEBUG_TOKENLIST(TOKENIZE_SUBSTRING('ab cd', ngram_size_min => 1, ngram_size_max => 2, relative_search_types => ['phrase'])) AS c
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  columns: a STRING, b STRING, c STRING
+  ["[^^al, ^b, a^, al, be, et, ha, lp, ph, ta, ta^^], ^^a, ^al, alp, lph, pha, ha^, a^b, ^be, bet, eta, ta^, a^^","[^a, ^al, ^alp, ^alph, a, ab, abe, abet, abet^, al, alp, alph, alpha, b, be, bet, bet^, e, et, et^, h, ha, hab, habe, habet, l, lp, lph, lpha, lphab, p, ph, pha, phab, phabe, t, t^], ^alpha, alphab, lphabe, phabet, habet^","[^, a, b, c, d], ab, b^, ^c, cd"]
+
+case substring_relative_arrays
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_SUBSTRING(['ab cd', 'efgh'], relative_search_types => ['all'])) AS a,
+    DEBUG_TOKENLIST(TOKENIZE_SUBSTRING(['Ærø x', NULL, ''], relative_search_types => ['value_prefix', 'value_suffix'])) AS b,
+    DEBUG_TOKENLIST(TOKENIZE_SUBSTRING('', relative_search_types => ['all'])) AS c,
+    DEBUG_TOKENLIST(TOKENIZE_SUBSTRING(CAST(NULL AS STRING), relative_search_types => ['all'])) AS d
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  columns: a STRING, b STRING, c STRING, d STRING
+  ["[^, ^^a, ^^ab^, ^^e, ^^efg, ^a, ^ab, ^c, ^cd, ^cd^^, ^e, ^ef, a, ab, ab^, b, b^, b^c, c, cd, cd^, d, d^, d^^, e, ef, efg, f, fg, fgh, fgh^^, g, gh, gh^, h, h^, h^^], ^^ab, ^ab^, ab^c, b^cd, ^cd^, cd^^, <gap(25)>, ^^ef, ^efg, efgh, fgh^, gh^^","[^^æ, ^^ær, ^^ærø, r, rø, x^^, æ, ær, ø], ærø, <gap(1)>, x","",null]

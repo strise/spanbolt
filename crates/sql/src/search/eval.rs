@@ -1088,6 +1088,11 @@ fn ngrams_text(grams: &[&[u8]], min: usize) -> String {
 /// Cloud Spanner's SCORE_NGRAMS: the Jaccard index of character trigram sets of the whole query
 /// and the whole value. Over TOKENIZE_NGRAMS both are padded as `^^` + text + `$` and keep their
 /// case; over TOKENIZE_SUBSTRING both are lower-cased and padded as `"  "` + text + `" "`.
+///
+/// Over an array (a list whose elements end in a gap), `array_aggregator` (argument 4) picks how:
+/// 'flatten' (the default) scores the elements as one value, over TOKENIZE_NGRAMS each element
+/// after a space, over TOKENIZE_SUBSTRING the words of them all; 'max_element' scores each element
+/// alone and takes the best.
 fn score_ngrams_prod(args: &[Value]) -> Result<Value> {
     let (Some(toks), Value::String(q)) = (tokenlist(&args[0])?, &args[1]) else {
         if let Some(toks) = tokenlist(&args[0])?
@@ -1109,28 +1114,63 @@ fn score_ngrams_prod(args: &[Value]) -> Result<Value> {
     if p.len() != 4 && p.len() != 5 {
         return Err(ret_check(55, "score_ngrams_evaluator.cc)"));
     }
+    // An empty array leaves no tokens, like an empty string: only a scalar's tokens show it.
+    let array = values.is_empty() || values.contains(&GAP);
+    let max_element = match args.get(4) {
+        Some(Value::String(a)) => {
+            if !array {
+                return Err(Error::invalid_argument(
+                    "SCORE_NGRAMS: array_aggregator can only be used with a TOKENLIST generated from array columns.",
+                ));
+            }
+            if a.eq_ignore_ascii_case("max_element") {
+                true
+            } else if a.eq_ignore_ascii_case("flatten") {
+                false
+            } else {
+                return Err(Error::invalid_argument(format!(
+                    "SCORE_NGRAMS: unsupported array_aggregator value '{a}'. Supported array_aggregator values are: 'flatten', 'max_element'"
+                )));
+            }
+        }
+        _ => false,
+    };
     if p[3] != b"0" {
         return Ok(Value::Float64(0.0));
     }
     let min = sig_int(&p, 2).unwrap_or(1).max(1) as usize;
-    let mut doc = HashSet::new();
-    let mut query = HashSet::new();
-    for value in values.split(|t| *t == GAP) {
-        if substring {
-            for t in value {
-                // Prod scores the words of the value joined by single spaces.
-                let words = tokens::substring_words(tokens::unescape(t), false);
-                trigrams(
-                    "  ",
-                    &String::from_utf8_lossy(&words.join(&b' ')),
-                    " ",
-                    &mut doc,
-                );
-            }
-        } else if !value.is_empty() {
-            trigrams("^^", &ngrams_text(value, min), "$", &mut doc);
-        }
+    let mut elements: Vec<&[&[u8]]> = values.split(|t| *t == GAP).collect();
+    if array {
+        elements.pop(); // after the last element's gap
     }
+    // Each element's text: its words over TOKENIZE_SUBSTRING, its characters over TOKENIZE_NGRAMS.
+    let texts: Vec<String> = elements
+        .iter()
+        .map(|value| {
+            if substring {
+                let words: Vec<&[u8]> = value
+                    .iter()
+                    .flat_map(|t| tokens::substring_words(tokens::unescape(t), false))
+                    .collect();
+                String::from_utf8_lossy(&words.join(&b' ')).into_owned()
+            } else if let Some(t) = value
+                .iter()
+                .find_map(|t| t.strip_prefix(&[tokens::VALUE][..]))
+            {
+                String::from_utf8_lossy(t).into_owned()
+            } else {
+                ngrams_text(value, min)
+            }
+        })
+        .collect();
+    let pad = |text: &str, out: &mut HashSet<[char; 3]>| {
+        if substring {
+            trigrams("  ", text, " ", out);
+        } else if !text.is_empty() {
+            trigrams("^^", text, "$", out);
+        }
+    };
+    let mut query = HashSet::new();
     if substring {
         let lq = tokens::fold(q, false);
         let words = tokens::substring_words(lq.as_bytes(), false);
@@ -1143,9 +1183,42 @@ fn score_ngrams_prod(args: &[Value]) -> Result<Value> {
     } else {
         trigrams("^^", q, "$", &mut query);
     }
-    let m = query.intersection(&doc).count() as f64;
-    let union = query.len() as f64 + doc.len() as f64 - m;
-    Ok(Value::Float64(if union == 0.0 { 0.0 } else { m / union }))
+    let jaccard = |doc: &HashSet<[char; 3]>| {
+        let m = query.intersection(doc).count() as f64;
+        let union = query.len() as f64 + doc.len() as f64 - m;
+        if union == 0.0 { 0.0 } else { m / union }
+    };
+    let mut doc = HashSet::new();
+    let score = if max_element {
+        texts
+            .iter()
+            .map(|t| {
+                let mut doc = HashSet::new();
+                pad(t, &mut doc);
+                jaccard(&doc)
+            })
+            .fold(0.0, f64::max)
+    } else if !array {
+        for t in &texts {
+            pad(t, &mut doc);
+        }
+        jaccard(&doc)
+    } else if substring {
+        let words: Vec<&str> = texts
+            .iter()
+            .filter(|t| !t.is_empty())
+            .map(String::as_str)
+            .collect();
+        if !texts.is_empty() {
+            pad(&words.join(" "), &mut doc);
+        }
+        jaccard(&doc)
+    } else {
+        let text: String = texts.iter().map(|t| format!(" {t}")).collect();
+        pad(&text, &mut doc);
+        jaccard(&doc)
+    };
+    Ok(Value::Float64(score))
 }
 
 fn alnum(b: Option<&u8>) -> bool {

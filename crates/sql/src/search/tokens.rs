@@ -887,7 +887,13 @@ pub fn tokenize_ngrams(args: &[Value], emulator: bool) -> Result<Value> {
     let min = as_int(int_arg(args, 2, 1));
     validate_ngram_size(min, max)?;
     let remove_diacritics = matches!(arg(args, 3), Some(Value::Bool(true)));
-    let text = &args[0];
+    let mut text = &args[0];
+    // Cloud Spanner leaves NULL elements out of an array (SCORE_NGRAMS doesn't see them).
+    let without_nulls;
+    if !emulator && let Value::Array(a) = text {
+        without_nulls = Value::Array(a.iter().filter(|e| !e.is_null()).cloned().collect());
+        text = &without_nulls;
+    }
     let toks = std::cell::RefCell::new(vec![
         format!("{NGRAMS}-{max}-{min}-{}", bool_digit(text.is_null())).into_bytes(),
     ]);
@@ -896,15 +902,20 @@ pub fn tokenize_ngrams(args: &[Value], emulator: bool) -> Result<Value> {
         |s| {
             if emulator {
                 ngrams_of(lower(s).as_bytes(), min, max, &mut toks.borrow_mut());
-            } else if remove_diacritics {
-                char_ngrams_of(
-                    &super::fold::remove_diacritics(s),
-                    min,
-                    max,
-                    &mut toks.borrow_mut(),
-                );
+                return Ok(());
+            }
+            let s = if remove_diacritics {
+                super::fold::remove_diacritics(s)
             } else {
-                char_ngrams_of(s, min, max, &mut toks.borrow_mut());
+                std::borrow::Cow::Borrowed(s)
+            };
+            char_ngrams_of(&s, min, max, &mut toks.borrow_mut());
+            // A value shorter than the n-grams keeps its text for SCORE_NGRAMS.
+            let chars = s.chars().count() as i64;
+            if chars > 0 && chars < min {
+                let mut t = vec![VALUE];
+                t.extend_from_slice(s.as_bytes());
+                toks.borrow_mut().push(t);
             }
             Ok(())
         },
@@ -996,7 +1007,8 @@ pub const JSON: &str = "json";
 
 /// Prefix of the token after the signature that keeps the value behind a TOKEN, TOKENIZE_BOOL,
 /// TOKENIZE_NUMBER or TOKENIZE_JSON list, for DEBUG_TOKENLIST (`super::debug`). Absent for NULL.
-/// Nothing else reads it: search functions reject these lists.
+/// Nothing else reads it: search functions reject these lists. In Cloud Spanner's TOKENIZE_NGRAMS
+/// it keeps a value too short for any n-gram, which only SCORE_NGRAMS reads.
 pub const VALUE: u8 = 0x03;
 
 /// `value` starts with VALUE.
@@ -1081,11 +1093,99 @@ fn fmt_double(v: f64) -> String {
 }
 
 /// Cloud Spanner's checks of TOKENIZE_NUMBER's options, before the emulator's: no `range`
-/// comparison type, and in `equality` mode none of the options that would not change the list.
-pub fn prod_number_options(args: &[Value]) -> Result<()> {
-    let Some(ct) = str_arg(args, 1) else {
+/// comparison type, in `equality` mode none of the options that would not change the list, and
+/// `precision` only for the floatingpoint algorithm. A DOUBLE (`float`) under logtree or
+/// prefixtree needs min, max and granularity, and bounds errors print them like `%g`.
+pub fn prod_number_options(args: &[Value], float: bool) -> Result<()> {
+    if let Some(ct) = str_arg(args, 1) {
+        comparison_options(args, ct)?;
+        if ct.eq_ignore_ascii_case("equality") {
+            return Ok(());
+        }
+    }
+    let algorithm = str_arg(args, 2).unwrap_or("auto");
+    let is = |a: &str| algorithm.eq_ignore_ascii_case(a);
+    let tree = if is("prefixtree") {
+        "PREFIXTREE"
+    } else if is("logtree") || (is("auto") && !float) {
+        "LOGTREE"
+    } else {
         return Ok(());
     };
+    if float {
+        double_tree_options(args)?;
+    }
+    if arg(args, 7).is_some() {
+        return Err(Error::invalid_argument(format!(
+            "precision is not allowed for algorithm {tree}"
+        )));
+    }
+    if float
+        && let (Some(Value::Float64(min)), Some(Value::Float64(max)), Some(Value::Float64(g))) =
+            (arg(args, 3), arg(args, 4), arg(args, 5))
+    {
+        let (min, max, g) = (*min, *max, *g);
+        validate_bounds(
+            min.is_finite(),
+            max.is_finite(),
+            min >= max,
+            g <= 0.0 || !g.is_finite(),
+            min + g > max,
+            (fmt_g(min), fmt_g(max), fmt_g(g)),
+        )
+        .map_err(|e| {
+            Error::invalid_argument(
+                e.message
+                    .trim_start_matches("TOKENIZE_NUMBER: ")
+                    .to_string(),
+            )
+        })?;
+    }
+    Ok(())
+}
+
+/// A DOUBLE indexed with logtree or prefixtree needs min and max, then a granularity.
+pub fn double_tree_options(args: &[Value]) -> Result<()> {
+    let msg = if arg(args, 3).is_none() || arg(args, 4).is_none() {
+        "when indexing DOUBLE with logtree or prefixtree algorithm, you must set the 'min' and 'max' arguments to a non-null value."
+    } else if arg(args, 5).is_none() {
+        "when indexing DOUBLE with logtree or prefixtree algorithm, you must set the 'granularity' argument to a non-null value."
+    } else {
+        return Ok(());
+    };
+    Err(Error::invalid_argument(msg))
+}
+
+/// C's `%g`: 6 significant digits, trailing zeros dropped, `e+XX` outside `[1e-4, 1e6)`.
+pub fn fmt_g(f: f64) -> String {
+    if f.is_nan() {
+        return "nan".into();
+    }
+    if f.is_infinite() {
+        return if f > 0.0 { "inf" } else { "-inf" }.into();
+    }
+    if f == 0.0 {
+        return if f.is_sign_negative() { "-0" } else { "0" }.into();
+    }
+    let e = format!("{f:.5e}");
+    let (m, x) = e.split_once('e').unwrap_or((&e, "0"));
+    let x: i32 = x.parse().unwrap_or(0);
+    let trim = |s: String| -> String {
+        if s.contains('.') {
+            s.trim_end_matches('0').trim_end_matches('.').to_string()
+        } else {
+            s
+        }
+    };
+    if (-4..6).contains(&x) {
+        trim(format!("{f:.*}", (5 - x) as usize))
+    } else {
+        let sign = if x < 0 { '-' } else { '+' };
+        format!("{}e{sign}{:02}", trim(m.to_string()), x.abs())
+    }
+}
+
+fn comparison_options(args: &[Value], ct: &str) -> Result<()> {
     if !["all", "equality"]
         .iter()
         .any(|c| c.eq_ignore_ascii_case(ct))
@@ -1166,17 +1266,49 @@ pub fn tokenize_number(args: &[Value], float_bounds: bool, float_value: bool) ->
 }
 
 /// What DEBUG_TOKENLIST needs to print a TOKENIZE_NUMBER list, after VALUE: `E` and the values
-/// (equality), `L` and base, min, max, granularity and the value (logtree over INT64), each
-/// little-endian i64, or `U` for lists it can't print yet (DOUBLE values, prefixtree, arrays
-/// without equality). None for NULL.
+/// (equality over INT64), `L` (logtree) or `P` (prefixtree) and base, min, max, granularity and
+/// the value (INT64), each little-endian i64; `Q` and the value (equality over a DOUBLE), `F`, the
+/// value and the precision (floatingpoint over a DOUBLE); `l` (logtree) or `p` (prefixtree), the
+/// base as an i64, then min, max, granularity and the value as little-endian f64 (DOUBLE); `Q` and
+/// the values (equality over DOUBLEs); or `U` for anything else. None for NULL.
 fn number_value(args: &[Value], float: bool) -> Option<Vec<u8>> {
     let v = arg(args, 0)?;
     let equality = str_arg(args, 1).is_some_and(|c| c.eq_ignore_ascii_case("equality"));
-    let logtree = str_arg(args, 2)
-        .is_none_or(|a| a.eq_ignore_ascii_case("auto") || a.eq_ignore_ascii_case("logtree"));
+    let algorithm = str_arg(args, 2).unwrap_or("auto");
+    let is = |a: &str| algorithm.eq_ignore_ascii_case(a);
     let mut out = Vec::with_capacity(42);
     out.push(VALUE);
     match (float, equality, v) {
+        (true, true, Value::Float64(f)) => {
+            out.push(b'Q');
+            out.extend_from_slice(&f.to_le_bytes());
+        }
+        (true, true, Value::Array(a)) => {
+            out.push(b'Q');
+            for e in a.iter() {
+                if let Value::Float64(f) = e {
+                    out.extend_from_slice(&f.to_le_bytes());
+                }
+            }
+        }
+        (true, false, Value::Float64(f)) if is("logtree") || is("prefixtree") => {
+            let get = |i: usize| match arg(args, i) {
+                Some(Value::Float64(v)) => *v,
+                _ => 0.0,
+            };
+            out.push(if is("prefixtree") { b'p' } else { b'l' });
+            out.extend_from_slice(&int_arg(args, 6, 2).to_le_bytes());
+            for n in [get(3), get(4), get(5), *f] {
+                out.extend_from_slice(&n.to_le_bytes());
+            }
+        }
+        (true, false, Value::Float64(f))
+            if (is("auto") || is("floatingpoint")) && (3..=6).all(|i| arg(args, i).is_none()) =>
+        {
+            out.push(b'F');
+            out.extend_from_slice(&f.to_le_bytes());
+            out.extend_from_slice(&int_arg(args, 7, 15).to_le_bytes());
+        }
         (false, true, Value::Int64(i)) => {
             out.push(b'E');
             out.extend_from_slice(&i.to_le_bytes());
@@ -1189,8 +1321,8 @@ fn number_value(args: &[Value], float: bool) -> Option<Vec<u8>> {
                 }
             }
         }
-        (false, false, Value::Int64(i)) if logtree => {
-            out.push(b'L');
+        (false, false, Value::Int64(i)) if is("auto") || is("logtree") || is("prefixtree") => {
+            out.push(if is("prefixtree") { b'P' } else { b'L' });
             for n in [
                 int_arg(args, 6, 2),
                 int_arg(args, 3, i64::MIN),
@@ -1585,7 +1717,7 @@ mod tests {
         let n = |extra: Vec<Value>| {
             let mut a = vec![Value::Int64(42)];
             a.extend(extra);
-            prod_number_options(&a)
+            prod_number_options(&a, false)
         };
         let s = |v: &str| Value::String(v.into());
         assert!(n(vec![]).is_ok());
@@ -1600,6 +1732,40 @@ mod tests {
         assert!(
             e.message
                 .contains("not allowed in equality comparison mode")
+        );
+        let mut p = vec![Value::Null; 6];
+        p.push(Value::Int64(3));
+        assert_eq!(
+            n(p).unwrap_err().message,
+            "precision is not allowed for algorithm LOGTREE"
+        );
+        let d = |extra: &[(usize, Value)]| {
+            let mut a = vec![Value::Null; 8];
+            a[0] = Value::Float64(4.5);
+            a[2] = s("logtree");
+            for (i, v) in extra {
+                a[*i] = v.clone();
+            }
+            prod_number_options(&a, true).map_err(|e| e.message)
+        };
+        assert!(
+            d(&[(5, Value::Float64(1.0))])
+                .unwrap_err()
+                .contains("'min' and 'max'")
+        );
+        assert!(
+            d(&[(3, Value::Float64(0.0)), (4, Value::Float64(10.0))])
+                .unwrap_err()
+                .contains("'granularity'")
+        );
+        assert_eq!(
+            d(&[
+                (3, Value::Float64(10.0)),
+                (4, Value::Float64(0.0)),
+                (5, Value::Float64(1.0))
+            ])
+            .unwrap_err(),
+            "min must be less than max, got: 10 and 0"
         );
     }
 

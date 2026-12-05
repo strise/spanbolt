@@ -8,7 +8,8 @@
 //! - `plan:` the plan is well formed (node `i` has index `i`, child links point at nodes, every
 //!   node is reachable from the root at 0); the root's kind, or its name for the emulator's single
 //!   node, and for DML `Apply Mutations` with its operation and table; the scanned tables and
-//!   indexes with their scan type; and the root's row count when profiled.
+//!   indexes with their scan type (not Cloud Spanner's `BatchScan`s of the batches a join
+//!   applies to its other side, an operator of its own); and the root's row count when profiled.
 //! - `stats:` the query stats keys, each with the class of its value (`msecs`, `int`, ...), and
 //!   `rows_returned` exactly. Timings and byte counts can't match; their presence and format can.
 //!   Keys Spanner reports only for some statements are left out ([`SITUATIONAL`]).
@@ -57,7 +58,7 @@ pub fn plan_summary(stats: Option<&pb::ResultSetStats>) -> String {
     }];
     let scans: BTreeSet<String> = nodes
         .iter()
-        .filter(|n| n.display_name == "Scan")
+        .filter(|n| n.display_name == "Scan" && meta(n, "scan_type") != "BatchScan")
         .map(|n| format!("{} {}", meta(n, "scan_target"), meta(n, "scan_type")))
         .collect();
     if !scans.is_empty() {

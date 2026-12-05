@@ -52,6 +52,12 @@ struct ServeArgs {
     /// and reads that start before them fail as too old.
     #[arg(long, env = "SPANBOLT_CHANGE_STREAM_MEMORY_MB", default_value_t = 256)]
     change_stream_memory_mb: usize,
+    /// Seconds a change stream partition lasts before it splits, merges or moves, as the
+    /// emulator's `--enable_change_stream_churning` does, so clients see child partitions
+    /// records; 0 turns churning off. Default: 20 (the emulator's interval) with
+    /// `--emulator-compat`, off otherwise.
+    #[arg(long, env = "SPANBOLT_CHANGE_STREAM_CHURN_SECONDS")]
+    change_stream_churn_seconds: Option<u64>,
     /// How often each database runs its row deletion policies (TTL), in seconds, counted on the
     /// server's clock from the database's creation (`SetClock` moves it). 0 never runs them on a
     /// schedule; `Control.RunRowDeletionPolicies` runs them on demand either way. Default 3600, or
@@ -153,6 +159,10 @@ async fn serve(args: ServeArgs, started: Instant) -> std::process::ExitCode {
     let mut emu = Emulator::new(spanbolt_server::sql::default_engine(args.emulator_compat));
     emu.emulator_compat = args.emulator_compat;
     emu.change_log_bytes = args.change_stream_memory_mb.saturating_mul(1 << 20);
+    let churn = args
+        .change_stream_churn_seconds
+        .unwrap_or(if args.emulator_compat { 20 } else { 0 });
+    emu.change_stream_churn = (churn > 0).then(|| std::time::Duration::from_secs(churn));
     emu.row_deletion_interval = match args.row_deletion_interval {
         Some(0) => None,
         Some(secs) => Some(std::time::Duration::from_secs(secs)),

@@ -1,0 +1,8 @@
+{"name":"sql/search_enhance_probe/enhance_df","status":"pass"}
+{"name":"sql/search_enhance_probe/enhance_inflections","status":"pass"}
+{"name":"sql/search_enhance_probe/enhance_plain_search","status":"pass"}
+{"name":"sql/search_enhance_probe/enhance_same_query_twice","status":"pass"}
+{"name":"sql/search_enhance_probe/enhance_synonyms","status":"pass"}
+{"name":"sql/search_enhance_probe/enhance_term_in_context","status":"pass"}
+{"name":"sql/search_enhance_probe/enhance_tf","status":"pass"}
+{"name":"sql/search_enhance_probe/enhance_words","status":"pass"}

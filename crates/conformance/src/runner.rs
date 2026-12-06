@@ -497,6 +497,7 @@ impl Target {
         const RETRY_DELAYS: &[Duration] = &[Duration::from_secs(1), Duration::from_secs(3)];
         let mut attempt = 0;
         let mut reauthenticated = false;
+        let mut rerun_cancelled = false;
         loop {
             let token = self.auth.token();
             let run = self.run_case_once(case).await;
@@ -504,6 +505,12 @@ impl Target {
             // alike: get a new one and run the whole case again, once.
             if !reauthenticated && unauthenticated(&run) && self.reauthenticate(token).await {
                 reauthenticated = true;
+                continue;
+            }
+            // A step the client's connection dropped is no answer from Spanner: run it again, once.
+            if self.is_spanner() && !rerun_cancelled && cancelled_by_transport(&run) {
+                rerun_cancelled = true;
+                tokio::time::sleep(RETRY_DELAYS[0]).await;
                 continue;
             }
             let retryable = self.is_spanner()
@@ -626,6 +633,15 @@ fn unauthenticated(run: &CaseRun) -> bool {
             .iter()
             .any(|s| matches!(s, Ok(o) if o.error_code() == Some("UNAUTHENTICATED"))),
     }
+}
+
+/// Whether a step came back `CANCELLED: operation was canceled`, the client transport's error for
+/// a request whose connection went away (hyper), not a status the server sent.
+fn cancelled_by_transport(run: &CaseRun) -> bool {
+    run.steps.iter().any(|s| {
+        matches!(s, Ok(o) if o.error_code() == Some("CANCELLED")
+            && matches!(&o.message, Some(crate::observe::MessageRule::Exact(m)) if m == "operation was canceled"))
+    })
 }
 
 /// One more than the highest `<n>` the log has for `prefix` (1 for an empty log).
@@ -1626,7 +1642,11 @@ impl<'a> Ctx<'a> {
             };
             let (operations, next) = match resp {
                 Ok(r) => r,
-                Err(s) => return Ok(Err(s)),
+                // The database's name, like get_operation's, as `<db>`.
+                Err(s) => {
+                    let msg = s.message().replace(&self.db, "<db>");
+                    return Ok(Err(Status::new(s.code(), msg)));
+                }
             };
             found += operations
                 .iter()
@@ -2398,5 +2418,25 @@ mod tests {
             Err(SetupError::status("CreateDatabase", &denied)),
             vec![]
         )));
+    }
+
+    #[test]
+    fn cancelled_by_transport_only_for_the_clients_own_cancel() {
+        let run = |s: Status| CaseRun {
+            setup: Ok(()),
+            steps: vec![Ok(Observation::default()), Ok(Observation::from_status(&s))],
+        };
+        assert!(cancelled_by_transport(&run(Status::new(
+            Code::Cancelled,
+            "operation was canceled"
+        ))));
+        assert!(!cancelled_by_transport(&run(Status::new(
+            Code::Cancelled,
+            "Query was cancelled by the client"
+        ))));
+        assert!(!cancelled_by_transport(&run(Status::new(
+            Code::NotFound,
+            "operation was canceled"
+        ))));
     }
 }

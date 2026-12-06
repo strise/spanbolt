@@ -438,17 +438,34 @@ fn check_values(
             ),
         ));
     }
-    let (earliest, pruned) = {
+    let horizon = sub(now, stream.retention());
+    let (floor, pruned) = {
         let log = call.db.changes().read();
-        let mut earliest = sub(now, stream.retention())
-            .max(log.stream_created(&stream.name))
-            .max(log.since());
+        let mut floor = log.stream_created(&stream.name).max(log.since());
         let pruned = log.pruned_until();
         if let Some(p) = pruned {
-            earliest = earliest.max(Timestamp::from_nanos(p.as_nanos() + 1));
+            floor = floor.max(Timestamp::from_nanos(p.as_nanos() + 1));
         }
-        (earliest, pruned)
+        (floor, pruned)
     };
+    let earliest = horizon.max(floor);
+    // A start the stream covered but whose records are past its retention (an old partition
+    // token's start, a day later): production answers in the first message's words, with the
+    // retention horizon as the earliest read timestamp. A start before the stream existed gets
+    // the message below.
+    if !compat && start >= floor && start < horizon && pruned.is_none_or(|p| start > p) {
+        return Err(Error::new(
+            Code::OutOfRange,
+            format!(
+                "Specified start_timestamp is too far in the past. Please specify a \
+                 start_timestamp within the earliest read timestamp: {}, and the current maximum \
+                 start timestamp: {}. Received start_timestamp: {}.",
+                ts(horizon),
+                ts(latest),
+                ts(start)
+            ),
+        ));
+    }
     if start < earliest || pruned.is_some_and(|p| start <= p) {
         return Err(Error::new(
             Code::OutOfRange,

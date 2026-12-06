@@ -453,7 +453,7 @@ fn check_values(
     // token's start, a day later): production answers in the first message's words, with the
     // retention horizon as the earliest read timestamp. A start before the stream existed gets
     // the message below.
-    if !compat && start >= floor && start < horizon && !pruned.is_some_and(|p| start <= p) {
+    if !compat && start >= floor && start < horizon && pruned.is_none_or(|p| start > p) {
         return Err(Error::new(
             Code::OutOfRange,
             format!(

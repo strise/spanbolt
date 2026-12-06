@@ -1034,39 +1034,69 @@ fn records_and_tokens_survive_a_snapshot() {
 }
 
 /// A partition token read a day later, once its records are past the stream's retention (#334).
-/// Recorded on Cloud Spanner (2026-12-06): OUT_OF_RANGE in the message that names the current
-/// maximum start timestamp, with the retention horizon as the earliest read timestamp. The
-/// emulator 1.5.59 names the horizon in its own message (`ValidateTimeStamps`).
+///
+/// Recorded on Cloud Spanner: a stream with `retention_period='1d'`, its two initial partition
+/// tokens taken with start 2026-12-05T03:31:02.366385Z and read with that start at
+/// 2026-12-06T03:47:16Z. Both answered:
+///
+/// ```text
+/// OutOfRange('Specified start_timestamp is too far in the past. Please specify a start_timestamp
+/// within the earliest read timestamp: 2026-12-04T19:47:16.899826-08:00, and the current maximum
+/// start timestamp: 2026-12-05T19:57:16.989923155-08:00. Received start_timestamp:
+/// 2026-12-04T19:31:02.366385-08:00.')
+/// ```
+///
+/// Earliest is now - 24h and the maximum now + 10m (Cloud Spanner's clock has nanoseconds; ours
+/// has microseconds). The emulator 1.5.59 answers from `ValidateTimeStamps` with
+/// `InvalidChangeStreamTvfArgumentStartTimestampTooOld(min_time, start)`, `min_time` being
+/// `max(now - retention, creation)`, printed by `absl::FormatTime` in UTC.
 #[test]
 fn a_token_past_retention_is_too_far_in_the_past() {
-    let db = database(&[
+    let mut schema = Schema {
+        dialect: Dialect::GoogleSql,
+        ..Schema::default()
+    };
+    for ddl in [
         "CREATE TABLE A (k INT64 NOT NULL, v STRING(MAX)) PRIMARY KEY (k)",
         "CREATE CHANGE STREAM cs FOR A",
-    ]);
-    let start = later(db.latest().ts);
+    ] {
+        schema
+            .apply(&parse_statement(ddl).expect("parse"))
+            .expect("ddl applies");
+    }
+    let clock = Arc::new(Clock::default());
+    // The stream exists before the start, as in the recording.
+    clock.set(Some(Timestamp::from_micros(1_796_441_460_000_000))); // 2026-12-05T03:31:00Z
+    let db = Arc::new(Database::new(
+        clock.clone(),
+        DbState::new(schema).expect("state"),
+    ));
+    let start = Timestamp::from_micros(1_796_441_462_366_385); // 2026-12-05T03:31:02.366385Z
+    clock.set(Some(start));
     let tokens = partitions(&engine(false), &db, start);
-    assert!(!tokens.is_empty());
-    let day = 24 * 3600 * 1_000_000_000i128;
-    let now = Timestamp::from_nanos(start.as_nanos() + day + 16 * 60 * 1_000_000_000);
-    db.clock().set(Some(now));
-    for compat in [false, true] {
+    assert_eq!(tokens.len(), 2);
+    clock.set(Some(Timestamp::from_micros(1_796_528_836_899_826))); // 2026-12-06T03:47:16.899826Z
+    for (compat, want) in [
+        (
+            false,
+            "OutOfRange: Specified start_timestamp is too far in the past. Please specify a \
+             start_timestamp within the earliest read timestamp: \
+             2026-12-04T19:47:16.899826-08:00, and the current maximum start timestamp: \
+             2026-12-05T19:57:16.899826-08:00. Received start_timestamp: \
+             2026-12-04T19:31:02.366385-08:00.",
+        ),
+        (
+            true,
+            "OutOfRange: Specified start_timestamp is too far in the past. Please specify a \
+             start_timestamp within the earliest read timestamp: \
+             2026-12-05T03:47:16.899826+00:00. Received start_timestamp: \
+             2026-12-05T03:31:02.366385+00:00.",
+        ),
+    ] {
         let e = engine(compat);
         for tok in &tokens {
             let err = error(&e, &db, &request(READ, Some(start), None, Some(tok)));
-            assert!(err.starts_with("OutOfRange: "), "{err}");
-            assert!(
-                err.contains(
-                    "Specified start_timestamp is too far in the past. Please specify a \
-                     start_timestamp within the earliest read timestamp: "
-                ),
-                "{err}"
-            );
-            // Production adds the maximum start; the emulator doesn't.
-            assert_eq!(
-                err.contains("current maximum start timestamp"),
-                !compat,
-                "{err}"
-            );
+            assert_eq!(err, want, "compat={compat}");
         }
     }
 }

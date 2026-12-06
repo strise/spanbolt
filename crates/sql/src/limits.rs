@@ -36,11 +36,12 @@ const MAX_IN_LIST: usize = 10_000;
 
 /// Cloud Spanner's analyser runs out of stack on deeply nested expressions, before any limit is
 /// checked. Measured on nested function calls in the resolved AST: an operator (`$add`, ...) level
-/// fits about 925 times, a named function call about 875 times while resolving the query and about
-/// 825 times once its signature is resolved (`conformance/cases/sql/stack_depth.case`). Production
-/// only: the emulator's analyser has the stack for any query the limits allow.
-const STACK_OPERATORS: f64 = 925.0;
-const STACK_CALLS_QUERY: f64 = 875.0;
+/// fits about 915 times, a named function call about 825 times
+/// (`conformance/cases/sql/stack_depth.case`, 2026-W49 re-record; before it, 925 and 875, and a
+/// named call ran out once its signature was resolved, "during function resolution", at about 825).
+/// Production only: the emulator's analyser has the stack for any query the limits allow.
+const STACK_OPERATORS: f64 = 915.0;
+const STACK_CALLS_QUERY: f64 = 825.0;
 const STACK_CALLS_FUNCTION: f64 = 825.0;
 /// How deep the walk goes in resolved nodes. Deeper, a query already breaks the function limits
 /// (and production's stack), and walking on would overflow this thread's stack.

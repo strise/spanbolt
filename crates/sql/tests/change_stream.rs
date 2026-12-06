@@ -1032,3 +1032,41 @@ fn records_and_tokens_survive_a_snapshot() {
     assert_eq!(after.len(), 5, "{after:?}");
     assert_eq!(after[..4], before[..]);
 }
+
+/// A partition token read a day later, once its records are past the stream's retention (#334).
+/// Recorded on Cloud Spanner (2026-12-06): OUT_OF_RANGE in the message that names the current
+/// maximum start timestamp, with the retention horizon as the earliest read timestamp. The
+/// emulator 1.5.59 names the horizon in its own message (`ValidateTimeStamps`).
+#[test]
+fn a_token_past_retention_is_too_far_in_the_past() {
+    let db = database(&[
+        "CREATE TABLE A (k INT64 NOT NULL, v STRING(MAX)) PRIMARY KEY (k)",
+        "CREATE CHANGE STREAM cs FOR A",
+    ]);
+    let start = later(db.latest().ts);
+    let tokens = partitions(&engine(false), &db, start);
+    assert!(!tokens.is_empty());
+    let day = 24 * 3600 * 1_000_000_000i128;
+    let now = Timestamp::from_nanos(start.as_nanos() + day + 16 * 60 * 1_000_000_000);
+    db.clock().set(Some(now));
+    for compat in [false, true] {
+        let e = engine(compat);
+        for tok in &tokens {
+            let err = error(&e, &db, &request(READ, Some(start), None, Some(tok)));
+            assert!(err.starts_with("OutOfRange: "), "{err}");
+            assert!(
+                err.contains(
+                    "Specified start_timestamp is too far in the past. Please specify a \
+                     start_timestamp within the earliest read timestamp: "
+                ),
+                "{err}"
+            );
+            // Production adds the maximum start; the emulator doesn't.
+            assert_eq!(
+                err.contains("current maximum start timestamp"),
+                !compat,
+                "{err}"
+            );
+        }
+    }
+}

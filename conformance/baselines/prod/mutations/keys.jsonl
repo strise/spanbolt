@@ -1,5 +1,5 @@
 {"name":"mutations/keys/bytes_key_order","status":"pass"}
-{"name":"mutations/keys/commit_timestamp_in_future_rejected","status":"pass"}
+{"name":"mutations/keys/commit_timestamp_in_future_rejected","status":"fail","detail":"line 124:\n  message:\n    - ~ ^Cannot write timestamps in the future 9999-01-01T00:00:00Z > \\S+ \\(current time\\) because the allow_commit_timestamp column option is set to true for column TsKey\\.K, or for a corresponding shared key column in this table's interleaved table hierarchy\\.$\n    + Cannot write timestamps in the future, found: 9999-01-01T00:00:00+00:00"}
 {"name":"mutations/keys/commit_timestamp_key","status":"pass"}
 {"name":"mutations/keys/delete_wrong_key_arity","status":"pass"}
 {"name":"mutations/keys/desc_key_order","status":"pass"}

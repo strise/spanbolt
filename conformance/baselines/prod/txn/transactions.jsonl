@@ -7,18 +7,18 @@
 {"name":"txn/transactions/dml_then_rollback","status":"pass"}
 {"name":"txn/transactions/exact_staleness_before_database","status":"pass"}
 {"name":"txn/transactions/exact_staleness_zero","status":"pass"}
-{"name":"txn/transactions/max_staleness_in_begin_rejected","status":"pass"}
+{"name":"txn/transactions/max_staleness_in_begin_rejected","status":"fail","detail":"line 382:\n  message:\n    - Bad BeginTransaction request.\n    + Timestamp bound: max_staleness for read can be only be used for a single use transaction."}
 {"name":"txn/transactions/max_staleness_single_use","status":"pass"}
-{"name":"txn/transactions/min_read_timestamp_in_begin_rejected","status":"pass"}
+{"name":"txn/transactions/min_read_timestamp_in_begin_rejected","status":"fail","detail":"line 393:\n  message:\n    - Bad BeginTransaction request.\n    + Timestamp bound: min_read_timestamp for read can be only be used for a single use transaction."}
 {"name":"txn/transactions/mutation_and_dml_same_txn","status":"pass"}
 {"name":"txn/transactions/mutations_not_visible_before_commit","status":"pass"}
-{"name":"txn/transactions/negative_staleness","status":"pass"}
+{"name":"txn/transactions/negative_staleness","status":"fail","detail":"line 421:\n  message:\n    - Bad Read request.\n    + Staleness must be non-negative."}
 {"name":"txn/transactions/other_txn_does_not_see_uncommitted","status":"skipped","detail":"the emulator allows one read-write transaction at a time and aborts the other; spanbolt runs them concurrently by design (DESIGN.md goal 4)"}
 {"name":"txn/transactions/query_in_read_write_txn","status":"pass"}
-{"name":"txn/transactions/read_only_txn_commit_without_mutations","status":"pass"}
-{"name":"txn/transactions/read_only_txn_rejects_commit_with_mutations","status":"pass"}
-{"name":"txn/transactions/read_only_txn_rejects_dml","status":"pass"}
-{"name":"txn/transactions/read_only_txn_snapshot","status":"pass"}
+{"name":"txn/transactions/read_only_txn_commit_without_mutations","status":"fail","detail":"line 315:\n  message:\n    - Cannot commit a read-only transaction.\n    + Cannot commit or rollback a read-only or partitioned-dml transaction."}
+{"name":"txn/transactions/read_only_txn_rejects_commit_with_mutations","status":"fail","detail":"line 305:\n  message:\n    - Cannot commit a read-only transaction.\n    + Cannot commit or rollback a read-only or partitioned-dml transaction."}
+{"name":"txn/transactions/read_only_txn_rejects_dml","status":"fail","detail":"line 292:\n  message:\n    - DML statements can only be performed in a read-write transaction.\n    + DML statements can only be performed in a read-write or partitioned-dml transaction. Current transaction type is ReadOnly."}
+{"name":"txn/transactions/read_only_txn_snapshot","status":"fail","detail":"line 281:\n  message:\n    - Cannot rollback a read-only transaction.\n    + Cannot commit or rollback a read-only or partitioned-dml transaction."}
 {"name":"txn/transactions/read_then_concurrent_commit","status":"skipped","detail":"the emulator allows one read-write transaction at a time and aborts the other; spanbolt runs them concurrently by design (DESIGN.md goal 4)"}
 {"name":"txn/transactions/read_timestamp_in_future","status":"pass"}
 {"name":"txn/transactions/read_write_idle_over_10s","status":"pass"}
@@ -26,5 +26,5 @@
 {"name":"txn/transactions/rollback_discards_mutations","status":"pass"}
 {"name":"txn/transactions/stale_query","status":"pass"}
 {"name":"txn/transactions/stale_read_at_commit_timestamp","status":"pass"}
-{"name":"txn/transactions/stale_read_only_txn_at_timestamp","status":"pass"}
+{"name":"txn/transactions/stale_read_only_txn_at_timestamp","status":"fail","detail":"line 363:\n  message:\n    - Cannot rollback a read-only transaction.\n    + Cannot commit or rollback a read-only or partitioned-dml transaction."}
 {"name":"txn/transactions/write_write_conflict","status":"skipped","detail":"the emulator allows one read-write transaction at a time and aborts the other; spanbolt runs them concurrently by design (DESIGN.md goal 4)"}

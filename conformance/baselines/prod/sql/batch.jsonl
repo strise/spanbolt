@@ -6,8 +6,8 @@
 {"name":"sql/batch/batch_syntax_error_middle","status":"pass"}
 {"name":"sql/batch/pdml_delete","status":"pass"}
 {"name":"sql/batch/pdml_delete_then_return_rejected","status":"pass"}
-{"name":"sql/batch/pdml_insert_rejected","status":"pass"}
-{"name":"sql/batch/pdml_insert_then_return_rejected","status":"pass"}
+{"name":"sql/batch/pdml_insert_rejected","status":"fail","detail":"line 156:\n  message:\n    - INSERT is not supported for Partitioned DML.\n    + INSERT is not supported for Partitioned DML"}
+{"name":"sql/batch/pdml_insert_then_return_rejected","status":"fail","detail":"line 190:\n  message:\n    - INSERT is not supported for Partitioned DML.\n    + INSERT is not supported for Partitioned DML"}
 {"name":"sql/batch/pdml_not_fully_partitionable","status":"pass"}
 {"name":"sql/batch/pdml_subquery_then_return_rejected","status":"pass"}
 {"name":"sql/batch/pdml_then_return_rejected","status":"pass"}

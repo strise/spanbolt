@@ -2,4 +2,4 @@
 {"name":"pg/arrays/least_greatest_numeric","status":"pass"}
 {"name":"pg/arrays/length_and_upper","status":"pass"}
 {"name":"pg/arrays/overlap_contains_contained","status":"pass"}
-{"name":"pg/arrays/slice","status":"pass"}
+{"name":"pg/arrays/slice","status":"fail","detail":"line 41:\n  rows (ordered): expected 4, got 4\n      [\"1\",[\"2\",\"3\"],[\"1\"],[\"2\",\"3\"]]\n    - [\"2\",[],[],[]]\n    + [\"2\",[],[],null]\n      [\"3\",null,null,null]\n      [\"4\",[null],[\"2\"],[null]]"}

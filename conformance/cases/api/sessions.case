@@ -9,18 +9,27 @@ create_session session=s
 delete_session session=s
 expect:
   ok
+expect@spanner:
+  same
 delete_session session=s
 expect:
   ok
+expect@spanner:
+  same
 get_session session=s
 expect:
   error: NOT_FOUND
   message: Session not found: <session>
+expect@spanner:
+  same
 
 case delete_session_never_created
 delete_session name=<db>/sessions/nosuchsession
 expect:
   ok
+expect@spanner:
+  error: NOT_FOUND
+  message: Session not found: <db>/sessions/nosuchsession
 
 case delete_session_multiplexed
 create_session session=m multiplexed
@@ -28,61 +37,95 @@ delete_session session=m
 expect:
   error: INVALID_ARGUMENT
   message: Multiplexed sessions may not be deleted.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Multiplexed sessions may not be deleted
 get_session session=m
 expect:
   counts: [0]
+expect@spanner:
+  same
 
 case delete_session_malformed_names
 delete_session name=<db>/sessions/
 expect:
   ok
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid DeleteSession request.
 delete_session name=<db>/sessions
 expect:
   error: INVALID_ARGUMENT
   message: Invalid session uri: sessions
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid DeleteSession request.
 delete_session name=<db>/sessions/a/b
 expect:
   ok
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid DeleteSession request.
 delete_session name=<db>/session/a
 expect:
   error: INVALID_ARGUMENT
   message: Invalid session uri: session/a
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid DeleteSession request.
 delete_session name=projects/p/instances/i/sessions/a
 expect:
   error: INVALID_ARGUMENT
   message: Invalid database uri: sessions/a
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid DeleteSession request.
 
 case last_use_untouched
 create_session session=s
 session_last_use session=s wait=1s
 expect:
   counts: [0]
+expect@spanner:
+  same
 
 case last_use_advances_with_a_query
 create_session session=s
 session_last_use session=s wait=1s
 expect:
   counts: [0]
+expect@spanner:
+  same
 query session=s:
   SELECT 1
 expect:
   columns: INT64
   ["1"]
+expect@spanner:
+  same
 session_last_use session=s
 expect:
   counts: [1]
+expect@spanner:
+  counts: [0]
 
 case last_use_is_the_get_session_call
 create_session session=s
 get_session session=s wait=1s
 expect:
   counts: [1]
+expect@spanner:
+  same
 session_last_use session=s
 expect:
   counts: [1]
+expect@spanner:
+  counts: [0]
 
 case last_use_multiplexed
 create_session session=m multiplexed
 get_session session=m wait=1s
 expect:
   counts: [1]
+expect@spanner:
+  counts: [0]

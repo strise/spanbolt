@@ -33,6 +33,8 @@ read V cols=K,N:
 expect:
   columns: K INT64, N NUMERIC
   ["1","0"]
+expect@spanner:
+  same
 
 case max
 insert V cols=K,N:
@@ -42,6 +44,8 @@ read V cols=K,N:
 expect:
   columns: K INT64, N NUMERIC
   ["1","99999999999999999999999999999.999999999"]
+expect@spanner:
+  same
 
 case min
 insert V cols=K,N:
@@ -51,6 +55,8 @@ read V cols=K,N:
 expect:
   columns: K INT64, N NUMERIC
   ["1","-99999999999999999999999999999.999999999"]
+expect@spanner:
+  same
 
 case trailing_zeros
 insert V cols=K,N:
@@ -60,6 +66,8 @@ read V cols=K,N:
 expect:
   columns: K INT64, N NUMERIC
   ["1","1.5"]
+expect@spanner:
+  same
 
 case leading_dot
 insert V cols=K,N:
@@ -69,6 +77,8 @@ read V cols=K,N:
 expect:
   columns: K INT64, N NUMERIC
   ["1","0.5"]
+expect@spanner:
+  same
 
 case plus_sign
 insert V cols=K,N:
@@ -78,6 +88,8 @@ read V cols=K,N:
 expect:
   columns: K INT64, N NUMERIC
   ["1","7"]
+expect@spanner:
+  same
 
 case exponent
 insert V cols=K,N:
@@ -87,6 +99,8 @@ read V cols=K,N:
 expect:
   columns: K INT64, N NUMERIC
   ["1","1000"]
+expect@spanner:
+  same
 
 case ten_fraction_digits
 insert V cols=K,N:
@@ -144,6 +158,8 @@ read V cols=K,N:
 expect:
   columns: K INT64, N NUMERIC
   ["1","-0.000000001"]
+expect@spanner:
+  same
 
 case as_number
 insert V cols=K,N:
@@ -151,8 +167,13 @@ insert V cols=K,N:
 expect:
   error: FAILED_PRECONDITION
   message: Could not parse number_value: 1.5 as NUMERIC
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Invalid value for column N in table V: Expected NUMERIC.
 read V cols=K,N:
   [1]
 expect:
   columns: K INT64, N NUMERIC
+expect@spanner:
+  same
 

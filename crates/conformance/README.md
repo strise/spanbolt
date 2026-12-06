@@ -47,7 +47,8 @@ account on the engineer's everyday login rather than needing an application-defa
 The token is replaced 15 minutes before it expires, judged by the wall clock so that a machine
 that slept mid-run still refreshes on waking (an application-default token is taken to last an
 hour), and a case whose setup or steps come back UNAUTHENTICATED runs again, once, with a new
-token. It
+token. A case with a step that came back `CANCELLED: operation was canceled` (the client's
+connection went away, no answer from Spanner) also runs again, once. It
 never creates instances: each case gets a database `spanbolt-oracle-<mmdd><run>-<n>` in the given
 instance, dropped when the case ends (also when its schema or prelude fails). `<run>` is four
 base-36 characters from the clock and the process id, so recorders running at the same time in other
@@ -60,6 +61,9 @@ instance.
 Results go into `expect@spanner:` blocks right after the step's `expect:` block. The body is `same`
 when Spanner matched the emulator expectation, otherwise Spanner's own expectation in the usual
 format. `record` (emulator) and `record --oracle spanner` each rewrite only their own blocks.
+A block the new answer still satisfies is kept as written, so its `<any>` values,
+`message~:` rules and the instance named in a message (`check` ignores the instance) don't churn
+from run to run: write those where Spanner's answer varies.
 `check --oracle spanner` uses `expect@spanner:` where present and `expect:` elsewhere; the default
 `check` ignores the Spanner blocks.
 

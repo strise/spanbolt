@@ -9,7 +9,7 @@
 {"name":"sql/select/latest_version_before","status":"pass"}
 {"name":"sql/select/like_lower","status":"pass"}
 {"name":"sql/select/limit_offset","status":"pass"}
-{"name":"sql/select/missing_param","status":"pass"}
+{"name":"sql/select/missing_param","status":"fail","detail":"line 291:\n  message:\n    - No parameter found for binding: team\n    + Incomplete query parameters team"}
 {"name":"sql/select/not_in_unnest","status":"pass"}
 {"name":"sql/select/null_param_equality","status":"pass"}
 {"name":"sql/select/or_groups","status":"pass"}

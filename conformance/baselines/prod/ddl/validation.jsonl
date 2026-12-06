@@ -15,7 +15,7 @@
 {"name":"ddl/validation/create_if_not_exists_existing","status":"pass"}
 {"name":"ddl/validation/default_type_mismatch","status":"pass"}
 {"name":"ddl/validation/drop_if_exists_missing","status":"pass"}
-{"name":"ddl/validation/drop_indexed_column","status":"pass"}
+{"name":"ddl/validation/drop_indexed_column","status":"fail","detail":"line 287:\n  status: expected INVALID_ARGUMENT, got FAILED_PRECONDITION"}
 {"name":"ddl/validation/drop_key_column","status":"pass"}
 {"name":"ddl/validation/drop_missing_index","status":"pass"}
 {"name":"ddl/validation/drop_missing_table","status":"pass"}
@@ -25,23 +25,23 @@
 {"name":"ddl/validation/dup_table","status":"pass"}
 {"name":"ddl/validation/empty_primary_key","status":"pass"}
 {"name":"ddl/validation/fk_missing_table","status":"pass"}
-{"name":"ddl/validation/fk_type_mismatch","status":"pass"}
+{"name":"ddl/validation/fk_type_mismatch","status":"fail","detail":"line 376:\n  status: expected INVALID_ARGUMENT, got FAILED_PRECONDITION"}
 {"name":"ddl/validation/generated_missing_ref","status":"pass"}
 {"name":"ddl/validation/index_dup_name","status":"pass"}
 {"name":"ddl/validation/index_missing_column","status":"pass"}
 {"name":"ddl/validation/index_missing_table","status":"pass"}
 {"name":"ddl/validation/index_name_clashes_table","status":"pass"}
-{"name":"ddl/validation/index_on_array","status":"pass"}
+{"name":"ddl/validation/index_on_array","status":"fail","detail":"line 212:\n  status: expected INVALID_ARGUMENT, got FAILED_PRECONDITION"}
 {"name":"ddl/validation/index_storing_key","status":"pass"}
 {"name":"ddl/validation/index_storing_missing","status":"pass"}
 {"name":"ddl/validation/interleave_bad_prefix","status":"pass"}
 {"name":"ddl/validation/interleave_missing_parent","status":"pass"}
 {"name":"ddl/validation/interleave_ok","status":"pass"}
-{"name":"ddl/validation/interleave_type_mismatch","status":"pass"}
+{"name":"ddl/validation/interleave_type_mismatch","status":"fail","detail":"line 153:\n  message:\n    - Table X key column K (type STRING) is unmatched with the referenced parent key column K (type INT64).\n    + Table X references parent key column K with incorrect type STRING (should be INT64)."}
 {"name":"ddl/validation/json_key","status":"pass"}
 {"name":"ddl/validation/missing_pk_column","status":"pass"}
 {"name":"ddl/validation/multi_statement_partial_failure","status":"pass"}
-{"name":"ddl/validation/nested_array","status":"pass"}
+{"name":"ddl/validation/nested_array","status":"fail","detail":"line 92:\n  status: expected UNIMPLEMENTED, got INVALID_ARGUMENT"}
 {"name":"ddl/validation/no_primary_key","status":"pass"}
 {"name":"ddl/validation/row_deletion_bad_column","status":"pass"}
 {"name":"ddl/validation/search_index_non_tokenlist","status":"pass"}

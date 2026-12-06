@@ -120,8 +120,9 @@ expect@spanner:
   "CREATE TABLE docs (\n  id bigint NOT NULL,\n  kind character varying(16) NOT NULL,\n  rank bigint NOT NULL,\n  title character varying,\n  body character varying,\n  tags character varying[],\n  weight double precision,\n  title_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(title)) STORED HIDDEN,\n  body_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(body, language_tag => 'en-us'::text)) STORED HIDDEN,\n  tags_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(tags)) STORED HIDDEN,\n  title_substr spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_substring(title, ngram_size_max => '4'::bigint, ngram_size_min => '2'::bigint)) STORED HIDDEN,\n  kind_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.token(kind)) STORED HIDDEN,\n  PRIMARY KEY(id)\n)"
   "CREATE SEARCH INDEX docs_search ON docs(title_tokens, body_tokens, tags_tokens, title_substr) INCLUDE (weight)"
 
-# Cloud Spanner has a pg_proc entry for token(text[]) that maps to no function: "Postgres
-# function ... is not supported". The emulator has none: "does not exist".
+# The emulator has no token(text[]): "does not exist". Cloud Spanner had a pg_proc entry for it
+# that mapped to no function ("Postgres function ... is not supported") until the 2026-W49
+# re-record, which found it accepted.
 case token_on_text_array
 ddl:
   ALTER TABLE docs ADD COLUMN extra_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.token(tags)) STORED HIDDEN
@@ -129,8 +130,7 @@ expect:
   error: INVALID_ARGUMENT
   message: [ERROR] function spanner.token(text[]) does not exist Hint: No function matches the given name and argument types. You might need to add explicit type casts.
 expect@spanner:
-  error: INVALID_ARGUMENT
-  message: Postgres function token(text[]) is not supported
+  ok
 
 case tokenize_on_wrong_type
 ddl:

@@ -36,7 +36,11 @@ expect:
   ["3",[null,"7"],["5",null],[null,"7"],["5"],[],null]
   ["4",null,null,null,null,null,null]
 expect@spanner:
-  same
+  columns: id INT64, a ARRAY<INT64>, b ARRAY<INT64>, c ARRAY<INT64>, d ARRAY<INT64>, e ARRAY<INT64>, f INT64
+  ["1",["2","3"],["1","2"],["2","3"],["1"],[],"2"]
+  ["2",[],[],[],[],[],null]
+  ["3",[null,"7"],["5",null],[null,"7"],["5"],[],null]
+  ["4",null,null,null,null,null,null]
 
 case array_containment
 query:

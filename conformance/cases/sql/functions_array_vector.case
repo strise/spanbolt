@@ -22,6 +22,8 @@ query:
 expect:
   columns: INT64
   ["1"]
+expect@spanner:
+  same
 
 case array_min_null_elems
 query:
@@ -29,6 +31,8 @@ query:
 expect:
   columns: INT64
   ["1"]
+expect@spanner:
+  same
 
 case array_min_all_null
 query:
@@ -36,6 +40,8 @@ query:
 expect:
   columns: INT64
   [null]
+expect@spanner:
+  same
 
 case array_min_empty
 query:
@@ -43,6 +49,8 @@ query:
 expect:
   columns: INT64
   [null]
+expect@spanner:
+  same
 
 case array_min_null_array
 query:
@@ -50,6 +58,8 @@ query:
 expect:
   columns: INT64
   [null]
+expect@spanner:
+  same
 
 case array_min_float
 query:
@@ -57,6 +67,8 @@ query:
 expect:
   columns: FLOAT64
   [-2.5]
+expect@spanner:
+  same
 
 case array_min_float_nan
 query:
@@ -64,6 +76,8 @@ query:
 expect:
   columns: FLOAT64
   ["NaN"]
+expect@spanner:
+  same
 
 case array_min_float_inf
 query:
@@ -71,6 +85,8 @@ query:
 expect:
   columns: FLOAT64
   ["-Infinity"]
+expect@spanner:
+  same
 
 case array_min_float32
 query:
@@ -78,6 +94,8 @@ query:
 expect:
   columns: FLOAT32
   [-1.0]
+expect@spanner:
+  same
 
 case array_min_string
 query:
@@ -85,6 +103,8 @@ query:
 expect:
   columns: STRING
   ["C"]
+expect@spanner:
+  same
 
 case array_min_bytes
 query:
@@ -92,6 +112,8 @@ query:
 expect:
   columns: BYTES
   ["YQ=="]
+expect@spanner:
+  same
 
 case array_min_date
 query:
@@ -99,6 +121,8 @@ query:
 expect:
   columns: DATE
   ["2019-05-01"]
+expect@spanner:
+  same
 
 case array_min_timestamp
 query:
@@ -106,6 +130,8 @@ query:
 expect:
   columns: TIMESTAMP
   ["2019-05-01T00:00:00Z"]
+expect@spanner:
+  same
 
 case array_min_numeric
 query:
@@ -113,6 +139,8 @@ query:
 expect:
   columns: NUMERIC
   ["-3.5"]
+expect@spanner:
+  same
 
 case array_min_bool
 query:
@@ -120,6 +148,8 @@ query:
 expect:
   columns: BOOL
   [false]
+expect@spanner:
+  same
 
 case array_min_column
 query:
@@ -131,6 +161,8 @@ expect:
   ["2","5","b",0.0]
   ["1","1","a",0.0]
   ["5","7","x",1.0]
+expect@spanner:
+  same
 
 case array_max_int
 query:
@@ -138,6 +170,8 @@ query:
 expect:
   columns: INT64
   ["3"]
+expect@spanner:
+  same
 
 case array_max_null_elems
 query:
@@ -145,6 +179,8 @@ query:
 expect:
   columns: INT64
   ["3"]
+expect@spanner:
+  same
 
 case array_max_all_null
 query:
@@ -152,6 +188,8 @@ query:
 expect:
   columns: INT64
   [null]
+expect@spanner:
+  same
 
 case array_max_empty
 query:
@@ -159,6 +197,8 @@ query:
 expect:
   columns: INT64
   [null]
+expect@spanner:
+  same
 
 case array_max_null_array
 query:
@@ -166,6 +206,8 @@ query:
 expect:
   columns: INT64
   [null]
+expect@spanner:
+  same
 
 case array_max_float
 query:
@@ -173,6 +215,8 @@ query:
 expect:
   columns: FLOAT64
   [1.5]
+expect@spanner:
+  same
 
 case array_max_float_nan
 query:
@@ -180,6 +224,8 @@ query:
 expect:
   columns: FLOAT64
   ["NaN"]
+expect@spanner:
+  same
 
 case array_max_float_inf
 query:
@@ -187,6 +233,8 @@ query:
 expect:
   columns: FLOAT64
   ["Infinity"]
+expect@spanner:
+  same
 
 case array_max_float32
 query:
@@ -194,6 +242,8 @@ query:
 expect:
   columns: FLOAT32
   [1.5]
+expect@spanner:
+  same
 
 case array_max_string
 query:
@@ -201,6 +251,8 @@ query:
 expect:
   columns: STRING
   ["b"]
+expect@spanner:
+  same
 
 case array_max_bytes
 query:
@@ -208,6 +260,8 @@ query:
 expect:
   columns: BYTES
   ["Yg=="]
+expect@spanner:
+  same
 
 case array_max_date
 query:
@@ -215,6 +269,8 @@ query:
 expect:
   columns: DATE
   ["2020-01-02"]
+expect@spanner:
+  same
 
 case array_max_timestamp
 query:
@@ -222,6 +278,8 @@ query:
 expect:
   columns: TIMESTAMP
   ["2020-01-02T00:00:00Z"]
+expect@spanner:
+  same
 
 case array_max_numeric
 query:
@@ -229,6 +287,8 @@ query:
 expect:
   columns: NUMERIC
   ["1.25"]
+expect@spanner:
+  same
 
 case array_max_bool
 query:
@@ -236,6 +296,8 @@ query:
 expect:
   columns: BOOL
   [true]
+expect@spanner:
+  same
 
 case array_max_column
 query:
@@ -247,6 +309,8 @@ expect:
   ["2","5","b",1.0]
   ["1","3","c",1.0]
   ["5","7","x",3.0]
+expect@spanner:
+  same
 
 case array_min_nan_only
 query:
@@ -254,6 +318,8 @@ query:
 expect:
   columns: FLOAT64
   ["NaN"]
+expect@spanner:
+  same
 
 case array_max_nan_first
 query:
@@ -261,6 +327,8 @@ query:
 expect:
   columns: FLOAT64
   ["NaN"]
+expect@spanner:
+  same
 
 case array_min_struct
 query:
@@ -278,6 +346,8 @@ query:
 expect:
   error: INVALID_ARGUMENT
   message: Cannot construct array with element type ARRAY<INT64> because nested arrays are not supported [at 1:19]
+expect@spanner:
+  same
 
 case array_slice_basic
 query:
@@ -285,6 +355,8 @@ query:
 expect:
   columns: ARRAY<INT64>
   [["2","3","4"]]
+expect@spanner:
+  same
 
 case array_slice_from_zero
 query:
@@ -292,6 +364,8 @@ query:
 expect:
   columns: ARRAY<INT64>
   [["1"]]
+expect@spanner:
+  same
 
 case array_slice_neg
 query:
@@ -299,6 +373,8 @@ query:
 expect:
   columns: ARRAY<INT64>
   [["3","4","5"]]
+expect@spanner:
+  same
 
 case array_slice_neg_start_pos_end
 query:
@@ -306,6 +382,8 @@ query:
 expect:
   columns: ARRAY<INT64>
   [["4","5"]]
+expect@spanner:
+  same
 
 case array_slice_start_after_end
 query:
@@ -313,6 +391,8 @@ query:
 expect:
   columns: ARRAY<INT64>
   [[]]
+expect@spanner:
+  same
 
 case array_slice_neg_start_after_end
 query:
@@ -320,6 +400,8 @@ query:
 expect:
   columns: ARRAY<INT64>
   [[]]
+expect@spanner:
+  same
 
 case array_slice_start_out_of_range
 query:
@@ -327,6 +409,8 @@ query:
 expect:
   columns: ARRAY<INT64>
   [[]]
+expect@spanner:
+  same
 
 case array_slice_end_out_of_range
 query:
@@ -334,6 +418,8 @@ query:
 expect:
   columns: ARRAY<INT64>
   [["3","4","5"]]
+expect@spanner:
+  same
 
 case array_slice_neg_out_of_range
 query:
@@ -341,6 +427,8 @@ query:
 expect:
   columns: ARRAY<INT64>
   [["1","2"]]
+expect@spanner:
+  same
 
 case array_slice_both_neg_out_of_range
 query:
@@ -348,6 +436,8 @@ query:
 expect:
   columns: ARRAY<INT64>
   [[]]
+expect@spanner:
+  same
 
 case array_slice_start_neg_end_neg_oor
 query:
@@ -355,6 +445,8 @@ query:
 expect:
   columns: ARRAY<INT64>
   [[]]
+expect@spanner:
+  same
 
 case array_slice_null_elems
 query:
@@ -362,6 +454,8 @@ query:
 expect:
   columns: ARRAY<STRING>
   [["a",null]]
+expect@spanner:
+  same
 
 case array_slice_empty
 query:
@@ -369,6 +463,8 @@ query:
 expect:
   columns: ARRAY<INT64>
   [[]]
+expect@spanner:
+  same
 
 case array_slice_int64_extremes
 query:
@@ -376,6 +472,8 @@ query:
 expect:
   columns: ARRAY<INT64>
   [["1","2","3"]]
+expect@spanner:
+  same
 
 case array_slice_null_array
 query:
@@ -383,6 +481,8 @@ query:
 expect:
   columns: ARRAY<INT64>
   [null]
+expect@spanner:
+  same
 
 case array_slice_null_start
 query:
@@ -390,6 +490,8 @@ query:
 expect:
   columns: ARRAY<INT64>
   [null]
+expect@spanner:
+  same
 
 case array_slice_null_end
 query:
@@ -397,6 +499,8 @@ query:
 expect:
   columns: ARRAY<INT64>
   [null]
+expect@spanner:
+  same
 
 case array_slice_column
 query:
@@ -408,6 +512,8 @@ expect:
   ["2",[null]]
   ["1",["b","c"]]
   ["5",[]]
+expect@spanner:
+  same
 
 case array_slice_params
 query:
@@ -419,6 +525,8 @@ params:
 expect:
   columns: ARRAY<INT64>
   [["20","30"]]
+expect@spanner:
+  same
 
 case array_first_int
 query:
@@ -426,6 +534,8 @@ query:
 expect:
   columns: INT64
   ["1"]
+expect@spanner:
+  same
 
 case array_first_null_elem
 query:
@@ -433,6 +543,8 @@ query:
 expect:
   columns: INT64
   [null]
+expect@spanner:
+  same
 
 case array_first_empty
 query:
@@ -440,6 +552,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: ARRAY_FIRST cannot get the first element of an empty array
+expect@spanner:
+  same
 
 case array_first_null_array
 query:
@@ -447,6 +561,8 @@ query:
 expect:
   columns: STRING
   [null]
+expect@spanner:
+  same
 
 case array_first_struct
 query:
@@ -454,6 +570,8 @@ query:
 expect:
   columns: b STRING
   ["x"]
+expect@spanner:
+  same
 
 case array_first_column
 query:
@@ -464,6 +582,8 @@ expect:
   ["1","a"]
   ["4",null]
   ["2","b"]
+expect@spanner:
+  same
 
 case array_first_column_empty
 query:
@@ -471,6 +591,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: ARRAY_FIRST cannot get the first element of an empty array
+expect@spanner:
+  same
 
 case array_last_int
 query:
@@ -478,6 +600,8 @@ query:
 expect:
   columns: INT64
   ["3"]
+expect@spanner:
+  same
 
 case array_last_null_elem
 query:
@@ -485,6 +609,8 @@ query:
 expect:
   columns: INT64
   [null]
+expect@spanner:
+  same
 
 case array_last_empty
 query:
@@ -492,6 +618,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: ARRAY_LAST cannot get the last element of an empty array
+expect@spanner:
+  same
 
 case array_last_null_array
 query:
@@ -499,6 +627,8 @@ query:
 expect:
   columns: STRING
   [null]
+expect@spanner:
+  same
 
 case array_last_struct
 query:
@@ -506,6 +636,8 @@ query:
 expect:
   columns: b STRING
   ["y"]
+expect@spanner:
+  same
 
 case array_last_column
 query:
@@ -516,6 +648,8 @@ expect:
   ["1","c"]
   ["4",null]
   ["2",null]
+expect@spanner:
+  same
 
 case array_last_column_empty
 query:
@@ -523,6 +657,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: ARRAY_LAST cannot get the last element of an empty array
+expect@spanner:
+  same
 
 case array_includes_hit
 query:
@@ -530,6 +666,8 @@ query:
 expect:
   columns: BOOL
   [true]
+expect@spanner:
+  same
 
 case array_includes_miss
 query:
@@ -537,6 +675,8 @@ query:
 expect:
   columns: BOOL
   [false]
+expect@spanner:
+  same
 
 case array_includes_null_target
 query:
@@ -544,6 +684,8 @@ query:
 expect:
   columns: BOOL
   [null]
+expect@spanner:
+  same
 
 case array_includes_null_elem_miss
 query:
@@ -551,6 +693,8 @@ query:
 expect:
   columns: BOOL
   [false]
+expect@spanner:
+  same
 
 case array_includes_null_elem_hit
 query:
@@ -558,6 +702,8 @@ query:
 expect:
   columns: BOOL
   [true]
+expect@spanner:
+  same
 
 case array_includes_null_array
 query:
@@ -565,6 +711,8 @@ query:
 expect:
   columns: BOOL
   [null]
+expect@spanner:
+  same
 
 case array_includes_empty
 query:
@@ -572,6 +720,8 @@ query:
 expect:
   columns: BOOL
   [false]
+expect@spanner:
+  same
 
 case array_includes_nan
 query:
@@ -579,6 +729,8 @@ query:
 expect:
   columns: BOOL
   [false]
+expect@spanner:
+  same
 
 case array_includes_int_float
 query:
@@ -586,6 +738,8 @@ query:
 expect:
   columns: BOOL
   [true]
+expect@spanner:
+  same
 
 case array_includes_string
 query:
@@ -593,6 +747,8 @@ query:
 expect:
   columns: BOOL
   [false]
+expect@spanner:
+  same
 
 case array_includes_struct
 query:
@@ -600,6 +756,8 @@ query:
 expect:
   columns: BOOL
   [true]
+expect@spanner:
+  same
 
 case array_includes_array_elem
 query:
@@ -607,6 +765,8 @@ query:
 expect:
   error: INVALID_ARGUMENT
   message: Cannot construct array with element type ARRAY<INT64> because nested arrays are not supported [at 1:24]
+expect@spanner:
+  same
 
 case array_includes_where_param
 query:
@@ -617,6 +777,8 @@ expect:
   columns: Id INT64
   ["1"]
   ["2"]
+expect@spanner:
+  same
 
 case array_includes_where_null_param
 query:
@@ -625,6 +787,8 @@ params:
   @x STRING = null
 expect:
   columns: Id INT64
+expect@spanner:
+  same
 
 case array_includes_select_column
 query:
@@ -636,6 +800,8 @@ expect:
   ["2",true]
   ["1",false]
   ["5",false]
+expect@spanner:
+  same
 
 case array_includes_any_hit
 query:
@@ -643,6 +809,8 @@ query:
 expect:
   columns: BOOL
   [true]
+expect@spanner:
+  same
 
 case array_includes_any_all_hit
 query:
@@ -650,6 +818,8 @@ query:
 expect:
   columns: BOOL
   [true]
+expect@spanner:
+  same
 
 case array_includes_any_miss
 query:
@@ -657,6 +827,8 @@ query:
 expect:
   columns: BOOL
   [false]
+expect@spanner:
+  same
 
 case array_includes_any_null_source
 query:
@@ -664,6 +836,8 @@ query:
 expect:
   columns: BOOL
   [null]
+expect@spanner:
+  same
 
 case array_includes_any_null_targets
 query:
@@ -671,6 +845,8 @@ query:
 expect:
   columns: BOOL
   [null]
+expect@spanner:
+  same
 
 case array_includes_any_empty_targets
 query:
@@ -678,6 +854,8 @@ query:
 expect:
   columns: BOOL
   [false]
+expect@spanner:
+  same
 
 case array_includes_any_empty_source
 query:
@@ -685,6 +863,8 @@ query:
 expect:
   columns: BOOL
   [false]
+expect@spanner:
+  same
 
 case array_includes_any_both_empty
 query:
@@ -692,6 +872,8 @@ query:
 expect:
   columns: BOOL
   [false]
+expect@spanner:
+  same
 
 case array_includes_any_null_in_targets_hit
 query:
@@ -699,6 +881,8 @@ query:
 expect:
   columns: BOOL
   [true]
+expect@spanner:
+  same
 
 case array_includes_any_null_in_targets_miss
 query:
@@ -706,6 +890,8 @@ query:
 expect:
   columns: BOOL
   [false]
+expect@spanner:
+  same
 
 case array_includes_any_null_in_source
 query:
@@ -713,6 +899,8 @@ query:
 expect:
   columns: BOOL
   [true]
+expect@spanner:
+  same
 
 case array_includes_any_null_in_both
 query:
@@ -720,6 +908,8 @@ query:
 expect:
   columns: BOOL
   [false]
+expect@spanner:
+  same
 
 case array_includes_any_only_null_target
 query:
@@ -727,6 +917,8 @@ query:
 expect:
   columns: BOOL
   [false]
+expect@spanner:
+  same
 
 case array_includes_any_nan
 query:
@@ -734,6 +926,8 @@ query:
 expect:
   columns: BOOL
   [false]
+expect@spanner:
+  same
 
 case array_includes_any_dups
 query:
@@ -741,6 +935,8 @@ query:
 expect:
   columns: BOOL
   [true]
+expect@spanner:
+  same
 
 case array_includes_any_string
 query:
@@ -748,6 +944,8 @@ query:
 expect:
   columns: BOOL
   [true]
+expect@spanner:
+  same
 
 case array_includes_any_where_param
 query:
@@ -759,6 +957,8 @@ expect:
   ["1"]
   ["2"]
   ["5"]
+expect@spanner:
+  same
 
 case array_includes_any_where_param_ab
 query:
@@ -769,6 +969,8 @@ expect:
   columns: Id INT64
   ["1"]
   ["2"]
+expect@spanner:
+  same
 
 case array_includes_any_where_param_empty
 query:
@@ -777,6 +979,8 @@ params:
   @p ARRAY<STRING> = []
 expect:
   columns: Id INT64
+expect@spanner:
+  same
 
 case array_includes_any_where_param_null
 query:
@@ -785,6 +989,8 @@ params:
   @p ARRAY<STRING> = null
 expect:
   columns: Id INT64
+expect@spanner:
+  same
 
 case array_includes_any_where_param_with_null
 query:
@@ -795,6 +1001,8 @@ expect:
   columns: Id INT64
   ["1"]
   ["2"]
+expect@spanner:
+  same
 
 case array_includes_any_select_column
 query:
@@ -806,6 +1014,8 @@ expect:
   ["2",true]
   ["1",true]
   ["5",false]
+expect@spanner:
+  same
 
 case array_includes_any_struct
 query:
@@ -813,6 +1023,8 @@ query:
 expect:
   columns: BOOL
   [true]
+expect@spanner:
+  same
 
 case array_includes_any_int_float
 query:
@@ -830,6 +1042,8 @@ query:
 expect:
   columns: BOOL
   [false]
+expect@spanner:
+  same
 
 case array_includes_all_all_hit
 query:
@@ -837,6 +1051,8 @@ query:
 expect:
   columns: BOOL
   [true]
+expect@spanner:
+  same
 
 case array_includes_all_miss
 query:
@@ -844,6 +1060,8 @@ query:
 expect:
   columns: BOOL
   [false]
+expect@spanner:
+  same
 
 case array_includes_all_null_source
 query:
@@ -851,6 +1069,8 @@ query:
 expect:
   columns: BOOL
   [null]
+expect@spanner:
+  same
 
 case array_includes_all_null_targets
 query:
@@ -858,6 +1078,8 @@ query:
 expect:
   columns: BOOL
   [null]
+expect@spanner:
+  same
 
 case array_includes_all_empty_targets
 query:
@@ -865,6 +1087,8 @@ query:
 expect:
   columns: BOOL
   [true]
+expect@spanner:
+  same
 
 case array_includes_all_empty_source
 query:
@@ -872,6 +1096,8 @@ query:
 expect:
   columns: BOOL
   [false]
+expect@spanner:
+  same
 
 case array_includes_all_both_empty
 query:
@@ -879,6 +1105,8 @@ query:
 expect:
   columns: BOOL
   [true]
+expect@spanner:
+  same
 
 case array_includes_all_null_in_targets_hit
 query:
@@ -886,6 +1114,8 @@ query:
 expect:
   columns: BOOL
   [false]
+expect@spanner:
+  same
 
 case array_includes_all_null_in_targets_miss
 query:
@@ -893,6 +1123,8 @@ query:
 expect:
   columns: BOOL
   [false]
+expect@spanner:
+  same
 
 case array_includes_all_null_in_source
 query:
@@ -900,6 +1132,8 @@ query:
 expect:
   columns: BOOL
   [false]
+expect@spanner:
+  same
 
 case array_includes_all_null_in_both
 query:
@@ -907,6 +1141,8 @@ query:
 expect:
   columns: BOOL
   [false]
+expect@spanner:
+  same
 
 case array_includes_all_only_null_target
 query:
@@ -914,6 +1150,8 @@ query:
 expect:
   columns: BOOL
   [false]
+expect@spanner:
+  same
 
 case array_includes_all_nan
 query:
@@ -921,6 +1159,8 @@ query:
 expect:
   columns: BOOL
   [false]
+expect@spanner:
+  same
 
 case array_includes_all_dups
 query:
@@ -928,6 +1168,8 @@ query:
 expect:
   columns: BOOL
   [true]
+expect@spanner:
+  same
 
 case array_includes_all_string
 query:
@@ -935,6 +1177,8 @@ query:
 expect:
   columns: BOOL
   [true]
+expect@spanner:
+  same
 
 case array_includes_all_where_param
 query:
@@ -943,6 +1187,8 @@ params:
   @p ARRAY<STRING> = ["b", "x"]
 expect:
   columns: Id INT64
+expect@spanner:
+  same
 
 case array_includes_all_where_param_ab
 query:
@@ -952,6 +1198,8 @@ params:
 expect:
   columns: Id INT64
   ["1"]
+expect@spanner:
+  same
 
 case array_includes_all_where_param_empty
 query:
@@ -964,6 +1212,8 @@ expect:
   ["5"]
   ["2"]
   ["3"]
+expect@spanner:
+  same
 
 case array_includes_all_where_param_null
 query:
@@ -972,6 +1222,8 @@ params:
   @p ARRAY<STRING> = null
 expect:
   columns: Id INT64
+expect@spanner:
+  same
 
 case array_includes_all_where_param_with_null
 query:
@@ -980,6 +1232,8 @@ params:
   @p ARRAY<STRING> = ["b", null]
 expect:
   columns: Id INT64
+expect@spanner:
+  same
 
 case array_includes_all_select_column
 query:
@@ -991,6 +1245,8 @@ expect:
   ["2",false]
   ["1",false]
   ["5",false]
+expect@spanner:
+  same
 
 case array_includes_all_struct
 query:
@@ -998,6 +1254,8 @@ query:
 expect:
   columns: BOOL
   [true]
+expect@spanner:
+  same
 
 case array_includes_all_int_float
 query:
@@ -1018,6 +1276,8 @@ expect:
   columns: Id INT64
   ["5"]
   ["3"]
+expect@spanner:
+  same
 
 case array_filter_basic
 query:
@@ -1025,6 +1285,8 @@ query:
 expect:
   columns: ARRAY<INT64>
   [["3","4"]]
+expect@spanner:
+  same
 
 case array_filter_index
 query:
@@ -1032,6 +1294,8 @@ query:
 expect:
   columns: ARRAY<INT64>
   [["30","40"]]
+expect@spanner:
+  same
 
 case array_filter_null_array
 query:
@@ -1039,6 +1303,8 @@ query:
 expect:
   columns: ARRAY<INT64>
   [null]
+expect@spanner:
+  same
 
 case array_filter_null_elem
 query:
@@ -1046,6 +1312,8 @@ query:
 expect:
   columns: ARRAY<INT64>
   [["1","3"]]
+expect@spanner:
+  same
 
 case array_filter_null_elem_kept
 query:
@@ -1053,6 +1321,8 @@ query:
 expect:
   columns: ARRAY<INT64>
   [[null]]
+expect@spanner:
+  same
 
 case array_filter_empty
 query:
@@ -1060,6 +1330,8 @@ query:
 expect:
   columns: ARRAY<INT64>
   [[]]
+expect@spanner:
+  same
 
 case array_filter_captured_param
 query:
@@ -1069,6 +1341,8 @@ params:
 expect:
   columns: ARRAY<INT64>
   [["3","4"]]
+expect@spanner:
+  same
 
 case array_filter_column
 query:
@@ -1080,6 +1354,8 @@ expect:
   ["2",["5"]]
   ["1",["2","3"]]
   ["5",["7"]]
+expect@spanner:
+  same
 
 case array_filter_where
 query:
@@ -1089,6 +1365,8 @@ expect:
   ["1"]
   ["2"]
   ["5"]
+expect@spanner:
+  same
 
 case array_filter_error
 query:
@@ -1096,6 +1374,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: division by zero: 1 / 0
+expect@spanner:
+  same
 
 case array_filter_non_bool
 query:
@@ -1113,6 +1393,8 @@ query:
 expect:
   columns: ARRAY<INT64>
   [["10","20","30"]]
+expect@spanner:
+  same
 
 case array_transform_index
 query:
@@ -1120,6 +1402,8 @@ query:
 expect:
   columns: ARRAY<STRING>
   [["a0","b1"]]
+expect@spanner:
+  same
 
 case array_transform_null_array
 query:
@@ -1127,6 +1411,8 @@ query:
 expect:
   columns: ARRAY<INT64>
   [null]
+expect@spanner:
+  same
 
 case array_transform_null_elem
 query:
@@ -1134,6 +1420,8 @@ query:
 expect:
   columns: ARRAY<INT64>
   [["2",null]]
+expect@spanner:
+  same
 
 case array_transform_empty
 query:
@@ -1141,6 +1429,8 @@ query:
 expect:
   columns: ARRAY<INT64>
   [[]]
+expect@spanner:
+  same
 
 case array_transform_type_change
 query:
@@ -1148,6 +1438,8 @@ query:
 expect:
   columns: ARRAY<INT64>
   [["2","1"]]
+expect@spanner:
+  same
 
 case array_transform_column
 query:
@@ -1159,6 +1451,8 @@ expect:
   ["2",["B",null]]
   ["1",["A","B","C"]]
   ["5",["X"]]
+expect@spanner:
+  same
 
 case array_transform_nested
 query:
@@ -1176,6 +1470,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: int64 overflow: 9223372036854775807 + 1
+expect@spanner:
+  same
 
 case array_includes_lambda_hit
 query:
@@ -1183,6 +1479,8 @@ query:
 expect:
   columns: BOOL
   [true]
+expect@spanner:
+  same
 
 case array_includes_lambda_miss
 query:
@@ -1190,6 +1488,8 @@ query:
 expect:
   columns: BOOL
   [false]
+expect@spanner:
+  same
 
 case array_includes_lambda_null_result
 query:
@@ -1197,6 +1497,8 @@ query:
 expect:
   columns: BOOL
   [false]
+expect@spanner:
+  same
 
 case array_includes_lambda_null_array
 query:
@@ -1204,6 +1506,8 @@ query:
 expect:
   columns: BOOL
   [null]
+expect@spanner:
+  same
 
 case array_includes_lambda_empty
 query:
@@ -1211,6 +1515,8 @@ query:
 expect:
   columns: BOOL
   [false]
+expect@spanner:
+  same
 
 case array_includes_lambda_where
 query:
@@ -1222,6 +1528,8 @@ expect:
   ["1"]
   ["2"]
   ["5"]
+expect@spanner:
+  same
 
 case array_includes_lambda_index
 query:
@@ -1239,6 +1547,8 @@ query:
 expect:
   columns: ARRAY<INT64>
   [["2","3"]]
+expect@spanner:
+  same
 
 case array_filter_key_filter
 query:
@@ -1246,6 +1556,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: ARRAY_FIRST cannot get the first element of an empty array
+expect@spanner:
+  same
 
 case cosine_distance_basic
 query:
@@ -1253,6 +1565,8 @@ query:
 expect:
   columns: FLOAT64
   [0.01613008990009257]
+expect@spanner:
+  same
 
 case cosine_distance_float32
 query:
@@ -1260,6 +1574,8 @@ query:
 expect:
   columns: FLOAT64
   [0.01613008990009257]
+expect@spanner:
+  same
 
 case cosine_distance_int64
 query:
@@ -1287,6 +1603,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Array length mismatch: 2 and 1
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: COSINE_DISTANCE: Array length mismatch: 2 and 1.
 
 case cosine_distance_null_array
 query:
@@ -1294,6 +1613,8 @@ query:
 expect:
   columns: FLOAT64
   [null]
+expect@spanner:
+  same
 
 case cosine_distance_null_elem
 query:
@@ -1301,6 +1622,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: NULL array element in first argument
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: COSINE_DISTANCE: Unable to read Array value. Null array elements are not supported.
 
 case cosine_distance_empty
 query:
@@ -1308,6 +1632,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Cannot compute cosine distance against zero vector
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot compute cosine distance against zero vector.
 
 case cosine_distance_zero
 query:
@@ -1315,6 +1642,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Cannot compute cosine distance against zero vector
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot compute cosine distance against zero vector.
 
 case cosine_distance_nan
 query:
@@ -1322,6 +1652,8 @@ query:
 expect:
   columns: FLOAT64
   ["NaN"]
+expect@spanner:
+  same
 
 case cosine_distance_inf
 query:
@@ -1329,6 +1661,8 @@ query:
 expect:
   columns: FLOAT64
   ["NaN"]
+expect@spanner:
+  same
 
 case cosine_distance_overflow
 query:
@@ -1336,6 +1670,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: double overflow: 1e+308 * 1e+308
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: COSINE_DISTANCE: floating point overflow.
 
 case cosine_distance_column
 query:
@@ -1346,6 +1683,8 @@ expect:
   ["1",0.29289321881345254]
   ["4",null]
   ["2",0.29289321881345254]
+expect@spanner:
+  same
 
 case cosine_distance_column_mismatch
 query:
@@ -1353,6 +1692,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Array length mismatch: 3 and 2
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: COSINE_DISTANCE: Array length mismatch: 3 and 2.
 
 case cosine_distance_column32
 query:
@@ -1363,6 +1705,8 @@ expect:
   ["1",0.29289321881345254]
   ["4",null]
   ["2",0.29289321881345254]
+expect@spanner:
+  same
 
 case cosine_distance_param
 query:
@@ -1374,6 +1718,8 @@ expect:
   ["3",0.0]
   ["2",0.19999999999999996]
   ["1",0.4]
+expect@spanner:
+  same
 
 case cosine_distance_options
 query:
@@ -1391,6 +1737,8 @@ query:
 expect:
   columns: FLOAT64
   [2.8284271247461903]
+expect@spanner:
+  same
 
 case euclidean_distance_float32
 query:
@@ -1398,6 +1746,8 @@ query:
 expect:
   columns: FLOAT64
   [2.8284271247461903]
+expect@spanner:
+  same
 
 case euclidean_distance_int64
 query:
@@ -1425,6 +1775,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Array length mismatch: 2 and 1
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: EUCLIDEAN_DISTANCE: Array length mismatch: 2 and 1.
 
 case euclidean_distance_null_array
 query:
@@ -1432,6 +1785,8 @@ query:
 expect:
   columns: FLOAT64
   [null]
+expect@spanner:
+  same
 
 case euclidean_distance_null_elem
 query:
@@ -1439,6 +1794,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: NULL array element in first argument
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: EUCLIDEAN_DISTANCE: Unable to read Array value. Null array elements are not supported.
 
 case euclidean_distance_empty
 query:
@@ -1446,6 +1804,8 @@ query:
 expect:
   columns: FLOAT64
   [0.0]
+expect@spanner:
+  same
 
 case euclidean_distance_zero
 query:
@@ -1453,6 +1813,8 @@ query:
 expect:
   columns: FLOAT64
   [1.4142135623730951]
+expect@spanner:
+  same
 
 case euclidean_distance_nan
 query:
@@ -1460,6 +1822,8 @@ query:
 expect:
   columns: FLOAT64
   ["NaN"]
+expect@spanner:
+  same
 
 case euclidean_distance_inf
 query:
@@ -1467,6 +1831,8 @@ query:
 expect:
   columns: FLOAT64
   ["Infinity"]
+expect@spanner:
+  same
 
 case euclidean_distance_overflow
 query:
@@ -1474,6 +1840,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: double overflow: 1e+308 - -1e+308
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: EUCLIDEAN_DISTANCE: floating point overflow.
 
 case euclidean_distance_column
 query:
@@ -1484,6 +1853,8 @@ expect:
   ["1",1.0]
   ["4",null]
   ["2",1.0]
+expect@spanner:
+  same
 
 case euclidean_distance_column_mismatch
 query:
@@ -1491,6 +1862,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Array length mismatch: 3 and 2
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: EUCLIDEAN_DISTANCE: Array length mismatch: 3 and 2.
 
 case euclidean_distance_column32
 query:
@@ -1501,6 +1875,8 @@ expect:
   ["1",1.0]
   ["4",null]
   ["2",1.0]
+expect@spanner:
+  same
 
 case euclidean_distance_param
 query:
@@ -1512,6 +1888,8 @@ expect:
   ["2",0.6324555320336759]
   ["1",0.894427190999916]
   ["3",4.0]
+expect@spanner:
+  same
 
 case euclidean_distance_options
 query:
@@ -1529,6 +1907,8 @@ query:
 expect:
   columns: FLOAT64
   [11.0]
+expect@spanner:
+  same
 
 case dot_product_float32
 query:
@@ -1536,6 +1916,8 @@ query:
 expect:
   columns: FLOAT64
   [11.0]
+expect@spanner:
+  same
 
 case dot_product_int64
 query:
@@ -1543,6 +1925,8 @@ query:
 expect:
   columns: FLOAT64
   [11.0]
+expect@spanner:
+  same
 
 case dot_product_mixed_float
 query:
@@ -1560,6 +1944,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Array arguments to DOT_PRODUCT must have equal length. The given arrays have lengths of 2 and 1
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: DOT_PRODUCT: Array length mismatch: 2 and 1.
 
 case dot_product_null_array
 query:
@@ -1567,6 +1954,8 @@ query:
 expect:
   columns: FLOAT64
   [null]
+expect@spanner:
+  same
 
 case dot_product_null_elem
 query:
@@ -1574,6 +1963,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Cannot compute DOT_PRODUCT with a NULL element, since it is unclear if NULLs should be ignored, counted as a zero value, or another interpretation. The NULL element was found in the first array argument at OFFSET 1
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: DOT_PRODUCT: Unable to read Array value. Null array elements are not supported.
 
 case dot_product_empty
 query:
@@ -1581,6 +1973,8 @@ query:
 expect:
   columns: FLOAT64
   [0.0]
+expect@spanner:
+  same
 
 case dot_product_zero
 query:
@@ -1588,6 +1982,8 @@ query:
 expect:
   columns: FLOAT64
   [0.0]
+expect@spanner:
+  same
 
 case dot_product_nan
 query:
@@ -1595,6 +1991,8 @@ query:
 expect:
   columns: FLOAT64
   ["NaN"]
+expect@spanner:
+  same
 
 case dot_product_inf
 query:
@@ -1602,6 +2000,8 @@ query:
 expect:
   columns: FLOAT64
   ["Infinity"]
+expect@spanner:
+  same
 
 case dot_product_overflow
 query:
@@ -1609,6 +2009,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: double overflow: 1e+308 * 1e+308
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: DOT_PRODUCT: floating point overflow.
 
 case dot_product_column
 query:
@@ -1619,6 +2022,8 @@ expect:
   ["1",1.0]
   ["4",null]
   ["2",1.0]
+expect@spanner:
+  same
 
 case dot_product_column_mismatch
 query:
@@ -1626,6 +2031,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Array arguments to DOT_PRODUCT must have equal length. The given arrays have lengths of 3 and 2
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: DOT_PRODUCT: Array length mismatch: 3 and 2.
 
 case dot_product_column32
 query:
@@ -1636,6 +2044,8 @@ expect:
   ["1",1.0]
   ["4",null]
   ["2",1.0]
+expect@spanner:
+  same
 
 case dot_product_param
 query:
@@ -1647,6 +2057,8 @@ expect:
   ["1",0.6]
   ["2",0.8]
   ["3",5.0]
+expect@spanner:
+  same
 
 case dot_product_options
 query:
@@ -1664,6 +2076,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: NULL array element in second argument
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: COSINE_DISTANCE: Unable to read Array value. Null array elements are not supported.
 
 case cosine_distance_null_elem_both
 query:
@@ -1671,6 +2086,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: NULL array element in second argument
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: COSINE_DISTANCE: Unable to read Array value. Null array elements are not supported.
 
 case cosine_distance_null_elem_and_mismatch
 query:
@@ -1678,6 +2096,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Array length mismatch: 1 and 2
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: COSINE_DISTANCE: Unable to read Array value. Null array elements are not supported.
 
 case cosine_distance_sum_overflow
 query:
@@ -1685,6 +2106,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: double overflow: 1e+308 * 1e+308
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: COSINE_DISTANCE: floating point overflow.
 
 case cosine_distance_add_overflow
 query:
@@ -1692,6 +2116,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: double overflow: 1.69e+308 + 1.69e+308
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: COSINE_DISTANCE: floating point overflow.
 
 case cosine_distance_add_overflow_zero
 query:
@@ -1699,6 +2126,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: double overflow: 1.69e+308 + 1.69e+308
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot compute cosine distance against zero vector.
 
 case cosine_distance_float32_big
 query:
@@ -1706,6 +2136,8 @@ query:
 expect:
   columns: FLOAT64
   [1.0]
+expect@spanner:
+  same
 
 case euclidean_distance_null_elem_second
 query:
@@ -1713,6 +2145,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: NULL array element in second argument
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: EUCLIDEAN_DISTANCE: Unable to read Array value. Null array elements are not supported.
 
 case euclidean_distance_null_elem_both
 query:
@@ -1720,6 +2155,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: NULL array element in second argument
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: EUCLIDEAN_DISTANCE: Unable to read Array value. Null array elements are not supported.
 
 case euclidean_distance_null_elem_and_mismatch
 query:
@@ -1727,6 +2165,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Array length mismatch: 1 and 2
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: EUCLIDEAN_DISTANCE: Unable to read Array value. Null array elements are not supported.
 
 case euclidean_distance_sum_overflow
 query:
@@ -1734,6 +2175,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: double overflow: 1e+308 * 1e+308
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: EUCLIDEAN_DISTANCE: floating point overflow.
 
 case euclidean_distance_add_overflow
 query:
@@ -1741,6 +2185,8 @@ query:
 expect:
   columns: FLOAT64
   [0.0]
+expect@spanner:
+  same
 
 case euclidean_distance_add_overflow_zero
 query:
@@ -1748,6 +2194,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: double overflow: 1.69e+308 + 1.69e+308
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: EUCLIDEAN_DISTANCE: floating point overflow.
 
 case euclidean_distance_float32_big
 query:
@@ -1755,6 +2204,8 @@ query:
 expect:
   columns: FLOAT64
   [6.0000000109955115e+38]
+expect@spanner:
+  same
 
 case dot_product_null_elem_second
 query:
@@ -1762,6 +2213,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Cannot compute DOT_PRODUCT with a NULL element, since it is unclear if NULLs should be ignored, counted as a zero value, or another interpretation. The NULL element was found in the second array argument at OFFSET 1
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: DOT_PRODUCT: Unable to read Array value. Null array elements are not supported.
 
 case dot_product_null_elem_both
 query:
@@ -1769,6 +2223,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Cannot compute DOT_PRODUCT with a NULL element, since it is unclear if NULLs should be ignored, counted as a zero value, or another interpretation. The NULL element was found in the first array argument at OFFSET 1
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: DOT_PRODUCT: Unable to read Array value. Null array elements are not supported.
 
 case dot_product_null_elem_and_mismatch
 query:
@@ -1776,6 +2233,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Array arguments to DOT_PRODUCT must have equal length. The given arrays have lengths of 1 and 2
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: DOT_PRODUCT: Unable to read Array value. Null array elements are not supported.
 
 case dot_product_sum_overflow
 query:
@@ -1783,6 +2243,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: double overflow
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: DOT_PRODUCT: floating point overflow.
 
 case dot_product_add_overflow
 query:
@@ -1790,6 +2253,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: double overflow
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: DOT_PRODUCT: floating point overflow.
 
 case dot_product_add_overflow_zero
 query:
@@ -1797,6 +2263,8 @@ query:
 expect:
   columns: FLOAT64
   [0.0]
+expect@spanner:
+  same
 
 case dot_product_float32_big
 query:
@@ -1804,6 +2272,8 @@ query:
 expect:
   columns: FLOAT64
   [0.0]
+expect@spanner:
+  same
 
 case dot_product_int64_null_elem
 query:
@@ -1811,6 +2281,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Cannot compute DOT_PRODUCT with a NULL element, since it is unclear if NULLs should be ignored, counted as a zero value, or another interpretation. The NULL element was found in the first array argument at OFFSET 1
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: DOT_PRODUCT: Unable to read Array value. Null array elements are not supported.
 
 case array_slice_null_elem_kept
 query:
@@ -1818,6 +2291,8 @@ query:
 expect:
   columns: ARRAY<INT64>
   [[null]]
+expect@spanner:
+  same
 
 case dot_product_int64_overflow
 query:
@@ -1825,6 +2300,8 @@ query:
 expect:
   columns: FLOAT64
   [1.8446744073709552e+19]
+expect@spanner:
+  same
 
 case dot_product_int64_sum_overflow
 query:
@@ -1832,6 +2309,8 @@ query:
 expect:
   columns: FLOAT64
   [9.223372036854776e+18]
+expect@spanner:
+  same
 
 case cosine_distance_opposite
 query:
@@ -1839,6 +2318,8 @@ query:
 expect:
   columns: FLOAT64
   [2.0]
+expect@spanner:
+  same
 
 case cosine_distance_same
 query:
@@ -1846,6 +2327,8 @@ query:
 expect:
   columns: FLOAT64
   [0.0]
+expect@spanner:
+  same
 
 case cosine_distance_both_zero
 query:
@@ -1853,6 +2336,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Cannot compute cosine distance against zero vector
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Cannot compute cosine distance against zero vector.
 
 case euclidean_distance_float32_precision
 query:
@@ -1860,6 +2346,9 @@ query:
 expect:
   columns: FLOAT64
   [0.5385164707519764]
+expect@spanner:
+  columns: FLOAT64
+  [0.5385165006363984]
 
 case dot_product_float32_precision
 query:
@@ -1867,6 +2356,9 @@ query:
 expect:
   columns: FLOAT64
   [0.1700000013411045]
+expect@spanner:
+  columns: FLOAT64
+  [0.17000000178813934]
 
 case cosine_distance_float32_precision
 query:
@@ -1874,6 +2366,9 @@ query:
 expect:
   columns: FLOAT64
   [0.0017256256180713248]
+expect@spanner:
+  columns: FLOAT64
+  [0.00172564658852703]
 
 case cosine_distance_precision
 query:
@@ -1881,6 +2376,8 @@ query:
 expect:
   columns: FLOAT64
   [0.29492634188499556]
+expect@spanner:
+  same
 
 case euclidean_distance_precision
 query:
@@ -1888,6 +2385,8 @@ query:
 expect:
   columns: FLOAT64
   [0.5710516614107694]
+expect@spanner:
+  same
 
 case dot_product_precision
 query:
@@ -1895,6 +2394,8 @@ query:
 expect:
   columns: FLOAT64
   [0.20299999999999999]
+expect@spanner:
+  same
 
 case approx_cosine_distance_no_options
 query:

@@ -80,6 +80,8 @@ expect:
   ["e1","high"]
   ["e4","high"]
   ["e2","mid"]
+expect@spanner:
+  same
 
 case case_in_order_by
 query:
@@ -91,6 +93,8 @@ expect:
   ["e2","active"]
   ["e3","archived"]
   ["e4",null]
+expect@spanner:
+  same
 
 case if_ifnull_coalesce_nullif
 query:
@@ -99,6 +103,8 @@ query:
 expect:
   columns: a STRING, b STRING, c TIMESTAMP, d STRING
   ["big","none","2024-03-15T00:00:00Z",null]
+expect@spanner:
+  same
 
 case coalesce_param_subquery
 query:
@@ -109,6 +115,8 @@ params:
 expect:
   columns: scope STRING
   ["Beta"]
+expect@spanner:
+  same
 
 case cast_basic
 query:
@@ -116,6 +124,8 @@ query:
 expect:
   columns: s STRING, i INT64, r INT64, r2 INT64, b INT64
   ["7","42","2","-2","1"]
+expect@spanner:
+  same
 
 case cast_invalid
 query:
@@ -123,6 +133,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Bad int64 value: abc
+expect@spanner:
+  same
 
 case safe_cast
 query:
@@ -130,6 +142,8 @@ query:
 expect:
   columns: a INT64, b DATE, c NUMERIC
   [null,null,"1.5"]
+expect@spanner:
+  same
 
 case cast_timestamp_string
 query:
@@ -137,6 +151,8 @@ query:
 expect:
   columns: s STRING, t TIMESTAMP
   ["2024-01-01 18:04:05.123-08","2024-01-02T03:04:05Z"]
+expect@spanner:
+  same
 
 case cast_float_string
 query:
@@ -144,6 +160,8 @@ query:
 expect:
   columns: a STRING, b STRING, c STRING
   ["0.1","1e+20","nan"]
+expect@spanner:
+  same
 
 case numeric_arithmetic
 query:
@@ -151,6 +169,8 @@ query:
 expect:
   columns: a NUMERIC, b NUMERIC, c INT64
   ["3.3","3.333333333","3"]
+expect@spanner:
+  same
 
 case numeric_overflow
 query:
@@ -158,6 +178,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: numeric overflow: 99999999999999999999999999999 * 10
+expect@spanner:
+  same
 
 case float_special
 query:
@@ -165,6 +187,8 @@ query:
 expect:
   columns: inf FLOAT64, nan FLOAT64, negz FLOAT64, isnan BOOL
   ["Infinity","NaN",-0.0,true]
+expect@spanner:
+  same
 
 case math_functions
 query:
@@ -172,6 +196,8 @@ query:
 expect:
   columns: m INT64, d INT64, r FLOAT64, r2 FLOAT64, t FLOAT64, a INT64, s INT64, g INT64, l INT64, p FLOAT64, q FLOAT64
   ["-1","-3",3.0,-3.0,1.0,"3","-1","3",null,1024.0,1.4142135623730951]
+expect@spanner:
+  same
 
 case safe_divide
 query:
@@ -179,6 +205,8 @@ query:
 expect:
   columns: a FLOAT64, b FLOAT64
   [null,3.5]
+expect@spanner:
+  same
 
 case between_and_in_list
 query:
@@ -189,6 +217,8 @@ expect:
   ["e3"]
   ["e2"]
   ["e1"]
+expect@spanner:
+  same
 
 case null_logic
 query:
@@ -196,6 +226,8 @@ query:
 expect:
   columns: a BOOL, b BOOL, d BOOL, e BOOL
   [false,true,true,true]
+expect@spanner:
+  same
 
 case partition_fingerprint
 query:
@@ -209,6 +241,8 @@ expect:
   ["e1"]
   ["e4"]
   ["e3"]
+expect@spanner:
+  same
 
 case hash_functions
 query:
@@ -216,6 +250,8 @@ query:
 expect:
   columns: f INT64, s256 STRING, s1 STRING, m STRING, s512 STRING
   ["2640714258260161385","ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","a9993e364706816aba3e25717850c26c9cd0d89d","d41d8cd98f00b204e9800998ecf8427e","cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e"]
+expect@spanner:
+  same
 
 case derived_id
 query:
@@ -226,6 +262,8 @@ expect:
   columns: id STRING
   ["7ae1f2ceb3831ad38fca8463e4dc328c3f618131"]
   ["67a6dbfd20485f6b89afa8307ce4ca0bb7edb70b"]
+expect@spanner:
+  same
 
 case bytes_functions
 query:
@@ -233,6 +271,8 @@ query:
 expect:
   columns: b64 STRING, raw BYTES, h BYTES, bl INT64, cl INT64
   ["AP8=","AP8=","AP8=","2","1"]
+expect@spanner:
+  same
 
 case bit_functions
 query:
@@ -240,4 +280,6 @@ query:
 expect:
   columns: a INT64, o INT64, x INT64, sl INT64, sr INT64, bc INT64
   ["1","7","6","4611686018427387904","9223372036854775804","8"]
+expect@spanner:
+  same
 

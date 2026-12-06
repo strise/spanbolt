@@ -29,12 +29,16 @@ ddl:
   CREATE VIEW V SQL SECURITY INVOKER AS SELECT a.accountid FROM Account AS a
 expect:
   ok
+expect@spanner:
+  same
 
 case wrong_case_alias
 ddl:
   CREATE VIEW V SQL SECURITY INVOKER AS SELECT ACCOUNT.AccountId FROM Account
 expect:
   ok
+expect@spanner:
+  same
 
 case missing_column
 ddl:
@@ -53,6 +57,8 @@ ddl:
   CREATE VIEW W SQL SECURITY INVOKER AS SELECT v.AccountId FROM v
 expect:
   ok
+expect@spanner:
+  same
 
 case wrong_case_second_line
 ddl:

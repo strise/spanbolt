@@ -348,7 +348,9 @@ fn information_schema(cat: &SqlCatalog, it: &InfoTable) -> Result<Vec<Named>> {
                     ("sequence_catalog", db()),
                     ("sequence_schema", s(sch)),
                     ("sequence_name", s(name)),
-                    ("data_type", s("INT64")),
+                    // Cloud Spanner spells the type PostgreSQL's way since 2026-12 (the emulator
+                    // and earlier Cloud Spanner recordings: `INT64`).
+                    ("data_type", s(if compat { "INT64" } else { "bigint" })),
                     ("numeric_precision", Value::Null),
                     ("numeric_precision_radix", Value::Null),
                     ("numeric_scale", Value::Null),

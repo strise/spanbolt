@@ -13,7 +13,7 @@
 {"name":"sql/datetime/parse_functions","status":"pass"}
 {"name":"sql/datetime/timestamp_diff_units","status":"pass"}
 {"name":"sql/datetime/timestamp_nanos_literal","status":"pass"}
-{"name":"sql/datetime/timestamp_out_of_range","status":"pass"}
+{"name":"sql/datetime/timestamp_out_of_range","status":"fail","detail":"line 245:\n  message:\n    - Adding 24 HOUR to timestamp 9999-12-31 15:59:59-08 causes overflow\n    + Unix picoseconds value is out of allowed range between -62135596800000000000000 to 253402300799999999999999"}
 {"name":"sql/datetime/timestamp_sub_add","status":"pass"}
 {"name":"sql/datetime/timestamp_sub_param_interval","status":"pass"}
 {"name":"sql/datetime/timestamp_trunc_tz","status":"pass"}

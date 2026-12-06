@@ -21,12 +21,16 @@ dml:
   INSERT INTO L (Src, Note) VALUES ('a', 'kept')
 expect:
   count: 1
+expect@spanner:
+  same
 dml:
   INSERT OR UPDATE INTO L (Src) VALUES ('a') THEN RETURN K, Note
 expect:
   count: 1
   columns: K STRING, Note STRING
   ["a-Note","kept"]
+expect@spanner:
+  same
 
 case dml_insert_identity_key_then_return
 dml:
@@ -36,11 +40,15 @@ expect:
   columns: Name STRING, positive BOOL
   ["a",true]
   ["b",true]
+expect@spanner:
+  same
 query:
   SELECT COUNT(*) AS n, COUNT(DISTINCT Id) AS ids FROM I
 expect:
   columns: n INT64, ids INT64
   ["2","2"]
+expect@spanner:
+  same
 
 case dml_insert_or_ignore_default_key_then_return
 dml:
@@ -50,8 +58,12 @@ expect:
   columns: Source STRING
   ["a"]
   ["b"]
+expect@spanner:
+  same
 query:
   SELECT COUNT(*) AS n, COUNT(DISTINCT Id) AS ids FROM U
 expect:
   columns: n INT64, ids INT64
   ["2","2"]
+expect@spanner:
+  same

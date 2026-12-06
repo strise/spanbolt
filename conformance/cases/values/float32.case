@@ -33,6 +33,8 @@ read V cols=K,F32:
 expect:
   columns: K INT64, F32 FLOAT32
   ["1",1.5]
+expect@spanner:
+  same
 
 case nan
 insert V cols=K,F32:
@@ -42,6 +44,8 @@ read V cols=K,F32:
 expect:
   columns: K INT64, F32 FLOAT32
   ["1","NaN"]
+expect@spanner:
+  same
 
 case point_one
 insert V cols=K,F32:
@@ -51,6 +55,8 @@ read V cols=K,F32:
 expect:
   columns: K INT64, F32 FLOAT32
   ["1",0.10000000149011612]
+expect@spanner:
+  same
 
 case max
 insert V cols=K,F32:
@@ -60,6 +66,8 @@ read V cols=K,F32:
 expect:
   columns: K INT64, F32 FLOAT32
   ["1",3.4028234663852886e+38]
+expect@spanner:
+  same
 
 case overflow
 insert V cols=K,F32:
@@ -85,4 +93,6 @@ read V cols=K,F32:
 expect:
   columns: K INT64, F32 FLOAT32
   ["1","-Infinity"]
+expect@spanner:
+  same
 

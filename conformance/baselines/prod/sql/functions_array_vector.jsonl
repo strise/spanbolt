@@ -170,87 +170,87 @@
 {"name":"sql/functions_array_vector/array_transform_null_array","status":"pass"}
 {"name":"sql/functions_array_vector/array_transform_null_elem","status":"pass"}
 {"name":"sql/functions_array_vector/array_transform_type_change","status":"pass"}
-{"name":"sql/functions_array_vector/cosine_distance_add_overflow","status":"pass"}
-{"name":"sql/functions_array_vector/cosine_distance_add_overflow_zero","status":"pass"}
+{"name":"sql/functions_array_vector/cosine_distance_add_overflow","status":"fail","detail":"line 2114:\n  message:\n    - COSINE_DISTANCE: floating point overflow.\n    + double overflow: 1.69e+308 + 1.69e+308"}
+{"name":"sql/functions_array_vector/cosine_distance_add_overflow_zero","status":"fail","detail":"line 2124:\n  status: expected INVALID_ARGUMENT, got OUT_OF_RANGE"}
 {"name":"sql/functions_array_vector/cosine_distance_basic","status":"pass"}
-{"name":"sql/functions_array_vector/cosine_distance_both_zero","status":"pass"}
+{"name":"sql/functions_array_vector/cosine_distance_both_zero","status":"fail","detail":"line 2334:\n  status: expected INVALID_ARGUMENT, got OUT_OF_RANGE"}
 {"name":"sql/functions_array_vector/cosine_distance_column","status":"pass"}
 {"name":"sql/functions_array_vector/cosine_distance_column32","status":"pass"}
-{"name":"sql/functions_array_vector/cosine_distance_column_mismatch","status":"pass"}
-{"name":"sql/functions_array_vector/cosine_distance_empty","status":"pass"}
+{"name":"sql/functions_array_vector/cosine_distance_column_mismatch","status":"fail","detail":"line 1690:\n  status: expected INVALID_ARGUMENT, got OUT_OF_RANGE"}
+{"name":"sql/functions_array_vector/cosine_distance_empty","status":"fail","detail":"line 1630:\n  status: expected INVALID_ARGUMENT, got OUT_OF_RANGE"}
 {"name":"sql/functions_array_vector/cosine_distance_float32","status":"pass"}
 {"name":"sql/functions_array_vector/cosine_distance_float32_big","status":"pass"}
-{"name":"sql/functions_array_vector/cosine_distance_float32_precision","status":"pass"}
+{"name":"sql/functions_array_vector/cosine_distance_float32_precision","status":"fail","detail":"line 2364:\n  rows (unordered): expected 1, got 1\n    - [0.00172564658852703]\n    + [0.0017256256180713248]"}
 {"name":"sql/functions_array_vector/cosine_distance_inf","status":"pass"}
 {"name":"sql/functions_array_vector/cosine_distance_int64","status":"pass"}
-{"name":"sql/functions_array_vector/cosine_distance_length_mismatch","status":"pass"}
+{"name":"sql/functions_array_vector/cosine_distance_length_mismatch","status":"fail","detail":"line 1601:\n  status: expected INVALID_ARGUMENT, got OUT_OF_RANGE"}
 {"name":"sql/functions_array_vector/cosine_distance_mixed_float","status":"pass"}
 {"name":"sql/functions_array_vector/cosine_distance_nan","status":"pass"}
 {"name":"sql/functions_array_vector/cosine_distance_null_array","status":"pass"}
-{"name":"sql/functions_array_vector/cosine_distance_null_elem","status":"pass"}
-{"name":"sql/functions_array_vector/cosine_distance_null_elem_and_mismatch","status":"pass"}
-{"name":"sql/functions_array_vector/cosine_distance_null_elem_both","status":"pass"}
-{"name":"sql/functions_array_vector/cosine_distance_null_elem_second","status":"pass"}
+{"name":"sql/functions_array_vector/cosine_distance_null_elem","status":"fail","detail":"line 1620:\n  status: expected INVALID_ARGUMENT, got OUT_OF_RANGE"}
+{"name":"sql/functions_array_vector/cosine_distance_null_elem_and_mismatch","status":"fail","detail":"line 2094:\n  status: expected INVALID_ARGUMENT, got OUT_OF_RANGE"}
+{"name":"sql/functions_array_vector/cosine_distance_null_elem_both","status":"fail","detail":"line 2084:\n  status: expected INVALID_ARGUMENT, got OUT_OF_RANGE"}
+{"name":"sql/functions_array_vector/cosine_distance_null_elem_second","status":"fail","detail":"line 2074:\n  status: expected INVALID_ARGUMENT, got OUT_OF_RANGE"}
 {"name":"sql/functions_array_vector/cosine_distance_opposite","status":"pass"}
 {"name":"sql/functions_array_vector/cosine_distance_options","status":"pass"}
-{"name":"sql/functions_array_vector/cosine_distance_overflow","status":"pass"}
+{"name":"sql/functions_array_vector/cosine_distance_overflow","status":"fail","detail":"line 1668:\n  message:\n    - COSINE_DISTANCE: floating point overflow.\n    + double overflow: 1e+308 * 1e+308"}
 {"name":"sql/functions_array_vector/cosine_distance_param","status":"pass"}
 {"name":"sql/functions_array_vector/cosine_distance_precision","status":"pass"}
 {"name":"sql/functions_array_vector/cosine_distance_same","status":"pass"}
-{"name":"sql/functions_array_vector/cosine_distance_sum_overflow","status":"pass"}
-{"name":"sql/functions_array_vector/cosine_distance_zero","status":"pass"}
-{"name":"sql/functions_array_vector/dot_product_add_overflow","status":"pass"}
+{"name":"sql/functions_array_vector/cosine_distance_sum_overflow","status":"fail","detail":"line 2104:\n  message:\n    - COSINE_DISTANCE: floating point overflow.\n    + double overflow: 1e+308 * 1e+308"}
+{"name":"sql/functions_array_vector/cosine_distance_zero","status":"fail","detail":"line 1640:\n  status: expected INVALID_ARGUMENT, got OUT_OF_RANGE"}
+{"name":"sql/functions_array_vector/dot_product_add_overflow","status":"fail","detail":"line 2251:\n  message:\n    - DOT_PRODUCT: floating point overflow.\n    + double overflow"}
 {"name":"sql/functions_array_vector/dot_product_add_overflow_zero","status":"pass"}
 {"name":"sql/functions_array_vector/dot_product_basic","status":"pass"}
 {"name":"sql/functions_array_vector/dot_product_column","status":"pass"}
 {"name":"sql/functions_array_vector/dot_product_column32","status":"pass"}
-{"name":"sql/functions_array_vector/dot_product_column_mismatch","status":"pass"}
+{"name":"sql/functions_array_vector/dot_product_column_mismatch","status":"fail","detail":"line 2029:\n  status: expected INVALID_ARGUMENT, got OUT_OF_RANGE"}
 {"name":"sql/functions_array_vector/dot_product_empty","status":"pass"}
 {"name":"sql/functions_array_vector/dot_product_float32","status":"pass"}
 {"name":"sql/functions_array_vector/dot_product_float32_big","status":"pass"}
-{"name":"sql/functions_array_vector/dot_product_float32_precision","status":"pass"}
+{"name":"sql/functions_array_vector/dot_product_float32_precision","status":"fail","detail":"line 2354:\n  rows (unordered): expected 1, got 1\n    - [0.17000000178813934]\n    + [0.1700000013411045]"}
 {"name":"sql/functions_array_vector/dot_product_inf","status":"pass"}
 {"name":"sql/functions_array_vector/dot_product_int64","status":"pass"}
-{"name":"sql/functions_array_vector/dot_product_int64_null_elem","status":"pass"}
+{"name":"sql/functions_array_vector/dot_product_int64_null_elem","status":"fail","detail":"line 2279:\n  status: expected INVALID_ARGUMENT, got OUT_OF_RANGE"}
 {"name":"sql/functions_array_vector/dot_product_int64_overflow","status":"pass"}
 {"name":"sql/functions_array_vector/dot_product_int64_sum_overflow","status":"pass"}
-{"name":"sql/functions_array_vector/dot_product_length_mismatch","status":"pass"}
+{"name":"sql/functions_array_vector/dot_product_length_mismatch","status":"fail","detail":"line 1942:\n  status: expected INVALID_ARGUMENT, got OUT_OF_RANGE"}
 {"name":"sql/functions_array_vector/dot_product_mixed_float","status":"pass"}
 {"name":"sql/functions_array_vector/dot_product_nan","status":"pass"}
 {"name":"sql/functions_array_vector/dot_product_null_array","status":"pass"}
-{"name":"sql/functions_array_vector/dot_product_null_elem","status":"pass"}
-{"name":"sql/functions_array_vector/dot_product_null_elem_and_mismatch","status":"pass"}
-{"name":"sql/functions_array_vector/dot_product_null_elem_both","status":"pass"}
-{"name":"sql/functions_array_vector/dot_product_null_elem_second","status":"pass"}
+{"name":"sql/functions_array_vector/dot_product_null_elem","status":"fail","detail":"line 1961:\n  status: expected INVALID_ARGUMENT, got OUT_OF_RANGE"}
+{"name":"sql/functions_array_vector/dot_product_null_elem_and_mismatch","status":"fail","detail":"line 2231:\n  status: expected INVALID_ARGUMENT, got OUT_OF_RANGE"}
+{"name":"sql/functions_array_vector/dot_product_null_elem_both","status":"fail","detail":"line 2221:\n  status: expected INVALID_ARGUMENT, got OUT_OF_RANGE"}
+{"name":"sql/functions_array_vector/dot_product_null_elem_second","status":"fail","detail":"line 2211:\n  status: expected INVALID_ARGUMENT, got OUT_OF_RANGE"}
 {"name":"sql/functions_array_vector/dot_product_options","status":"pass"}
-{"name":"sql/functions_array_vector/dot_product_overflow","status":"pass"}
+{"name":"sql/functions_array_vector/dot_product_overflow","status":"fail","detail":"line 2007:\n  message:\n    - DOT_PRODUCT: floating point overflow.\n    + double overflow: 1e+308 * 1e+308"}
 {"name":"sql/functions_array_vector/dot_product_param","status":"pass"}
 {"name":"sql/functions_array_vector/dot_product_precision","status":"pass"}
-{"name":"sql/functions_array_vector/dot_product_sum_overflow","status":"pass"}
+{"name":"sql/functions_array_vector/dot_product_sum_overflow","status":"fail","detail":"line 2241:\n  message:\n    - DOT_PRODUCT: floating point overflow.\n    + double overflow"}
 {"name":"sql/functions_array_vector/dot_product_zero","status":"pass"}
 {"name":"sql/functions_array_vector/euclidean_distance_add_overflow","status":"pass"}
-{"name":"sql/functions_array_vector/euclidean_distance_add_overflow_zero","status":"pass"}
+{"name":"sql/functions_array_vector/euclidean_distance_add_overflow_zero","status":"fail","detail":"line 2192:\n  message:\n    - EUCLIDEAN_DISTANCE: floating point overflow.\n    + double overflow: 1.69e+308 + 1.69e+308"}
 {"name":"sql/functions_array_vector/euclidean_distance_basic","status":"pass"}
 {"name":"sql/functions_array_vector/euclidean_distance_column","status":"pass"}
 {"name":"sql/functions_array_vector/euclidean_distance_column32","status":"pass"}
-{"name":"sql/functions_array_vector/euclidean_distance_column_mismatch","status":"pass"}
+{"name":"sql/functions_array_vector/euclidean_distance_column_mismatch","status":"fail","detail":"line 1860:\n  status: expected INVALID_ARGUMENT, got OUT_OF_RANGE"}
 {"name":"sql/functions_array_vector/euclidean_distance_empty","status":"pass"}
 {"name":"sql/functions_array_vector/euclidean_distance_float32","status":"pass"}
 {"name":"sql/functions_array_vector/euclidean_distance_float32_big","status":"pass"}
-{"name":"sql/functions_array_vector/euclidean_distance_float32_precision","status":"pass"}
+{"name":"sql/functions_array_vector/euclidean_distance_float32_precision","status":"fail","detail":"line 2344:\n  rows (unordered): expected 1, got 1\n    - [0.5385165006363984]\n    + [0.5385164707519764]"}
 {"name":"sql/functions_array_vector/euclidean_distance_inf","status":"pass"}
 {"name":"sql/functions_array_vector/euclidean_distance_int64","status":"pass"}
-{"name":"sql/functions_array_vector/euclidean_distance_length_mismatch","status":"pass"}
+{"name":"sql/functions_array_vector/euclidean_distance_length_mismatch","status":"fail","detail":"line 1773:\n  status: expected INVALID_ARGUMENT, got OUT_OF_RANGE"}
 {"name":"sql/functions_array_vector/euclidean_distance_mixed_float","status":"pass"}
 {"name":"sql/functions_array_vector/euclidean_distance_nan","status":"pass"}
 {"name":"sql/functions_array_vector/euclidean_distance_null_array","status":"pass"}
-{"name":"sql/functions_array_vector/euclidean_distance_null_elem","status":"pass"}
-{"name":"sql/functions_array_vector/euclidean_distance_null_elem_and_mismatch","status":"pass"}
-{"name":"sql/functions_array_vector/euclidean_distance_null_elem_both","status":"pass"}
-{"name":"sql/functions_array_vector/euclidean_distance_null_elem_second","status":"pass"}
+{"name":"sql/functions_array_vector/euclidean_distance_null_elem","status":"fail","detail":"line 1792:\n  status: expected INVALID_ARGUMENT, got OUT_OF_RANGE"}
+{"name":"sql/functions_array_vector/euclidean_distance_null_elem_and_mismatch","status":"fail","detail":"line 2163:\n  status: expected INVALID_ARGUMENT, got OUT_OF_RANGE"}
+{"name":"sql/functions_array_vector/euclidean_distance_null_elem_both","status":"fail","detail":"line 2153:\n  status: expected INVALID_ARGUMENT, got OUT_OF_RANGE"}
+{"name":"sql/functions_array_vector/euclidean_distance_null_elem_second","status":"fail","detail":"line 2143:\n  status: expected INVALID_ARGUMENT, got OUT_OF_RANGE"}
 {"name":"sql/functions_array_vector/euclidean_distance_options","status":"pass"}
-{"name":"sql/functions_array_vector/euclidean_distance_overflow","status":"pass"}
+{"name":"sql/functions_array_vector/euclidean_distance_overflow","status":"fail","detail":"line 1838:\n  message:\n    - EUCLIDEAN_DISTANCE: floating point overflow.\n    + double overflow: 1e+308 - -1e+308"}
 {"name":"sql/functions_array_vector/euclidean_distance_param","status":"pass"}
 {"name":"sql/functions_array_vector/euclidean_distance_precision","status":"pass"}
-{"name":"sql/functions_array_vector/euclidean_distance_sum_overflow","status":"pass"}
+{"name":"sql/functions_array_vector/euclidean_distance_sum_overflow","status":"fail","detail":"line 2173:\n  message:\n    - EUCLIDEAN_DISTANCE: floating point overflow.\n    + double overflow: 1e+308 * 1e+308"}
 {"name":"sql/functions_array_vector/euclidean_distance_zero","status":"pass"}

@@ -78,6 +78,8 @@ params:
   @name STRING = null
 expect:
   count: 1
+expect@spanner:
+  same
 
 case insert_duplicate
 dml:
@@ -98,12 +100,16 @@ expect:
   columns: UserId STRING, Email STRING
   ["u7","a@x"]
   ["u8","b@x"]
+expect@spanner:
+  same
 
 case insert_or_update
 dml:
   INSERT OR UPDATE INTO Users (UserId, Email, Name) VALUES ('u1', 'new@example.com', 'Ann B'), ('u9', 'n@x', NULL)
 expect:
   count: 2
+expect@spanner:
+  same
 
 case insert_or_update_then_return
 dml:
@@ -113,6 +119,8 @@ expect:
   count: 1
   columns: UserId STRING, Email STRING, Name STRING
   ["u2","bob2@example.com",null]
+expect@spanner:
+  same
 
 case insert_or_ignore
 dml:
@@ -122,6 +130,8 @@ expect:
   count: 1
   columns: UserId STRING
   ["u5"]
+expect@spanner:
+  same
 
 case upsert_keeps_old_values
 dml:
@@ -136,6 +146,8 @@ expect:
   count: 1
   columns: json JSON
   ["{\"Email\":\"ann2@example.com\",\"Name\":\"Ann\",\"UserId\":\"u1\"}"]
+expect@spanner:
+  same
 
 case insert_select_guarded
 dml:
@@ -149,6 +161,8 @@ params:
   @id STRING = "e2"
 expect:
   count: 1
+expect@spanner:
+  same
 
 case insert_select_from_unnest
 dml:
@@ -159,6 +173,8 @@ params:
   @keys ARRAY<STRING> = ["u1", "u6"]
 expect:
   count: 1
+expect@spanner:
+  same
 
 case insert_missing_parent
 dml:
@@ -186,6 +202,9 @@ dml:
 expect:
   error: FAILED_PRECONDITION
   message: Cannot write commit timestamp because the allow_commit_timestamp column option is not set to true for column Teams.Created, or for all corresponding shared key columns in this table's interleaved table hierarchy.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot write commit timestamp because the allow_commit_timestamp column option is not set to true for column Created, or for all corresponding shared key columns in this table's interleaved table hierarchy.
 
 case update_compare_and_set
 dml:
@@ -201,12 +220,16 @@ expect:
   count: 1
   columns: EntityId STRING, Status STRING, Version INT64
   ["e1","archived","4"]
+expect@spanner:
+  same
 
 case update_no_match
 dml:
   UPDATE Entities SET Status = 'x' WHERE TeamId = 'none'
 expect:
   count: 0
+expect@spanner:
+  same
 
 case update_stale_reclaim
 dml:
@@ -222,12 +245,16 @@ expect:
   ["e2"]
   ["e3"]
   ["e4"]
+expect@spanner:
+  same
 
 case update_where_in_subquery_limit
 dml:
   UPDATE Entities SET Status = 'swept' WHERE (TeamId, EntityId) IN (SELECT AS STRUCT TeamId, EntityId FROM Entities WHERE Status IS NULL LIMIT 10)
 expect:
   count: 1
+expect@spanner:
+  same
 
 case update_key_column
 dml:
@@ -245,6 +272,8 @@ dml:
 expect:
   error: INVALID_ARGUMENT
   message: UPDATE must have a WHERE clause [at 1:1]
+expect@spanner:
+  same
 
 case delete_in_unnest
 dml:
@@ -258,18 +287,24 @@ expect:
   ["e1","news"]
   ["e1","news"]
   ["e1","sanction"]
+expect@spanner:
+  same
 
 case delete_cascade_count
 dml:
   DELETE FROM Teams WHERE TeamId = 't1'
 expect:
   count: 1
+expect@spanner:
+  same
 
 case delete_where_true
 dml:
   DELETE FROM Signals WHERE TRUE
 expect:
   count: 5
+expect@spanner:
+  same
 
 case dml_in_single_use_query
 query:
@@ -277,6 +312,8 @@ query:
 expect:
   error: INVALID_ARGUMENT
   message: DML statements may not be performed in single-use transactions, to avoid replay.
+expect@spanner:
+  same
 
 case select_as_dml
 dml:
@@ -284,4 +321,6 @@ dml:
 expect:
   columns: INT64
   ["1"]
+expect@spanner:
+  same
 

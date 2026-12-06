@@ -75,6 +75,8 @@ query:
 expect:
   columns: a STRING, b STRING, c STRING
   ["Acme AS (company)","Acme AS!",null]
+expect@spanner:
+  same
 
 case starts_ends_with
 query:
@@ -86,6 +88,8 @@ expect:
   ["e1"]
   ["e4"]
   ["e1"]
+expect@spanner:
+  same
 
 case regexp_contains_replace
 query:
@@ -96,6 +100,8 @@ expect:
   ["e3","Beta Holding"]
   ["e1","Acme"]
   ["e4","Delta"]
+expect@spanner:
+  same
 
 case regexp_extract
 query:
@@ -103,6 +109,8 @@ query:
 expect:
   columns: a STRING, b ARRAY<STRING>
   ["1234",["1","22","333"]]
+expect@spanner:
+  same
 
 case regexp_invalid
 query:
@@ -110,6 +118,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Cannot parse regular expression: missing ): (
+expect@spanner:
+  same
 
 case split_and_join
 query:
@@ -117,6 +127,8 @@ query:
 expect:
   columns: parts ARRAY<STRING>, empty ARRAY<STRING>, joined STRING
   [["a","b","","c"],[""],"x|y"]
+expect@spanner:
+  same
 
 case format_function
 query:
@@ -124,6 +136,8 @@ query:
 expect:
   columns: f STRING, t STRING
   ["7-x-3.14-00042","[1, 2]"]
+expect@spanner:
+  same
 
 case case_and_trim
 query:
@@ -131,6 +145,8 @@ query:
 expect:
   columns: u STRING, l STRING, t STRING, lt STRING, rt STRING
   ["ÆØÅ","æøå","x","y","y"]
+expect@spanner:
+  same
 
 case substr_and_strpos
 query:
@@ -138,6 +154,8 @@ query:
 expect:
   columns: s STRING, neg STRING, p INT64, len INT64, r STRING
   ["ord","bc","3","1","cba"]
+expect@spanner:
+  same
 
 case replace_repeat_pad
 query:
@@ -145,6 +163,8 @@ query:
 expect:
   columns: r STRING, rep STRING, lp STRING, rp STRING
   ["a/b/c","ababab","007","x--"]
+expect@spanner:
+  same
 
 case like_escapes
 query:
@@ -152,6 +172,8 @@ query:
 expect:
   columns: esc BOOL, any1 BOOL, pct BOOL
   [true,true,true]
+expect@spanner:
+  same
 
 case string_compare_collation
 query:
@@ -159,6 +181,8 @@ query:
 expect:
   columns: a BOOL, b BOOL, c BOOL
   [false,true,true]
+expect@spanner:
+  same
 
 case normalize_and_codepoints
 query:
@@ -166,6 +190,8 @@ query:
 expect:
   columns: cp ARRAY<INT64>, s STRING, n BOOL
   [["97","230"],"aæ",true]
+expect@spanner:
+  same
 
 case safe_convert_bytes
 query:
@@ -173,4 +199,6 @@ query:
 expect:
   columns: s STRING, c STRING
   ["�","abc"]
+expect@spanner:
+  same
 

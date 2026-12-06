@@ -1,6 +1,6 @@
 {"name":"sql/information_schema/column_options","status":"pass"}
 {"name":"sql/information_schema/columns","status":"pass"}
-{"name":"sql/information_schema/database_options","status":"pass"}
+{"name":"sql/information_schema/database_options","status":"fail","detail":"line 203:\n  rows (ordered): expected 2, got 1\n      [\"database_dialect\",\"GOOGLE_STANDARD_SQL\"]\n    - [\"enable_key_visualizer\",\"TRUE\"]"}
 {"name":"sql/information_schema/index_columns","status":"pass"}
 {"name":"sql/information_schema/index_count_precondition","status":"pass"}
 {"name":"sql/information_schema/indexes","status":"pass"}

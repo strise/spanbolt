@@ -513,7 +513,8 @@ expect:
   columns: sequence_schema STRING, sequence_name STRING, data_type STRING, start_value INT64, cycle_option STRING, sequence_kind STRING, counter_start_value INT64, skip_range_min INT64, skip_range_max INT64
   ["public","seq1","INT64",null,"NO","bit_reversed_positive","50","1","1000"]
 expect@spanner:
-  same
+  columns: sequence_schema STRING, sequence_name STRING, data_type STRING, start_value INT64, cycle_option STRING, sequence_kind STRING, counter_start_value INT64, skip_range_min INT64, skip_range_max INT64
+  ["public","seq1","bigint",null,"NO","bit_reversed_positive","50","1","1000"]
 
 case change_streams
 query:

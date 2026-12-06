@@ -17,12 +17,16 @@ read Acct cols=Id,Balance txn=t:
 expect:
   columns: Id INT64, Balance INT64
   ["1","100"]
+expect@spanner:
+  same
 commit txn=t
 read Acct cols=Id,Balance:
   [1]
 expect:
   columns: Id INT64, Balance INT64
   ["1","0"]
+expect@spanner:
+  same
 
 case rollback_discards_mutations
 begin txn=t
@@ -35,6 +39,8 @@ expect:
   columns: Id INT64, Balance INT64
   ["1","100"]
   ["2","50"]
+expect@spanner:
+  same
 
 case read_your_writes_dml
 tags: sql
@@ -43,16 +49,22 @@ dml txn=t:
   UPDATE Acct SET Balance = Balance - 10 WHERE Id = 1
 expect:
   count: 1
+expect@spanner:
+  same
 query txn=t:
   SELECT Balance FROM Acct WHERE Id = 1
 expect:
   columns: Balance INT64
   ["90"]
+expect@spanner:
+  same
 read Acct cols=Id,Balance txn=t:
   [1]
 expect:
   columns: Id INT64, Balance INT64
   ["1","90"]
+expect@spanner:
+  same
 commit txn=t
 
 case dml_insert_then_read_api
@@ -62,6 +74,8 @@ dml txn=t:
   INSERT INTO Acct (Id, Balance) VALUES (3, 7)
 expect:
   count: 1
+expect@spanner:
+  same
 read Acct cols=Id,Balance txn=t:
   all
 expect:
@@ -69,6 +83,8 @@ expect:
   ["1","100"]
   ["2","50"]
   ["3","7"]
+expect@spanner:
+  same
 rollback txn=t
 read Acct cols=Id,Balance:
   all
@@ -76,6 +92,8 @@ expect:
   columns: Id INT64, Balance INT64
   ["1","100"]
   ["2","50"]
+expect@spanner:
+  same
 
 case dml_then_rollback
 tags: sql
@@ -84,6 +102,8 @@ dml txn=t:
   DELETE FROM Acct WHERE TRUE
 expect:
   count: 2
+expect@spanner:
+  same
 rollback txn=t
 read Acct cols=Id:
   all
@@ -91,6 +111,8 @@ expect:
   columns: Id INT64
   ["1"]
   ["2"]
+expect@spanner:
+  same
 
 case other_txn_does_not_see_uncommitted
 skip: the emulator allows one read-write transaction at a time and aborts the other; spanbolt runs them concurrently by design (DESIGN.md goal 4)
@@ -238,6 +260,8 @@ read Acct cols=Id,Balance txn=ro:
 expect:
   columns: Id INT64, Balance INT64
   ["1","100"]
+expect@spanner:
+  same
 update Acct cols=Id,Balance:
   [1, 5]
 read Acct cols=Id,Balance txn=ro:
@@ -245,15 +269,22 @@ read Acct cols=Id,Balance txn=ro:
 expect:
   columns: Id INT64, Balance INT64
   ["1","100"]
+expect@spanner:
+  same
 read Acct cols=Id,Balance:
   [1]
 expect:
   columns: Id INT64, Balance INT64
   ["1","5"]
+expect@spanner:
+  same
 rollback txn=ro
 expect:
   error: FAILED_PRECONDITION
   message: Cannot commit or rollback a read-only or partitioned-dml transaction.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot rollback a read-only transaction.
 
 case read_only_txn_rejects_dml
 tags: sql
@@ -263,6 +294,9 @@ dml txn=ro:
 expect:
   error: INVALID_ARGUMENT
   message: DML statements can only be performed in a read-write or partitioned-dml transaction. Current transaction type is ReadOnly.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: DML statements can only be performed in a read-write transaction.
 
 case read_only_txn_rejects_commit_with_mutations
 begin txn=ro ro
@@ -272,6 +306,9 @@ commit txn=ro
 expect:
   error: FAILED_PRECONDITION
   message: Cannot commit or rollback a read-only or partitioned-dml transaction.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot commit a read-only transaction.
 
 case read_only_txn_commit_without_mutations
 begin txn=ro ro
@@ -279,6 +316,9 @@ commit txn=ro
 expect:
   error: FAILED_PRECONDITION
   message: Cannot commit or rollback a read-only or partitioned-dml transaction.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot commit a read-only transaction.
 
 case stale_read_at_commit_timestamp
 update Acct cols=Id,Balance save=t1:
@@ -290,16 +330,22 @@ read Acct cols=Id,Balance bound=read_timestamp:t1:
 expect:
   columns: Id INT64, Balance INT64
   ["1","11"]
+expect@spanner:
+  same
 read Acct cols=Id,Balance bound=read_timestamp:t2:
   [1]
 expect:
   columns: Id INT64, Balance INT64
   ["1","22"]
+expect@spanner:
+  same
 read Acct cols=Id,Balance bound=min_read_timestamp:t2:
   [1]
 expect:
   columns: Id INT64, Balance INT64
   ["1","22"]
+expect@spanner:
+  same
 
 case stale_read_only_txn_at_timestamp
 update Acct cols=Id,Balance save=t1:
@@ -312,10 +358,15 @@ read Acct cols=Id,Balance txn=ro:
 expect:
   columns: Id INT64, Balance INT64
   ["1","11"]
+expect@spanner:
+  same
 rollback txn=ro
 expect:
   error: FAILED_PRECONDITION
   message: Cannot commit or rollback a read-only or partitioned-dml transaction.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot rollback a read-only transaction.
 
 case max_staleness_single_use
 read Acct cols=Id bound=max_staleness:10s:
@@ -324,12 +375,17 @@ expect:
   columns: Id INT64
   ["1"]
   ["2"]
+expect@spanner:
+  same
 
 case max_staleness_in_begin_rejected
 begin txn=ro ro bound=max_staleness:10s
 expect:
   error: INVALID_ARGUMENT
   message: Timestamp bound: max_staleness for read can be only be used for a single use transaction.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Bad BeginTransaction request.
 
 case min_read_timestamp_in_begin_rejected
 update Acct cols=Id,Balance save=t1:
@@ -338,6 +394,9 @@ begin txn=ro ro bound=min_read_timestamp:t1
 expect:
   error: INVALID_ARGUMENT
   message: Timestamp bound: min_read_timestamp for read can be only be used for a single use transaction.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Bad BeginTransaction request.
 
 case exact_staleness_before_database
 read Acct cols=Id bound=exact_staleness:1h:
@@ -355,6 +414,8 @@ expect:
   columns: Id INT64
   ["1"]
   ["2"]
+expect@spanner:
+  same
 
 case negative_staleness
 read Acct cols=Id bound=exact_staleness:-1s:
@@ -362,6 +423,9 @@ read Acct cols=Id bound=exact_staleness:-1s:
 expect:
   error: INVALID_ARGUMENT
   message: Staleness must be non-negative.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Bad Read request.
 
 case read_timestamp_in_future
 update Acct cols=Id,Balance save=t1:
@@ -371,6 +435,8 @@ read Acct cols=Id,Balance bound=read_timestamp:t1:
 expect:
   columns: Id INT64, Balance INT64
   ["1","11"]
+expect@spanner:
+  same
 
 case query_in_read_write_txn
 tags: sql
@@ -381,6 +447,8 @@ expect:
   columns: Id INT64, Balance INT64
   ["1","100"]
   ["2","50"]
+expect@spanner:
+  same
 commit txn=t
 
 case stale_query
@@ -394,6 +462,8 @@ query bound=read_timestamp:t1:
 expect:
   columns: Balance INT64
   ["11"]
+expect@spanner:
+  same
 
 case batch_dml_in_txn_visible
 tags: sql
@@ -403,6 +473,8 @@ batch txn=t:
   INSERT INTO Acct (Id, Balance) VALUES (3, 3)
 expect:
   counts: [1,1]
+expect@spanner:
+  same
 query txn=t:
   SELECT Id, Balance FROM Acct ORDER BY Id
 expect:
@@ -410,6 +482,8 @@ expect:
   ["1","0"]
   ["2","50"]
   ["3","3"]
+expect@spanner:
+  same
 commit txn=t
 
 case mutation_and_dml_same_txn
@@ -421,12 +495,16 @@ dml txn=t:
   UPDATE Acct SET Balance = 9 WHERE Id = 3
 expect:
   count: 0
+expect@spanner:
+  same
 commit txn=t
 read Acct cols=Id,Balance:
   [3]
 expect:
   columns: Id INT64, Balance INT64
   ["3","3"]
+expect@spanner:
+  same
 
 case commit_ts_ordering
 update Acct cols=Id,Balance save=t1:
@@ -439,6 +517,8 @@ expect:
   columns: Id INT64, Balance INT64
   ["1","1"]
   ["2","50"]
+expect@spanner:
+  same
 
 case read_write_idle_over_10s
 begin txn=t

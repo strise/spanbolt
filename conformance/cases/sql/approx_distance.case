@@ -1055,6 +1055,8 @@ expect@spanner:
   error: INVALID_ARGUMENT
   message: The use of function APPROX_DOT_PRODUCT is not supported in this query. This function can only be used to sort vectors in a table based solely on their approximate distances to another vector with an ORDER BY clause. The ORDER BY must be followed by a mandatory LIMIT clause. Please use DOT_PRODUCT in all other cases.
 
+# Two invalid calls: Cloud Spanner names either one (the recordings of 2026-12-05 and 2026-W49
+# differ, as the emulator does in two_unclaimed), so its message accepts both.
 case two_unclaimed_options
 query:
   SELECT APPROX_DOT_PRODUCT(Vec, [1.0, 1.0], options => JSON '{}') AS a, APPROX_EUCLIDEAN_DISTANCE(Vec, [1.0, 1.0], options => JSON '[1]') AS b FROM Items
@@ -1063,8 +1065,9 @@ expect:
   message: Argument `options` of function APPROX_DOT_PRODUCT is invalid. It must have a single `num_leaves_to_search` field with an unsigned integer value.
 expect@spanner:
   error: INVALID_ARGUMENT
-  message: Argument `options` of function APPROX_EUCLIDEAN_DISTANCE is invalid. Specify one of `num_leaves_to_search` and `pct_leaves_to_search`.
+  message~: ^Argument `options` (is required for function APPROX_DOT_PRODUCT|of function APPROX_EUCLIDEAN_DISTANCE is invalid\. Specify one of `num_leaves_to_search` and `pct_leaves_to_search`)\.$
 
+# Two invalid calls, as in two_unclaimed_options: either message is Cloud Spanner's.
 case unclaimed_then_claimed_bad_options
 query:
   SELECT Id FROM Items WHERE APPROX_DOT_PRODUCT(Vec, [1.0, 1.0], options => JSON '{"num_leaves_to_search": 10}') > 0 ORDER BY APPROX_COSINE_DISTANCE(Vec, [1.0, 1.0], options => JSON '{}') LIMIT 2
@@ -1073,7 +1076,7 @@ expect:
   message: Argument `options` of function APPROX_COSINE_DISTANCE is invalid. It must have a single `num_leaves_to_search` field with an unsigned integer value.
 expect@spanner:
   error: INVALID_ARGUMENT
-  message: Argument `options` is required for function APPROX_COSINE_DISTANCE.
+  message~: ^(Argument `options` is required for function APPROX_COSINE_DISTANCE|The use of function APPROX_DOT_PRODUCT is not supported in this query\. .* Please use DOT_PRODUCT in all other cases)\.$
 
 case union_two_claimed
 query:

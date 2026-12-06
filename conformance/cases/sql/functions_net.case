@@ -9,6 +9,8 @@ query:
 expect:
   columns: a BYTES, b BYTES, c BYTES
   ["wKgBCg==","AAAAAA==","/////w=="]
+expect@spanner:
+  same
 
 case ip_from_string_v6
 query:
@@ -16,6 +18,8 @@ query:
 expect:
   columns: a BYTES, b BYTES, c BYTES, d BYTES
   ["IAENuAAAAAAAAAAAAAAAAQ==","AAAAAAAAAAAAAAAAAAAAAA==","AAAAAAAAAAAAAP//AQIDBA==","/oAAAAAAAACrzQAAAAAAAQ=="]
+expect@spanner:
+  same
 
 case ip_from_string_null
 query:
@@ -23,6 +27,8 @@ query:
 expect:
   columns: a BYTES
   [null]
+expect@spanner:
+  same
 
 case ip_from_string_bad
 query:
@@ -30,6 +36,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: NET.IP_FROM_STRING() encountered an unparseable IP-address: 256.1.1.1
+expect@spanner:
+  same
 
 case ip_from_string_bad_cidr
 query:
@@ -37,6 +45,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: NET.IP_FROM_STRING() encountered an unparseable IP-address: 10.0.0.0/8
+expect@spanner:
+  same
 
 case ip_from_string_bad_space
 query:
@@ -44,6 +54,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: NET.IP_FROM_STRING() encountered an unparseable IP-address: 1.2.3.4
+expect@spanner:
+  same
 
 case ip_from_string_bad_empty
 query:
@@ -51,6 +63,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: NET.IP_FROM_STRING() encountered an unparseable IP-address:
+expect@spanner:
+  same
 
 case ip_from_string_bad_leading_zero
 query:
@@ -58,6 +72,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: NET.IP_FROM_STRING() encountered an unparseable IP-address: 01.2.3.4
+expect@spanner:
+  same
 
 case ip_from_string_bad_short
 query:
@@ -65,6 +81,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: NET.IP_FROM_STRING() encountered an unparseable IP-address: 1.2.3
+expect@spanner:
+  same
 
 case ip_from_string_bad_v6
 query:
@@ -72,6 +90,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: NET.IP_FROM_STRING() encountered an unparseable IP-address: 1::2::3
+expect@spanner:
+  same
 
 case ip_from_string_bad_zone
 query:
@@ -79,6 +99,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: NET.IP_FROM_STRING() encountered an unparseable IP-address: fe80::1%eth0
+expect@spanner:
+  same
 
 case ip_from_string_too_long
 query:
@@ -86,6 +108,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: NET.IP_FROM_STRING() encountered an unparseable IP-address: 0000:0000:0000:0000:0000:0000:0000:0000:0
+expect@spanner:
+  same
 
 case safe_ip_from_string
 query:
@@ -119,6 +143,8 @@ expect:
   ["12345::1",null]
   [":1::2",null]
   [null,null]
+expect@spanner:
+  same
 
 case safe_ip_from_string_function_safe
 query:
@@ -126,6 +152,8 @@ query:
 expect:
   columns: a BYTES
   [null]
+expect@spanner:
+  same
 
 case ip_to_string
 query:
@@ -154,6 +182,8 @@ expect:
   ["IAENuAAAAAEAAAAAAAAAAQ==","2001:db8:0:1::1"]
   ["AAAAAAAAAAAAAAAAAAAACg==","::a"]
   ["AAAAAAAAAAAAAAAAAAEAAA==","::0.1.0.0"]
+expect@spanner:
+  same
 
 case ip_to_string_short
 query:
@@ -161,6 +191,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: NET.IP_TO_STRING() encountered an invalid IP address. Expected 4 (for IPv4) or 16 (for IPv6) bytes but got 3
+expect@spanner:
+  same
 
 case ip_to_string_empty
 query:
@@ -168,6 +200,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: NET.IP_TO_STRING() encountered an invalid IP address. Expected 4 (for IPv4) or 16 (for IPv6) bytes but got 0
+expect@spanner:
+  same
 
 case ip_round_trip
 query:
@@ -188,6 +222,8 @@ expect:
   ["1:0:0:1:0:0:0:1","1:0:0:1::1"]
   ["0:2:3:4:5:6:7:8","0:2:3:4:5:6:7:8"]
   ["::0.1.0.0","::0.1.0.0"]
+expect@spanner:
+  same
 
 case ip_net_mask
 query:
@@ -207,6 +243,8 @@ expect:
   ["4","20","///wAA=="]
   ["16","1","gAAAAAAAAAAAAAAAAAAAAA=="]
   ["16","128","/////////////////////w=="]
+expect@spanner:
+  same
 
 case ip_net_mask_null
 query:
@@ -214,6 +252,8 @@ query:
 expect:
   columns: a BYTES, b BYTES
   [null,null]
+expect@spanner:
+  same
 
 case ip_net_mask_bad_len
 query:
@@ -221,6 +261,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: The first argument of NET.IP_NET_MASK() must be either 4 (for IPv4) or 16 (for IPv6); got 8
+expect@spanner:
+  same
 
 case ip_net_mask_bad_prefix
 query:
@@ -228,6 +270,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: The second argument of NET.IP_NET_MASK() must be between 0 and the first argument * 8; got 33
+expect@spanner:
+  same
 
 case ip_net_mask_negative_prefix
 query:
@@ -235,6 +279,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: The second argument of NET.IP_NET_MASK() must be between 0 and the first argument * 8; got -1
+expect@spanner:
+  same
 
 case ip_trunc
 query:
@@ -253,6 +299,8 @@ expect:
   ["0","AAAAAA==","AAAAAAAAAAAAAAAAAAAAAA=="]
   ["9","wIAAAA==","IAENuPAAAAAAAAAAAAAAAA=="]
   ["24","wKj/AA==","IAENuP//////////AAAAAA=="]
+expect@spanner:
+  same
 
 case ip_trunc_null
 query:
@@ -260,6 +308,8 @@ query:
 expect:
   columns: a BYTES, b BYTES
   [null,null]
+expect@spanner:
+  same
 
 case ip_trunc_bad_len
 query:
@@ -267,6 +317,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: The first argument of NET.IP_TRUNC() must have length 4 (for IPv4) or 16 (for IPv6); got 3
+expect@spanner:
+  same
 
 case ip_trunc_bad_prefix
 query:
@@ -274,6 +326,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: The second argument of NET.IP_TRUNC() must be between 0 and 8 * LENGTH(first argument); got 33
+expect@spanner:
+  same
 
 case ip_trunc_negative_prefix
 query:
@@ -281,6 +335,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: The second argument of NET.IP_TRUNC() must be between 0 and 8 * LENGTH(first argument); got -1
+expect@spanner:
+  same
 
 case ipv4_from_int64
 query:
@@ -296,6 +352,8 @@ expect:
   ["0","AAAAAA=="]
   ["-1","/////w=="]
   [null,null]
+expect@spanner:
+  same
 
 case ipv4_from_int64_too_big
 query:
@@ -303,6 +361,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: NET.IPV4_FROM_INT64() encountered an invalid integer IP. Expected range: [-0x80000000, 0xFFFFFFFF]; got 4294967296
+expect@spanner:
+  same
 
 case ipv4_from_int64_too_small
 query:
@@ -310,6 +370,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: NET.IPV4_FROM_INT64() encountered an invalid integer IP. Expected range: [-0x80000000, 0xFFFFFFFF]; got -2147483649
+expect@spanner:
+  same
 
 case ipv4_to_int64
 query:
@@ -321,6 +383,8 @@ expect:
   ["CgAAAQ==","167772161"]
   ["AAAAAA==","0"]
   [null,null]
+expect@spanner:
+  same
 
 case ipv4_to_int64_v6
 query:
@@ -328,6 +392,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: NET.IPV4_TO_INT64() encountered a non-IPv4 address. Expected 4 bytes but got 16
+expect@spanner:
+  same
 
 case ipv4_to_int64_empty
 query:
@@ -335,6 +401,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: NET.IPV4_TO_INT64() encountered a non-IPv4 address. Expected 4 bytes but got 0
+expect@spanner:
+  same
 
 case ipv4_round_trip
 query:
@@ -342,6 +410,8 @@ query:
 expect:
   columns: a INT64, b STRING
   ["4294967295","192.168.1.1"]
+expect@spanner:
+  same
 
 case net_safe_errors
 query:
@@ -349,6 +419,8 @@ query:
 expect:
   columns: a STRING, b BYTES, c BYTES, d BYTES, e INT64
   [null,null,null,null,null]
+expect@spanner:
+  same
 
 case host_basic
 query:
@@ -398,6 +470,8 @@ expect:
   ["http:x.com","http"]
   ["/\\x.com","x.com"]
   [null,null]
+expect@spanner:
+  same
 
 case host_whitespace_only
 query:
@@ -405,6 +479,8 @@ query:
 expect:
   columns: a STRING, b STRING
   [null,null]
+expect@spanner:
+  same
 
 case public_suffix_basic
 query:
@@ -449,6 +525,8 @@ expect:
   ["WWW.GOOGLE.COM","COM","GOOGLE.COM"]
   ["www.xn--55qx5d.cn","xn--55qx5d.cn","www.xn--55qx5d.cn"]
   ["www.google.com..","com.","google.com."]
+expect@spanner:
+  same
 
 case public_suffix_upper_errors
 query:
@@ -477,6 +555,8 @@ expect:
   ["WWW.CK","CK","WWW.CK"]
   ["Unknown.Tld",null,null]
   ["XN--55QX5D.CN","XN--55QX5D.CN",null]
+expect@spanner:
+  same
 
 case public_suffix_lowercase_odd
 query:
@@ -496,6 +576,8 @@ expect:
   ["a_b.com","com","a_b.com"]
   ["co.uk.","co.uk.",null]
   ["x.y.z",null,null]
+expect@spanner:
+  same
 
 case public_suffix_null
 query:
@@ -503,6 +585,8 @@ query:
 expect:
   columns: a STRING, b STRING, c STRING
   [null,null,null]
+expect@spanner:
+  same
 
 case net_bad_arg_type
 query:
@@ -520,6 +604,8 @@ query:
 expect:
   error: INVALID_ARGUMENT
   message: Function not found: NET.FORMAT_IP [at 1:8]
+expect@spanner:
+  same
 
 case net_ip_in_net_unsupported
 query:
@@ -527,6 +613,8 @@ query:
 expect:
   error: INVALID_ARGUMENT
   message: Function not found: NET.IP_IN_NET [at 1:8]
+expect@spanner:
+  same
 
 case psl_sample_00
 query:
@@ -683,6 +771,158 @@ expect:
   ["x.y.idv.hk","idv.hk","y.idv.hk"]
   ["foo.adult.ht","adult.ht","foo.adult.ht"]
   ["city.hu","city.hu",null]
+expect@spanner:
+  columns: x STRING, s STRING, d STRING
+  ["ac","ac",null]
+  ["WWW.AC","AC","WWW.AC"]
+  ["foo.org.ae","org.ae","foo.org.ae"]
+  ["x.y.org.ae","org.ae","y.org.ae"]
+  ["foo.aircraft.aero","aircraft.aero","foo.aircraft.aero"]
+  ["x.y.aircraft.aero","aircraft.aero","y.aircraft.aero"]
+  ["caa.aero","caa.aero",null]
+  ["foo.council.aero","council.aero","foo.council.aero"]
+  ["x.y.council.aero","council.aero","y.council.aero"]
+  ["foo.federation.aero","federation.aero","foo.federation.aero"]
+  ["x.y.federation.aero","federation.aero","y.federation.aero"]
+  ["leasing.aero","leasing.aero",null]
+  ["foo.press.aero","press.aero","foo.press.aero"]
+  ["x.y.press.aero","press.aero","y.press.aero"]
+  ["WWW.PRESS.AERO","PRESS.AERO","WWW.PRESS.AERO"]
+  ["foo.software.aero","software.aero","foo.software.aero"]
+  ["x.y.software.aero","software.aero","y.software.aero"]
+  ["net.af","net.af",null]
+  ["foo.org.ai","org.ai","foo.org.ai"]
+  ["x.y.org.ai","org.ai","y.org.ai"]
+  ["foo.net.am","net.am","foo.net.am"]
+  ["x.y.net.am","net.am","y.net.am"]
+  ["edu.ar","edu.ar",null]
+  ["foo.ip6.arpa","ip6.arpa","foo.ip6.arpa"]
+  ["x.y.ip6.arpa","ip6.arpa","y.ip6.arpa"]
+  ["foo.sth.ac.at","sth.ac.at","foo.sth.ac.at"]
+  ["x.y.sth.ac.at","sth.ac.at","y.sth.ac.at"]
+  ["WWW.STH.AC.AT","STH.AC.AT","WWW.STH.AC.AT"]
+  ["act.au","act.au",null]
+  ["foo.qld.edu.au","qld.edu.au","foo.qld.edu.au"]
+  ["x.y.qld.edu.au","qld.edu.au","y.qld.edu.au"]
+  ["foo.com.aw","com.aw","foo.com.aw"]
+  ["x.y.com.aw","com.aw","y.com.aw"]
+  ["name.az","name.az",null]
+  ["foo.co.bb","co.bb","foo.co.bb"]
+  ["x.y.co.bb","co.bb","y.co.bb"]
+  ["foo.bf","bf","foo.bf"]
+  ["x.y.bf","bf","y.bf"]
+  ["j.bg","j.bg",null]
+  ["WWW.J.BG","J.BG","WWW.J.BG"]
+  ["foo.v.bg","v.bg","foo.v.bg"]
+  ["x.y.v.bg","v.bg","y.v.bg"]
+  ["foo.7.bg","7.bg","foo.7.bg"]
+  ["x.y.7.bg","7.bg","y.7.bg"]
+  ["edu.bi","edu.bi",null]
+  ["foo.net.bm","net.bm","foo.net.bm"]
+  ["x.y.net.bm","net.bm","y.net.bm"]
+  ["foo.int.bo","int.bo","foo.int.bo"]
+  ["x.y.int.bo","int.bo","y.int.bo"]
+  ["cooperativa.bo","cooperativa.bo",null]
+  ["foo.natural.bo","natural.bo","foo.natural.bo"]
+  ["x.y.natural.bo","natural.bo","y.natural.bo"]
+  ["WWW.NATURAL.BO","NATURAL.BO","WWW.NATURAL.BO"]
+  ["foo.transporte.bo","transporte.bo","foo.transporte.bo"]
+  ["x.y.transporte.bo","transporte.bo","y.transporte.bo"]
+  ["app.br","app.br",null]
+  ["foo.boavista.br","boavista.br","foo.boavista.br"]
+  ["x.y.boavista.br","boavista.br","y.boavista.br"]
+  ["foo.cri.br","cri.br","foo.cri.br"]
+  ["x.y.cri.br","cri.br","y.cri.br"]
+  ["eng.br","eng.br",null]
+  ["foo.foz.br","foz.br","foo.foz.br"]
+  ["x.y.foz.br","foz.br","y.foz.br"]
+  ["foo.ce.gov.br","ce.gov.br","foo.ce.gov.br"]
+  ["x.y.ce.gov.br","ce.gov.br","y.ce.gov.br"]
+  ["WWW.CE.GOV.BR","CE.GOV.BR","WWW.CE.GOV.BR"]
+  ["pr.gov.br","pr.gov.br",null]
+  ["foo.ind.br","ind.br","foo.ind.br"]
+  ["x.y.ind.br","ind.br","y.ind.br"]
+  ["foo.macapa.br","macapa.br","foo.macapa.br"]
+  ["x.y.macapa.br","macapa.br","y.macapa.br"]
+  ["niteroi.br","niteroi.br",null]
+  ["foo.psc.br","psc.br","foo.psc.br"]
+  ["x.y.psc.br","psc.br","y.psc.br"]
+  ["foo.salvador.br","salvador.br","foo.salvador.br"]
+  ["x.y.salvador.br","salvador.br","y.salvador.br"]
+  ["taxi.br","taxi.br",null]
+  ["WWW.TAXI.BR","TAXI.BR","WWW.TAXI.BR"]
+  ["foo.vlog.br","vlog.br","foo.vlog.br"]
+  ["x.y.vlog.br","vlog.br","y.vlog.br"]
+  ["foo.gov.bt","gov.bt","foo.gov.bt"]
+  ["x.y.gov.bt","gov.bt","y.gov.bt"]
+  ["bz","bz",null]
+  ["foo.nl.ca","nl.ca","foo.nl.ca"]
+  ["x.y.nl.ca","nl.ca","y.nl.ca"]
+  ["foo.cd","cd","foo.cd"]
+  ["x.y.cd","cd","y.cd"]
+  ["ac.ci","ac.ci",null]
+  ["foo.aprendemas.cl","cl","aprendemas.cl"]
+  ["x.y.aprendemas.cl","cl","aprendemas.cl"]
+  ["WWW.APRENDEMAS.CL","CL","APRENDEMAS.CL"]
+  ["foo.com.cn","com.cn","foo.com.cn"]
+  ["x.y.com.cn","com.cn","y.com.cn"]
+  ["fj.cn","fj.cn",null]
+  ["foo.js.cn","js.cn","foo.js.cn"]
+  ["x.y.js.cn","js.cn","y.js.cn"]
+  ["foo.xj.cn","xj.cn","foo.xj.cn"]
+  ["x.y.xj.cn","xj.cn","y.xj.cn"]
+  ["gov.co","gov.co",null]
+  ["foo.ac.cr","ac.cr","foo.ac.cr"]
+  ["x.y.ac.cr","ac.cr","y.ac.cr"]
+  ["foo.gov.cu","cu","gov.cu"]
+  ["x.y.gov.cu","cu","gov.cu"]
+  ["WWW.GOV.CU","CU","GOV.CU"]
+  ["biz.cy","biz.cy",null]
+  ["foo.cz","cz","foo.cz"]
+  ["x.y.cz","cz","y.cz"]
+  ["foo.com.do","com.do","foo.com.do"]
+  ["x.y.com.do","com.do","y.com.do"]
+  ["com.dz","com.dz",null]
+  ["foo.fin.ec","fin.ec","foo.fin.ec"]
+  ["x.y.fin.ec","fin.ec","y.fin.ec"]
+  ["foo.gov.ee","gov.ee","foo.gov.ee"]
+  ["x.y.gov.ee","gov.ee","y.gov.ee"]
+  ["eun.eg","eun.eg",null]
+  ["WWW.EUN.EG","EUN.EG","WWW.EUN.EG"]
+  ["foo.gob.es","gob.es","foo.gob.es"]
+  ["x.y.gob.es","gob.es","y.gob.es"]
+  ["foo.fi","fi","foo.fi"]
+  ["x.y.fi","fi","y.fi"]
+  ["pro.fj","pro.fj",null]
+  ["foo.nom.fr","nom.fr","foo.nom.fr"]
+  ["x.y.nom.fr","nom.fr","y.nom.fr"]
+  ["foo.huissier-justice.fr","huissier-justice.fr","foo.huissier-justice.fr"]
+  ["x.y.huissier-justice.fr","huissier-justice.fr","y.huissier-justice.fr"]
+  ["com.ge","com.ge",null]
+  ["foo.gh","gh","foo.gh"]
+  ["x.y.gh","gh","y.gh"]
+  ["WWW.GH","GH","WWW.GH"]
+  ["foo.org.gi","org.gi","foo.org.gi"]
+  ["x.y.org.gi","org.gi","y.org.gi"]
+  ["gov.gn","gov.gn",null]
+  ["foo.gr","gr","foo.gr"]
+  ["x.y.gr","gr","y.gr"]
+  ["foo.mil.gt","mil.gt","foo.mil.gt"]
+  ["x.y.mil.gt","mil.gt","y.mil.gt"]
+  ["gw","gw",null]
+  ["foo.idv.hk","idv.hk","foo.idv.hk"]
+  ["x.y.idv.hk","idv.hk","y.idv.hk"]
+  ["foo.xn--mk0axi.hk","xn--mk0axi.hk","foo.xn--mk0axi.hk"]
+  ["x.y.xn--mk0axi.hk","xn--mk0axi.hk","y.xn--mk0axi.hk"]
+  ["mil.hn","mil.hn",null]
+  ["foo.adult.ht","adult.ht","foo.adult.ht"]
+  ["x.y.adult.ht","adult.ht","y.adult.ht"]
+  ["foo.perso.ht","perso.ht","foo.perso.ht"]
+  ["x.y.perso.ht","perso.ht","y.perso.ht"]
+  ["city.hu","city.hu",null]
+  ["foo.news.hu","news.hu","foo.news.hu"]
+  ["x.y.news.hu","news.hu","y.news.hu"]
+  ["foo.co.id","co.id","foo.co.id"]
 
 case psl_sample_01
 query:
@@ -839,6 +1079,158 @@ expect:
   ["x.y.anpachi.gifu.jp","anpachi.gifu.jp","y.anpachi.gifu.jp"]
   ["ogaki.gifu.jp","ogaki.gifu.jp",null]
   ["x.y.kiryu.gunma.jp","kiryu.gunma.jp","y.kiryu.gunma.jp"]
+expect@spanner:
+  columns: x STRING, s STRING, d STRING
+  ["x.y.co.id","co.id","y.co.id"]
+  ["il","il",null]
+  ["WWW.IL","IL","WWW.IL"]
+  ["foo.com.im","com.im","foo.com.im"]
+  ["x.y.com.im","com.im","y.com.im"]
+  ["foo.gen.in","gen.in","foo.gen.in"]
+  ["x.y.gen.in","gen.in","y.gen.in"]
+  ["com.io","com.io",null]
+  ["foo.id.ir","id.ir","foo.id.ir"]
+  ["x.y.id.ir","id.ir","y.id.ir"]
+  ["foo.int.is","is","int.is"]
+  ["x.y.int.is","is","int.is"]
+  ["cam.it","cam.it",null]
+  ["foo.friulive-giulia.it","friulive-giulia.it","foo.friulive-giulia.it"]
+  ["x.y.friulive-giulia.it","friulive-giulia.it","y.friulive-giulia.it"]
+  ["WWW.FRIULIVE-GIULIA.IT","FRIULIVE-GIULIA.IT","WWW.FRIULIVE-GIULIA.IT"]
+  ["foo.lombardy.it","lombardy.it","foo.lombardy.it"]
+  ["x.y.lombardy.it","lombardy.it","y.lombardy.it"]
+  ["sardegna.it","sardegna.it",null]
+  ["foo.trentin-sued-tirol.it","trentin-sued-tirol.it","foo.trentin-sued-tirol.it"]
+  ["x.y.trentin-sued-tirol.it","trentin-sued-tirol.it","y.trentin-sued-tirol.it"]
+  ["foo.trentino-sued-tirol.it","trentino-sued-tirol.it","foo.trentino-sued-tirol.it"]
+  ["x.y.trentino-sued-tirol.it","trentino-sued-tirol.it","y.trentino-sued-tirol.it"]
+  ["xn--trentinosdtirol-7vb.it","xn--trentinosdtirol-7vb.it",null]
+  ["foo.val-d-aosta.it","val-d-aosta.it","foo.val-d-aosta.it"]
+  ["x.y.val-d-aosta.it","val-d-aosta.it","y.val-d-aosta.it"]
+  ["foo.vallee-d-aoste.it","vallee-d-aoste.it","foo.vallee-d-aoste.it"]
+  ["x.y.vallee-d-aoste.it","vallee-d-aoste.it","y.vallee-d-aoste.it"]
+  ["WWW.VALLEE-D-AOSTE.IT","VALLEE-D-AOSTE.IT","WWW.VALLEE-D-AOSTE.IT"]
+  ["al.it","al.it",null]
+  ["foo.aoste.it","aoste.it","foo.aoste.it"]
+  ["x.y.aoste.it","aoste.it","y.aoste.it"]
+  ["foo.ba.it","ba.it","foo.ba.it"]
+  ["x.y.ba.it","ba.it","y.ba.it"]
+  ["bi.it","bi.it",null]
+  ["foo.br.it","br.it","foo.br.it"]
+  ["x.y.br.it","br.it","y.br.it"]
+  ["foo.caltanissetta.it","caltanissetta.it","foo.caltanissetta.it"]
+  ["x.y.caltanissetta.it","caltanissetta.it","y.caltanissetta.it"]
+  ["ce.it","ce.it",null]
+  ["WWW.CE.IT","CE.IT","WWW.CE.IT"]
+  ["foo.cosenza.it","cosenza.it","foo.cosenza.it"]
+  ["x.y.cosenza.it","cosenza.it","y.cosenza.it"]
+  ["foo.fc.it","fc.it","foo.fc.it"]
+  ["x.y.fc.it","fc.it","y.fc.it"]
+  ["forlicesena.it","forlicesena.it",null]
+  ["foo.iglesiascarbonia.it","iglesiascarbonia.it","foo.iglesiascarbonia.it"]
+  ["x.y.iglesiascarbonia.it","iglesiascarbonia.it","y.iglesiascarbonia.it"]
+  ["foo.lecce.it","lecce.it","foo.lecce.it"]
+  ["x.y.lecce.it","lecce.it","y.lecce.it"]
+  ["massacarrara.it","massacarrara.it",null]
+  ["foo.mo.it","mo.it","foo.mo.it"]
+  ["x.y.mo.it","mo.it","y.mo.it"]
+  ["WWW.MO.IT","MO.IT","WWW.MO.IT"]
+  ["foo.napoli.it","napoli.it","foo.napoli.it"]
+  ["x.y.napoli.it","napoli.it","y.napoli.it"]
+  ["pa.it","pa.it",null]
+  ["foo.pescara.it","pescara.it","foo.pescara.it"]
+  ["x.y.pescara.it","pescara.it","y.pescara.it"]
+  ["foo.pt.it","pt.it","foo.pt.it"]
+  ["x.y.pt.it","pt.it","y.pt.it"]
+  ["reggioemilia.it","reggioemilia.it",null]
+  ["foo.salerno.it","salerno.it","foo.salerno.it"]
+  ["x.y.salerno.it","salerno.it","y.salerno.it"]
+  ["foo.xn--sdtirol-n2a.it","xn--sdtirol-n2a.it","foo.xn--sdtirol-n2a.it"]
+  ["x.y.xn--sdtirol-n2a.it","xn--sdtirol-n2a.it","y.xn--sdtirol-n2a.it"]
+  ["tp.it","tp.it",null]
+  ["foo.tv.it","tv.it","foo.tv.it"]
+  ["x.y.tv.it","tv.it","y.tv.it"]
+  ["foo.verbania.it","verbania.it","foo.verbania.it"]
+  ["x.y.verbania.it","verbania.it","y.verbania.it"]
+  ["je","je",null]
+  ["foo.mil.jo","mil.jo","foo.mil.jo"]
+  ["x.y.mil.jo","mil.jo","y.mil.jo"]
+  ["foo.or.jp","or.jp","foo.or.jp"]
+  ["x.y.or.jp","or.jp","y.or.jp"]
+  ["hokkaido.jp","hokkaido.jp",null]
+  ["WWW.HOKKAIDO.JP","HOKKAIDO.JP","WWW.HOKKAIDO.JP"]
+  ["foo.miyagi.jp","miyagi.jp","foo.miyagi.jp"]
+  ["x.y.miyagi.jp","miyagi.jp","y.miyagi.jp"]
+  ["foo.shiga.jp","shiga.jp","foo.shiga.jp"]
+  ["x.y.shiga.jp","shiga.jp","y.shiga.jp"]
+  ["xn--4pvxs.jp","xn--4pvxs.jp",null]
+  ["foo.xn--32vp30h.jp","xn--32vp30h.jp","foo.xn--32vp30h.jp"]
+  ["x.y.xn--32vp30h.jp","xn--32vp30h.jp","y.xn--32vp30h.jp"]
+  ["foo.xn--6btw5a.jp","xn--6btw5a.jp","foo.xn--6btw5a.jp"]
+  ["x.y.xn--6btw5a.jp","xn--6btw5a.jp","y.xn--6btw5a.jp"]
+  ["xn--zbx025d.jp","xn--zbx025d.jp",null]
+  ["a.b.kitakyushu.jp","b.kitakyushu.jp","a.b.kitakyushu.jp"]
+  ["b.kitakyushu.jp","b.kitakyushu.jp",null]
+  ["WWW.KITAKYUSHU.JP","WWW.KITAKYUSHU.JP",null]
+  ["city.yokohama.jp","yokohama.jp","city.yokohama.jp"]
+  ["www.city.yokohama.jp","yokohama.jp","city.yokohama.jp"]
+  ["higashiura.aichi.jp","higashiura.aichi.jp",null]
+  ["foo.konan.aichi.jp","konan.aichi.jp","foo.konan.aichi.jp"]
+  ["x.y.konan.aichi.jp","konan.aichi.jp","y.konan.aichi.jp"]
+  ["foo.shikatsu.aichi.jp","shikatsu.aichi.jp","foo.shikatsu.aichi.jp"]
+  ["x.y.shikatsu.aichi.jp","shikatsu.aichi.jp","y.shikatsu.aichi.jp"]
+  ["toyokawa.aichi.jp","toyokawa.aichi.jp",null]
+  ["foo.honjo.akita.jp","honjo.akita.jp","foo.honjo.akita.jp"]
+  ["x.y.honjo.akita.jp","honjo.akita.jp","y.honjo.akita.jp"]
+  ["foo.moriyoshi.akita.jp","moriyoshi.akita.jp","foo.moriyoshi.akita.jp"]
+  ["x.y.moriyoshi.akita.jp","moriyoshi.akita.jp","y.moriyoshi.akita.jp"]
+  ["WWW.MORIYOSHI.AKITA.JP","MORIYOSHI.AKITA.JP","WWW.MORIYOSHI.AKITA.JP"]
+  ["hashikami.aomori.jp","hashikami.aomori.jp",null]
+  ["foo.sannohe.aomori.jp","sannohe.aomori.jp","foo.sannohe.aomori.jp"]
+  ["x.y.sannohe.aomori.jp","sannohe.aomori.jp","y.sannohe.aomori.jp"]
+  ["foo.chuo.chiba.jp","chuo.chiba.jp","foo.chuo.chiba.jp"]
+  ["x.y.chuo.chiba.jp","chuo.chiba.jp","y.chuo.chiba.jp"]
+  ["katori.chiba.jp","katori.chiba.jp",null]
+  ["foo.mutsuzawa.chiba.jp","mutsuzawa.chiba.jp","foo.mutsuzawa.chiba.jp"]
+  ["x.y.mutsuzawa.chiba.jp","mutsuzawa.chiba.jp","y.mutsuzawa.chiba.jp"]
+  ["foo.shimofusa.chiba.jp","shimofusa.chiba.jp","foo.shimofusa.chiba.jp"]
+  ["x.y.shimofusa.chiba.jp","shimofusa.chiba.jp","y.shimofusa.chiba.jp"]
+  ["yachimata.chiba.jp","yachimata.chiba.jp",null]
+  ["WWW.YACHIMATA.CHIBA.JP","YACHIMATA.CHIBA.JP","WWW.YACHIMATA.CHIBA.JP"]
+  ["foo.kumakogen.ehime.jp","kumakogen.ehime.jp","foo.kumakogen.ehime.jp"]
+  ["x.y.kumakogen.ehime.jp","kumakogen.ehime.jp","y.kumakogen.ehime.jp"]
+  ["foo.uchiko.ehime.jp","uchiko.ehime.jp","foo.uchiko.ehime.jp"]
+  ["x.y.uchiko.ehime.jp","uchiko.ehime.jp","y.uchiko.ehime.jp"]
+  ["ono.fukui.jp","ono.fukui.jp",null]
+  ["foo.chikuzen.fukuoka.jp","chikuzen.fukuoka.jp","foo.chikuzen.fukuoka.jp"]
+  ["x.y.chikuzen.fukuoka.jp","chikuzen.fukuoka.jp","y.chikuzen.fukuoka.jp"]
+  ["foo.kasuya.fukuoka.jp","kasuya.fukuoka.jp","foo.kasuya.fukuoka.jp"]
+  ["x.y.kasuya.fukuoka.jp","kasuya.fukuoka.jp","y.kasuya.fukuoka.jp"]
+  ["munakata.fukuoka.jp","munakata.fukuoka.jp",null]
+  ["foo.oto.fukuoka.jp","oto.fukuoka.jp","foo.oto.fukuoka.jp"]
+  ["x.y.oto.fukuoka.jp","oto.fukuoka.jp","y.oto.fukuoka.jp"]
+  ["WWW.OTO.FUKUOKA.JP","OTO.FUKUOKA.JP","WWW.OTO.FUKUOKA.JP"]
+  ["foo.toyotsu.fukuoka.jp","toyotsu.fukuoka.jp","foo.toyotsu.fukuoka.jp"]
+  ["x.y.toyotsu.fukuoka.jp","toyotsu.fukuoka.jp","y.toyotsu.fukuoka.jp"]
+  ["asakawa.fukushima.jp","asakawa.fukushima.jp",null]
+  ["foo.ishikawa.fukushima.jp","ishikawa.fukushima.jp","foo.ishikawa.fukushima.jp"]
+  ["x.y.ishikawa.fukushima.jp","ishikawa.fukushima.jp","y.ishikawa.fukushima.jp"]
+  ["foo.mishima.fukushima.jp","mishima.fukushima.jp","foo.mishima.fukushima.jp"]
+  ["x.y.mishima.fukushima.jp","mishima.fukushima.jp","y.mishima.fukushima.jp"]
+  ["showa.fukushima.jp","showa.fukushima.jp",null]
+  ["foo.anpachi.gifu.jp","anpachi.gifu.jp","foo.anpachi.gifu.jp"]
+  ["x.y.anpachi.gifu.jp","anpachi.gifu.jp","y.anpachi.gifu.jp"]
+  ["foo.kakamigahara.gifu.jp","kakamigahara.gifu.jp","foo.kakamigahara.gifu.jp"]
+  ["x.y.kakamigahara.gifu.jp","kakamigahara.gifu.jp","y.kakamigahara.gifu.jp"]
+  ["WWW.KAKAMIGAHARA.GIFU.JP","KAKAMIGAHARA.GIFU.JP","WWW.KAKAMIGAHARA.GIFU.JP"]
+  ["ogaki.gifu.jp","ogaki.gifu.jp",null]
+  ["foo.yaotsu.gifu.jp","yaotsu.gifu.jp","foo.yaotsu.gifu.jp"]
+  ["x.y.yaotsu.gifu.jp","yaotsu.gifu.jp","y.yaotsu.gifu.jp"]
+  ["foo.kiryu.gunma.jp","kiryu.gunma.jp","foo.kiryu.gunma.jp"]
+  ["x.y.kiryu.gunma.jp","kiryu.gunma.jp","y.kiryu.gunma.jp"]
+  ["ota.gunma.jp","ota.gunma.jp",null]
+  ["foo.ueno.gunma.jp","ueno.gunma.jp","foo.ueno.gunma.jp"]
+  ["x.y.ueno.gunma.jp","ueno.gunma.jp","y.ueno.gunma.jp"]
 
 case psl_sample_02
 query:
@@ -995,6 +1387,8 @@ expect:
   ["miyashiro.saitama.jp","miyashiro.saitama.jp",null]
   ["x.y.tokorozawa.saitama.jp","tokorozawa.saitama.jp","y.tokorozawa.saitama.jp"]
   ["x.y.notogawa.shiga.jp","notogawa.shiga.jp","y.notogawa.shiga.jp"]
+expect@spanner:
+  same
 
 case psl_sample_03
 query:
@@ -1151,6 +1545,158 @@ expect:
   ["foo.newyork.museum","newyork.museum","foo.newyork.museum"]
   ["x.y.pasadena.museum","pasadena.museum","y.pasadena.museum"]
   ["railroad.museum","railroad.museum",null]
+expect@spanner:
+  columns: x STRING, s STRING, d STRING
+  ["foo.fujieda.shizuoka.jp","fujieda.shizuoka.jp","foo.fujieda.shizuoka.jp"]
+  ["x.y.fujieda.shizuoka.jp","fujieda.shizuoka.jp","y.fujieda.shizuoka.jp"]
+  ["foo.kakegawa.shizuoka.jp","kakegawa.shizuoka.jp","foo.kakegawa.shizuoka.jp"]
+  ["x.y.kakegawa.shizuoka.jp","kakegawa.shizuoka.jp","y.kakegawa.shizuoka.jp"]
+  ["numazu.shizuoka.jp","numazu.shizuoka.jp",null]
+  ["WWW.NUMAZU.SHIZUOKA.JP","NUMAZU.SHIZUOKA.JP","WWW.NUMAZU.SHIZUOKA.JP"]
+  ["foo.ichikai.tochigi.jp","ichikai.tochigi.jp","foo.ichikai.tochigi.jp"]
+  ["x.y.ichikai.tochigi.jp","ichikai.tochigi.jp","y.ichikai.tochigi.jp"]
+  ["foo.nikko.tochigi.jp","nikko.tochigi.jp","foo.nikko.tochigi.jp"]
+  ["x.y.nikko.tochigi.jp","nikko.tochigi.jp","y.nikko.tochigi.jp"]
+  ["tsuga.tochigi.jp","tsuga.tochigi.jp",null]
+  ["foo.minami.tokushima.jp","minami.tokushima.jp","foo.minami.tokushima.jp"]
+  ["x.y.minami.tokushima.jp","minami.tokushima.jp","y.minami.tokushima.jp"]
+  ["foo.aogashima.tokyo.jp","aogashima.tokyo.jp","foo.aogashima.tokyo.jp"]
+  ["x.y.aogashima.tokyo.jp","aogashima.tokyo.jp","y.aogashima.tokyo.jp"]
+  ["higashikurume.tokyo.jp","higashikurume.tokyo.jp",null]
+  ["foo.koganei.tokyo.jp","koganei.tokyo.jp","foo.koganei.tokyo.jp"]
+  ["x.y.koganei.tokyo.jp","koganei.tokyo.jp","y.koganei.tokyo.jp"]
+  ["WWW.KOGANEI.TOKYO.JP","KOGANEI.TOKYO.JP","WWW.KOGANEI.TOKYO.JP"]
+  ["foo.musashino.tokyo.jp","musashino.tokyo.jp","foo.musashino.tokyo.jp"]
+  ["x.y.musashino.tokyo.jp","musashino.tokyo.jp","y.musashino.tokyo.jp"]
+  ["suginami.tokyo.jp","suginami.tokyo.jp",null]
+  ["foo.nanbu.tottori.jp","nanbu.tottori.jp","foo.nanbu.tottori.jp"]
+  ["x.y.nanbu.tottori.jp","nanbu.tottori.jp","y.nanbu.tottori.jp"]
+  ["foo.imizu.toyama.jp","imizu.toyama.jp","foo.imizu.toyama.jp"]
+  ["x.y.imizu.toyama.jp","imizu.toyama.jp","y.imizu.toyama.jp"]
+  ["tateyama.toyama.jp","tateyama.toyama.jp",null]
+  ["foo.hirogawa.wakayama.jp","hirogawa.wakayama.jp","foo.hirogawa.wakayama.jp"]
+  ["x.y.hirogawa.wakayama.jp","hirogawa.wakayama.jp","y.hirogawa.wakayama.jp"]
+  ["foo.kudoyama.wakayama.jp","kudoyama.wakayama.jp","foo.kudoyama.wakayama.jp"]
+  ["x.y.kudoyama.wakayama.jp","kudoyama.wakayama.jp","y.kudoyama.wakayama.jp"]
+  ["WWW.KUDOYAMA.WAKAYAMA.JP","KUDOYAMA.WAKAYAMA.JP","WWW.KUDOYAMA.WAKAYAMA.JP"]
+  ["asahi.yamagata.jp","asahi.yamagata.jp",null]
+  ["foo.nakayama.yamagata.jp","nakayama.yamagata.jp","foo.nakayama.yamagata.jp"]
+  ["x.y.nakayama.yamagata.jp","nakayama.yamagata.jp","y.nakayama.yamagata.jp"]
+  ["foo.shirataka.yamagata.jp","shirataka.yamagata.jp","foo.shirataka.yamagata.jp"]
+  ["x.y.shirataka.yamagata.jp","shirataka.yamagata.jp","y.shirataka.yamagata.jp"]
+  ["hikari.yamaguchi.jp","hikari.yamaguchi.jp",null]
+  ["foo.ube.yamaguchi.jp","ube.yamaguchi.jp","foo.ube.yamaguchi.jp"]
+  ["x.y.ube.yamaguchi.jp","ube.yamaguchi.jp","y.ube.yamaguchi.jp"]
+  ["foo.kofu.yamanashi.jp","kofu.yamanashi.jp","foo.kofu.yamanashi.jp"]
+  ["x.y.kofu.yamanashi.jp","kofu.yamanashi.jp","y.kofu.yamanashi.jp"]
+  ["showa.yamanashi.jp","showa.yamanashi.jp",null]
+  ["WWW.SHOWA.YAMANASHI.JP","SHOWA.YAMANASHI.JP","WWW.SHOWA.YAMANASHI.JP"]
+  ["foo.mobi.ke","mobi.ke","foo.mobi.ke"]
+  ["x.y.mobi.ke","mobi.ke","y.mobi.ke"]
+  ["foo.ki","ki","foo.ki"]
+  ["x.y.ki","ki","y.ki"]
+  ["prd.km","prd.km",null]
+  ["foo.veterinaire.km","veterinaire.km","foo.veterinaire.km"]
+  ["x.y.veterinaire.km","veterinaire.km","y.veterinaire.km"]
+  ["foo.rep.kp","rep.kp","foo.rep.kp"]
+  ["x.y.rep.kp","rep.kp","y.rep.kp"]
+  ["or.kr","or.kr",null]
+  ["foo.gyeonggi.kr","gyeonggi.kr","foo.gyeonggi.kr"]
+  ["x.y.gyeonggi.kr","gyeonggi.kr","y.gyeonggi.kr"]
+  ["WWW.GYEONGGI.KR","GYEONGGI.KR","WWW.GYEONGGI.KR"]
+  ["foo.gov.kw","gov.kw","foo.gov.kw"]
+  ["x.y.gov.kw","gov.kw","y.gov.kw"]
+  ["edu.kz","edu.kz",null]
+  ["foo.com.la","com.la","foo.com.la"]
+  ["x.y.com.la","com.la","y.com.la"]
+  ["foo.org.lc","org.lc","foo.org.lc"]
+  ["x.y.org.lc","org.lc","y.org.lc"]
+  ["ngo.lk","ngo.lk",null]
+  ["foo.org.lr","org.lr","foo.org.lr"]
+  ["x.y.org.lr","org.lr","y.org.lr"]
+  ["foo.lt","lt","foo.lt"]
+  ["x.y.lt","lt","y.lt"]
+  ["WWW.LT","LT","WWW.LT"]
+  ["conf.lv","conf.lv",null]
+  ["foo.co.ma","co.ma","foo.co.ma"]
+  ["x.y.co.ma","co.ma","y.co.ma"]
+  ["foo.net.me","net.me","foo.net.me"]
+  ["x.y.net.me","net.me","y.net.me"]
+  ["tm.mg","mg","tm.mg"]
+  ["foo.gov.mk","gov.mk","foo.gov.mk"]
+  ["x.y.gov.mk","gov.mk","y.gov.mk"]
+  ["foo.mn","mn","foo.mn"]
+  ["x.y.mn","mn","y.mn"]
+  ["mq","mq",null]
+  ["WWW.MQ","MQ","WWW.MQ"]
+  ["foo.net.mt","net.mt","foo.net.mt"]
+  ["x.y.net.mt","net.mt","y.net.mt"]
+  ["foo.agriculture.museum","museum","agriculture.museum"]
+  ["x.y.agriculture.museum","museum","agriculture.museum"]
+  ["and.museum","museum","and.museum"]
+  ["foo.artcenter.museum","museum","artcenter.museum"]
+  ["x.y.artcenter.museum","museum","artcenter.museum"]
+  ["foo.austin.museum","museum","austin.museum"]
+  ["x.y.austin.museum","museum","austin.museum"]
+  ["basel.museum","museum","basel.museum"]
+  ["foo.bill.museum","museum","bill.museum"]
+  ["x.y.bill.museum","museum","bill.museum"]
+  ["WWW.BILL.MUSEUM","MUSEUM","BILL.MUSEUM"]
+  ["foo.british.museum","museum","british.museum"]
+  ["x.y.british.museum","museum","british.museum"]
+  ["california.museum","museum","california.museum"]
+  ["foo.chattanooga.museum","museum","chattanooga.museum"]
+  ["x.y.chattanooga.museum","museum","chattanooga.museum"]
+  ["foo.circus.museum","museum","circus.museum"]
+  ["x.y.circus.museum","museum","circus.museum"]
+  ["coloradoplateau.museum","museum","coloradoplateau.museum"]
+  ["foo.copenhagen.museum","museum","copenhagen.museum"]
+  ["x.y.copenhagen.museum","museum","copenhagen.museum"]
+  ["foo.culture.museum","museum","culture.museum"]
+  ["x.y.culture.museum","museum","culture.museum"]
+  ["WWW.CULTURE.MUSEUM","MUSEUM","CULTURE.MUSEUM"]
+  ["design.museum","museum","design.museum"]
+  ["foo.eisenbahn.museum","museum","eisenbahn.museum"]
+  ["x.y.eisenbahn.museum","museum","eisenbahn.museum"]
+  ["foo.ethnology.museum","museum","ethnology.museum"]
+  ["x.y.ethnology.museum","museum","ethnology.museum"]
+  ["fineart.museum","museum","fineart.museum"]
+  ["foo.freemasonry.museum","museum","freemasonry.museum"]
+  ["x.y.freemasonry.museum","museum","freemasonry.museum"]
+  ["foo.georgia.museum","museum","georgia.museum"]
+  ["x.y.georgia.museum","museum","georgia.museum"]
+  ["hawaii.museum","museum","hawaii.museum"]
+  ["WWW.HAWAII.MUSEUM","MUSEUM","HAWAII.MUSEUM"]
+  ["foo.historisches.museum","museum","historisches.museum"]
+  ["x.y.historisches.museum","museum","historisches.museum"]
+  ["foo.intelligence.museum","museum","intelligence.museum"]
+  ["x.y.intelligence.museum","museum","intelligence.museum"]
+  ["journalism.museum","museum","journalism.museum"]
+  ["foo.kunstunddesign.museum","museum","kunstunddesign.museum"]
+  ["x.y.kunstunddesign.museum","museum","kunstunddesign.museum"]
+  ["foo.living.museum","museum","living.museum"]
+  ["x.y.living.museum","museum","living.museum"]
+  ["mallorca.museum","museum","mallorca.museum"]
+  ["foo.medizinhistorisches.museum","museum","medizinhistorisches.museum"]
+  ["x.y.medizinhistorisches.museum","museum","medizinhistorisches.museum"]
+  ["WWW.MEDIZINHISTORISCHES.MUSEUM","MUSEUM","MEDIZINHISTORISCHES.MUSEUM"]
+  ["foo.missoula.museum","museum","missoula.museum"]
+  ["x.y.missoula.museum","museum","missoula.museum"]
+  ["muncie.museum","museum","muncie.museum"]
+  ["foo.nature.museum","museum","nature.museum"]
+  ["x.y.nature.museum","museum","nature.museum"]
+  ["foo.newyork.museum","museum","newyork.museum"]
+  ["x.y.newyork.museum","museum","newyork.museum"]
+  ["openair.museum","museum","openair.museum"]
+  ["foo.pasadena.museum","museum","pasadena.museum"]
+  ["x.y.pasadena.museum","museum","pasadena.museum"]
+  ["foo.plaza.museum","museum","plaza.museum"]
+  ["x.y.plaza.museum","museum","plaza.museum"]
+  ["WWW.PLAZA.MUSEUM","MUSEUM","PLAZA.MUSEUM"]
+  ["railroad.museum","museum","railroad.museum"]
+  ["foo.salzburg.museum","museum","salzburg.museum"]
+  ["x.y.salzburg.museum","museum","salzburg.museum"]
+  ["foo.school.museum","museum","school.museum"]
 
 case psl_sample_04
 query:
@@ -1307,6 +1853,158 @@ expect:
   ["foo.divttasvuotna.no","divttasvuotna.no","foo.divttasvuotna.no"]
   ["vega.no","vega.no",null]
   ["x.y.xn--vgsy-qoa0j.no","xn--vgsy-qoa0j.no","y.xn--vgsy-qoa0j.no"]
+expect@spanner:
+  columns: x STRING, s STRING, d STRING
+  ["x.y.school.museum","museum","school.museum"]
+  ["seaport.museum","museum","seaport.museum"]
+  ["foo.southcarolina.museum","museum","southcarolina.museum"]
+  ["x.y.southcarolina.museum","museum","southcarolina.museum"]
+  ["foo.steiermark.museum","museum","steiermark.museum"]
+  ["x.y.steiermark.museum","museum","steiermark.museum"]
+  ["tcm.museum","museum","tcm.museum"]
+  ["WWW.TCM.MUSEUM","MUSEUM","TCM.MUSEUM"]
+  ["foo.town.museum","museum","town.museum"]
+  ["x.y.town.museum","museum","town.museum"]
+  ["foo.usarts.museum","museum","usarts.museum"]
+  ["x.y.usarts.museum","museum","usarts.museum"]
+  ["versailles.museum","museum","versailles.museum"]
+  ["foo.watchandclock.museum","museum","watchandclock.museum"]
+  ["x.y.watchandclock.museum","museum","watchandclock.museum"]
+  ["foo.youth.museum","museum","youth.museum"]
+  ["x.y.youth.museum","museum","youth.museum"]
+  ["info.mv","info.mv",null]
+  ["foo.com.mw","com.mw","foo.com.mw"]
+  ["x.y.com.mw","com.mw","y.com.mw"]
+  ["WWW.COM.MW","COM.MW","WWW.COM.MW"]
+  ["foo.edu.mx","edu.mx","foo.edu.mx"]
+  ["x.y.edu.mx","edu.mx","y.edu.mx"]
+  ["adv.mz","adv.mz",null]
+  ["foo.or.na","na","or.na"]
+  ["x.y.or.na","na","or.na"]
+  ["foo.org.na","org.na","foo.org.na"]
+  ["x.y.org.na","org.na","y.org.na"]
+  ["web.nf","web.nf",null]
+  ["foo.mobi.ng","mobi.ng","foo.mobi.ng"]
+  ["x.y.mobi.ng","mobi.ng","y.mobi.ng"]
+  ["foo.in.ni","in.ni","foo.in.ni"]
+  ["x.y.in.ni","in.ni","y.in.ni"]
+  ["WWW.IN.NI","IN.NI","WWW.IN.NI"]
+  ["fylkesbibl.no","fylkesbibl.no",null]
+  ["foo.bu.no","bu.no","foo.bu.no"]
+  ["x.y.bu.no","bu.no","y.bu.no"]
+  ["foo.sf.no","sf.no","foo.sf.no"]
+  ["x.y.sf.no","sf.no","y.sf.no"]
+  ["gs.hm.no","gs.hm.no",null]
+  ["foo.gs.tm.no","gs.tm.no","foo.gs.tm.no"]
+  ["x.y.gs.tm.no","gs.tm.no","y.gs.tm.no"]
+  ["foo.xn--brnnysund-m8ac.no","xn--brnnysund-m8ac.no","foo.xn--brnnysund-m8ac.no"]
+  ["x.y.xn--brnnysund-m8ac.no","xn--brnnysund-m8ac.no","y.xn--brnnysund-m8ac.no"]
+  ["jorpeland.no","jorpeland.no",null]
+  ["WWW.JORPELAND.NO","JORPELAND.NO","WWW.JORPELAND.NO"]
+  ["foo.xn--mosjen-eya.no","xn--mosjen-eya.no","foo.xn--mosjen-eya.no"]
+  ["x.y.xn--mosjen-eya.no","xn--mosjen-eya.no","y.xn--mosjen-eya.no"]
+  ["foo.stathelle.no","stathelle.no","foo.stathelle.no"]
+  ["x.y.stathelle.no","stathelle.no","y.stathelle.no"]
+  ["alesund.no","alesund.no",null]
+  ["foo.andebu.no","andebu.no","foo.andebu.no"]
+  ["x.y.andebu.no","andebu.no","y.andebu.no"]
+  ["foo.askim.no","askim.no","foo.askim.no"]
+  ["x.y.askim.no","askim.no","y.askim.no"]
+  ["austevoll.no","austevoll.no",null]
+  ["foo.bardu.no","bardu.no","foo.bardu.no"]
+  ["x.y.bardu.no","bardu.no","y.bardu.no"]
+  ["WWW.BARDU.NO","BARDU.NO","WWW.BARDU.NO"]
+  ["foo.xn--bearalvhki-y4a.no","xn--bearalvhki-y4a.no","foo.xn--bearalvhki-y4a.no"]
+  ["x.y.xn--bearalvhki-y4a.no","xn--bearalvhki-y4a.no","y.xn--bearalvhki-y4a.no"]
+  ["bokn.no","bokn.no",null]
+  ["foo.bievat.no","bievat.no","foo.bievat.no"]
+  ["x.y.bievat.no","bievat.no","y.bievat.no"]
+  ["foo.xn--dyry-ira.no","xn--dyry-ira.no","foo.xn--dyry-ira.no"]
+  ["x.y.xn--dyry-ira.no","xn--dyry-ira.no","y.xn--dyry-ira.no"]
+  ["etne.no","etne.no",null]
+  ["foo.finnoy.no","finnoy.no","foo.finnoy.no"]
+  ["x.y.finnoy.no","finnoy.no","y.finnoy.no"]
+  ["foo.folldal.no","folldal.no","foo.folldal.no"]
+  ["x.y.folldal.no","folldal.no","y.folldal.no"]
+  ["WWW.FOLLDAL.NO","FOLLDAL.NO","WWW.FOLLDAL.NO"]
+  ["fyresdal.no","fyresdal.no",null]
+  ["foo.gjerdrum.no","gjerdrum.no","foo.gjerdrum.no"]
+  ["x.y.gjerdrum.no","gjerdrum.no","y.gjerdrum.no"]
+  ["foo.grong.no","grong.no","foo.grong.no"]
+  ["x.y.grong.no","grong.no","y.grong.no"]
+  ["hapmir.no","hapmir.no",null]
+  ["foo.aarborte.no","aarborte.no","foo.aarborte.no"]
+  ["x.y.aarborte.no","aarborte.no","y.aarborte.no"]
+  ["foo.hobol.no","hobol.no","foo.hobol.no"]
+  ["x.y.hobol.no","hobol.no","y.hobol.no"]
+  ["hvaler.no","hvaler.no",null]
+  ["WWW.HVALER.NO","HVALER.NO","WWW.HVALER.NO"]
+  ["foo.xn--indery-fya.no","xn--indery-fya.no","foo.xn--indery-fya.no"]
+  ["x.y.xn--indery-fya.no","xn--indery-fya.no","y.xn--indery-fya.no"]
+  ["foo.karmoy.no","karmoy.no","foo.karmoy.no"]
+  ["x.y.karmoy.no","karmoy.no","y.karmoy.no"]
+  ["kristiansund.no","kristiansund.no",null]
+  ["foo.kvafjord.no","kvafjord.no","foo.kvafjord.no"]
+  ["x.y.kvafjord.no","kvafjord.no","y.kvafjord.no"]
+  ["foo.lavangen.no","lavangen.no","foo.lavangen.no"]
+  ["x.y.lavangen.no","lavangen.no","y.lavangen.no"]
+  ["xn--leagaviika-52b.no","xn--leagaviika-52b.no",null]
+  ["foo.lahppi.no","lahppi.no","foo.lahppi.no"]
+  ["x.y.lahppi.no","lahppi.no","y.lahppi.no"]
+  ["WWW.LAHPPI.NO","LAHPPI.NO","WWW.LAHPPI.NO"]
+  ["foo.xn--lrdal-sra.no","xn--lrdal-sra.no","foo.xn--lrdal-sra.no"]
+  ["x.y.xn--lrdal-sra.no","xn--lrdal-sra.no","y.xn--lrdal-sra.no"]
+  ["mandal.no","mandal.no",null]
+  ["foo.xn--moreke-jua.no","xn--moreke-jua.no","foo.xn--moreke-jua.no"]
+  ["x.y.xn--moreke-jua.no","xn--moreke-jua.no","y.xn--moreke-jua.no"]
+  ["foo.xn--mlatvuopmi-s4a.no","xn--mlatvuopmi-s4a.no","foo.xn--mlatvuopmi-s4a.no"]
+  ["x.y.xn--mlatvuopmi-s4a.no","xn--mlatvuopmi-s4a.no","y.xn--mlatvuopmi-s4a.no"]
+  ["nedre-eiker.no","nedre-eiker.no",null]
+  ["foo.nord-fron.no","nord-fron.no","foo.nord-fron.no"]
+  ["x.y.nord-fron.no","nord-fron.no","y.nord-fron.no"]
+  ["foo.naroy.no","naroy.no","foo.naroy.no"]
+  ["x.y.naroy.no","naroy.no","y.naroy.no"]
+  ["WWW.NAROY.NO","NAROY.NO","WWW.NAROY.NO"]
+  ["xn--rland-uua.no","xn--rland-uua.no",null]
+  ["foo.overhalla.no","overhalla.no","foo.overhalla.no"]
+  ["x.y.overhalla.no","overhalla.no","y.overhalla.no"]
+  ["foo.porsgrunn.no","porsgrunn.no","foo.porsgrunn.no"]
+  ["x.y.porsgrunn.no","porsgrunn.no","y.porsgrunn.no"]
+  ["rindal.no","rindal.no",null]
+  ["foo.rodoy.no","rodoy.no","foo.rodoy.no"]
+  ["x.y.rodoy.no","rodoy.no","y.rodoy.no"]
+  ["foo.rade.no","rade.no","foo.rade.no"]
+  ["x.y.rade.no","rade.no","y.rade.no"]
+  ["sandefjord.no","sandefjord.no",null]
+  ["WWW.SANDEFJORD.NO","SANDEFJORD.NO","WWW.SANDEFJORD.NO"]
+  ["foo.siljan.no","siljan.no","foo.siljan.no"]
+  ["x.y.siljan.no","siljan.no","y.siljan.no"]
+  ["foo.xn--skjk-soa.no","xn--skjk-soa.no","foo.xn--skjk-soa.no"]
+  ["x.y.xn--skjk-soa.no","xn--skjk-soa.no","y.xn--skjk-soa.no"]
+  ["snaase.no","snaase.no",null]
+  ["foo.steinkjer.no","steinkjer.no","foo.steinkjer.no"]
+  ["x.y.steinkjer.no","steinkjer.no","y.steinkjer.no"]
+  ["foo.sula.no","sula.no","foo.sula.no"]
+  ["x.y.sula.no","sula.no","y.sula.no"]
+  ["sondre-land.no","sondre-land.no",null]
+  ["foo.sorfold.no","sorfold.no","foo.sorfold.no"]
+  ["x.y.sorfold.no","sorfold.no","y.sorfold.no"]
+  ["WWW.SORFOLD.NO","SORFOLD.NO","WWW.SORFOLD.NO"]
+  ["foo.dielddanuorri.no","dielddanuorri.no","foo.dielddanuorri.no"]
+  ["x.y.dielddanuorri.no","dielddanuorri.no","y.dielddanuorri.no"]
+  ["trondheim.no","trondheim.no",null]
+  ["foo.divttasvuotna.no","divttasvuotna.no","foo.divttasvuotna.no"]
+  ["x.y.divttasvuotna.no","divttasvuotna.no","y.divttasvuotna.no"]
+  ["foo.cahcesuolo.no","cahcesuolo.no","foo.cahcesuolo.no"]
+  ["x.y.cahcesuolo.no","cahcesuolo.no","y.cahcesuolo.no"]
+  ["vega.no","vega.no",null]
+  ["foo.vevelstad.no","vevelstad.no","foo.vevelstad.no"]
+  ["x.y.vevelstad.no","vevelstad.no","y.vevelstad.no"]
+  ["foo.xn--vgsy-qoa0j.no","xn--vgsy-qoa0j.no","foo.xn--vgsy-qoa0j.no"]
+  ["x.y.xn--vgsy-qoa0j.no","xn--vgsy-qoa0j.no","y.xn--vgsy-qoa0j.no"]
+  ["edu.nr","edu.nr",null]
+  ["foo.health.nz","health.nz","foo.health.nz"]
+  ["x.y.health.nz","health.nz","y.health.nz"]
 
 case psl_sample_05
 query:
@@ -1463,6 +2161,158 @@ expect:
   ["cc.vt.us","cc.vt.us",null]
   ["x.y.lib.ky.us","lib.ky.us","y.lib.ky.us"]
   ["foo.chtr.k12.ma.us","chtr.k12.ma.us","foo.chtr.k12.ma.us"]
+expect@spanner:
+  columns: x STRING, s STRING, d STRING
+  ["foo.com.om","com.om","foo.com.om"]
+  ["x.y.com.om","com.om","y.com.om"]
+  ["gob.pa","gob.pa",null]
+  ["foo.gob.pe","gob.pe","foo.gob.pe"]
+  ["x.y.gob.pe","gob.pe","y.gob.pe"]
+  ["foo.com.ph","com.ph","foo.com.ph"]
+  ["x.y.com.ph","com.ph","y.com.ph"]
+  ["org.pk","org.pk",null]
+  ["WWW.ORG.PK","ORG.PK","WWW.ORG.PK"]
+  ["foo.com.pl","com.pl","foo.com.pl"]
+  ["x.y.com.pl","com.pl","y.com.pl"]
+  ["foo.mail.pl","mail.pl","foo.mail.pl"]
+  ["x.y.mail.pl","mail.pl","y.mail.pl"]
+  ["shop.pl","shop.pl",null]
+  ["foo.is.gov.pl","is.gov.pl","foo.is.gov.pl"]
+  ["x.y.is.gov.pl","is.gov.pl","y.is.gov.pl"]
+  ["foo.ugim.gov.pl","ugim.gov.pl","foo.ugim.gov.pl"]
+  ["x.y.ugim.gov.pl","ugim.gov.pl","y.ugim.gov.pl"]
+  ["wsa.gov.pl","wsa.gov.pl",null]
+  ["foo.wif.gov.pl","wif.gov.pl","foo.wif.gov.pl"]
+  ["x.y.wif.gov.pl","wif.gov.pl","y.wif.gov.pl"]
+  ["WWW.WIF.GOV.PL","WIF.GOV.PL","WWW.WIF.GOV.PL"]
+  ["foo.beskidy.pl","beskidy.pl","foo.beskidy.pl"]
+  ["x.y.beskidy.pl","beskidy.pl","y.beskidy.pl"]
+  ["elblag.pl","elblag.pl",null]
+  ["foo.karpacz.pl","karpacz.pl","foo.karpacz.pl"]
+  ["x.y.karpacz.pl","karpacz.pl","y.karpacz.pl"]
+  ["foo.lapy.pl","lapy.pl","foo.lapy.pl"]
+  ["x.y.lapy.pl","lapy.pl","y.lapy.pl"]
+  ["mazury.pl","mazury.pl",null]
+  ["foo.opole.pl","opole.pl","foo.opole.pl"]
+  ["x.y.opole.pl","opole.pl","y.opole.pl"]
+  ["foo.prochowice.pl","prochowice.pl","foo.prochowice.pl"]
+  ["x.y.prochowice.pl","prochowice.pl","y.prochowice.pl"]
+  ["WWW.PROCHOWICE.PL","PROCHOWICE.PL","WWW.PROCHOWICE.PL"]
+  ["sosnowiec.pl","sosnowiec.pl",null]
+  ["foo.tgory.pl","tgory.pl","foo.tgory.pl"]
+  ["x.y.tgory.pl","tgory.pl","y.tgory.pl"]
+  ["foo.wodzislaw.pl","wodzislaw.pl","foo.wodzislaw.pl"]
+  ["x.y.wodzislaw.pl","wodzislaw.pl","y.wodzislaw.pl"]
+  ["org.pn","org.pn",null]
+  ["foo.biz.pr","biz.pr","foo.biz.pr"]
+  ["x.y.biz.pr","biz.pr","y.biz.pr"]
+  ["foo.cpa.pro","cpa.pro","foo.cpa.pro"]
+  ["x.y.cpa.pro","cpa.pro","y.cpa.pro"]
+  ["org.ps","org.ps",null]
+  ["WWW.ORG.PS","ORG.PS","WWW.ORG.PS"]
+  ["foo.co.pw","pw","co.pw"]
+  ["x.y.co.pw","pw","co.pw"]
+  ["foo.net.py","net.py","foo.net.py"]
+  ["x.y.net.py","net.py","y.net.py"]
+  ["asso.re","asso.re",null]
+  ["foo.store.ro","store.ro","foo.store.ro"]
+  ["x.y.store.ro","store.ro","y.store.ro"]
+  ["foo.ac.rw","ac.rw","foo.ac.rw"]
+  ["x.y.ac.rw","ac.rw","y.ac.rw"]
+  ["med.sa","med.sa",null]
+  ["foo.gov.sc","gov.sc","foo.gov.sc"]
+  ["x.y.gov.sc","gov.sc","y.gov.sc"]
+  ["WWW.GOV.SC","GOV.SC","WWW.GOV.SC"]
+  ["foo.info.sd","info.sd","foo.info.sd"]
+  ["x.y.info.sd","info.sd","y.info.sd"]
+  ["fhsk.se","fhsk.se",null]
+  ["foo.n.se","n.se","foo.n.se"]
+  ["x.y.n.se","n.se","y.n.se"]
+  ["foo.u.se","u.se","foo.u.se"]
+  ["x.y.u.se","u.se","y.u.se"]
+  ["sh","sh",null]
+  ["foo.edu.sl","edu.sl","foo.edu.sl"]
+  ["x.y.edu.sl","edu.sl","y.edu.sl"]
+  ["foo.so","so","foo.so"]
+  ["x.y.so","so","y.so"]
+  ["WWW.SO","SO","WWW.SO"]
+  ["gov.ss","gov.ss",null]
+  ["foo.org.st","org.st","foo.org.st"]
+  ["x.y.org.st","org.st","y.org.st"]
+  ["foo.gov.sx","gov.sx","foo.gov.sx"]
+  ["x.y.gov.sx","gov.sx","y.gov.sx"]
+  ["tc","tc",null]
+  ["foo.or.th","or.th","foo.or.th"]
+  ["x.y.or.th","or.th","y.or.th"]
+  ["foo.net.tj","net.tj","foo.net.tj"]
+  ["x.y.net.tj","net.tj","y.net.tj"]
+  ["net.tm","net.tm",null]
+  ["WWW.NET.TM","NET.TM","WWW.NET.TM"]
+  ["foo.nat.tn","nat.tn","foo.nat.tn"]
+  ["x.y.nat.tn","nat.tn","y.nat.tn"]
+  ["foo.defense.tn","tn","defense.tn"]
+  ["x.y.defense.tn","tn","defense.tn"]
+  ["bel.tr","bel.tr",null]
+  ["foo.net.tr","net.tr","foo.net.tr"]
+  ["x.y.net.tr","net.tr","y.net.tr"]
+  ["foo.org.tt","org.tt","foo.org.tt"]
+  ["x.y.org.tt","org.tt","y.org.tt"]
+  ["name.tt","name.tt",null]
+  ["foo.game.tw","game.tw","foo.game.tw"]
+  ["x.y.game.tw","game.tw","y.game.tw"]
+  ["WWW.GAME.TW","GAME.TW","WWW.GAME.TW"]
+  ["foo.me.tz","me.tz","foo.me.tz"]
+  ["x.y.me.tz","me.tz","y.me.tz"]
+  ["net.ua","net.ua",null]
+  ["foo.cv.ua","cv.ua","foo.cv.ua"]
+  ["x.y.cv.ua","cv.ua","y.cv.ua"]
+  ["foo.khmelnitskiy.ua","khmelnitskiy.ua","foo.khmelnitskiy.ua"]
+  ["x.y.khmelnitskiy.ua","khmelnitskiy.ua","y.khmelnitskiy.ua"]
+  ["lugansk.ua","lugansk.ua",null]
+  ["foo.rivne.ua","rivne.ua","foo.rivne.ua"]
+  ["x.y.rivne.ua","rivne.ua","y.rivne.ua"]
+  ["foo.vinnica.ua","vinnica.ua","foo.vinnica.ua"]
+  ["x.y.vinnica.ua","vinnica.ua","y.vinnica.ua"]
+  ["WWW.VINNICA.UA","VINNICA.UA","WWW.VINNICA.UA"]
+  ["co.ug","co.ug",null]
+  ["foo.ltd.uk","ltd.uk","foo.ltd.uk"]
+  ["x.y.ltd.uk","ltd.uk","y.ltd.uk"]
+  ["foo.kids.us","us","kids.us"]
+  ["x.y.kids.us","us","kids.us"]
+  ["fl.us","fl.us",null]
+  ["foo.md.us","md.us","foo.md.us"]
+  ["x.y.md.us","md.us","y.md.us"]
+  ["foo.nm.us","nm.us","foo.nm.us"]
+  ["x.y.nm.us","nm.us","y.nm.us"]
+  ["tx.us","tx.us",null]
+  ["WWW.TX.US","TX.US","WWW.TX.US"]
+  ["foo.k12.as.us","k12.as.us","foo.k12.as.us"]
+  ["x.y.k12.as.us","k12.as.us","y.k12.as.us"]
+  ["foo.k12.il.us","k12.il.us","foo.k12.il.us"]
+  ["x.y.k12.il.us","k12.il.us","y.k12.il.us"]
+  ["k12.mt.us","k12.mt.us",null]
+  ["foo.k12.pr.us","k12.pr.us","foo.k12.pr.us"]
+  ["x.y.k12.pr.us","k12.pr.us","y.k12.pr.us"]
+  ["foo.cc.al.us","cc.al.us","foo.cc.al.us"]
+  ["x.y.cc.al.us","cc.al.us","y.cc.al.us"]
+  ["cc.hi.us","cc.hi.us",null]
+  ["foo.cc.mn.us","cc.mn.us","foo.cc.mn.us"]
+  ["x.y.cc.mn.us","cc.mn.us","y.cc.mn.us"]
+  ["WWW.CC.MN.US","CC.MN.US","WWW.CC.MN.US"]
+  ["foo.cc.oh.us","cc.oh.us","foo.cc.oh.us"]
+  ["x.y.cc.oh.us","cc.oh.us","y.cc.oh.us"]
+  ["cc.vt.us","cc.vt.us",null]
+  ["foo.lib.co.us","lib.co.us","foo.lib.co.us"]
+  ["x.y.lib.co.us","lib.co.us","y.lib.co.us"]
+  ["foo.lib.ky.us","lib.ky.us","foo.lib.ky.us"]
+  ["x.y.lib.ky.us","lib.ky.us","y.lib.ky.us"]
+  ["lib.ne.us","lib.ne.us",null]
+  ["foo.lib.sc.us","lib.sc.us","foo.lib.sc.us"]
+  ["x.y.lib.sc.us","lib.sc.us","y.lib.sc.us"]
+  ["foo.chtr.k12.ma.us","chtr.k12.ma.us","foo.chtr.k12.ma.us"]
+  ["x.y.chtr.k12.ma.us","chtr.k12.ma.us","y.chtr.k12.ma.us"]
+  ["WWW.CHTR.K12.MA.US","CHTR.K12.MA.US","WWW.CHTR.K12.MA.US"]
+  ["edu.uy","edu.uy",null]
 
 case psl_sample_06
 query:
@@ -1619,6 +2469,158 @@ expect:
   ["x.y.pccw","pccw","y.pccw"]
   ["foo.prof","prof","foo.prof"]
   ["x.y.redumbrella","redumbrella","y.redumbrella"]
+expect@spanner:
+  columns: x STRING, s STRING, d STRING
+  ["foo.com.vc","com.vc","foo.com.vc"]
+  ["x.y.com.vc","com.vc","y.com.vc"]
+  ["foo.firm.ve","firm.ve","foo.firm.ve"]
+  ["x.y.firm.ve","firm.ve","y.firm.ve"]
+  ["vg","vg",null]
+  ["foo.gov.vn","gov.vn","foo.gov.vn"]
+  ["x.y.gov.vn","gov.vn","y.gov.vn"]
+  ["foo.org.vu","org.vu","foo.org.vu"]
+  ["x.y.org.vu","org.vu","y.org.vu"]
+  ["xn--90ae","xn--90ae",null]
+  ["foo.xn--55qx5d.xn--j6w193g","xn--55qx5d.xn--j6w193g","foo.xn--55qx5d.xn--j6w193g"]
+  ["x.y.xn--55qx5d.xn--j6w193g","xn--55qx5d.xn--j6w193g","y.xn--55qx5d.xn--j6w193g"]
+  ["foo.xn--rvc1e0am3e","xn--rvc1e0am3e","foo.xn--rvc1e0am3e"]
+  ["x.y.xn--rvc1e0am3e","xn--rvc1e0am3e","y.xn--rvc1e0am3e"]
+  ["xn--mgbayh7gpa","xn--mgbayh7gpa",null]
+  ["foo.xn--mgbai9azgqp6j","xn--mgbai9azgqp6j","foo.xn--mgbai9azgqp6j"]
+  ["x.y.xn--mgbai9azgqp6j","xn--mgbai9azgqp6j","y.xn--mgbai9azgqp6j"]
+  ["foo.xn--mgberp4a5d4ar","xn--mgberp4a5d4ar","foo.xn--mgberp4a5d4ar"]
+  ["x.y.xn--mgberp4a5d4ar","xn--mgberp4a5d4ar","y.xn--mgberp4a5d4ar"]
+  ["xn--h3cuzk1di.xn--o3cw4h","xn--h3cuzk1di.xn--o3cw4h",null]
+  ["foo.ac.za","ac.za","foo.ac.za"]
+  ["x.y.ac.za","ac.za","y.ac.za"]
+  ["WWW.AC.ZA","AC.ZA","WWW.AC.ZA"]
+  ["foo.nis.za","nis.za","foo.nis.za"]
+  ["x.y.nis.za","nis.za","y.nis.za"]
+  ["gov.zm","gov.zm",null]
+  ["foo.aaa","aaa","foo.aaa"]
+  ["x.y.aaa","aaa","y.aaa"]
+  ["foo.accountant","accountant","foo.accountant"]
+  ["x.y.accountant","accountant","y.accountant"]
+  ["agakhan","agakhan",null]
+  ["foo.ally","ally","foo.ally"]
+  ["x.y.ally","ally","y.ally"]
+  ["foo.anquan","anquan","foo.anquan"]
+  ["x.y.anquan","anquan","y.anquan"]
+  ["WWW.ANQUAN","ANQUAN","WWW.ANQUAN"]
+  ["arte","arte",null]
+  ["foo.autos","autos","foo.autos"]
+  ["x.y.autos","autos","y.autos"]
+  ["foo.barcelona","barcelona","foo.barcelona"]
+  ["x.y.barcelona","barcelona","y.barcelona"]
+  ["bcg","bcg",null]
+  ["foo.bid","bid","foo.bid"]
+  ["x.y.bid","bid","y.bid"]
+  ["foo.bmw","bmw","foo.bmw"]
+  ["x.y.bmw","bmw","y.bmw"]
+  ["boston","boston",null]
+  ["WWW.BOSTON","BOSTON","WWW.BOSTON"]
+  ["foo.build","build","foo.build"]
+  ["x.y.build","build","y.build"]
+  ["foo.camera","camera","foo.camera"]
+  ["x.y.camera","camera","y.camera"]
+  ["careers","careers",null]
+  ["foo.cbs",null,null]
+  ["x.y.cbs",null,null]
+  ["foo.cheap","cheap","foo.cheap"]
+  ["x.y.cheap","cheap","y.cheap"]
+  ["cityeats",null,null]
+  ["foo.coffee","coffee","foo.coffee"]
+  ["x.y.coffee","coffee","y.coffee"]
+  ["WWW.COFFEE","COFFEE","WWW.COFFEE"]
+  ["foo.consulting","consulting","foo.consulting"]
+  ["x.y.consulting","consulting","y.consulting"]
+  ["credit","credit",null]
+  ["foo.dabur",null,null]
+  ["x.y.dabur",null,null]
+  ["foo.deals","deals","foo.deals"]
+  ["x.y.deals","deals","y.deals"]
+  ["dhl","dhl",null]
+  ["foo.doctor","doctor","foo.doctor"]
+  ["x.y.doctor","doctor","y.doctor"]
+  ["foo.dvag","dvag","foo.dvag"]
+  ["x.y.dvag","dvag","y.dvag"]
+  ["WWW.DVAG","DVAG","WWW.DVAG"]
+  ["enterprises","enterprises",null]
+  ["foo.expert","expert","foo.expert"]
+  ["x.y.expert","expert","y.expert"]
+  ["foo.farmers","farmers","foo.farmers"]
+  ["x.y.farmers","farmers","y.farmers"]
+  ["finance","finance",null]
+  ["foo.florist","florist","foo.florist"]
+  ["x.y.florist","florist","y.florist"]
+  ["foo.fox","fox","foo.fox"]
+  ["x.y.fox","fox","y.fox"]
+  ["furniture","furniture",null]
+  ["WWW.FURNITURE","FURNITURE","WWW.FURNITURE"]
+  ["foo.gbiz","gbiz","foo.gbiz"]
+  ["x.y.gbiz","gbiz","y.gbiz"]
+  ["foo.glass","glass","foo.glass"]
+  ["x.y.glass","glass","y.glass"]
+  ["goo",null,null]
+  ["foo.group","group","foo.group"]
+  ["x.y.group","group","y.group"]
+  ["foo.hdfc","hdfc","foo.hdfc"]
+  ["x.y.hdfc","hdfc","y.hdfc"]
+  ["hiv","hiv",null]
+  ["foo.host","host","foo.host"]
+  ["x.y.host","host","y.host"]
+  ["WWW.HOST","HOST","WWW.HOST"]
+  ["foo.ibm","ibm","foo.ibm"]
+  ["x.y.ibm","ibm","y.ibm"]
+  ["industries","industries",null]
+  ["foo.ismaili","ismaili","foo.ismaili"]
+  ["x.y.ismaili","ismaili","y.ismaili"]
+  ["foo.jewelry","jewelry","foo.jewelry"]
+  ["x.y.jewelry","jewelry","y.jewelry"]
+  ["kaufen","kaufen",null]
+  ["foo.koeln","koeln","foo.koeln"]
+  ["x.y.koeln","koeln","y.koeln"]
+  ["foo.lancaster",null,null]
+  ["x.y.lancaster",null,null]
+  ["WWW.LANCASTER",null,null]
+  ["lease","lease",null]
+  ["foo.like","like","foo.like"]
+  ["x.y.like","like","y.like"]
+  ["foo.llp","llp","foo.llp"]
+  ["x.y.llp","llp","y.llp"]
+  ["lplfinancial","lplfinancial",null]
+  ["foo.man","man","foo.man"]
+  ["x.y.man","man","y.man"]
+  ["foo.mckinsey","mckinsey","foo.mckinsey"]
+  ["x.y.mckinsey","mckinsey","y.mckinsey"]
+  ["mini","mini",null]
+  ["WWW.MINI","MINI","WWW.MINI"]
+  ["foo.monash","monash","foo.monash"]
+  ["x.y.monash","monash","y.monash"]
+  ["foo.mtr","mtr","foo.mtr"]
+  ["x.y.mtr","mtr","y.mtr"]
+  ["neustar","neustar",null]
+  ["foo.nikon","nikon","foo.nikon"]
+  ["x.y.nikon","nikon","y.nikon"]
+  ["foo.ntt","ntt","foo.ntt"]
+  ["x.y.ntt","ntt","y.ntt"]
+  ["one","one",null]
+  ["foo.otsuka","otsuka","foo.otsuka"]
+  ["x.y.otsuka","otsuka","y.otsuka"]
+  ["WWW.OTSUKA","OTSUKA","WWW.OTSUKA"]
+  ["foo.pccw","pccw","foo.pccw"]
+  ["x.y.pccw","pccw","y.pccw"]
+  ["pictet","pictet",null]
+  ["foo.plus","plus","foo.plus"]
+  ["x.y.plus","plus","y.plus"]
+  ["foo.prof","prof","foo.prof"]
+  ["x.y.prof","prof","y.prof"]
+  ["quest","quest",null]
+  ["foo.redumbrella","redumbrella","foo.redumbrella"]
+  ["x.y.redumbrella","redumbrella","y.redumbrella"]
+  ["foo.rest","rest","foo.rest"]
+  ["x.y.rest","rest","y.rest"]
+  ["WWW.REST","REST","WWW.REST"]
 
 case psl_sample_07
 query:
@@ -1775,6 +2777,158 @@ expect:
   ["foo.webhop.org","org","webhop.org"]
   ["x.y.dynu.net","net","dynu.net"]
   ["foo.fr.eu.org","org","eu.org"]
+expect@spanner:
+  columns: x STRING, s STRING, d STRING
+  ["rocher",null,null]
+  ["foo.safe","safe","foo.safe"]
+  ["x.y.safe","safe","y.safe"]
+  ["foo.sas","sas","foo.sas"]
+  ["x.y.sas","sas","y.sas"]
+  ["schwarz","schwarz",null]
+  ["foo.ses",null,null]
+  ["x.y.ses",null,null]
+  ["foo.shoes","shoes","foo.shoes"]
+  ["x.y.shoes","shoes","y.shoes"]
+  ["skin","skin",null]
+  ["WWW.SKIN","SKIN","WWW.SKIN"]
+  ["foo.solar","solar","foo.solar"]
+  ["x.y.solar","solar","y.solar"]
+  ["foo.staples","staples","foo.staples"]
+  ["x.y.staples","staples","y.staples"]
+  ["style","style",null]
+  ["foo.systems","systems","foo.systems"]
+  ["x.y.systems","systems","y.systems"]
+  ["foo.tdk","tdk","foo.tdk"]
+  ["x.y.tdk","tdk","y.tdk"]
+  ["tienda","tienda",null]
+  ["foo.top","top","foo.top"]
+  ["x.y.top","top","y.top"]
+  ["WWW.TOP","TOP","WWW.TOP"]
+  ["foo.travelchannel",null,null]
+  ["x.y.travelchannel",null,null]
+  ["unicom","unicom",null]
+  ["foo.vet","vet","foo.vet"]
+  ["x.y.vet","vet","y.vet"]
+  ["foo.vivo","vivo","foo.vivo"]
+  ["x.y.vivo","vivo","y.vivo"]
+  ["walter","walter",null]
+  ["foo.weir","weir","foo.weir"]
+  ["x.y.weir","weir","y.weir"]
+  ["foo.work","work","foo.work"]
+  ["x.y.work","work","y.work"]
+  ["WWW.WORK","WORK","WWW.WORK"]
+  ["xn--1ck2e1b","xn--1ck2e1b",null]
+  ["foo.xn--5su34j936bgsg","xn--5su34j936bgsg","foo.xn--5su34j936bgsg"]
+  ["x.y.xn--5su34j936bgsg","xn--5su34j936bgsg","y.xn--5su34j936bgsg"]
+  ["foo.xn--b4w605ferd","xn--b4w605ferd","foo.xn--b4w605ferd"]
+  ["x.y.xn--b4w605ferd","xn--b4w605ferd","y.xn--b4w605ferd"]
+  ["xn--efvy88h","xn--efvy88h",null]
+  ["foo.xn--i1b6b1a6a2e","xn--i1b6b1a6a2e","foo.xn--i1b6b1a6a2e"]
+  ["x.y.xn--i1b6b1a6a2e","xn--i1b6b1a6a2e","y.xn--i1b6b1a6a2e"]
+  ["foo.xn--mgbab2bd","xn--mgbab2bd","foo.xn--mgbab2bd"]
+  ["x.y.xn--mgbab2bd","xn--mgbab2bd","y.xn--mgbab2bd"]
+  ["xn--otu796d","xn--otu796d",null]
+  ["foo.xn--vermgensberater-ctb","xn--vermgensberater-ctb","foo.xn--vermgensberater-ctb"]
+  ["x.y.xn--vermgensberater-ctb","xn--vermgensberater-ctb","y.xn--vermgensberater-ctb"]
+  ["foo.yandex","yandex","foo.yandex"]
+  ["x.y.yandex","yandex","y.yandex"]
+  ["zuerich","zuerich",null]
+  ["foo.kasserver.com","com","kasserver.com"]
+  ["x.y.kasserver.com","com","kasserver.com"]
+  ["foo.ap-northeast-2.elasticbeanstalk.com","com","elasticbeanstalk.com"]
+  ["x.y.ap-northeast-2.elasticbeanstalk.com","com","elasticbeanstalk.com"]
+  ["us-east-2.elasticbeanstalk.com","com","elasticbeanstalk.com"]
+  ["foo.s3-ca-central-1.amazonaws.com","com","amazonaws.com"]
+  ["x.y.s3-ca-central-1.amazonaws.com","com","amazonaws.com"]
+  ["WWW.S3-CA-CENTRAL-1.AMAZONAWS.COM","COM","AMAZONAWS.COM"]
+  ["foo.s3.ap-northeast-2.amazonaws.com","com","amazonaws.com"]
+  ["x.y.s3.ap-northeast-2.amazonaws.com","com","amazonaws.com"]
+  ["s3.dualstack.ap-southeast-2.amazonaws.com","com","amazonaws.com"]
+  ["foo.s3-website-ap-northeast-1.amazonaws.com","com","amazonaws.com"]
+  ["x.y.s3-website-ap-northeast-1.amazonaws.com","com","amazonaws.com"]
+  ["foo.amsw.nl","nl","amsw.nl"]
+  ["x.y.amsw.nl","nl","amsw.nl"]
+  ["sweetpepper.org","org","sweetpepper.org"]
+  ["foo.bnr.la","la","bnr.la"]
+  ["x.y.bnr.la","la","bnr.la"]
+  ["foo.uk0.bigv.io","io","bigv.io"]
+  ["x.y.uk0.bigv.io","io","bigv.io"]
+  ["WWW.UK0.BIGV.IO","IO","BIGV.IO"]
+  ["de.com","com","de.com"]
+  ["foo.us.com","com","us.com"]
+  ["x.y.us.com","com","us.com"]
+  ["foo.in.net","net","in.net"]
+  ["x.y.in.net","net","in.net"]
+  ["discourse.group","group","discourse.group"]
+  ["foo.cloudaccess.host","host","cloudaccess.host"]
+  ["x.y.cloudaccess.host","host","cloudaccess.host"]
+  ["foo.co.cz","cz","co.cz"]
+  ["x.y.co.cz","cz","co.cz"]
+  ["cloudns.info","info","cloudns.info"]
+  ["WWW.CLOUDNS.INFO","INFO","CLOUDNS.INFO"]
+  ["foo.gov.ru","ru","gov.ru"]
+  ["x.y.gov.ru","ru","gov.ru"]
+  ["foo.static-access.net","net","static-access.net"]
+  ["x.y.static-access.net","net","static-access.net"]
+  ["folionetwork.site","site","folionetwork.site"]
+  ["foo.firm.dk","dk","firm.dk"]
+  ["x.y.firm.dk","dk","firm.dk"]
+  ["foo.online.th","th","online.th"]
+  ["x.y.online.th","th","online.th"]
+  ["dyndns-at-home.com","com","dyndns-at-home.com"]
+  ["foo.dyndns-wiki.com","com","dyndns-wiki.com"]
+  ["x.y.dyndns-wiki.com","com","dyndns-wiki.com"]
+  ["WWW.DYNDNS-WIKI.COM","COM","DYNDNS-WIKI.COM"]
+  ["foo.blogdns.net","net","blogdns.net"]
+  ["x.y.blogdns.net","net","blogdns.net"]
+  ["dnsdojo.org","org","dnsdojo.org"]
+  ["foo.dynalias.net","net","dynalias.net"]
+  ["x.y.dynalias.net","net","dynalias.net"]
+  ["foo.for-more.biz","biz","for-more.biz"]
+  ["x.y.for-more.biz","biz","for-more.biz"]
+  ["from-ct.com","com","from-ct.com"]
+  ["foo.from-la.net","net","from-la.net"]
+  ["x.y.from-la.net","net","from-la.net"]
+  ["foo.from-nh.com","com","from-nh.com"]
+  ["x.y.from-nh.com","com","from-nh.com"]
+  ["WWW.FROM-NH.COM","COM","FROM-NH.COM"]
+  ["from-sd.com","com","from-sd.com"]
+  ["foo.game-host.org","org","game-host.org"]
+  ["x.y.game-host.org","org","game-host.org"]
+  ["foo.hobby-site.org","org","hobby-site.org"]
+  ["x.y.hobby-site.org","org","hobby-site.org"]
+  ["iamallama.com","com","iamallama.com"]
+  ["foo.is-a-chef.org","org","is-a-chef.org"]
+  ["x.y.is-a-chef.org","org","is-a-chef.org"]
+  ["foo.is-a-guru.com","com","is-a-guru.com"]
+  ["x.y.is-a-guru.com","com","is-a-guru.com"]
+  ["is-a-nurse.com","com","is-a-nurse.com"]
+  ["WWW.IS-A-NURSE.COM","COM","IS-A-NURSE.COM"]
+  ["foo.is-a-techie.com","com","is-a-techie.com"]
+  ["x.y.is-a-techie.com","com","is-a-techie.com"]
+  ["foo.is-gone.com","com","is-gone.com"]
+  ["x.y.is-gone.com","com","is-gone.com"]
+  ["is-very-evil.org","org","is-very-evil.org"]
+  ["foo.kicks-ass.net","net","kicks-ass.net"]
+  ["x.y.kicks-ass.net","net","kicks-ass.net"]
+  ["foo.myphotos.cc","cc","myphotos.cc"]
+  ["x.y.myphotos.cc","cc","myphotos.cc"]
+  ["selfip.info","info","selfip.info"]
+  ["foo.servegame.org","org","servegame.org"]
+  ["x.y.servegame.org","org","servegame.org"]
+  ["WWW.SERVEGAME.ORG","ORG","SERVEGAME.ORG"]
+  ["foo.webhop.org","org","webhop.org"]
+  ["x.y.webhop.org","org","webhop.org"]
+  ["definima.net","net","definima.net"]
+  ["foo.dynu.net","net","dynu.net"]
+  ["x.y.dynu.net","net","dynu.net"]
+  ["foo.onred.one","one","onred.one"]
+  ["x.y.onred.one","one","onred.one"]
+  ["ca.eu.org","org","eu.org"]
+  ["foo.fr.eu.org","org","eu.org"]
+  ["x.y.fr.eu.org","org","eu.org"]
+  ["foo.lt.eu.org","org","eu.org"]
+  ["x.y.lt.eu.org","org","eu.org"]
 
 case psl_sample_08
 query:
@@ -1931,6 +3085,8 @@ expect:
   ["x.y.gdansk.pl","pl","gdansk.pl"]
   ["lima-city.at","at","lima-city.at"]
   ["x.y.draydns.de","de","draydns.de"]
+expect@spanner:
+  same
 
 case psl_sample_09
 query:
@@ -2041,6 +3197,112 @@ expect:
   ["q.zz.uberspace.de","de","uberspace.de"]
   ["q.zz.transurl.nl","nl","transurl.nl"]
   ["q.zz.transurl.eu","eu","transurl.eu"]
+expect@spanner:
+  columns: x STRING, s STRING, d STRING
+  ["foo.xy.ax","ax","xy.ax"]
+  ["x.y.xy.ax","ax","xy.ax"]
+  ["WWW.XY.AX","AX","XY.AX"]
+  ["tv.kg","kg","tv.kg"]
+  ["foo.me.tc","tc","me.tc"]
+  ["x.y.me.tc","tc","me.tc"]
+  ["foo.wblog.id","id","wblog.id"]
+  ["x.y.wblog.id","id","wblog.id"]
+  ["panel.gg","gg","panel.gg"]
+  ["foo.cistron.nl","nl","cistron.nl"]
+  ["x.y.cistron.nl","nl","cistron.nl"]
+  ["foo.ybo.review","review","ybo.review"]
+  ["x.y.ybo.review","review","ybo.review"]
+  ["cx.ua","ua","cx.ua"]
+  ["WWW.CX.UA","UA","CX.UA"]
+  ["q.zz.bd","bd","zz.bd"]
+  ["q.zz.nom.br","zz.nom.br","q.zz.nom.br"]
+  ["q.zz.ck","zz.ck","q.zz.ck"]
+  ["q.www.ck","ck","www.ck"]
+  ["q.zz.er","zz.er","q.zz.er"]
+  ["q.zz.fk","zz.fk","q.zz.fk"]
+  ["q.zz.jm","zz.jm","q.zz.jm"]
+  ["q.zz.kawasaki.jp","zz.kawasaki.jp","q.zz.kawasaki.jp"]
+  ["q.zz.kitakyushu.jp","zz.kitakyushu.jp","q.zz.kitakyushu.jp"]
+  ["q.zz.kobe.jp","zz.kobe.jp","q.zz.kobe.jp"]
+  ["q.zz.nagoya.jp","zz.nagoya.jp","q.zz.nagoya.jp"]
+  ["q.zz.sapporo.jp","zz.sapporo.jp","q.zz.sapporo.jp"]
+  ["q.zz.sendai.jp","zz.sendai.jp","q.zz.sendai.jp"]
+  ["q.zz.yokohama.jp","zz.yokohama.jp","q.zz.yokohama.jp"]
+  ["q.city.kawasaki.jp","kawasaki.jp","city.kawasaki.jp"]
+  ["q.city.kitakyushu.jp","kitakyushu.jp","city.kitakyushu.jp"]
+  ["q.city.kobe.jp","kobe.jp","city.kobe.jp"]
+  ["q.city.nagoya.jp","nagoya.jp","city.nagoya.jp"]
+  ["q.city.sapporo.jp","sapporo.jp","city.sapporo.jp"]
+  ["q.city.sendai.jp","sendai.jp","city.sendai.jp"]
+  ["q.city.yokohama.jp","yokohama.jp","city.yokohama.jp"]
+  ["q.zz.kh","kh","zz.kh"]
+  ["q.zz.mm","zz.mm","q.zz.mm"]
+  ["q.zz.np","zz.np","q.zz.np"]
+  ["q.zz.pg","zz.pg","q.zz.pg"]
+  ["q.zz.sch.uk","zz.sch.uk","q.zz.sch.uk"]
+  ["q.zz.ye","ye","zz.ye"]
+  ["q.zz.dev.adobeaemcloud.com","com","adobeaemcloud.com"]
+  ["q.zz.compute.estate","estate","compute.estate"]
+  ["q.zz.alces.network","network","alces.network"]
+  ["q.zz.compute.amazonaws.com","com","amazonaws.com"]
+  ["q.zz.compute-1.amazonaws.com","com","amazonaws.com"]
+  ["q.zz.compute.amazonaws.com.cn","com.cn","amazonaws.com.cn"]
+  ["q.zz.elb.amazonaws.com","com","amazonaws.com"]
+  ["q.zz.elb.amazonaws.com.cn","com.cn","amazonaws.com.cn"]
+  ["q.zz.awdev.ca","ca","awdev.ca"]
+  ["q.zz.advisor.ws","ws","advisor.ws"]
+  ["q.zz.banzai.cloud","cloud","banzai.cloud"]
+  ["q.zz.backyards.banzaicloud.io","io","banzaicloud.io"]
+  ["q.zz.lcl.dev","dev","lcl.dev"]
+  ["q.zz.stg.dev","dev","stg.dev"]
+  ["q.zz.otap.co","co","otap.co"]
+  ["q.zz.cryptonomic.net","net","cryptonomic.net"]
+  ["q.zz.customer-oci.com","com","customer-oci.com"]
+  ["q.zz.oci.customer-oci.com","com","customer-oci.com"]
+  ["q.zz.ocp.customer-oci.com","com","customer-oci.com"]
+  ["q.zz.ocs.customer-oci.com","com","customer-oci.com"]
+  ["q.zz.dapps.earth","earth","dapps.earth"]
+  ["q.zz.bzz.dapps.earth","earth","dapps.earth"]
+  ["q.zz.futurecms.at","at","futurecms.at"]
+  ["q.zz.ex.futurecms.at","at","futurecms.at"]
+  ["q.zz.in.futurecms.at","at","futurecms.at"]
+  ["q.zz.ex.ortsinfo.at","at","ortsinfo.at"]
+  ["q.zz.kunden.ortsinfo.at","at","ortsinfo.at"]
+  ["q.zz.statics.cloud","cloud","statics.cloud"]
+  ["q.zz.0emm.com","com","0emm.com"]
+  ["q.zz.r.appspot.com","com","appspot.com"]
+  ["q.zz.gateway.dev","dev","gateway.dev"]
+  ["q.zz.moonscale.io","io","moonscale.io"]
+  ["q.zz.hosting.myjino.ru","ru","myjino.ru"]
+  ["q.zz.landing.myjino.ru","ru","myjino.ru"]
+  ["q.zz.spectrum.myjino.ru","ru","myjino.ru"]
+  ["q.zz.vps.myjino.ru","ru","myjino.ru"]
+  ["q.zz.triton.zone","zone","triton.zone"]
+  ["q.zz.cns.joyent.com","com","joyent.com"]
+  ["q.zz.nodebalancer.linode.com","com","linode.com"]
+  ["q.zz.linodeobjects.com","com","linodeobjects.com"]
+  ["q.zz.magentosite.cloud","cloud","magentosite.cloud"]
+  ["q.zz.cloud.metacentrum.cz","cz","metacentrum.cz"]
+  ["q.zz.azurecontainer.io","io","azurecontainer.io"]
+  ["q.zz.owo.codes","codes","owo.codes"]
+  ["q.zz.platformsh.site","site","platformsh.site"]
+  ["q.zz.dweb.link","link","dweb.link"]
+  ["q.zz.sys.qcx.io","io","qcx.io"]
+  ["q.zz.quipelements.com","com","quipelements.com"]
+  ["q.zz.on-k3s.io","io","on-k3s.io"]
+  ["q.zz.on-rancher.cloud","cloud","on-rancher.cloud"]
+  ["q.zz.on-rio.io","io","on-rio.io"]
+  ["q.zz.stolos.io","io","stolos.io"]
+  ["q.zz.s5y.io","io","s5y.io"]
+  ["q.zz.sensiosite.cloud","cloud","sensiosite.cloud"]
+  ["q.zz.telebit.xyz","xyz","telebit.xyz"]
+  ["q.zz.firenet.ch","ch","firenet.ch"]
+  ["q.zz.svc.firenet.ch","ch","firenet.ch"]
+  ["q.zz.transurl.be","be","transurl.be"]
+  ["q.zz.transurl.eu","eu","transurl.eu"]
+  ["q.zz.transurl.nl","nl","transurl.nl"]
+  ["q.zz.uberspace.de","de","uberspace.de"]
+  ["q.zz.webhare.dev","dev","webhare.dev"]
 
 case public_suffix_upper_edge
 query:
@@ -2066,6 +3328,8 @@ expect:
   ["XN--ABC-.COM",null,null]
   ["XN--A.COM",null,null]
   ["Q.XN--90A3AC","XN--90A3AC","Q.XN--90A3AC"]
+expect@spanner:
+  same
 
 case public_suffix_non_ascii
 query:
@@ -2073,3 +3337,5 @@ query:
 expect:
   columns: s STRING, d STRING
   ["com","例子.中国"]
+expect@spanner:
+  same

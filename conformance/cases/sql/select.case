@@ -78,6 +78,8 @@ params:
 expect:
   columns: EntityId STRING, Name STRING, Version INT64
   ["e1","Acme AS","3"]
+expect@spanner:
+  same
 
 case in_unnest_param
 query:
@@ -89,6 +91,8 @@ expect:
   ["t1","e1"]
   ["t2","e5"]
   ["t2","e1"]
+expect@spanner:
+  same
 
 case not_in_unnest
 query:
@@ -100,6 +104,8 @@ expect:
   ["e1"]
   ["e4"]
   ["e3"]
+expect@spanner:
+  same
 
 case in_unnest_empty_array
 query:
@@ -108,6 +114,8 @@ params:
   @ids ARRAY<STRING> = []
 expect:
   columns: EntityId STRING
+expect@spanner:
+  same
 
 case in_unnest_null_array
 query:
@@ -116,6 +124,8 @@ params:
   @ids ARRAY<STRING> = null
 expect:
   columns: EntityId STRING
+expect@spanner:
+  same
 
 case order_desc_tiebreak
 query:
@@ -128,6 +138,8 @@ expect:
   ["t2","e1","2024-02-02T00:00:00Z"]
   ["t1","e2","2024-01-06T00:00:00Z"]
   ["t1","e1","2024-01-05T10:00:00Z"]
+expect@spanner:
+  same
 
 case latest_version_before
 query:
@@ -141,6 +153,8 @@ params:
 expect:
   columns: EntityId STRING, Version INT64
   ["e1","3"]
+expect@spanner:
+  same
 
 case keyset_page
 query:
@@ -156,6 +170,8 @@ expect:
   columns: EntityId STRING
   ["e2"]
   ["e3"]
+expect@spanner:
+  same
 
 case limit_offset
 query:
@@ -164,6 +180,8 @@ expect:
   columns: EntityId STRING
   ["e2"]
   ["e3"]
+expect@spanner:
+  same
 
 case is_null_or_not_equal
 query:
@@ -175,6 +193,8 @@ expect:
   ["e4"]
   ["e2"]
   ["e1"]
+expect@spanner:
+  same
 
 case or_groups
 query:
@@ -189,6 +209,8 @@ expect:
   columns: TeamId STRING, EntityId STRING
   ["t2","e1"]
   ["t1","e2"]
+expect@spanner:
+  same
 
 case like_lower
 query:
@@ -199,6 +221,8 @@ expect:
   columns: EntityId STRING, Name STRING
   ["e5","Ola Nordmann"]
   ["e2","Kari Nordmann"]
+expect@spanner:
+  same
 
 case where_true_dynamic
 query:
@@ -206,6 +230,8 @@ query:
 expect:
   columns: n INT64
   ["4"]
+expect@spanner:
+  same
 
 case timestamp_param_compare
 query:
@@ -216,6 +242,8 @@ expect:
   columns: EntityId STRING
   ["e3"]
   ["e1"]
+expect@spanner:
+  same
 
 case select_star
 query:
@@ -225,6 +253,8 @@ expect:
   ["u2","bob@example.com",null]
   ["u1","ann@example.com","Ann"]
   ["u4","dan@example.com","Dan"]
+expect@spanner:
+  same
 
 case select_distinct
 query:
@@ -233,6 +263,8 @@ expect:
   columns: Kind STRING
   ["person"]
   ["company"]
+expect@spanner:
+  same
 
 case null_param_equality
 query:
@@ -241,6 +273,8 @@ params:
   @s STRING = null
 expect:
   columns: EntityId STRING
+expect@spanner:
+  same
 
 case bool_param
 query:
@@ -250,6 +284,8 @@ params:
 expect:
   columns: b BOOL, nb BOOL
   [true,false]
+expect@spanner:
+  same
 
 case missing_param
 query:
@@ -257,6 +293,9 @@ query:
 expect:
   error: INVALID_ARGUMENT
   message: Incomplete query parameters team
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No parameter found for binding: team
 
 case unknown_column
 query:
@@ -264,6 +303,8 @@ query:
 expect:
   error: INVALID_ARGUMENT
   message: Unrecognized name: Nope; Did you mean Name? [at 1:8]
+expect@spanner:
+  same
 
 case type_mismatch
 query:
@@ -281,6 +322,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: division by zero: 1 / 0
+expect@spanner:
+  same
 
 case int_overflow
 query:
@@ -288,6 +331,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: int64 overflow: 9223372036854775807 + 1
+expect@spanner:
+  same
 
 case syntax_error
 query:

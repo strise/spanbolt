@@ -81,6 +81,8 @@ expect:
   ["Signals",null,null]
   ["Teams",null,null]
   ["Users",null,null]
+expect@spanner:
+  same
 
 case columns
 query:
@@ -99,6 +101,8 @@ expect:
   ["Version","9","INT64","NO"]
   ["CreatedAt","10","TIMESTAMP","NO"]
   ["UpdatedAt","11","TIMESTAMP","YES"]
+expect@spanner:
+  same
 
 case indexes
 query:
@@ -113,6 +117,8 @@ expect:
   ["Signals","PRIMARY_KEY","PRIMARY_KEY",true,false,null]
   ["Teams","PRIMARY_KEY","PRIMARY_KEY",true,false,null]
   ["Users","PRIMARY_KEY","PRIMARY_KEY",true,false,null]
+expect@spanner:
+  same
 
 case index_count_precondition
 query:
@@ -123,6 +129,8 @@ params:
 expect:
   columns: INT64
   ["1"]
+expect@spanner:
+  same
 
 case index_columns
 query:
@@ -136,6 +144,8 @@ expect:
   ["EntitiesByStatus","Status","1","ASC"]
   ["PRIMARY_KEY","TeamId","1","ASC"]
   ["PRIMARY_KEY","EntityId","2","ASC"]
+expect@spanner:
+  same
 
 case key_columns_via_constraints
 query:
@@ -157,6 +167,8 @@ expect:
   ["Signals","ValidFrom","3"]
   ["Teams","TeamId","1"]
   ["Users","UserId","1"]
+expect@spanner:
+  same
 
 case schemata
 query:
@@ -166,6 +178,8 @@ expect:
   [""]
   ["INFORMATION_SCHEMA"]
   ["SPANNER_SYS"]
+expect@spanner:
+  same
 
 case union_tables_and_indexes
 query:
@@ -182,6 +196,8 @@ expect:
   ["Signals","table"]
   ["Teams","table"]
   ["Users","table"]
+expect@spanner:
+  same
 
 case database_options
 query:
@@ -189,6 +205,10 @@ query:
 expect:
   columns: OPTION_NAME STRING, OPTION_VALUE STRING
   ["database_dialect","GOOGLE_STANDARD_SQL"]
+expect@spanner:
+  columns: OPTION_NAME STRING, OPTION_VALUE STRING
+  ["database_dialect","GOOGLE_STANDARD_SQL"]
+  ["enable_key_visualizer","TRUE"]
 
 case column_options
 query:

@@ -24,11 +24,15 @@ expect:
   columns: Source STRING, len INT64
   ["a","36"]
   ["b","36"]
+expect@spanner:
+  same
 query:
   SELECT COUNT(*) AS n, COUNT(DISTINCT Id) AS ids FROM U
 expect:
   columns: n INT64, ids INT64
   ["2","2"]
+expect@spanner:
+  same
 
 case dml_insert_explicit_default_key_then_return
 dml:
@@ -37,6 +41,8 @@ expect:
   count: 1
   columns: Source STRING, len INT64
   ["c","36"]
+expect@spanner:
+  same
 
 case dml_insert_select_default_key_then_return
 dml:
@@ -46,6 +52,8 @@ expect:
   columns: Source STRING
   ["x"]
   ["y"]
+expect@spanner:
+  same
 
 case dml_insert_generated_key_then_return
 dml:
@@ -55,18 +63,24 @@ expect:
   columns: K STRING, Src STRING
   ["A","a"]
   ["B","b"]
+expect@spanner:
+  same
 
 case dml_insert_or_update_keeps_omitted_columns
 dml:
   INSERT INTO V (Id, Note, N) VALUES ('x', 'kept', 1)
 expect:
   count: 1
+expect@spanner:
+  same
 dml:
   INSERT OR UPDATE INTO V (Id, N) VALUES ('x', 2) THEN RETURN Id, Note, N
 expect:
   count: 1
   columns: Id STRING, Note STRING, N INT64
   ["x","kept","2"]
+expect@spanner:
+  same
 
 case dml_insert_key_from_volatile_column_then_return
 skip@spanner: Cloud Spanner rejects generated primary keys that depend on non-key DEFAULT columns

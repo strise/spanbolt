@@ -22,17 +22,23 @@ read G cols=K,Name,A,Upper:
 expect:
   columns: K INT64, Name STRING, A STRING, Upper STRING
   ["1","abc","ABC","ABC!"]
+expect@spanner:
+  same
 
 case evaluated_after_the_column_it_reads_dml
 dml:
   INSERT INTO G (K, Name) VALUES (1, 'abc')
 expect:
   count: 1
+expect@spanner:
+  same
 query:
   SELECT K, A, Upper FROM G
 expect:
   columns: K INT64, A STRING, Upper STRING
   ["1","ABC","ABC!"]
+expect@spanner:
+  same
 
 case generated_key_needs_only_its_inputs
 insert GK cols=Name:
@@ -42,14 +48,20 @@ read GK cols=K,Name,Upper:
 expect:
   columns: K STRING, Name STRING, Upper STRING
   ["ABC","abc",null]
+expect@spanner:
+  same
 
 case generated_key_needs_only_its_inputs_dml
 dml:
   INSERT INTO GK (Name) VALUES ('abc')
 expect:
   count: 1
+expect@spanner:
+  same
 query:
   SELECT K, Name, Upper FROM GK
 expect:
   columns: K STRING, Name STRING, Upper STRING
   ["ABC","abc",null]
+expect@spanner:
+  same

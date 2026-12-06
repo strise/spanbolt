@@ -82,7 +82,10 @@ jobs:
     name: emulator-oracle
     needs: conformance-cases
     if: needs.conformance-cases.outputs.has_case_changes == 'true'
-    runs-on: ubuntu-24.04
+    # aarch64, like the emulator the cases are recorded from: its `long double` is binary128 there
+    # and 80-bit on x86-64, so STDDEV/VARIANCE differ in the last bits (sql/functions_stats/
+    # stddev_random_1; crates/sql/src/agg_variance.rs).
+    runs-on: ubuntu-24.04-arm
     # A PR that changes most case files (an emulator version bump) needs more, raised here and in
     # the check's budget (30 * 60) below: the full suite takes ~16.5 min at --jobs 1 and a cold
     # build ~17 min (#413).

@@ -77,6 +77,8 @@ expect:
   ["e3"]
   ["e1"]
   ["e1"]
+expect@spanner:
+  same
 
 case not_exists_anti_join
 query:
@@ -87,6 +89,8 @@ expect:
   ["t1","e4"]
   ["t1","e2"]
   ["t2","e1"]
+expect@spanner:
+  same
 
 case exists_correlated
 query:
@@ -97,6 +101,8 @@ params:
 expect:
   columns: EntityId STRING
   ["e1"]
+expect@spanner:
+  same
 
 case latest_per_key_anti_join
 query:
@@ -109,6 +115,8 @@ expect:
   ["e5","pep","2024-01-01T00:00:00Z"]
   ["e1","news","2024-05-20T00:00:00Z"]
   ["e1","sanction","2024-04-01T00:00:00Z"]
+expect@spanner:
+  same
 
 case scalar_subquery_in_join
 query:
@@ -118,6 +126,8 @@ expect:
   ["t1","3"]
   ["t2","5"]
   ["t3",null]
+expect@spanner:
+  same
 
 case scalar_subquery_multiple_rows
 query:
@@ -125,12 +135,17 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: More than one element
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: A scalar subquery returned more than one row.
 
 case not_in_with_null
 query:
   SELECT EntityId FROM Entities WHERE TeamId = 't1' AND Status NOT IN (SELECT Status FROM Entities WHERE TeamId = 't1')
 expect:
   columns: EntityId STRING
+expect@spanner:
+  same
 
 case cte_multi
 query:
@@ -141,6 +156,8 @@ expect:
   columns: Name STRING, n INT64
   ["Alpha","4"]
   ["Beta","2"]
+expect@spanner:
+  same
 
 case cte_page_first
 query:
@@ -152,6 +169,8 @@ expect:
   columns: EntityId STRING, Name STRING
   ["e5","Ola Nordmann"]
   ["e4","Delta ASA"]
+expect@spanner:
+  same
 
 case cte_union_links
 query:
@@ -170,6 +189,8 @@ expect:
   ["Acme AS","e1"]
   ["Delta ASA","e4"]
   ["u1","e1"]
+expect@spanner:
+  same
 
 case cte_from_unnest_params
 query:
@@ -183,6 +204,8 @@ expect:
   columns: EntityId STRING, score FLOAT64
   ["e3",0.6]
   ["e1",11.2]
+expect@spanner:
+  same
 
 case union_all
 query:
@@ -196,6 +219,8 @@ expect:
   ["e5","Ola Nordmann"]
   ["u2",null]
   ["u4","Dan"]
+expect@spanner:
+  same
 
 case union_distinct
 query:
@@ -204,6 +229,8 @@ expect:
   columns: Kind STRING
   ["person"]
   ["company"]
+expect@spanner:
+  same
 
 case except_distinct
 query:
@@ -212,6 +239,8 @@ expect:
   columns: EntityId STRING
   ["e4"]
   ["e2"]
+expect@spanner:
+  same
 
 case intersect_distinct
 query:
@@ -221,6 +250,8 @@ expect:
   ["e3"]
   ["e1"]
   ["e5"]
+expect@spanner:
+  same
 
 case union_order_limit
 query:
@@ -231,6 +262,8 @@ expect:
   ["t2"]
   ["t3"]
   ["u1"]
+expect@spanner:
+  same
 
 case union_column_count_mismatch
 query:
@@ -238,6 +271,8 @@ query:
 expect:
   error: INVALID_ARGUMENT
   message: Queries in UNION ALL have mismatched column count; query 1 has 2 columns, query 2 has 1 column [at 1:23]
+expect@spanner:
+  same
 
 case insert_guard_row
 query:
@@ -247,4 +282,6 @@ params:
 expect:
   columns: v STRING
   ["x"]
+expect@spanner:
+  same
 

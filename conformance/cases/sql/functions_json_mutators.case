@@ -13,6 +13,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":1,\"b\":2}"]
+expect@spanner:
+  same
 
 case jm_002
 query:
@@ -20,6 +22,8 @@ query:
 expect:
   columns: JSON
   ["2"]
+expect@spanner:
+  same
 
 case jm_003
 query:
@@ -27,6 +31,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":1,\"b\":{\"c\":{\"d\":2}}}"]
+expect@spanner:
+  same
 
 case jm_004
 query:
@@ -34,6 +40,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":{\"b\":2}}"]
+expect@spanner:
+  same
 
 case jm_005
 query:
@@ -41,6 +49,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":[null,2]}"]
+expect@spanner:
+  same
 
 case jm_006
 query:
@@ -48,6 +58,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":2}"]
+expect@spanner:
+  same
 
 case jm_007
 query:
@@ -55,6 +67,8 @@ query:
 expect:
   columns: JSON
   ["[null,null,2]"]
+expect@spanner:
+  same
 
 case jm_008
 query:
@@ -62,6 +76,8 @@ query:
 expect:
   columns: JSON
   ["[1,2]"]
+expect@spanner:
+  same
 
 case jm_009
 query:
@@ -69,6 +85,8 @@ query:
 expect:
   columns: JSON
   ["[\"x\",2]"]
+expect@spanner:
+  same
 
 case jm_010
 query:
@@ -76,6 +94,8 @@ query:
 expect:
   columns: JSON
   ["[1,2,null,null,null,\"x\"]"]
+expect@spanner:
+  same
 
 case jm_011
 query:
@@ -83,6 +103,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":1}"]
+expect@spanner:
+  same
 
 case jm_012
 query:
@@ -90,6 +112,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":1,\"b\":2,\"c\":3}"]
+expect@spanner:
+  same
 
 case jm_013
 query:
@@ -97,6 +121,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":1,\"b\":2}"]
+expect@spanner:
+  same
 
 case jm_014
 query:
@@ -104,6 +130,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":1,\"b\":[1,2]}"]
+expect@spanner:
+  same
 
 case jm_015
 query:
@@ -111,6 +139,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":1,\"b\":{\"x\":1,\"z\":\"y\"}}"]
+expect@spanner:
+  same
 
 case jm_016
 query:
@@ -118,6 +148,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":1,\"b\":{\"c\":[true]}}"]
+expect@spanner:
+  same
 
 case jm_017
 query:
@@ -125,6 +157,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":1,\"b\":null}"]
+expect@spanner:
+  same
 
 case jm_018
 query:
@@ -132,6 +166,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":1,\"b\":null}"]
+expect@spanner:
+  same
 
 case jm_019
 query:
@@ -139,6 +175,8 @@ query:
 expect:
   columns: JSON
   [null]
+expect@spanner:
+  same
 
 case jm_020
 query:
@@ -146,6 +184,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":1}"]
+expect@spanner:
+  same
 
 case jm_021
 query:
@@ -153,6 +193,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Invalid input to JSON_SET: JSONPath must start with '$'
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: JSONPath must start with '$'
 
 case jm_022
 query:
@@ -160,6 +203,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":1}"]
+expect@spanner:
+  same
 
 case jm_023
 query:
@@ -167,6 +212,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":5}"]
+expect@spanner:
+  same
 
 case jm_024
 query:
@@ -174,6 +221,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":1}"]
+expect@spanner:
+  same
 
 case jm_025
 query:
@@ -181,6 +230,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":[1,9]}"]
+expect@spanner:
+  same
 
 case jm_026
 query:
@@ -188,6 +239,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":1,\"b\":1.5}"]
+expect@spanner:
+  same
 
 case jm_027
 query:
@@ -195,6 +248,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":1,\"b\":1e+301}"]
+expect@spanner:
+  same
 
 case jm_028
 query:
@@ -202,6 +257,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":1,\"b\":1.25}"]
+expect@spanner:
+  same
 
 case jm_029
 query:
@@ -209,6 +266,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":1,\"b\":\"2024-01-02\"}"]
+expect@spanner:
+  same
 
 case jm_030
 query:
@@ -216,6 +275,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":1,\"b\":\"YWI=\"}"]
+expect@spanner:
+  same
 
 case jm_031
 query:
@@ -223,6 +284,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":1,\"x.y\":2}"]
+expect@spanner:
+  same
 
 case jm_032
 query:
@@ -230,6 +293,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":{\"b\":{\"c\":2}}}"]
+expect@spanner:
+  same
 
 case jm_033
 query:
@@ -237,6 +302,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":1}"]
+expect@spanner:
+  same
 
 case jm_034
 query:
@@ -244,6 +311,8 @@ query:
 expect:
   columns: JSON
   ["[[null,2]]"]
+expect@spanner:
+  same
 
 case jm_035
 query:
@@ -251,6 +320,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":2,\"b\":1,\"c\":3}"]
+expect@spanner:
+  same
 
 case jm_036
 query:
@@ -278,6 +349,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Invalid input to JSON_SET: Invalid token in JSONPath at: [-1]
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid token in JSONPath at: [-1]
 
 case jm_039
 query:
@@ -285,6 +359,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Invalid input to JSON_SET: Invalid token in JSONPath at: [-1]
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid token in JSONPath at: [-1]
 
 case jm_040
 query:
@@ -292,6 +369,8 @@ query:
 expect:
   columns: JSON
   ["[1]"]
+expect@spanner:
+  same
 
 case jm_041
 query:
@@ -299,6 +378,8 @@ query:
 expect:
   columns: JSON
   ["[1]"]
+expect@spanner:
+  same
 
 case jm_042
 query:
@@ -306,6 +387,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Invalid input to JSON_SET: Invalid token in JSONPath at: ..a
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid token in JSONPath at: ..a
 
 case jm_043
 query:
@@ -313,6 +397,8 @@ query:
 expect:
   columns: JSON
   ["{\"b\":{}}"]
+expect@spanner:
+  same
 
 case jm_044
 query:
@@ -320,6 +406,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":1}"]
+expect@spanner:
+  same
 
 case jm_045
 query:
@@ -327,6 +415,8 @@ query:
 expect:
   columns: JSON
   ["[1,2,3]"]
+expect@spanner:
+  same
 
 case jm_046
 query:
@@ -334,6 +424,8 @@ query:
 expect:
   columns: JSON
   ["[3]"]
+expect@spanner:
+  same
 
 case jm_047
 query:
@@ -341,6 +433,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":1}"]
+expect@spanner:
+  same
 
 case jm_048
 query:
@@ -348,6 +442,8 @@ query:
 expect:
   columns: JSON
   ["{}"]
+expect@spanner:
+  same
 
 case jm_049
 query:
@@ -355,6 +451,8 @@ query:
 expect:
   columns: JSON
   ["[1,2]"]
+expect@spanner:
+  same
 
 case jm_050
 query:
@@ -362,6 +460,8 @@ query:
 expect:
   columns: JSON
   ["[1,2,3]"]
+expect@spanner:
+  same
 
 case jm_051
 query:
@@ -369,6 +469,8 @@ query:
 expect:
   columns: JSON
   ["[1,[2,3]]"]
+expect@spanner:
+  same
 
 case jm_052
 query:
@@ -376,6 +478,8 @@ query:
 expect:
   columns: JSON
   ["[1]"]
+expect@spanner:
+  same
 
 case jm_053
 query:
@@ -383,6 +487,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":[1,\"x\",\"y\"]}"]
+expect@spanner:
+  same
 
 case jm_054
 query:
@@ -390,6 +496,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":1}"]
+expect@spanner:
+  same
 
 case jm_055
 query:
@@ -397,6 +505,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":[2]}"]
+expect@spanner:
+  same
 
 case jm_056
 query:
@@ -404,6 +514,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":1}"]
+expect@spanner:
+  same
 
 case jm_057
 query:
@@ -411,6 +523,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":{}}"]
+expect@spanner:
+  same
 
 case jm_058
 query:
@@ -418,6 +532,8 @@ query:
 expect:
   columns: JSON
   ["[2]"]
+expect@spanner:
+  same
 
 case jm_059
 query:
@@ -425,6 +541,8 @@ query:
 expect:
   columns: JSON
   ["[1,null]"]
+expect@spanner:
+  same
 
 case jm_060
 query:
@@ -432,6 +550,8 @@ query:
 expect:
   columns: JSON
   ["[1]"]
+expect@spanner:
+  same
 
 case jm_061
 query:
@@ -439,6 +559,8 @@ query:
 expect:
   columns: JSON
   ["[1]"]
+expect@spanner:
+  same
 
 case jm_062
 query:
@@ -446,6 +568,8 @@ query:
 expect:
   columns: JSON
   ["[[1,3],2]"]
+expect@spanner:
+  same
 
 case jm_063
 query:
@@ -453,6 +577,8 @@ query:
 expect:
   columns: JSON
   ["[1]"]
+expect@spanner:
+  same
 
 case jm_064
 query:
@@ -460,6 +586,8 @@ query:
 expect:
   columns: JSON
   [null]
+expect@spanner:
+  same
 
 case jm_065
 query:
@@ -467,6 +595,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: JSONPath must start with '$'
+expect@spanner:
+  same
 
 case jm_066
 query:
@@ -474,6 +604,8 @@ query:
 expect:
   columns: JSON
   ["[1,[2,3]]"]
+expect@spanner:
+  same
 
 case jm_067
 query:
@@ -481,6 +613,8 @@ query:
 expect:
   columns: JSON
   ["[1,2,3]"]
+expect@spanner:
+  same
 
 case jm_068
 query:
@@ -488,6 +622,8 @@ query:
 expect:
   columns: JSON
   ["[0,1,3]"]
+expect@spanner:
+  same
 
 case jm_069
 query:
@@ -495,6 +631,8 @@ query:
 expect:
   columns: JSON
   ["[1,3,4]"]
+expect@spanner:
+  same
 
 case jm_070
 query:
@@ -502,6 +640,8 @@ query:
 expect:
   columns: JSON
   ["[1,3,null,null,null,4]"]
+expect@spanner:
+  same
 
 case jm_071
 query:
@@ -509,6 +649,8 @@ query:
 expect:
   columns: JSON
   ["[1,7,8,3]"]
+expect@spanner:
+  same
 
 case jm_072
 query:
@@ -516,6 +658,8 @@ query:
 expect:
   columns: JSON
   ["[1,[7,8],3]"]
+expect@spanner:
+  same
 
 case jm_073
 query:
@@ -523,6 +667,8 @@ query:
 expect:
   columns: JSON
   ["[1,3]"]
+expect@spanner:
+  same
 
 case jm_074
 query:
@@ -530,6 +676,8 @@ query:
 expect:
   columns: JSON
   ["[1,3]"]
+expect@spanner:
+  same
 
 case jm_075
 query:
@@ -537,6 +685,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":[1]}"]
+expect@spanner:
+  same
 
 case jm_076
 query:
@@ -544,6 +694,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":[3,2,1]}"]
+expect@spanner:
+  same
 
 case jm_077
 query:
@@ -551,6 +703,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":1}"]
+expect@spanner:
+  same
 
 case jm_078
 query:
@@ -558,6 +712,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":[null,2]}"]
+expect@spanner:
+  same
 
 case jm_079
 query:
@@ -565,6 +721,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":1}"]
+expect@spanner:
+  same
 
 case jm_080
 query:
@@ -572,6 +730,8 @@ query:
 expect:
   columns: JSON
   ["[[0,1]]"]
+expect@spanner:
+  same
 
 case jm_081
 query:
@@ -579,6 +739,8 @@ query:
 expect:
   columns: JSON
   ["[null,1]"]
+expect@spanner:
+  same
 
 case jm_082
 query:
@@ -586,6 +748,8 @@ query:
 expect:
   columns: JSON
   ["[1]"]
+expect@spanner:
+  same
 
 case jm_083
 query:
@@ -593,6 +757,8 @@ query:
 expect:
   columns: JSON
   [null]
+expect@spanner:
+  same
 
 case jm_084
 query:
@@ -600,6 +766,8 @@ query:
 expect:
   columns: JSON
   ["[1]"]
+expect@spanner:
+  same
 
 case jm_085
 query:
@@ -607,6 +775,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":[1]}"]
+expect@spanner:
+  same
 
 case jm_086
 query:
@@ -614,6 +784,8 @@ query:
 expect:
   columns: BOOL
   [true]
+expect@spanner:
+  same
 
 case jm_087
 query:
@@ -621,6 +793,8 @@ query:
 expect:
   columns: BOOL
   [true]
+expect@spanner:
+  same
 
 case jm_088
 query:
@@ -628,6 +802,8 @@ query:
 expect:
   columns: BOOL
   [false]
+expect@spanner:
+  same
 
 case jm_089
 query:
@@ -635,6 +811,8 @@ query:
 expect:
   columns: BOOL
   [true]
+expect@spanner:
+  same
 
 case jm_090
 query:
@@ -642,6 +820,8 @@ query:
 expect:
   columns: BOOL
   [true]
+expect@spanner:
+  same
 
 case jm_091
 query:
@@ -649,6 +829,8 @@ query:
 expect:
   columns: BOOL
   [true]
+expect@spanner:
+  same
 
 case jm_092
 query:
@@ -656,6 +838,8 @@ query:
 expect:
   columns: BOOL
   [true]
+expect@spanner:
+  same
 
 case jm_093
 query:
@@ -663,6 +847,8 @@ query:
 expect:
   columns: BOOL
   [true]
+expect@spanner:
+  same
 
 case jm_094
 query:
@@ -670,6 +856,8 @@ query:
 expect:
   columns: BOOL
   [true]
+expect@spanner:
+  same
 
 case jm_095
 query:
@@ -677,6 +865,8 @@ query:
 expect:
   columns: BOOL
   [false]
+expect@spanner:
+  same
 
 case jm_096
 query:
@@ -684,6 +874,8 @@ query:
 expect:
   columns: BOOL
   [true]
+expect@spanner:
+  same
 
 case jm_097
 query:
@@ -691,6 +883,8 @@ query:
 expect:
   columns: BOOL
   [true]
+expect@spanner:
+  same
 
 case jm_098
 query:
@@ -698,6 +892,8 @@ query:
 expect:
   columns: BOOL
   [false]
+expect@spanner:
+  same
 
 case jm_099
 query:
@@ -705,6 +901,8 @@ query:
 expect:
   columns: BOOL
   [true]
+expect@spanner:
+  same
 
 case jm_100
 query:
@@ -712,6 +910,8 @@ query:
 expect:
   columns: BOOL
   [true]
+expect@spanner:
+  same
 
 case jm_101
 query:
@@ -719,6 +919,8 @@ query:
 expect:
   columns: BOOL
   [false]
+expect@spanner:
+  same
 
 case jm_102
 query:
@@ -726,6 +928,8 @@ query:
 expect:
   columns: BOOL
   [true]
+expect@spanner:
+  same
 
 case jm_103
 query:
@@ -733,6 +937,8 @@ query:
 expect:
   columns: BOOL
   [false]
+expect@spanner:
+  same
 
 case jm_104
 query:
@@ -740,6 +946,8 @@ query:
 expect:
   columns: BOOL
   [true]
+expect@spanner:
+  same
 
 case jm_105
 query:
@@ -747,6 +955,8 @@ query:
 expect:
   columns: BOOL
   [true]
+expect@spanner:
+  same
 
 case jm_106
 query:
@@ -754,6 +964,8 @@ query:
 expect:
   columns: BOOL
   [true]
+expect@spanner:
+  same
 
 case jm_107
 query:
@@ -761,6 +973,8 @@ query:
 expect:
   columns: BOOL
   [false]
+expect@spanner:
+  same
 
 case jm_108
 query:
@@ -768,6 +982,8 @@ query:
 expect:
   columns: BOOL
   [true]
+expect@spanner:
+  same
 
 case jm_109
 query:
@@ -775,6 +991,8 @@ query:
 expect:
   columns: BOOL
   [false]
+expect@spanner:
+  same
 
 case jm_110
 query:
@@ -782,6 +1000,8 @@ query:
 expect:
   columns: BOOL
   [false]
+expect@spanner:
+  same
 
 case jm_111
 query:
@@ -789,6 +1009,8 @@ query:
 expect:
   columns: BOOL
   [true]
+expect@spanner:
+  same
 
 case jm_112
 query:
@@ -796,6 +1018,8 @@ query:
 expect:
   columns: BOOL
   [false]
+expect@spanner:
+  same
 
 case jm_113
 query:
@@ -803,6 +1027,8 @@ query:
 expect:
   columns: BOOL
   [true]
+expect@spanner:
+  same
 
 case jm_114
 query:
@@ -810,6 +1036,8 @@ query:
 expect:
   columns: BOOL
   [null]
+expect@spanner:
+  same
 
 case jm_115
 query:
@@ -817,6 +1045,8 @@ query:
 expect:
   columns: BOOL
   [null]
+expect@spanner:
+  same
 
 case jm_116
 query:
@@ -824,6 +1054,8 @@ query:
 expect:
   columns: ARRAY<BOOL>
   [[true,false]]
+expect@spanner:
+  same
 
 case jm_117
 query:
@@ -831,6 +1063,8 @@ query:
 expect:
   columns: ARRAY<BOOL>
   [[]]
+expect@spanner:
+  same
 
 case jm_118
 query:
@@ -838,6 +1072,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: The provided JSON input is not a boolean
+expect@spanner:
+  same
 
 case jm_119
 query:
@@ -845,6 +1081,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: The provided JSON input is not a boolean
+expect@spanner:
+  same
 
 case jm_120
 query:
@@ -852,6 +1090,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: The provided JSON input is not an array
+expect@spanner:
+  same
 
 case jm_121
 query:
@@ -859,6 +1099,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: The provided JSON input is not an array
+expect@spanner:
+  same
 
 case jm_122
 query:
@@ -866,6 +1108,8 @@ query:
 expect:
   columns: ARRAY<BOOL>
   [null]
+expect@spanner:
+  same
 
 case jm_123
 query:
@@ -873,6 +1117,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: The provided JSON input is not a boolean
+expect@spanner:
+  same
 
 case jm_124
 query:
@@ -880,6 +1126,8 @@ query:
 expect:
   columns: ARRAY<INT64>
   [["1","-2","3","100"]]
+expect@spanner:
+  same
 
 case jm_125
 query:
@@ -887,6 +1135,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: The provided JSON number: 1.5 cannot be converted to an int64
+expect@spanner:
+  same
 
 case jm_126
 query:
@@ -894,6 +1144,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: The provided JSON input is not an integer
+expect@spanner:
+  same
 
 case jm_127
 query:
@@ -901,6 +1153,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: The provided JSON input is not an integer
+expect@spanner:
+  same
 
 case jm_128
 query:
@@ -908,6 +1162,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: The provided JSON input is not an integer
+expect@spanner:
+  same
 
 case jm_129
 query:
@@ -915,6 +1171,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: The provided JSON input is not an array
+expect@spanner:
+  same
 
 case jm_130
 query:
@@ -922,6 +1180,8 @@ query:
 expect:
   columns: ARRAY<INT64>
   [[]]
+expect@spanner:
+  same
 
 case jm_131
 query:
@@ -929,6 +1189,8 @@ query:
 expect:
   columns: ARRAY<FLOAT64>
   [[1.0,2.5,-1e+300]]
+expect@spanner:
+  same
 
 case jm_132
 query:
@@ -936,6 +1198,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: The provided JSON input is not a number
+expect@spanner:
+  same
 
 case jm_133
 query:
@@ -943,6 +1207,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: The provided JSON input is not a number
+expect@spanner:
+  same
 
 case jm_134
 query:
@@ -950,6 +1216,8 @@ query:
 expect:
   columns: ARRAY<FLOAT64>
   [[1.8446744073709552e+19]]
+expect@spanner:
+  same
 
 case jm_135
 query:
@@ -957,6 +1225,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: JSON number: 18446744073709551615 cannot be converted to FLOAT64 without loss of precision
+expect@spanner:
+  same
 
 case jm_136
 query:
@@ -964,6 +1234,8 @@ query:
 expect:
   columns: ARRAY<FLOAT64>
   [[1.8446744073709552e+19]]
+expect@spanner:
+  same
 
 case jm_137
 query:
@@ -971,6 +1243,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Invalid `wide_number_mode` specified: foo
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid `wide_number_mode` specified for PARSE_JSON: foo. Valid modes are 'exact' and 'round'.
 
 case jm_138
 query:
@@ -978,6 +1253,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: The provided JSON input is not a number
+expect@spanner:
+  same
 
 case jm_139
 query:
@@ -985,6 +1262,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: The provided JSON input is not a number
+expect@spanner:
+  same
 
 case jm_140
 query:
@@ -992,6 +1271,8 @@ query:
 expect:
   columns: ARRAY<FLOAT32>
   [[1.0,2.5,0.10000000149011612]]
+expect@spanner:
+  same
 
 case jm_141
 query:
@@ -999,6 +1280,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: JSON number: 1e+300 cannot be converted to FLOAT32
+expect@spanner:
+  same
 
 case jm_142
 query:
@@ -1006,6 +1289,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: The provided JSON input is not a number
+expect@spanner:
+  same
 
 case jm_143
 query:
@@ -1013,6 +1298,8 @@ query:
 expect:
   columns: ARRAY<FLOAT32>
   [[16777216.0]]
+expect@spanner:
+  same
 
 case jm_144
 query:
@@ -1020,6 +1307,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: JSON number: 16777217 cannot be converted to FLOAT32 without loss of precision
+expect@spanner:
+  same
 
 case jm_145
 query:
@@ -1027,6 +1316,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: JSON number: 0.1 cannot be converted to FLOAT32 without loss of precision
+expect@spanner:
+  same
 
 case jm_146
 query:
@@ -1034,6 +1325,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: The provided JSON input is not an array
+expect@spanner:
+  same
 
 case jm_147
 query:
@@ -1041,6 +1334,8 @@ query:
 expect:
   columns: ARRAY<STRING>
   [["a","b"]]
+expect@spanner:
+  same
 
 case jm_148
 query:
@@ -1048,6 +1343,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: The provided JSON input is not a string
+expect@spanner:
+  same
 
 case jm_149
 query:
@@ -1055,6 +1352,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: The provided JSON input is not a string
+expect@spanner:
+  same
 
 case jm_150
 query:
@@ -1062,6 +1361,8 @@ query:
 expect:
   columns: ARRAY<STRING>
   [[]]
+expect@spanner:
+  same
 
 case jm_151
 query:
@@ -1069,6 +1370,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: The provided JSON input is not an array
+expect@spanner:
+  same
 
 case jm_152
 query:
@@ -1076,6 +1379,8 @@ query:
 expect:
   columns: FLOAT32
   [1.5]
+expect@spanner:
+  same
 
 case jm_153
 query:
@@ -1083,6 +1388,8 @@ query:
 expect:
   columns: FLOAT32
   [0.10000000149011612]
+expect@spanner:
+  same
 
 case jm_154
 query:
@@ -1090,6 +1397,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: JSON number: 1e+300 cannot be converted to FLOAT32
+expect@spanner:
+  same
 
 case jm_155
 query:
@@ -1097,6 +1406,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: The provided JSON input is not a number
+expect@spanner:
+  same
 
 case jm_156
 query:
@@ -1104,6 +1415,8 @@ query:
 expect:
   columns: FLOAT32
   [16777216.0]
+expect@spanner:
+  same
 
 case jm_157
 query:
@@ -1111,6 +1424,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: JSON number: 16777217 cannot be converted to FLOAT32 without loss of precision
+expect@spanner:
+  same
 
 case jm_158
 query:
@@ -1118,6 +1433,8 @@ query:
 expect:
   columns: FLOAT32
   [16777216.0]
+expect@spanner:
+  same
 
 case jm_159
 query:
@@ -1125,6 +1442,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: The provided JSON input is not a number
+expect@spanner:
+  same
 
 case jm_160
 query:
@@ -1132,6 +1451,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: The provided JSON input is not a number
+expect@spanner:
+  same
 
 case jm_161
 query:
@@ -1139,6 +1460,8 @@ query:
 expect:
   columns: FLOAT32
   [null]
+expect@spanner:
+  same
 
 case jm_162
 query:
@@ -1146,6 +1469,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: The provided JSON input is not a number
+expect@spanner:
+  same
 
 case jm_163
 query:
@@ -1153,6 +1478,8 @@ query:
 expect:
   columns: FLOAT32
   [3.4028234663852886e+38]
+expect@spanner:
+  same
 
 case jm_164
 query:
@@ -1160,6 +1487,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: JSON number: -3.5e+38 cannot be converted to FLOAT32
+expect@spanner:
+  same
 
 case set_column
 query:
@@ -1169,6 +1498,8 @@ expect:
   ["1","{\"a\":[1,2],\"b\":{\"c\":true,\"d\":1}}"]
   ["2","{\"a\":1,\"b\":{\"d\":2}}"]
   ["3",null]
+expect@spanner:
+  same
 
 case set_param
 query:
@@ -1181,6 +1512,8 @@ expect:
   ["1","{\"a\":[1,2,null,\"z\"],\"b\":{\"c\":true}}"]
   ["2","{\"a\":1}"]
   ["3",null]
+expect@spanner:
+  same
 
 case append_column
 query:
@@ -1190,6 +1523,8 @@ expect:
   ["1","{\"a\":[1,2,\"x\",\"y\"],\"b\":{\"c\":true}}"]
   ["2","{\"a\":1}"]
   ["3",null]
+expect@spanner:
+  same
 
 case insert_column
 query:
@@ -1199,6 +1534,8 @@ expect:
   ["1","{\"a\":[1,1,2],\"b\":{\"c\":true}}"]
   ["2","{\"a\":1}"]
   ["3",null]
+expect@spanner:
+  same
 
 case contains_where
 query:
@@ -1206,6 +1543,8 @@ query:
 expect:
   columns: Id INT64
   ["1"]
+expect@spanner:
+  same
 
 case contains_param
 query:
@@ -1217,6 +1556,8 @@ expect:
   ["1",true]
   ["2",false]
   ["3",null]
+expect@spanner:
+  same
 
 case bool_array_column
 query:
@@ -1226,6 +1567,8 @@ expect:
   ["1",null]
   ["2",null]
   ["3",null]
+expect@spanner:
+  same
 
 case dml_set
 dml:
@@ -1234,6 +1577,8 @@ expect:
   count: 1
   columns: Id INT64, Data JSON
   ["2","{\"a\":1,\"n\":1}"]
+expect@spanner:
+  same
 
 case edge_insert_bad_path
 query:
@@ -1241,6 +1586,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Invalid token in JSONPath at: [-1]
+expect@spanner:
+  same
 
 case edge_insert_no_dollar
 query:
@@ -1248,6 +1595,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: JSONPath must start with '$'
+expect@spanner:
+  same
 
 case edge_append_bad_token
 query:
@@ -1255,6 +1604,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Invalid token in JSONPath at: ..a
+expect@spanner:
+  same
 
 case edge_set_leading_zero
 query:
@@ -1262,6 +1613,8 @@ query:
 expect:
   columns: JSON
   ["[1,9]"]
+expect@spanner:
+  same
 
 case edge_set_space_index
 query:
@@ -1269,6 +1622,8 @@ query:
 expect:
   columns: JSON
   ["[1,9]"]
+expect@spanner:
+  same
 
 case edge_set_wildcard
 query:
@@ -1276,6 +1631,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Invalid input to JSON_SET: Invalid token in JSONPath at: .*
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid token in JSONPath at: .*
 
 case edge_set_empty_quoted
 query:
@@ -1283,6 +1641,8 @@ query:
 expect:
   columns: JSON
   ["{\"\":9,\"a\":1}"]
+expect@spanner:
+  same
 
 case edge_contains_big
 query:
@@ -1290,6 +1650,8 @@ query:
 expect:
   columns: BOOL, BOOL
   [true,false]
+expect@spanner:
+  same
 
 case edge_set_nan
 query:
@@ -1297,6 +1659,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":\"NaN\"}"]
+expect@spanner:
+  same
 
 case edge_remove_bad_token
 query:
@@ -1304,6 +1668,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Invalid input to JSON_REMOVE: Invalid token in JSONPath at: [-1]
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid token in JSONPath at: [-1]
 
 case edge_insert_null_pad_empty
 query:
@@ -1311,6 +1678,8 @@ query:
 expect:
   columns: JSON
   ["[1,null,null,null]"]
+expect@spanner:
+  same
 
 case edge_float32_array_wide_null
 query:
@@ -1318,6 +1687,8 @@ query:
 expect:
   columns: ARRAY<FLOAT32>, FLOAT32
   [null,null]
+expect@spanner:
+  same
 
 case edge_set_where_param_path
 query:
@@ -1326,6 +1697,8 @@ expect:
   columns: Id INT64
   ["1"]
   ["2"]
+expect@spanner:
+  same
 
 case edge_path_chars
 query:
@@ -1333,6 +1706,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Invalid input to JSON_SET: Invalid token in JSONPath at: $
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid token in JSONPath at: $
 
 case edge_path_star_mid
 query:
@@ -1340,6 +1716,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Invalid input to JSON_SET: Invalid token in JSONPath at: *
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid token in JSONPath at: *
 
 case edge_path_quote_in_key
 query:
@@ -1347,6 +1726,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Invalid input to JSON_SET: Invalid token in JSONPath at: "b
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid token in JSONPath at: "b
 
 case edge_path_bracket_quoted
 query:
@@ -1354,6 +1736,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Invalid input to JSON_SET: Invalid token in JSONPath at: ["a"]
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid token in JSONPath at: ["a"]
 
 case edge_path_trailing_dot
 query:
@@ -1361,6 +1746,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Invalid input to JSON_SET: Invalid token in JSONPath at: .
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid token in JSONPath at: .
 
 case edge_remove_dotdot
 query:
@@ -1368,6 +1756,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Invalid input to JSON_REMOVE: Invalid token in JSONPath at: ..a
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid token in JSONPath at: ..a
 
 case edge_remove_key_on_array
 query:
@@ -1375,6 +1766,8 @@ query:
 expect:
   columns: JSON
   ["[1,2]"]
+expect@spanner:
+  same
 
 case edge_insert_null_empty
 query:
@@ -1382,6 +1775,8 @@ query:
 expect:
   columns: JSON
   ["{\"a\":[null,null,null]}"]
+expect@spanner:
+  same
 
 case edge_append_null_empty
 query:
@@ -1389,3 +1784,5 @@ query:
 expect:
   columns: JSON
   ["{\"a\":[]}"]
+expect@spanner:
+  same

@@ -11,6 +11,8 @@ ddl op=a:
 get_operation op=a
 expect:
   counts: [1]
+expect@spanner:
+  same
 
 case list_operations_while_database_exists
 ddl op=a:
@@ -20,6 +22,8 @@ ddl op=b:
 list_operations
 expect:
   counts: [2]
+expect@spanner:
+  same
 
 case list_database_operations_while_database_exists
 ddl op=a:
@@ -28,6 +32,8 @@ list_database_operations
 expect:
   error: UNIMPLEMENTED
   message: 
+expect@spanner:
+  counts: [1]
 
 case get_operation_after_drop_database
 ddl op=a:
@@ -37,6 +43,9 @@ get_operation op=a
 expect:
   error: NOT_FOUND
   message: Operation not found: <op>
+expect@spanner:
+  error: NOT_FOUND
+  message: Database not found: <db>
 
 case list_operations_after_drop_database
 ddl op=a:
@@ -47,6 +56,9 @@ drop_database
 list_operations
 expect:
   counts: [0]
+expect@spanner:
+  error: NOT_FOUND
+  message: Database not found: <db>
 
 case list_database_operations_after_drop_database
 ddl op=a:
@@ -56,3 +68,5 @@ list_database_operations
 expect:
   error: UNIMPLEMENTED
   message: 
+expect@spanner:
+  counts: [1]

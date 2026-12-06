@@ -83,6 +83,8 @@ expect:
   columns: signal_type STRING, w FLOAT64, h FLOAT64
   ["pep",2.0,365.0]
   ["news",0.5,30.0]
+expect@spanner:
+  same
 
 case unnest_param_as_rows
 query:
@@ -94,6 +96,8 @@ expect:
   ["a"]
   ["b"]
   ["c"]
+expect@spanner:
+  same
 
 case unnest_with_offset_order
 query:
@@ -105,6 +109,8 @@ expect:
   ["30","0"]
   ["10","1"]
   ["20","2"]
+expect@spanner:
+  same
 
 case unnest_struct_param
 query:
@@ -115,6 +121,8 @@ expect:
   columns: id STRING, v INT64
   ["x","1"]
   ["y",null]
+expect@spanner:
+  same
 
 case struct_param_fields
 query:
@@ -124,6 +132,8 @@ params:
 expect:
   columns: id STRING, score FLOAT64
   ["a",1.5]
+expect@spanner:
+  same
 
 case unnest_struct_join_table
 query:
@@ -135,6 +145,8 @@ expect:
   columns: team STRING, id STRING, Name STRING
   ["t2","e5","Ola Nordmann"]
   ["t1","e1","Acme AS"]
+expect@spanner:
+  same
 
 case array_select_as_struct
 query:
@@ -148,6 +160,8 @@ expect:
   ["e1",[["1","approved"],["2",null]]]
   ["e4",[]]
   ["e2",[]]
+expect@spanner:
+  same
 
 case array_subquery_scalar
 query:
@@ -157,6 +171,8 @@ expect:
   ["t1",["e1","e2","e3","e4"]]
   ["t2",["e1","e5"]]
   ["t3",[]]
+expect@spanner:
+  same
 
 case typed_empty_struct_array
 query:
@@ -164,6 +180,9 @@ query:
 expect:
   columns: empty ARRAY<STRUCT<id STRING, name STRING, created TIMESTAMP>>
   [[]]
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: Unsupported query shape: This query can return a null-valued struct, which is not supported by Spanner.
 
 case exists_unnest_column
 query:
@@ -173,6 +192,8 @@ expect:
   columns: EntityId STRING
   ["e1"]
   ["e1"]
+expect@spanner:
+  same
 
 case array_length
 query:
@@ -183,6 +204,8 @@ expect:
   ["e1","2"]
   ["e4",null]
   ["e2","0"]
+expect@spanner:
+  same
 
 case array_empty_or_null
 query:
@@ -191,6 +214,8 @@ expect:
   columns: EntityId STRING
   ["e4"]
   ["e2"]
+expect@spanner:
+  same
 
 case array_includes
 query:
@@ -201,6 +226,8 @@ expect:
   columns: EntityId STRING
   ["e1"]
   ["e1"]
+expect@spanner:
+  same
 
 case array_includes_any
 query:
@@ -211,6 +238,8 @@ expect:
   columns: TeamId STRING, EntityId STRING
   ["t1","e3"]
   ["t2","e5"]
+expect@spanner:
+  same
 
 case array_concat_reverse
 query:
@@ -220,6 +249,8 @@ params:
 expect:
   columns: c ARRAY<INT64>, r ARRAY<INT64>
   [["1","2","3","4"],["3","2","1"]]
+expect@spanner:
+  same
 
 case array_offset_ordinal
 query:
@@ -227,6 +258,8 @@ query:
 expect:
   columns: o INT64, d INT64, s INT64
   ["10","10",null]
+expect@spanner:
+  same
 
 case array_offset_out_of_range
 query:
@@ -234,6 +267,9 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Array index 5 is out of bounds
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Array index 5 is out of bounds.
 
 case coalesce_empty_array
 query:
@@ -241,6 +277,8 @@ query:
 expect:
   columns: EntityId STRING, aliases ARRAY<STRING>
   ["e4",[]]
+expect@spanner:
+  same
 
 case array_to_string_generate
 query:
@@ -248,6 +286,8 @@ query:
 expect:
   columns: s STRING, g ARRAY<INT64>
   ["a-x-c",["1","4","7","10"]]
+expect@spanner:
+  same
 
 case array_with_null_element_param
 query:
@@ -258,6 +298,8 @@ expect:
   columns: x INT64
   [null]
   ["1"]
+expect@spanner:
+  same
 
 case unnest_single_row
 query:
@@ -265,4 +307,6 @@ query:
 expect:
   columns: v STRING
   ["x"]
+expect@spanner:
+  same
 

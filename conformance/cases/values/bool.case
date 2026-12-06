@@ -33,6 +33,8 @@ read V cols=K,B:
 expect:
   columns: K INT64, B BOOL
   ["1",true]
+expect@spanner:
+  same
 
 case false
 insert V cols=K,B:
@@ -42,6 +44,8 @@ read V cols=K,B:
 expect:
   columns: K INT64, B BOOL
   ["1",false]
+expect@spanner:
+  same
 
 case null
 insert V cols=K,B:
@@ -51,6 +55,8 @@ read V cols=K,B:
 expect:
   columns: K INT64, B BOOL
   ["1",null]
+expect@spanner:
+  same
 
 case string_into_bool
 insert V cols=K,B:

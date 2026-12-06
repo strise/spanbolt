@@ -123,7 +123,11 @@ ddl:
   ALTER TABLE T ADD CONSTRAINT ck CHECK (V > 10)
 expect:
   ok
+expect@spanner:
+  same
 get_ddl
 expect:
   statements:
   "CREATE TABLE T (\n  K INT64 NOT NULL,\n  V INT64,\n  CONSTRAINT ck CHECK(V > 10),\n) PRIMARY KEY(K)"
+expect@spanner:
+  same

@@ -7,18 +7,26 @@ case list_sessions_pages_of_two
 list_sessions create=4 page_size=2
 expect:
   counts: [2,2,1]
+expect@spanner:
+  same
 
 case list_sessions_page_size_larger_than_total
 list_sessions create=2 page_size=50
 expect:
   counts: [3]
+expect@spanner:
+  same
 
 case list_sessions_default_page_size
 list_sessions create=3
 expect:
   counts: [4]
+expect@spanner:
+  same
 
 case list_sessions_page_size_one
 list_sessions create=2 page_size=1
 expect:
   counts: [1,1,1]
+expect@spanner:
+  same

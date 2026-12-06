@@ -33,6 +33,8 @@ read V cols=K,D:
 expect:
   columns: K INT64, D DATE
   ["1","2024-02-29"]
+expect@spanner:
+  same
 
 case min
 insert V cols=K,D:
@@ -42,6 +44,8 @@ read V cols=K,D:
 expect:
   columns: K INT64, D DATE
   ["1","0001-01-01"]
+expect@spanner:
+  same
 
 case max
 insert V cols=K,D:
@@ -51,6 +55,8 @@ read V cols=K,D:
 expect:
   columns: K INT64, D DATE
   ["1","9999-12-31"]
+expect@spanner:
+  same
 
 case not_leap
 insert V cols=K,D:
@@ -87,11 +93,16 @@ expect@spanner:
 case no_padding
 insert V cols=K,D:
   [1, "2024-1-2"]
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Invalid value for column D in table V: Expected DATE.
 read V cols=K,D:
   [1]
 expect:
   columns: K INT64, D DATE
   ["1","2024-01-02"]
+expect@spanner:
+  columns: K INT64, D DATE
 
 case timestamp_into_date
 insert V cols=K,D:

@@ -9,6 +9,8 @@ query:
 expect:
   columns: i INTERVAL
   ["P1Y2M3DT4H5M6S"]
+expect@spanner:
+  same
 
 case make_interval_named_all
 query:
@@ -16,6 +18,8 @@ query:
 expect:
   columns: i INTERVAL
   ["P1Y2M3DT4H5M6S"]
+expect@spanner:
+  same
 
 case make_interval_named_some
 query:
@@ -23,6 +27,8 @@ query:
 expect:
   columns: a INTERVAL, b INTERVAL, c INTERVAL
   ["P10D","PT26H1S","P1Y2M"]
+expect@spanner:
+  same
 
 case make_interval_named_out_of_order
 query:
@@ -30,6 +36,8 @@ query:
 expect:
   columns: i INTERVAL
   ["P2YT1S"]
+expect@spanner:
+  same
 
 case make_interval_positional_then_named
 query:
@@ -37,6 +45,8 @@ query:
 expect:
   columns: i INTERVAL
   ["P1YT30M"]
+expect@spanner:
+  same
 
 case make_interval_no_args
 query:
@@ -44,6 +54,8 @@ query:
 expect:
   columns: i INTERVAL
   ["P0Y"]
+expect@spanner:
+  same
 
 case make_interval_negative_mixed
 query:
@@ -51,6 +63,8 @@ query:
 expect:
   columns: i INTERVAL
   ["P-9M-40DT3H50M59S"]
+expect@spanner:
+  same
 
 case make_interval_null_arg
 query:
@@ -58,6 +72,8 @@ query:
 expect:
   columns: a INTERVAL, b INTERVAL
   [null,null]
+expect@spanner:
+  same
 
 case make_interval_large_seconds
 query:
@@ -65,6 +81,8 @@ query:
 expect:
   columns: i INTERVAL
   ["PT87660000H"]
+expect@spanner:
+  same
 
 case make_interval_max_fields
 query:
@@ -72,6 +90,8 @@ query:
 expect:
   columns: i INTERVAL
   ["P10000Y3660000DT87840000H"]
+expect@spanner:
+  same
 
 case make_interval_year_overflow
 query:
@@ -79,6 +99,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Interval field months '120012' is out of range -120000 to 120000
+expect@spanner:
+  same
 
 case make_interval_month_overflow
 query:
@@ -86,6 +108,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Interval field months '-120001' is out of range -120000 to 120000
+expect@spanner:
+  same
 
 case make_interval_year_month_sum_overflow
 query:
@@ -93,6 +117,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Interval field months '120001' is out of range -120000 to 120000
+expect@spanner:
+  same
 
 case make_interval_year_int64_overflow
 query:
@@ -100,6 +126,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: int64 overflow: 9223372036854775807 * 12
+expect@spanner:
+  same
 
 case make_interval_day_overflow
 query:
@@ -107,6 +135,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Interval field days '3660001' is out of range -3660000 to 3660000
+expect@spanner:
+  same
 
 case make_interval_nanos_overflow
 query:
@@ -114,6 +144,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Interval field nanoseconds '316224003600000000000' is out of range -316224000000000000000 to 316224000000000000000
+expect@spanner:
+  same
 
 case make_interval_huge_hours
 query:
@@ -121,6 +153,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Interval field nanoseconds '33194915960640338129393000000000' is out of range -316224000000000000000 to 316224000000000000000
+expect@spanner:
+  same
 
 case make_interval_cancel
 query:
@@ -128,6 +162,8 @@ query:
 expect:
   columns: a INTERVAL, b INTERVAL
   ["P0Y","P0Y"]
+expect@spanner:
+  same
 
 case make_interval_safe
 query:
@@ -135,6 +171,8 @@ query:
 expect:
   columns: i INTERVAL
   [null]
+expect@spanner:
+  same
 
 case make_interval_param
 query:
@@ -145,6 +183,8 @@ params:
 expect:
   columns: i INTERVAL
   ["P7DT-3H"]
+expect@spanner:
+  same
 
 case make_interval_bad_name
 query:
@@ -172,6 +212,8 @@ query:
 expect:
   error: INVALID_ARGUMENT
   message: Expected INTERVAL expression [at 1:56]
+expect@spanner:
+  same
 
 case make_interval_cast_string
 query:
@@ -179,6 +221,8 @@ query:
 expect:
   columns: s STRING
   ["1-2 3 4:5:6"]
+expect@spanner:
+  same
 
 case justify_days_basic
 query:
@@ -186,6 +230,8 @@ query:
 expect:
   columns: a INTERVAL, b INTERVAL, c INTERVAL, d INTERVAL
   ["P1M5D","P-1M-5D","P1M","P29D"]
+expect@spanner:
+  same
 
 case justify_days_mixed_sign
 query:
@@ -193,6 +239,8 @@ query:
 expect:
   columns: a INTERVAL, b INTERVAL, c INTERVAL, d INTERVAL
   ["P29D","P-29D","P-5D","P5D"]
+expect@spanner:
+  same
 
 case justify_days_keeps_time
 query:
@@ -200,6 +248,8 @@ query:
 expect:
   columns: a INTERVAL
   ["P1Y1M10DT30H"]
+expect@spanner:
+  same
 
 case justify_days_overflow
 query:
@@ -207,6 +257,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Interval field months '220000' is out of range -120000 to 120000
+expect@spanner:
+  same
 
 case justify_days_null
 query:
@@ -214,6 +266,8 @@ query:
 expect:
   columns: a INTERVAL, b INTERVAL, c INTERVAL
   [null,null,null]
+expect@spanner:
+  same
 
 case justify_hours_basic
 query:
@@ -221,6 +275,8 @@ query:
 expect:
   columns: a INTERVAL, b INTERVAL, c INTERVAL, d INTERVAL
   ["P1DT1H","P-1DT-1H","P1D","P1D"]
+expect@spanner:
+  same
 
 case justify_hours_mixed_sign
 query:
@@ -228,6 +284,8 @@ query:
 expect:
   columns: a INTERVAL, b INTERVAL, c INTERVAL, d INTERVAL
   ["PT23H","PT-23H","PT-2H","PT2H"]
+expect@spanner:
+  same
 
 case justify_hours_fraction
 query:
@@ -235,6 +293,8 @@ query:
 expect:
   columns: a INTERVAL, b INTERVAL
   ["P4DT4H30M15.123456789S","P-4DT-4H-30M-15.5S"]
+expect@spanner:
+  same
 
 case justify_hours_keeps_months
 query:
@@ -242,6 +302,8 @@ query:
 expect:
   columns: a INTERVAL
   ["P3Y4M47DT1H"]
+expect@spanner:
+  same
 
 case justify_hours_overflow
 query:
@@ -249,6 +311,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Interval field days '3660002' is out of range -3660000 to 3660000
+expect@spanner:
+  same
 
 case justify_interval_basic
 query:
@@ -256,6 +320,8 @@ query:
 expect:
   columns: a INTERVAL, b INTERVAL, c INTERVAL, d INTERVAL
   ["P1M1DT1H","P-1M-1DT-1H","P29DT23H","P-29DT-23H"]
+expect@spanner:
+  same
 
 case justify_interval_mixed
 query:
@@ -263,6 +329,8 @@ query:
 expect:
   columns: a INTERVAL, b INTERVAL, c INTERVAL
   ["PT-1S","PT1S","PT-1H"]
+expect@spanner:
+  same
 
 case justify_interval_zero
 query:
@@ -270,6 +338,8 @@ query:
 expect:
   columns: a INTERVAL, b INTERVAL, c INTERVAL
   ["P0Y","P0Y","P0Y"]
+expect@spanner:
+  same
 
 case justify_interval_large
 query:
@@ -277,6 +347,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Interval field months '121750' is out of range -120000 to 120000
+expect@spanner:
+  same
 
 case justify_interval_overflow
 query:
@@ -284,6 +356,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: Interval field months '120001' is out of range -120000 to 120000
+expect@spanner:
+  same
 
 case justify_interval_safe
 query:
@@ -291,6 +365,8 @@ query:
 expect:
   columns: a INTERVAL
   [null]
+expect@spanner:
+  same
 
 case justify_bad_arg
 query:
@@ -308,3 +384,5 @@ query:
 expect:
   columns: a INTERVAL, b INTERVAL
   ["P2Y3M17DT2H","P-2DT-1H"]
+expect@spanner:
+  same

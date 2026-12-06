@@ -33,6 +33,8 @@ read V cols=K,AI:
 expect:
   columns: K INT64, AI ARRAY<INT64>
   ["1",["1",null,"3"]]
+expect@spanner:
+  same
 
 case empty
 insert V cols=K,AI:
@@ -42,6 +44,8 @@ read V cols=K,AI:
 expect:
   columns: K INT64, AI ARRAY<INT64>
   ["1",[]]
+expect@spanner:
+  same
 
 case null
 insert V cols=K,AI:
@@ -51,6 +55,8 @@ read V cols=K,AI:
 expect:
   columns: K INT64, AI ARRAY<INT64>
   ["1",null]
+expect@spanner:
+  same
 
 case strings
 insert V cols=K,AS_:
@@ -60,6 +66,8 @@ read V cols=K,AS_:
 expect:
   columns: K INT64, AS_ ARRAY<STRING>
   ["1",["a",null,""]]
+expect@spanner:
+  same
 
 case floats_nan
 insert V cols=K,AF:
@@ -69,6 +77,8 @@ read V cols=K,AF:
 expect:
   columns: K INT64, AF ARRAY<FLOAT64>
   ["1",["NaN",-0.0,1.5]]
+expect@spanner:
+  same
 
 case numeric
 insert V cols=K,AN:
@@ -78,6 +88,8 @@ read V cols=K,AN:
 expect:
   columns: K INT64, AN ARRAY<NUMERIC>
   ["1",["1.5","0"]]
+expect@spanner:
+  same
 
 case json
 insert V cols=K,AJ:
@@ -87,6 +99,8 @@ read V cols=K,AJ:
 expect:
   columns: K INT64, AJ ARRAY<JSON>
   ["1",["{\"a\":2,\"b\":1}",null]]
+expect@spanner:
+  same
 
 case bytes
 insert V cols=K,AY:
@@ -96,6 +110,8 @@ read V cols=K,AY:
 expect:
   columns: K INT64, AY ARRAY<BYTES>
   ["1",["AAE=",""]]
+expect@spanner:
+  same
 
 case dates
 insert V cols=K,AD:
@@ -105,6 +121,8 @@ read V cols=K,AD:
 expect:
   columns: K INT64, AD ARRAY<DATE>
   ["1",["2024-01-01",null]]
+expect@spanner:
+  same
 
 case timestamps
 insert V cols=K,ATs:
@@ -114,6 +132,8 @@ read V cols=K,ATs:
 expect:
   columns: K INT64, ATs ARRAY<TIMESTAMP>
   ["1",["2024-01-01T00:00:00.5Z"]]
+expect@spanner:
+  same
 
 case bools
 insert V cols=K,AB:
@@ -123,6 +143,8 @@ read V cols=K,AB:
 expect:
   columns: K INT64, AB ARRAY<BOOL>
   ["1",[true,false,null]]
+expect@spanner:
+  same
 
 case bad_element
 insert V cols=K,AI:

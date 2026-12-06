@@ -84,7 +84,8 @@ expect:
   columns: v INT64
   ["2882303761517117440"]
 expect@spanner:
-  same
+  columns: v INT64
+  ["<any>"]
 
 case next_value_skip_range
 begin txn=t
@@ -276,7 +277,8 @@ expect:
   columns: v INT64
   ["6917529027641081856"]
 expect@spanner:
-  same
+  columns: v INT64
+  ["<any>"]
 
 case drop_and_recreate_starts_over
 begin txn=t
@@ -528,7 +530,9 @@ expect:
   columns: Id INT64
   ["8070450532247928832"]
 expect@spanner:
-  same
+  count: 1
+  columns: Id INT64
+  ["<any>"]
 
 case identity_counters_are_per_column
 insert I cols=V:
@@ -542,7 +546,9 @@ expect:
   columns: Id INT64
   ["2305843009213693952"]
 expect@spanner:
-  same
+  count: 1
+  columns: Id INT64
+  ["<any>"]
 
 case identity_explicit_value
 dml:

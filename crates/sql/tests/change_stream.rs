@@ -1046,8 +1046,8 @@ fn records_and_tokens_survive_a_snapshot() {
 /// 2026-12-04T19:31:02.366385-08:00.')
 /// ```
 ///
-/// Earliest is now - 24h and the maximum now + 10m (Cloud Spanner's clock has nanoseconds; ours
-/// has microseconds). The emulator 1.5.59 answers from `ValidateTimeStamps` with
+/// Earliest is now - 24h and the maximum now + 10m. Cloud Spanner prints the maximum start in
+/// nanoseconds (`.989923155`); spanbolt's clock has microseconds, so it prints 6 digits there. The emulator 1.5.59 answers from `ValidateTimeStamps` with
 /// `InvalidChangeStreamTvfArgumentStartTimestampTooOld(min_time, start)`, `min_time` being
 /// `max(now - retention, creation)`, printed by `absl::FormatTime` in UTC.
 #[test]

@@ -217,13 +217,8 @@ fn bad(kind: &str, s: &str) -> Error {
     out_of_range(format!("Bad {kind} value: {s}"))
 }
 
-/// Casts `v` (of type `from`) to `to`, reading civil times in America/Los_Angeles.
-pub fn cast(v: &Value, from: &Type, to: &Type) -> Result<Value> {
-    cast_in(v, from, to, DEFAULT_TZ)
-}
-
-/// [`cast`] with civil times (STRING and DATE to and from TIMESTAMP) in `tz`, the database's
-/// `default_time_zone`.
+/// Casts `v` (of type `from`) to `to`, with civil times (STRING and DATE to and from TIMESTAMP)
+/// in `tz`, the database's `default_time_zone`.
 pub fn cast_in(v: &Value, from: &Type, to: &Type, tz: Tz) -> Result<Value> {
     if v.is_null() {
         return Ok(Value::Null);

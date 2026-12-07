@@ -156,7 +156,7 @@ fn prod_value_error(
     };
     let ty = &cols.types[i];
     if let (ColumnType::Numeric, Some(Kind::StringValue(s))) = (ty, &v.kind) {
-        return match numeric_parse_error(s) {
+        return match spanbolt_storage::wire::prod_numeric_parse_error(s) {
             Some(detail) => {
                 Error::new(Code::OutOfRange, format!("Invalid NUMERIC value: {detail}"))
             }
@@ -241,7 +241,7 @@ fn prod_decode_error(
     use spanbolt_storage::error::{Code, Error};
     match (ty, &v.kind) {
         (ColumnType::Numeric, Some(Kind::StringValue(s))) => {
-            return numeric_parse_error(s)
+            return spanbolt_storage::wire::prod_numeric_parse_error(s)
                 .map(|d| Error::new(Code::OutOfRange, format!("Invalid NUMERIC value: {d}")));
         }
         (ColumnType::Json, Some(Kind::StringValue(s))) => {
@@ -649,29 +649,6 @@ pub fn prod_json_number_error(
     None
 }
 
-/// Why production Spanner's NUMERIC parser rejects `s`, for the plain decimal forms recorded
-/// from it; `None` for anything else (exponents), which keeps the emulator's message.
-fn numeric_parse_error(s: &str) -> Option<String> {
-    let digits = s.strip_prefix(['+', '-']).unwrap_or(s);
-    if let Some(c) = digits.chars().find(|c| !c.is_ascii_digit() && *c != '.') {
-        if c == 'e' || c == 'E' {
-            return None;
-        }
-        return Some(format!("invalidCharacter {c} found in {s}"));
-    }
-    let (whole, frac) = digits.split_once('.').unwrap_or((digits, ""));
-    if frac.contains('.') {
-        return Some(format!("{s} has more than one decimal point"));
-    }
-    if whole.trim_start_matches('0').len() > 29 {
-        return Some(format!("whole component of NUMERIC {s} too large"));
-    }
-    if frac.trim_end_matches('0').len() > 9 {
-        return Some(format!("fractional component of NUMERIC {s} too large"));
-    }
-    None
-}
-
 pub fn timestamp(t: &prost_types::Timestamp) -> Result<Timestamp, Status> {
     Timestamp::from_proto(t).ok_or_else(|| Status::invalid_argument("Invalid timestamp"))
 }
@@ -685,29 +662,4 @@ pub fn duration(d: &prost_types::Duration) -> Result<std::time::Duration, Status
 
 pub fn storage_err(e: spanbolt_storage::Error) -> Status {
     to_status(e)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::numeric_parse_error;
-
-    #[test]
-    fn numeric_parse_errors_as_spanner_words_them() {
-        let e = |s| numeric_parse_error(s);
-        assert_eq!(e("abc").as_deref(), Some("invalidCharacter a found in abc"));
-        assert_eq!(
-            e("1.2.3").as_deref(),
-            Some("1.2.3 has more than one decimal point")
-        );
-        assert_eq!(
-            e("1.0000000001").as_deref(),
-            Some("fractional component of NUMERIC 1.0000000001 too large")
-        );
-        assert_eq!(
-            e("100000000000000000000000000000").as_deref(),
-            Some("whole component of NUMERIC 100000000000000000000000000000 too large")
-        );
-        assert_eq!(e("-1.5"), None);
-        assert_eq!(e("1e5"), None);
-    }
 }

@@ -1004,8 +1004,11 @@ impl Engine {
                     .find(|(k, _)| named(k))
                     .map(|(_, t)| t)
             });
+            // An untyped value decodes as a value of the inferred type would, with its errors:
+            // both Cloud Spanner and the emulator refuse `"true"` for BOOL or `"4"` for FLOAT64.
             let val = match declared {
-                Some(_) if !self.opts.emulator_compat && pg_numeric_type(&param.ty) => {
+                None if matches!(v.kind, None | Some(Kind::NullValue(_))) => Value::Null,
+                _ if !self.opts.emulator_compat && pg_numeric_type(&param.ty) => {
                     if let Some(e) = spanbolt_storage::wire::prod_pg_numeric_error(v) {
                         return Err(e);
                     }
@@ -1013,14 +1016,23 @@ impl Engine {
                         prod_param_error(v, &param.ty, &param.name, param_error(v, &param.ty, m))
                     })?
                 }
-                Some(_) => Value::from_proto(v, &param.ty).map_err(|m| {
+                _ => Value::from_proto(v, &param.ty).map_err(|m| {
                     let e = param_error(v, &param.ty, m);
-                    match self.opts.emulator_compat {
+                    let e = match self.opts.emulator_compat {
                         true => e,
                         false => prod_param_error(v, &param.ty, &param.name, e),
+                    };
+                    match declared {
+                        Some(_) => e,
+                        None => untyped_param_error(
+                            e,
+                            v,
+                            &param.ty,
+                            &param.name,
+                            self.opts.emulator_compat,
+                        ),
                     }
                 })?,
-                None => untyped(v, &param.ty)?,
             };
             let val = match self.opts.emulator_compat {
                 true => wrap_pg_oid(val, &param.ty),
@@ -1839,20 +1851,6 @@ pub fn stats(row_count: Option<pb::result_set_stats::RowCount>) -> pb::ResultSet
     }
 }
 
-/// An untyped parameter: the client sent a JSON value and no type; coerce it to the type the
-/// analyser inferred.
-fn untyped(v: &prost_types::Value, ty: &Type) -> Result<Value> {
-    match &v.kind {
-        None | Some(Kind::NullValue(_)) => Ok(Value::Null),
-        Some(Kind::StringValue(s)) => crate::cast::cast(
-            &Value::String(Arc::from(s.as_str())),
-            &Type::String(None),
-            ty,
-        ),
-        _ => Value::from_proto(v, ty).map_err(Error::invalid_argument),
-    }
-}
-
 /// Whether the statement starts with INSERT, UPDATE or DELETE (after comments and hints).
 fn looks_like_dml(sql: &str) -> bool {
     let mut rest = sql.trim_start();
@@ -1890,6 +1888,32 @@ fn param_name(name: &str, digits: bool) -> std::borrow::Cow<'_, str> {
     } else {
         name.into()
     }
+}
+
+/// An untyped parameter's decode error is INVALID_ARGUMENT where a typed one's is
+/// FAILED_PRECONDITION, on Cloud Spanner and on the emulator alike. Cloud Spanner words a NUMERIC
+/// string its parser rejects as its mutations do (OUT_OF_RANGE), and a JSON value of the wrong kind
+/// for a STRING or NUMERIC names the type it expected, as the other scalar types' errors do.
+fn untyped_param_error(
+    e: Error,
+    v: &prost_types::Value,
+    ty: &Type,
+    name: &str,
+    compat: bool,
+) -> Error {
+    if let (false, Type::Numeric, Some(Kind::StringValue(s))) = (compat, ty, &v.kind)
+        && let Some(why) = spanbolt_storage::wire::prod_numeric_parse_error(s)
+    {
+        return Error::new(Code::OutOfRange, format!("Invalid NUMERIC value: {why}"));
+    }
+    let wrong_kind = e.message.starts_with("Could not parse ") && e.message.contains("_value: ");
+    if !compat && wrong_kind && matches!(ty, Type::String(_) | Type::Numeric) {
+        return Error::invalid_argument(format!(
+            "Invalid value for bind parameter {name}: Expected {}.",
+            spanbolt_storage::value::type_name(ty)
+        ));
+    }
+    Error::new(Code::InvalidArgument, e.message)
 }
 
 /// Parameter decode errors; INT64 is worded differently from mutations.

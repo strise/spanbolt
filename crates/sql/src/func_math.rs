@@ -250,6 +250,15 @@ fn rounding(name: &'static str, sig: &Sig, mode: RMode) -> Option<ScalarFn> {
             Value::Float32(x) => Ok(Value::Float32(fround(*x as f64, mode) as f32)),
             _ => Ok(Value::Null),
         })),
+        // With digits, as FLOAT64 and back: an f32 times a power of ten stays finite in f64, so
+        // `ROUND(3.4e38, 2)` is the value itself, as GoogleSQL answers.
+        (Type::Float32, 2) => Some(strict(move |a| match &a[0] {
+            Value::Float32(x) => {
+                let r = float_round(name, *x as f64, int(&a[1]), mode, compat)?;
+                Ok(Value::Float32(r as f32))
+            }
+            _ => Ok(Value::Null),
+        })),
         (Type::Numeric, n @ (1 | 2)) => Some(strict(move |a| {
             let x = num(&a[0]);
             let d = a.get(1).map(int).unwrap_or(0);

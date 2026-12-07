@@ -42,6 +42,14 @@ insert T cols=K,B1,B2,B3,B4 txn=t:
 commit txn=t keep
 commit txn=t keep
 commit txn=t
+read T cols=K:
+  all
+expect:
+  columns: K INT64
+  ["1"]
+  ["2"]
+expect@spanner:
+  same
 
 case row_too_large_then_rollback
 begin txn=t

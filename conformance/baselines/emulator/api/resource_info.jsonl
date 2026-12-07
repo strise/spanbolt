@@ -1,0 +1,10 @@
+{"name":"api/resource_info/delete_missing_table","status":"pass"}
+{"name":"api/resource_info/get_database_ddl_missing","status":"pass"}
+{"name":"api/resource_info/get_database_instance_missing","status":"pass"}
+{"name":"api/resource_info/get_database_missing","status":"pass"}
+{"name":"api/resource_info/get_session_deleted","status":"pass"}
+{"name":"api/resource_info/insert_missing_column","status":"pass"}
+{"name":"api/resource_info/insert_missing_table","status":"pass"}
+{"name":"api/resource_info/read_missing_column","status":"pass"}
+{"name":"api/resource_info/read_missing_index","status":"pass"}
+{"name":"api/resource_info/read_missing_table","status":"pass"}

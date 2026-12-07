@@ -822,6 +822,8 @@ fn parse_expect(body: &[String]) -> Result<Observation, String> {
             });
         } else if let Some(v) = line.strip_prefix("columns:") {
             obs.columns = Some(v.trim().to_string());
+        } else if let Some(v) = line.strip_prefix("resource:") {
+            obs.resource = Some(v.trim().to_string());
         } else if let Some(v) = line.strip_prefix("undeclared:") {
             obs.undeclared = Some(v.trim().to_string());
         } else if let Some(v) = line.strip_prefix("plan:") {

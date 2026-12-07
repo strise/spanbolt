@@ -1,3 +1,3 @@
 {"name":"pg/holdout_pg_functions/arrays/array_all_comparisons","status":"pass"}
 {"name":"pg/holdout_pg_functions/arrays/array_containment","status":"pass"}
-{"name":"pg/holdout_pg_functions/arrays/array_length_and_slice","status":"fail","detail":"line 30:\n  rows (ordered): expected 4, got 4\n      [\"1\",[\"2\",\"3\"],[\"1\",\"2\"],[\"2\",\"3\"],[\"1\"],[],\"2\"]\n    - [\"2\",[],[],[],[],[],null]\n    + [\"2\",[],[],null,[],[],null]\n      [\"3\",[null,\"7\"],[\"5\",null],[null,\"7\"],[\"5\"],[],null]\n      [\"4\",null,null,null,null,null,null]"}
+{"name":"pg/holdout_pg_functions/arrays/array_length_and_slice","status":"pass"}

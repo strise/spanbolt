@@ -1,3 +1,4 @@
+{"name":"ddl/batch_failure/auto_increment_without_default_kind_in_second_statement","status":"pass"}
 {"name":"ddl/batch_failure/drop_then_missing_table","status":"pass"}
 {"name":"ddl/batch_failure/duplicate_name_in_third_statement","status":"pass"}
 {"name":"ddl/batch_failure/not_null_on_nulls_in_second_statement","status":"pass"}

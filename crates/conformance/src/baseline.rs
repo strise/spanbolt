@@ -318,10 +318,28 @@ static LOCAL_ADDR: LazyLock<Regex> = LazyLock::new(|| {
         .unwrap_or_else(|e| panic!("{e}"))
 });
 
+/// The longest detail a baseline keeps. A failure that prints a huge value (every date of
+/// `GENERATE_DATE_ARRAY` over the whole range is 54 MB) is cut here: comparisons only read the
+/// status, and the detail is there to show what failed.
+const MAX_DETAIL_BYTES: usize = 64 << 10;
+
 /// Replaces run-specific values in a status detail: dates and timestamps within a day of `now`
 /// (unix seconds; commit timestamps, `CURRENT_TIMESTAMP()`) become `<now>`, the target address
-/// `<target>`, and other local addresses `<addr>`. Recorded values (`9999-12-31T...`) stay.
+/// `<target>`, and other local addresses `<addr>`. Recorded values (`9999-12-31T...`) stay. A
+/// detail longer than [`MAX_DETAIL_BYTES`] is cut there.
 pub fn normalize_detail(detail: &str, now: i64, target: &str) -> String {
+    let s = normalize_values(detail, now, target);
+    if s.len() <= MAX_DETAIL_BYTES {
+        return s;
+    }
+    let mut end = MAX_DETAIL_BYTES;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}\n... (cut at {end} of {} bytes)", &s[..end], s.len())
+}
+
+fn normalize_values(detail: &str, now: i64, target: &str) -> String {
     let mut s = if target.is_empty() {
         detail.to_string()
     } else {
@@ -512,5 +530,18 @@ mod tests {
             ),
             "transport error: <target> and <addr>, <addr>"
         );
+    }
+
+    #[test]
+    fn normalize_cuts_huge_details() {
+        let d = format!("line 1:\n  + {}", "é".repeat(MAX_DETAIL_BYTES));
+        let n = normalize_detail(&d, 0, "");
+        assert!(n.len() < MAX_DETAIL_BYTES + 64);
+        assert!(n.ends_with(&format!(
+            "\n... (cut at {} of {} bytes)",
+            MAX_DETAIL_BYTES,
+            d.len()
+        )));
+        assert_eq!(normalize_detail("short", 0, ""), "short");
     }
 }

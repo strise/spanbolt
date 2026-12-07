@@ -173,3 +173,28 @@ expect:
   "CREATE TABLE A (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
 expect@spanner:
   same
+
+# java-spanner's ITDdlTest.testDefaultSequenceKindInBatch (#440): AUTO_INCREMENT without
+# `default_sequence_kind` in the second statement of a batch.
+case auto_increment_without_default_kind_in_second_statement
+ddl op=a:
+  create table testseq1 (id1 int64 primary key, value string(max));
+  create table testseq2 (id2 int64 auto_increment primary key, value string(max))
+expect:
+  error: INVALID_ARGUMENT
+  message: The sequence kind of an identity column id2 is not specified. Please specify the sequence kind explicitly or set the database option `default_sequence_kind`.
+expect@spanner:
+  same
+get_operation op=a meta
+expect:
+  counts: [-1]
+expect@spanner:
+  counts: [1,1,2,1]
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE A (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+expect@spanner:
+  statements:
+  "CREATE TABLE A (\n  K INT64 NOT NULL,\n  V STRING(MAX),\n) PRIMARY KEY(K)"
+  "CREATE TABLE testseq1 (\n  id1 INT64,\n  value STRING(MAX),\n) PRIMARY KEY(id1)"

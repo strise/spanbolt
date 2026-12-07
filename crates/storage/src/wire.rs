@@ -12,6 +12,29 @@ use crate::value::{
     BASE64, Date, Interval, Numeric, PgNumeric, Timestamp, Value, parse_uuid, type_name,
 };
 
+/// Why production Spanner's NUMERIC parser rejects `s`, for the plain decimal forms recorded
+/// from it; `None` for anything else (exponents), which keeps the emulator's message.
+pub fn prod_numeric_parse_error(s: &str) -> Option<String> {
+    let digits = s.strip_prefix(['+', '-']).unwrap_or(s);
+    if let Some(c) = digits.chars().find(|c| !c.is_ascii_digit() && *c != '.') {
+        if c == 'e' || c == 'E' {
+            return None;
+        }
+        return Some(format!("invalidCharacter {c} found in {s}"));
+    }
+    let (whole, frac) = digits.split_once('.').unwrap_or((digits, ""));
+    if frac.contains('.') {
+        return Some(format!("{s} has more than one decimal point"));
+    }
+    if whole.trim_start_matches('0').len() > 29 {
+        return Some(format!("whole component of NUMERIC {s} too large"));
+    }
+    if frac.trim_end_matches('0').len() > 9 {
+        return Some(format!("fractional component of NUMERIC {s} too large"));
+    }
+    None
+}
+
 /// Production Spanner's error for a PG.NUMERIC value, or array of them, its own parser rejects
 /// (`pg_numeric::prod_parse_error`); `None` leaves the emulator's error.
 pub fn prod_pg_numeric_error(v: &prost_types::Value) -> Option<Error> {
@@ -525,6 +548,26 @@ impl<'de> serde::de::Visitor<'de> for FirstKey {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn numeric_parse_errors_as_spanner_words_them() {
+        let e = |s| prod_numeric_parse_error(s);
+        assert_eq!(e("abc").as_deref(), Some("invalidCharacter a found in abc"));
+        assert_eq!(
+            e("1.2.3").as_deref(),
+            Some("1.2.3 has more than one decimal point")
+        );
+        assert_eq!(
+            e("1.0000000001").as_deref(),
+            Some("fractional component of NUMERIC 1.0000000001 too large")
+        );
+        assert_eq!(
+            e("100000000000000000000000000000").as_deref(),
+            Some("whole component of NUMERIC 100000000000000000000000000000 too large")
+        );
+        assert_eq!(e("-1.5"), None);
+        assert_eq!(e("1e5"), None);
+    }
+
     use super::*;
     use crate::error::Code;
 

@@ -1,4 +1,4 @@
-{"name":"values/numeric/as_number","status":"fail","detail":"line 165:\n  message:\n    - Invalid value for column N in table V: Expected NUMERIC.\n    + Could not parse number_value: 1.5 as NUMERIC"}
+{"name":"values/numeric/as_number","status":"pass"}
 {"name":"values/numeric/exponent","status":"pass"}
 {"name":"values/numeric/garbage","status":"pass"}
 {"name":"values/numeric/leading_dot","status":"pass"}

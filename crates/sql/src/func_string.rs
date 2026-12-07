@@ -1813,10 +1813,14 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
                 Ok(st(zone.format_ts(*t)))
             })
         }
-        "error" => f(|_, a| match a.first() {
-            Some(Value::String(m)) => Err(out_of_range(m.to_string())),
-            _ => Err(out_of_range("ERROR function called with NULL value")),
-        }),
+        "error" => {
+            let compat = sig.emulator_compat;
+            f(move |_, a| match a.first() {
+                Some(Value::String(m)) => Err(out_of_range(m.to_string())),
+                _ if compat => Err(out_of_range("ERROR function called with NULL value")),
+                _ => Err(out_of_range("ERROR function called with NULL value.")),
+            })
+        }
         "generate_uuid" => f(|_, _| Ok(st(uuid_string(random_uuid()?)))),
         "new_uuid" => f(|_, _| Ok(Value::Uuid(random_uuid()?))),
         "format" => {

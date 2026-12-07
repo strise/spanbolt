@@ -544,7 +544,7 @@ const EMULATOR_NULL_STRUCT_ARRAY: &str = "Unsupported query shape: Spanner does 
     constructor syntax for a null-valued array of struct.";
 
 /// A NULL literal (`NULL`, of whatever type).
-fn is_null_literal(e: &AnyResolvedExprProto) -> bool {
+pub fn is_null_literal(e: &AnyResolvedExprProto) -> bool {
     matches!(e.node.as_ref(), Some(E::ResolvedLiteralNode(l))
         if l.value.as_ref().is_some_and(|v| v.value.as_ref().is_none_or(|x| x.value.is_none())))
 }
@@ -2967,7 +2967,7 @@ impl<'c> Planner<'c> {
         if ns.where_expr.is_some() || !call.group_by_list.is_empty() {
             return Err(unimplemented("This aggregate modifier"));
         }
-        crate::validate::function(full_fn_name(base))?;
+        crate::validate::function(full_fn_name(base), self.opts.emulator_compat, true)?;
         let first_arg = base.argument_list.first().and_then(|a| type_of(a).ok());
         // Production has no count over a PostgreSQL numeric or jsonb (count of numeric[] is
         // fine).
@@ -3546,7 +3546,7 @@ impl<'c> Planner<'c> {
 
     fn call(&mut self, b: &ResolvedFunctionCallBaseProto, scope: &Scope) -> Result<Eval> {
         self.hint_rules.check(Node::FunctionCall, &b.hint_list)?;
-        crate::validate::function(full_fn_name(b))?;
+        crate::validate::function(full_fn_name(b), self.opts.emulator_compat, false)?;
         let name = fn_name(b).to_string();
         self.analysis_error(&name, b)?;
         if crate::search::is_search_function(&name) {
@@ -3767,10 +3767,16 @@ impl<'c> Planner<'c> {
                 };
                 let f = func::lookup(&sig).ok_or_else(|| match name.as_str() {
                     // The emulator's own wording for calls it filters out.
+                    // Cloud Spanner prefixes it with "Unsupported function: ".
                     "to_json_string" => Error::new(
                         Code::Unimplemented,
                         format!(
-                            "TO_JSON_STRING is not supported on values of type {}",
+                            "{}TO_JSON_STRING is not supported on values of type {}",
+                            if self.opts.emulator_compat {
+                                ""
+                            } else {
+                                "Unsupported function: "
+                            },
                             arg_types
                                 .first()
                                 .map(types::spanner_name)
@@ -3925,9 +3931,12 @@ impl<'c> Planner<'c> {
                         _ => {
                             let first = it.next().transpose()?;
                             if it.next().transpose()?.is_some() {
-                                return Err(crate::value_ops::out_of_range(
-                                    "More than one element",
-                                ));
+                                return Err(match compat {
+                                    true => crate::value_ops::out_of_range("More than one element"),
+                                    false => Error::invalid_argument(
+                                        "A scalar subquery returned more than one row.",
+                                    ),
+                                });
                             }
                             Ok(first
                                 .and_then(|r| r.get(pos).cloned())

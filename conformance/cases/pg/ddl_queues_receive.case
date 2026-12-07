@@ -1,7 +1,8 @@
 # Receiving from a queue on a PostgreSQL database: spanner.receive_<queue> (#322), and
 # spanner.renewlease_<queue>. The emulator gives each receive argument (max_batch_size, priority,
 # max_duration) a NULL default. Cloud Spanner wanted all three until the 2026-W49 re-record; since
-# then it takes max_duration alone by name, but still not a lone positional argument. The rest
+# then it takes max_duration alone by name, and since 2026-W50, when GoogleSQL's RECEIVE gained a
+# fourth argument (max_batches), a lone positional argument too, as max_batch_size. The rest
 # follows ddl/queues_receive.case.
 dialect: postgresql
 schema:
@@ -56,8 +57,7 @@ expect:
   error: INVALID_ARGUMENT
   message: [ERROR] invalid input syntax for type bigint: "1s"
 expect@spanner:
-  error: INVALID_ARGUMENT
-  message: [ERROR] function spanner.receive_q(unknown) does not exist\nHint: No function matches the given name and argument types. You might need to add explicit type casts.
+  same
 query stream:
   SELECT id FROM spanner.receive_q(1001, NULL, '1s')
 expect:

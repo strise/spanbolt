@@ -151,7 +151,7 @@ expect:
   message: Function not found: DEBUG_TOKENLIST [at 1:8]
 expect@spanner:
   columns: a STRING, b STRING, c STRING, d STRING, e STRING
-  ["[^, ^b, ^be, a, a^, a^b, al, alp, b, be, bet, e, et, eta, h, ha, ha^, l, lp, lph, p, ph, pha, t, ta], alph, lpha, pha^, ha^b, a^be, ^bet, beta","[a, a^, al, alp, b, be, bet, e, et, eta, h, ha, ha^, l, lp, lph, p, ph, pha, t, ta, ta^], alph, lpha, pha^, <gap(1)>, beta, eta^","[^^a, ^^alp, a, al, alp, b, be, bet, e, et, eta, h, ha, l, lp, lph, p, ph, pha, t, ta], ^^al, ^alp, alph, lpha, <gap(1)>, beta","[^a, ^al, ^b, ^be, a, a^, al, alp, b, be, bet, e, et, eta, h, ha, ha^, l, lp, lph, p, ph, pha, t, ta, ta^], ^alp, alph, lpha, pha^, <gap(1)>, ^bet, beta, eta^","[^^a, ^^alp, ^a, ^al, ^b, ^be, a, a^^, al, alp, b, be, bet, e, et, eta, eta^^, h, ha, l, lp, lph, p, ph, pha, t, ta], ^^al, ^alp, alph, lpha, <gap(1)>, ^bet, beta, eta^, ta^^"]
+  ["[^, ^b, ^be, a, a^, a^b, al, alp, b, be, bet, e, et, eta, h, ha, ha^, l, lp, lph, p, ph, pha, t, ta], <gap(25)>, alph, lpha, pha^, ha^b, a^be, ^bet, beta","[a, a^, al, alp, b, be, bet, e, et, eta, h, ha, ha^, l, lp, lph, p, ph, pha, t, ta, ta^], <gap(25)>, alph, lpha, pha^, <gap(1)>, beta, eta^","[^^a, ^^alp, a, al, alp, b, be, bet, e, et, eta, h, ha, l, lp, lph, p, ph, pha, t, ta], <gap(25)>, ^^al, ^alp, alph, lpha, <gap(1)>, beta","[^a, ^al, ^b, ^be, a, a^, al, alp, b, be, bet, e, et, eta, h, ha, ha^, l, lp, lph, p, ph, pha, t, ta, ta^], <gap(25)>, ^alp, alph, lpha, pha^, <gap(1)>, ^bet, beta, eta^","[^^a, ^^alp, ^a, ^al, ^b, ^be, a, a^^, al, alp, b, be, bet, e, et, eta, eta^^, h, ha, l, lp, lph, p, ph, pha, t, ta], <gap(25)>, ^^al, ^alp, alph, lpha, <gap(1)>, ^bet, beta, eta^, ta^^"]
 
 case substring_relative_phrase_mixes
 query:
@@ -163,7 +163,7 @@ expect:
   message: Function not found: DEBUG_TOKENLIST [at 1:8]
 expect@spanner:
   columns: a STRING, b STRING, c STRING
-  ["[^, ^^o, ^^one, ^t, ^th, ^tw, e, e^, e^t, ee, h, hr, hre, n, ne, ne^, o, o^, o^t, on, one, r, re, ree, t, th, thr, tw, two, w, wo, wo^], ^^on, ^one, one^, ne^t, e^tw, ^two, two^, wo^t, o^th, ^thr, thre, hree","[^, ^t, ^th, ^tw, e, e^, e^t, ee, ee^, h, hr, hre, n, ne, ne^, o, o^, o^t, on, one, r, re, ree, t, th, thr, tw, two, w, wo, wo^], one^, ne^t, e^tw, ^two, two^, wo^t, o^th, ^thr, thre, hree, ree^","[^, ^^o, ^^one, ^o, ^on, ^t, ^th, ^tw, e, e^, e^^, e^t, ee, ee^, h, hr, hre, n, ne, ne^, o, o^, o^t, on, one, r, re, ree, ree^^, t, th, thr, tw, two, w, wo, wo^], ^^on, ^one, one^, ne^t, e^tw, ^two, two^, wo^t, o^th, ^thr, thre, hree, ree^, ee^^"]
+  ["[^, ^^o, ^^one, ^t, ^th, ^tw, e, e^, e^t, ee, h, hr, hre, n, ne, ne^, o, o^, o^t, on, one, r, re, ree, t, th, thr, tw, two, w, wo, wo^], <gap(25)>, ^^on, ^one, one^, ne^t, e^tw, ^two, two^, wo^t, o^th, ^thr, thre, hree","[^, ^t, ^th, ^tw, e, e^, e^t, ee, ee^, h, hr, hre, n, ne, ne^, o, o^, o^t, on, one, r, re, ree, t, th, thr, tw, two, w, wo, wo^], <gap(25)>, one^, ne^t, e^tw, ^two, two^, wo^t, o^th, ^thr, thre, hree, ree^","[^, ^^o, ^^one, ^o, ^on, ^t, ^th, ^tw, e, e^, e^^, e^t, ee, ee^, h, hr, hre, n, ne, ne^, o, o^, o^t, on, one, r, re, ree, ree^^, t, th, thr, tw, two, w, wo, wo^], <gap(25)>, ^^on, ^one, one^, ne^t, e^tw, ^two, two^, wo^t, o^th, ^thr, thre, hree, ree^, ee^^"]
 
 case substring_relative_short_words
 query:
@@ -175,7 +175,7 @@ expect:
   message: Function not found: DEBUG_TOKENLIST [at 1:8]
 expect@spanner:
   columns: a STRING, b STRING, c STRING
-  ["[^, ^^a, ^^a^b, ^a, ^a^, ^b, ^bc, ^d, ^de, a, a^, a^b, b, bc, bc^, c, c^, c^d, d, de, def, def^^, e, ef, ef^, f, f^, f^^], ^^a^, ^a^b, a^bc, ^bc^, bc^d, c^de, ^def, def^, ef^^","[^a, ^b, ^bc, ^d, ^de, ^def, b, c, d, de, def^^, e, ef, ef^^, f, f^^], a, <gap(1)>, bc, <gap(1)>, def","[^^x, ^x, x^, x^^], x"]
+  ["[^, ^^a, ^^a^b, ^a, ^a^, ^b, ^bc, ^d, ^de, a, a^, a^b, b, bc, bc^, c, c^, c^d, d, de, def, def^^, e, ef, ef^, f, f^, f^^], <gap(25)>, ^^a^, ^a^b, a^bc, ^bc^, bc^d, c^de, ^def, def^, ef^^","[^a, ^b, ^bc, ^d, ^de, ^def, b, c, d, de, def^^, e, ef, ef^^, f, f^^], <gap(25)>, a, <gap(1)>, bc, <gap(1)>, def","[^^x, ^x, x^, x^^], <gap(25)>, x"]
 
 case substring_relative_sizes
 query:
@@ -187,7 +187,7 @@ expect:
   message: Function not found: DEBUG_TOKENLIST [at 1:8]
 expect@spanner:
   columns: a STRING, b STRING, c STRING
-  ["[^^al, ^b, a^, al, be, et, ha, lp, ph, ta, ta^^], ^^a, ^al, alp, lph, pha, ha^, a^b, ^be, bet, eta, ta^, a^^","[^a, ^al, ^alp, ^alph, a, ab, abe, abet, abet^, al, alp, alph, alpha, b, be, bet, bet^, e, et, et^, h, ha, hab, habe, habet, l, lp, lph, lpha, lphab, p, ph, pha, phab, phabe, t, t^], ^alpha, alphab, lphabe, phabet, habet^","[^, a, b, c, d], ab, b^, ^c, cd"]
+  ["[^^al, ^b, a^, al, be, et, ha, lp, ph, ta, ta^^], <gap(25)>, ^^a, ^al, alp, lph, pha, ha^, a^b, ^be, bet, eta, ta^, a^^","[^a, ^al, ^alp, ^alph, a, ab, abe, abet, abet^, al, alp, alph, alpha, b, be, bet, bet^, e, et, et^, h, ha, hab, habe, habet, l, lp, lph, lpha, lphab, p, ph, pha, phab, phabe, t, t^], <gap(25)>, ^alpha, alphab, lphabe, phabet, habet^","[^, a, b, c, d], <gap(25)>, ab, b^, ^c, cd"]
 
 case substring_relative_arrays
 query:
@@ -200,4 +200,4 @@ expect:
   message: Function not found: DEBUG_TOKENLIST [at 1:8]
 expect@spanner:
   columns: a STRING, b STRING, c STRING, d STRING
-  ["[^, ^^a, ^^ab^, ^^e, ^^efg, ^a, ^ab, ^c, ^cd, ^cd^^, ^e, ^ef, a, ab, ab^, b, b^, b^c, c, cd, cd^, d, d^, d^^, e, ef, efg, f, fg, fgh, fgh^^, g, gh, gh^, h, h^, h^^], ^^ab, ^ab^, ab^c, b^cd, ^cd^, cd^^, <gap(25)>, ^^ef, ^efg, efgh, fgh^, gh^^","[^^æ, ^^ær, ^^ærø, r, rø, x^^, æ, ær, ø], ærø, <gap(1)>, x","",null]
+  ["[^, ^^a, ^^ab^, ^^e, ^^efg, ^a, ^ab, ^c, ^cd, ^cd^^, ^e, ^ef, a, ab, ab^, b, b^, b^c, c, cd, cd^, d, d^, d^^, e, ef, efg, f, fg, fgh, fgh^^, g, gh, gh^, h, h^, h^^], <gap(25)>, ^^ab, ^ab^, ab^c, b^cd, ^cd^, cd^^, <gap(25)>, ^^ef, ^efg, efgh, fgh^, gh^^","[^^æ, ^^ær, ^^ærø, r, rø, x^^, æ, ær, ø], <gap(25)>, ærø, <gap(1)>, x","",null]

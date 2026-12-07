@@ -73,7 +73,7 @@ expect:
   message: Queue Q2 must have a Payload column.
 expect@spanner:
   error: INVALID_ARGUMENT
-  message: Queue Q2 must have a "Payload" or "payload" column.
+  message~: ^Queue Q2 must have a "Payload" or "payload" (non-key )?column\.$
 ddl:
   CREATE QUEUE Q2 (Id INT64, Payload BYTES(MAX)) PRIMARY KEY (Id)
 expect:

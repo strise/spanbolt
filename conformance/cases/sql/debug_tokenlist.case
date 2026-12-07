@@ -98,15 +98,15 @@ expect:
   message: Function not found: DEBUG_TOKENLIST [at 1:12]
 expect@spanner:
   columns: Id INT64, t STRING
-  ["1","[a, al, alp, h, ha, l, lp, lph, p, ph, pha], alph, lpha"]
-  ["2","[a, al, alp, am, amm, b, be, bet, e, et, eta, g, ga, gam, h, ha, l, lp, lph, m, ma, mm, mma, p, ph, pha, t, ta], alph, lpha, <gap(1)>, beta, <gap(1)>, gamm, amma"]
-  ["3","[1, 12, 2, 23, 3, a, ar, b, ba, d, e, el, ell, f, fo, h, he, hel, l, ld, ll, llo, lo, o, oo, or, orl, r, rl, rld, w, wo, wor], hell, ello, <gap(1)>, worl, orld, <gap(1)>, foo, <gap(1)>, bar, <gap(1)>, 123"]
-  ["4","[a, b], ab"]
-  ["5","[a, ab, abc, b, bc, bcd, c, cd, cde, d, de, e], abcd, bcde"]
-  ["6","[a, ab, b, bc, c, d, de, e, ef, f], abc, <gap(1)>, def"]
+  ["1","[a, al, alp, h, ha, l, lp, lph, p, ph, pha], <gap(25)>, alph, lpha"]
+  ["2","[a, al, alp, am, amm, b, be, bet, e, et, eta, g, ga, gam, h, ha, l, lp, lph, m, ma, mm, mma, p, ph, pha, t, ta], <gap(25)>, alph, lpha, <gap(1)>, beta, <gap(1)>, gamm, amma"]
+  ["3","[1, 12, 2, 23, 3, a, ar, b, ba, d, e, el, ell, f, fo, h, he, hel, l, ld, ll, llo, lo, o, oo, or, orl, r, rl, rld, w, wo, wor], <gap(25)>, hell, ello, <gap(1)>, worl, orld, <gap(1)>, foo, <gap(1)>, bar, <gap(1)>, 123"]
+  ["4","[a, b], <gap(25)>, ab"]
+  ["5","[a, ab, abc, b, bc, bcd, c, cd, cde, d, de, e], <gap(25)>, abcd, bcde"]
+  ["6","[a, ab, b, bc, c, d, de, e, ef, f], <gap(25)>, abc, <gap(1)>, def"]
   ["7",""]
   ["8",null]
-  ["9","[a, aß, aße, e, r, ra, raß, rø, s, st, str, t, tr, tra, ß, ße, æ, ær, ø], ærø, <gap(1)>, stra, traß, raße"]
+  ["9","[a, aß, aße, e, r, ra, raß, rø, s, st, str, t, tr, tra, ß, ße, æ, ær, ø], <gap(25)>, ærø, <gap(1)>, stra, traß, raße"]
 
 case substring_2_3
 query:
@@ -116,15 +116,15 @@ expect:
   message: Function not found: DEBUG_TOKENLIST [at 1:12]
 expect@spanner:
   columns: Id INT64, t STRING
-  ["1","[al, ha, lp, ph], alp, lph, pha"]
-  ["2","[al, am, be, et, ga, ha, lp, ma, mm, ph, ta], alp, lph, pha, <gap(1)>, bet, eta, <gap(1)>, gam, amm, mma"]
-  ["3","[12, 23, ar, ba, el, fo, he, ld, ll, lo, oo, or, rl, wo], hel, ell, llo, <gap(1)>, wor, orl, rld, <gap(1)>, foo, <gap(1)>, bar, <gap(1)>, 123"]
+  ["1","[al, ha, lp, ph], <gap(25)>, alp, lph, pha"]
+  ["2","[al, am, be, et, ga, ha, lp, ma, mm, ph, ta], <gap(25)>, alp, lph, pha, <gap(1)>, bet, eta, <gap(1)>, gam, amm, mma"]
+  ["3","[12, 23, ar, ba, el, fo, he, ld, ll, lo, oo, or, rl, wo], <gap(25)>, hel, ell, llo, <gap(1)>, wor, orl, rld, <gap(1)>, foo, <gap(1)>, bar, <gap(1)>, 123"]
   ["4","ab"]
-  ["5","[ab, bc, cd, de], abc, bcd, cde"]
-  ["6","[ab, bc, de, ef], abc, <gap(1)>, def"]
+  ["5","[ab, bc, cd, de], <gap(25)>, abc, bcd, cde"]
+  ["6","[ab, bc, de, ef], <gap(25)>, abc, <gap(1)>, def"]
   ["7",""]
   ["8",null]
-  ["9","[aß, ra, rø, st, tr, ße, ær], ærø, <gap(1)>, str, tra, raß, aße"]
+  ["9","[aß, ra, rø, st, tr, ße, ær], <gap(25)>, ærø, <gap(1)>, str, tra, raß, aße"]
 
 case number
 query:
@@ -224,8 +224,8 @@ expect:
   message: Function not found: DEBUG_TOKENLIST [at 1:12]
 expect@spanner:
   columns: Id INT64, t STRING
-  ["1","[a, al, alp, h, ha, l, lp, lph, p, ph, pha], alph, lpha"]
-  ["2","[a, al, alp, am, amm, b, be, bet, e, et, eta, g, ga, gam, h, ha, l, lp, lph, m, ma, mm, mma, p, ph, pha, t, ta], alph, lpha, <gap(1)>, beta, <gap(25)>, gamm, amma"]
+  ["1","[a, al, alp, h, ha, l, lp, lph, p, ph, pha], <gap(25)>, alph, lpha"]
+  ["2","[a, al, alp, am, amm, b, be, bet, e, et, eta, g, ga, gam, h, ha, l, lp, lph, m, ma, mm, mma, p, ph, pha, t, ta], <gap(25)>, alph, lpha, <gap(1)>, beta, <gap(25)>, gamm, amma"]
   ["3","a, <gap(25)>, b, <gap(1)>, c"]
   ["4",""]
   ["5",null]

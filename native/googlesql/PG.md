@@ -65,12 +65,14 @@ evaluators included.
     `ConvertZeroBasedOffsetToOneBasedOrdinal` adds one, as for `unnest`. Without the marker the
     emulator's answers stand.
   - Cloud Spanner declares `spanner.token(text[])` and `spanner.tokenize_number(double precision,
-    ...)` but maps neither to a GoogleSQL function, so a call says "Postgres function ... is not
-    supported"; the emulator has neither proc ("function ... does not exist"). The catalog
-    textproto adds both signatures (oids 50021 and 50027), so `gen_pg_proc.py` gives them pg_proc
-    entries. `SpanboltCloudSpannerOnlyProc` (`bootstrap_catalog.h`) names them:
-    `FilterEnabledFunctionsAndSignatures` never maps them, and `GetProcsBySchemaAndFuncNames`
-    finds them only under the `SPANBOLT_PRODUCTION` marker, read from the call's catalog adapter.
+    ...)`; the emulator has neither proc ("function ... does not exist"). The catalog textproto adds
+    both signatures (oids 50021 and 50027), so `gen_pg_proc.py` gives them pg_proc entries.
+    `SpanboltCloudSpannerOnlyProc` (`bootstrap_catalog.h`) names them:
+    `GetProcsBySchemaAndFuncNames` finds them only under the `SPANBOLT_PRODUCTION` marker, read
+    from the call's catalog adapter. `token(text[])` maps to TOKEN over ARRAY<STRING>, as in Cloud
+    Spanner since 2026-W49. `tokenize_number(double precision, ...)` is `SpanboltUnmappedProc`:
+    `FilterEnabledFunctionsAndSignatures` never maps it, so a call says "Postgres function ... is
+    not supported", as Cloud Spanner does.
   - Cloud Spanner's `spanner.receive_<queue>` lets a call that names its arguments leave any of
     them out (`max_duration => '1s'` alone), but a positional call must give all three:
     `receive_q('1s')` does not exist. pg_proc can't say that (`pronargdefaults` counts trailing

@@ -1,0 +1,151 @@
+# Untyped query parameters (`@p ? = ...`) on the builtins with PG.NUMERIC signatures: the
+# emulator infers PG.NUMERIC for some of them (#468); Cloud Spanner refuses a value that
+# doesn't fit the type it infers (#481).
+tags: sql function
+
+case null_plus_null
+query:
+  SELECT NULL + NULL AS a
+expect:
+  error: INVALID_ARGUMENT
+  message: Operands of + cannot be literal NULL [at 1:8]
+expect@spanner:
+  same
+
+case null_operands
+query:
+  SELECT ABS(NULL) AS a, MOD(NULL, NULL) AS b, -NULL AS c
+expect:
+  error: INVALID_ARGUMENT
+  message: Operands of - cannot be literal NULL [at 1:47]
+expect@spanner:
+  same
+
+case int_arithmetic
+query:
+  SELECT @p + 1 AS a, @p * @p AS b
+params:
+  @p ? = 5
+expect:
+  columns: a INT64, b INT64
+  ["6","25"]
+expect@spanner:
+  same
+
+case divide_floor_trunc
+query:
+  SELECT @p / 2 AS a, FLOOR(@p) AS b, TRUNC(@p, 0) AS c
+params:
+  @p ? = 5
+expect:
+  error: INVALID_ARGUMENT
+  message: Undeclared parameter 'p' is used assuming different types (INTERVAL vs PG.NUMERIC) [at 1:27]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Undeclared parameter \'p\' is used assuming different types (INTERVAL vs FLOAT32) [at 1:27]
+
+case div_ceil_ceiling
+query:
+  SELECT DIV(@p, 2) AS a, CEIL(@p) AS b, CEILING(@p) AS c
+params:
+  @p ? = 5
+expect:
+  error: INVALID_ARGUMENT
+  message: Undeclared parameter 'p' is used assuming different types (PG.NUMERIC vs FLOAT32) [at 1:48]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Undeclared parameter \'p\' is used assuming different types (FLOAT32 vs INT64) [at 1:12]
+
+case float_value_as_int
+query:
+  SELECT @p - @p AS a
+params:
+  @p ? = 2.5
+expect:
+  error: INVALID_ARGUMENT
+  message: Could not parse number_value: 2.5 as INT64
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid value for bind parameter p: Expected INT64.
+
+case floor
+query:
+  SELECT FLOOR(@p) AS a
+params:
+  @p ? = 5
+expect:
+  columns: a PG_NUMERIC
+  ["5"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid value for bind parameter p: Expected FLOAT32.
+
+case abs_string_value
+query:
+  SELECT ABS(@p) AS a
+params:
+  @p ? = "-2.5"
+expect:
+  error: INVALID_ARGUMENT
+  message: Could not parse -2.5 as an integer
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid value for bind parameter p: Expected INT64.
+
+case mod
+query:
+  SELECT MOD(@p, @p) AS a
+params:
+  @p ? = 5
+expect:
+  columns: a INT64
+  ["0"]
+expect@spanner:
+  same
+
+case trunc
+query:
+  SELECT TRUNC(@p, 1) AS a
+params:
+  @p ? = "2.55"
+expect:
+  columns: a PG_NUMERIC
+  ["2.5"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid value for bind parameter p: Expected FLOAT32.
+
+case negate
+query:
+  SELECT -@p AS a
+params:
+  @p ? = 5
+expect:
+  columns: a INT64
+  ["-5"]
+expect@spanner:
+  same
+
+case ceil_and_divide
+query:
+  SELECT CEIL(@p) AS a, @p / @p AS b
+params:
+  @p ? = "2.5"
+expect:
+  error: INVALID_ARGUMENT
+  message: Undeclared parameter 'p' is used assuming different types (PG.NUMERIC vs INTERVAL) [at 1:23]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Undeclared parameter \'p\' is used assuming different types (FLOAT32 vs INTERVAL) [at 1:23]
+
+case string_value_as_int
+query:
+  SELECT @p AS a, @p + @p AS b
+params:
+  @p ? = "2.5"
+expect:
+  error: INVALID_ARGUMENT
+  message: Could not parse 2.5 as an integer
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid value for bind parameter p: Expected INT64.

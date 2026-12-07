@@ -10,6 +10,7 @@
 #include "absl/status/statusor.h"
 #include "googlesql/public/analyzer_options.h"
 #include "googlesql/public/catalog.h"
+#include "googlesql/public/simple_catalog.h"
 #include "googlesql/public/type.h"
 
 namespace spanbolt::pg {
@@ -24,6 +25,12 @@ const googlesql::Type* ExtendedType(const std::string& name);
 // analysis of a PostgreSQL database's schema expressions, as the emulator's
 // backend catalog provides them. Process-wide.
 googlesql::Catalog* Functions();
+
+// Puts spanner_pg's signatures of a GoogleSQL builtin ahead of its own
+// (`(PG.NUMERIC) + (PG.NUMERIC)` on `$add`, `ABS(PG.NUMERIC)`, ...), as the
+// emulator's FunctionCatalog::AddSpannerPGFunctions does for every database.
+// Their "No matching signature" errors list them; Cloud Spanner's don't.
+void AddEmulatorSignatures(googlesql::SimpleCatalog* builtins);
 
 // Translates one PostgreSQL query or DML statement over `tables` to a GoogleSQL
 // resolved AST, as the emulator's AnalyzePostgreSQL does

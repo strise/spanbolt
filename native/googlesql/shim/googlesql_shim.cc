@@ -296,6 +296,8 @@ absl::StatusOr<SharedBase*> BaseFor(const json& features) {
   if (!status.ok()) return status;
   if (production) spanbolt::UseSpannerFormatCheck(&base->builtins);
   spanbolt::AddSpannerFunctions(&base->builtins, GlobalTypes(), production);
+  // The emulator's GoogleSQL builtins carry spanner_pg's signatures too.
+  if (!production && !postgresql) spanbolt::pg::AddEmulatorSignatures(&base->builtins);
   if (postgresql) base->pg_functions = spanbolt::pg::Functions();
   SharedBase* out = base.release();
   bases->emplace(key, out);

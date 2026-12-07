@@ -1001,11 +1001,10 @@ impl Spanner for SpannerService {
         let (reader, txn) = self.begin(&session, &opts, "BeginTransaction")?;
         if let (Reader::ReadWrite(rw), true, Some(m)) =
             (&reader, session.multiplexed, &req.mutation_key)
+            && let Err(e) = self.check_mutation_key(rw, m)
         {
-            if let Err(e) = self.check_mutation_key(rw, m) {
-                self.emu.end_txn(&txn.id);
-                return Err(e);
-            }
+            self.emu.end_txn(&txn.id);
+            return Err(e);
         }
         Ok(Response::new(txn))
     }

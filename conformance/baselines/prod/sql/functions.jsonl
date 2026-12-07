@@ -574,7 +574,7 @@
 {"name":"sql/functions/format_031","status":"pass"}
 {"name":"sql/functions/format_032","status":"pass"}
 {"name":"sql/functions/format_033","status":"pass"}
-{"name":"sql/functions/format_034","status":"fail","detail":"line 2979:\n  status: expected UNIMPLEMENTED, got OK\n  columns:\n    - (none)\n    + STRING\n  rows (unordered): expected 0, got 1\n    + [\"(1, \\\"x\\\")\"]"}
+{"name":"sql/functions/format_034","status":"pass"}
 {"name":"sql/functions/format_035","status":"pass"}
 {"name":"sql/functions/format_036","status":"pass"}
 {"name":"sql/functions/format_037","status":"pass"}
@@ -609,7 +609,7 @@
 {"name":"sql/functions/format_066","status":"pass"}
 {"name":"sql/functions/format_067","status":"pass"}
 {"name":"sql/functions/format_068","status":"pass"}
-{"name":"sql/functions/format_069","status":"fail","detail":"line 3300:\n  message:\n    - Invalid type for argument 2 to FORMAT; Expected STRING; Got INT64 [at 1:8]\n    + Invalid type for argument 2 to FORMAT; Expected STRING; Got ARRAY<INT64> [at 1:8]"}
+{"name":"sql/functions/format_069","status":"pass"}
 {"name":"sql/functions/format_070","status":"pass"}
 {"name":"sql/functions/format_071","status":"pass"}
 {"name":"sql/functions/format_072","status":"pass"}
@@ -988,7 +988,7 @@
 {"name":"sql/functions/json_346","status":"pass"}
 {"name":"sql/functions/json_347","status":"pass"}
 {"name":"sql/functions/json_348","status":"pass"}
-{"name":"sql/functions/json_349","status":"fail","detail":"line 11552:\n  rows (unordered): expected 1, got 1\n    - [\"-0.0\"]\n    + [\"0.0\"]"}
+{"name":"sql/functions/json_349","status":"pass"}
 {"name":"sql/functions/json_350","status":"pass"}
 {"name":"sql/functions/json_351","status":"pass"}
 {"name":"sql/functions/json_352","status":"pass"}
@@ -1014,7 +1014,7 @@
 {"name":"sql/functions/math_013","status":"pass"}
 {"name":"sql/functions/math_014","status":"pass"}
 {"name":"sql/functions/math_015","status":"pass"}
-{"name":"sql/functions/math_016","status":"fail","detail":"line 142:\n  message:\n    - Floating point overflow in function: ROUND(1.5e+308, -308)\n    + Floating point overflow in function: ROUND(1.5e+308, 308)"}
+{"name":"sql/functions/math_016","status":"pass"}
 {"name":"sql/functions/math_017","status":"pass"}
 {"name":"sql/functions/math_018","status":"pass"}
 {"name":"sql/functions/math_019","status":"pass"}
@@ -1150,7 +1150,7 @@
 {"name":"sql/functions/math_149","status":"pass"}
 {"name":"sql/functions/math_150","status":"pass"}
 {"name":"sql/functions/math_151","status":"pass"}
-{"name":"sql/functions/math_152","status":"fail","detail":"line 1373:\n  message:\n    - Mismatched length of BYTES values in Bitwise And.\n    + Bitwise binary operator for BYTES requires equal length of the inputs. Got 1 bytes on the left hand side and 2 bytes on the right hand side."}
+{"name":"sql/functions/math_152","status":"pass"}
 {"name":"sql/functions/math_153","status":"pass"}
 {"name":"sql/functions/math_154","status":"pass"}
 {"name":"sql/functions/math_155","status":"pass"}
@@ -1233,7 +1233,7 @@
 {"name":"sql/functions/more_coverage_032","status":"pass"}
 {"name":"sql/functions/more_coverage_033","status":"pass"}
 {"name":"sql/functions/more_coverage_034","status":"pass"}
-{"name":"sql/functions/more_coverage_035","status":"fail","detail":"line 17289:\n  rows (unordered): expected 1, got 1\n    - [\"-0.000e+00\"]\n    + [\"+0.000e+00\"]"}
+{"name":"sql/functions/more_coverage_035","status":"pass"}
 {"name":"sql/functions/more_coverage_036","status":"pass"}
 {"name":"sql/functions/more_coverage_037","status":"pass"}
 {"name":"sql/functions/more_coverage_038","status":"pass"}
@@ -1241,8 +1241,8 @@
 {"name":"sql/functions/more_coverage_040","status":"pass"}
 {"name":"sql/functions/more_coverage_041","status":"pass"}
 {"name":"sql/functions/more_coverage_042","status":"pass"}
-{"name":"sql/functions/more_coverage_043","status":"fail","detail":"line 17362:\n  status: expected UNIMPLEMENTED, got OK\n  columns:\n    - (none)\n    + STRING\n  rows (unordered): expected 0, got 1\n    + [\"[(1, \\\"x\\\"), (2, NULL)]\"]"}
-{"name":"sql/functions/more_coverage_044","status":"fail","detail":"line 17372:\n  status: expected UNIMPLEMENTED, got OK\n  columns:\n    - (none)\n    + STRING\n  rows (unordered): expected 0, got 1\n    + [\"STRUCT(STRUCT(1))\"]"}
+{"name":"sql/functions/more_coverage_043","status":"pass"}
+{"name":"sql/functions/more_coverage_044","status":"pass"}
 {"name":"sql/functions/more_coverage_045","status":"pass"}
 {"name":"sql/functions/more_coverage_046","status":"pass"}
 {"name":"sql/functions/more_coverage_047","status":"pass"}
@@ -1474,7 +1474,7 @@
 {"name":"sql/functions/regex_040","status":"pass"}
 {"name":"sql/functions/regex_041","status":"pass"}
 {"name":"sql/functions/regex_042","status":"pass"}
-{"name":"sql/functions/regex_043","status":"fail","detail":"line 4009:\n  message:\n    - Cannot parse regular expression: invalid escape sequence: \\\\1\n    + Cannot parse regular expression: invalid escape sequence: \\1"}
+{"name":"sql/functions/regex_043","status":"pass"}
 {"name":"sql/functions/regex_044","status":"pass"}
 {"name":"sql/functions/regex_045","status":"pass"}
 {"name":"sql/functions/regex_046","status":"pass"}
@@ -1495,8 +1495,8 @@
 {"name":"sql/functions/regex_061","status":"pass"}
 {"name":"sql/functions/regex_062","status":"pass"}
 {"name":"sql/functions/regex_063","status":"pass"}
-{"name":"sql/functions/regex_064","status":"fail","detail":"line 4200:\n  message:\n    - Cannot parse regular expression: trailing \\\\\n    + Cannot parse regular expression: trailing \\"}
-{"name":"sql/functions/regex_065","status":"fail","detail":"line 4210:\n  message:\n    - Cannot parse regular expression: invalid character class range: \\\\pX\n    + Cannot parse regular expression: invalid character class range: \\pX"}
+{"name":"sql/functions/regex_064","status":"pass"}
+{"name":"sql/functions/regex_065","status":"pass"}
 {"name":"sql/functions/regex_066","status":"pass"}
 {"name":"sql/functions/regex_067","status":"pass"}
 {"name":"sql/functions/regex_068","status":"pass"}
@@ -1515,8 +1515,8 @@
 {"name":"sql/functions/regex_081","status":"pass"}
 {"name":"sql/functions/regex_082","status":"pass"}
 {"name":"sql/functions/regex_083","status":"pass"}
-{"name":"sql/functions/regex_084","status":"fail","detail":"line 4382:\n  message:\n    - Argument to CODE_POINTS_TO_BYTES contains an invalid codepoint (-1)\n    + Invalid ASCII value -1"}
-{"name":"sql/functions/regex_085","status":"fail","detail":"line 4392:\n  message:\n    - Argument to CODE_POINTS_TO_STRING contains an invalid codepoint (1114112)\n    + Invalid codepoint 1114112"}
+{"name":"sql/functions/regex_084","status":"pass"}
+{"name":"sql/functions/regex_085","status":"pass"}
 {"name":"sql/functions/regex_086","status":"pass"}
 {"name":"sql/functions/regex_087","status":"pass"}
 {"name":"sql/functions/regex_088","status":"pass"}
@@ -1545,9 +1545,9 @@
 {"name":"sql/functions/regex_111","status":"pass"}
 {"name":"sql/functions/regex_112","status":"pass"}
 {"name":"sql/functions/regex_113","status":"pass"}
-{"name":"sql/functions/regex_114","status":"fail","detail":"line 4654:\n  status: expected UNIMPLEMENTED, got OK\n  columns:\n    - (none)\n    + STRING\n  rows (unordered): expected 0, got 1\n    + [\"(1, x)\"]"}
-{"name":"sql/functions/regex_115","status":"fail","detail":"line 4664:\n  status: expected UNIMPLEMENTED, got OK\n  columns:\n    - (none)\n    + STRING\n  rows (unordered): expected 0, got 1\n    + [\"(1, NULL)\"]"}
-{"name":"sql/functions/regex_116","status":"fail","detail":"line 4674:\n  status: expected UNIMPLEMENTED, got OK\n  columns:\n    - (none)\n    + STRING\n  rows (unordered): expected 0, got 1\n    + [\"[STRUCT(1)]\"]"}
+{"name":"sql/functions/regex_114","status":"pass"}
+{"name":"sql/functions/regex_115","status":"pass"}
+{"name":"sql/functions/regex_116","status":"pass"}
 {"name":"sql/functions/regex_117","status":"pass"}
 {"name":"sql/functions/regex_118","status":"pass"}
 {"name":"sql/functions/regex_119","status":"pass"}
@@ -1577,7 +1577,7 @@
 {"name":"sql/functions/regex_143","status":"pass"}
 {"name":"sql/functions/regex_144","status":"pass"}
 {"name":"sql/functions/regex_145","status":"pass"}
-{"name":"sql/functions/regex_146","status":"fail","detail":"line 4947:\n  message:\n    - Invalid format specifier character \\\"u\\\" in FORMAT string: \\\"%u\\\" [at 1:8]\n    + Invalid type for argument 2 to FORMAT; Expected UINT; Got INT64 [at 1:8]"}
+{"name":"sql/functions/regex_146","status":"pass"}
 {"name":"sql/functions/regex_147","status":"pass"}
 {"name":"sql/functions/regex_148","status":"pass"}
 {"name":"sql/functions/regex_149","status":"pass"}
@@ -1589,7 +1589,7 @@
 {"name":"sql/functions/regex_155","status":"pass"}
 {"name":"sql/functions/regex_156","status":"pass"}
 {"name":"sql/functions/regex_157","status":"pass"}
-{"name":"sql/functions/regex_158","status":"fail","detail":"line 5060:\n  rows (unordered): expected 1, got 1\n    - [\"1-01-01\"]\n    + [\"0001-01-01\"]"}
+{"name":"sql/functions/regex_158","status":"pass"}
 {"name":"sql/functions/regex_159","status":"pass"}
 {"name":"sql/functions/regex_160","status":"pass"}
 {"name":"sql/functions/string_001","status":"pass"}
@@ -1691,10 +1691,10 @@
 {"name":"sql/functions/string_097","status":"pass"}
 {"name":"sql/functions/string_098","status":"pass"}
 {"name":"sql/functions/string_099","status":"pass"}
-{"name":"sql/functions/string_100","status":"fail","detail":"line 2317:\n  message:\n    - Argument to CODE_POINTS_TO_STRING contains an invalid codepoint (55296)\n    + Invalid codepoint 55296"}
-{"name":"sql/functions/string_101","status":"fail","detail":"line 2327:\n  message:\n    - Argument to CODE_POINTS_TO_STRING contains an invalid codepoint (-1)\n    + Invalid codepoint -1"}
+{"name":"sql/functions/string_100","status":"pass"}
+{"name":"sql/functions/string_101","status":"pass"}
 {"name":"sql/functions/string_102","status":"pass"}
-{"name":"sql/functions/string_103","status":"fail","detail":"line 2346:\n  message:\n    - Argument to CODE_POINTS_TO_BYTES contains an invalid codepoint (256)\n    + Invalid ASCII value 256"}
+{"name":"sql/functions/string_103","status":"pass"}
 {"name":"sql/functions/string_104","status":"pass"}
 {"name":"sql/functions/string_105","status":"pass"}
 {"name":"sql/functions/string_106","status":"pass"}
@@ -2133,6 +2133,6 @@
 {"name":"sql/functions/time_zones_116","status":"pass"}
 {"name":"sql/functions/time_zones_117","status":"pass"}
 {"name":"sql/functions/time_zones_118","status":"pass"}
-{"name":"sql/functions/time_zones_119","status":"fail","detail":"line 19442:\n  message:\n    - Argument 2 to JSON_VALUE must be a constant expression [at 1:61]\n    + Argument 2 to JSON_VALUE must be a literal or query parameter [at 1:61]"}
+{"name":"sql/functions/time_zones_119","status":"pass"}
 {"name":"sql/functions/time_zones_120","status":"pass"}
 {"name":"sql/functions/time_zones_121","status":"pass"}

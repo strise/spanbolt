@@ -4,6 +4,7 @@
 pub mod catalog;
 pub mod error;
 pub mod expr;
+pub mod fk_restrict;
 pub mod json_number;
 pub mod key;
 pub mod pending;

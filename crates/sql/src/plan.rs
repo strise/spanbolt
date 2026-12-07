@@ -3749,6 +3749,14 @@ impl<'c> Planner<'c> {
                     _ => Err(Error::internal("column identifier is not a STRING")),
                 })
             }
+            // Cloud Spanner's FORMAT takes no STRUCT, also not inside an ARRAY or another STRUCT;
+            // the emulator formats them.
+            "format" if !self.opts.emulator_compat && arg_types.iter().skip(1).any(has_struct) => {
+                return Err(Error::new(
+                    Code::Unimplemented,
+                    "Struct types are not supported in the FORMAT function.",
+                ));
+            }
             _ => {
                 let sig = Sig {
                     name: &name,
@@ -4055,4 +4063,13 @@ fn calls_search(e: &AnyResolvedExprProto) -> bool {
             "search" | "search_substring" | "score" | "snippet"
         ) || b.argument_list.iter().any(calls_search)
     })
+}
+
+/// True if `t` is a STRUCT or holds one (an ARRAY of STRUCT).
+fn has_struct(t: &Type) -> bool {
+    match t {
+        Type::Struct(_) => true,
+        Type::Array(e) => has_struct(e),
+        _ => false,
+    }
 }

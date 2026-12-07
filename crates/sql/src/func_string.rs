@@ -420,7 +420,17 @@ fn uuid_string(u: u128) -> String {
     r
 }
 
-fn code_points_to_string(a: &[Value]) -> Result<Value> {
+/// The error for a code point CODE_POINTS_TO_STRING or CODE_POINTS_TO_BYTES can't take: the
+/// emulator's wording, or production's naming the function.
+fn invalid_code_point(compat: bool, name: &str, c: i64) -> Error {
+    out_of_range(match (compat, name) {
+        (true, "CODE_POINTS_TO_STRING") => format!("Invalid codepoint {c}"),
+        (true, _) => format!("Invalid ASCII value {c}"),
+        _ => format!("Argument to {name} contains an invalid codepoint ({c})"),
+    })
+}
+
+fn code_points_to_string(a: &[Value], compat: bool) -> Result<Value> {
     let Value::Array(xs) = &a[0] else {
         return Ok(Value::Null);
     };
@@ -432,13 +442,13 @@ fn code_points_to_string(a: &[Value]) -> Result<Value> {
         let ch = u32::try_from(*c)
             .ok()
             .and_then(char::from_u32)
-            .ok_or_else(|| out_of_range(format!("Invalid codepoint {c}")))?;
+            .ok_or_else(|| invalid_code_point(compat, "CODE_POINTS_TO_STRING", *c))?;
         r.push(ch);
     }
     Ok(st(r))
 }
 
-fn code_points_to_bytes(a: &[Value]) -> Result<Value> {
+fn code_points_to_bytes(a: &[Value], compat: bool) -> Result<Value> {
     let Value::Array(xs) = &a[0] else {
         return Ok(Value::Null);
     };
@@ -447,7 +457,9 @@ fn code_points_to_bytes(a: &[Value]) -> Result<Value> {
         let Value::Int64(c) = x else {
             return Ok(Value::Null);
         };
-        r.push(u8::try_from(*c).map_err(|_| out_of_range(format!("Invalid ASCII value {c}")))?);
+        r.push(
+            u8::try_from(*c).map_err(|_| invalid_code_point(compat, "CODE_POINTS_TO_BYTES", *c))?,
+        );
     }
     Ok(by(r))
 }
@@ -503,8 +515,22 @@ fn casefold(x: &str) -> Option<String> {
 
 // ---- regular expressions
 
+const RE_ERR: &str = "Cannot parse regular expression: ";
+
 fn re_err(m: impl std::fmt::Display) -> Error {
-    out_of_range(format!("Cannot parse regular expression: {m}"))
+    out_of_range(format!("{RE_ERR}{m}"))
+}
+
+/// Production C-escapes RE2's error detail (`invalid escape sequence: \\1`); the emulator
+/// doesn't.
+fn prod_re_err(mut e: Error) -> Error {
+    if let Some(m) = e.message.strip_prefix(RE_ERR) {
+        e.message = format!(
+            "{RE_ERR}{}",
+            spanbolt_storage::wire::c_escape_bytes(m.as_bytes())
+        );
+    }
+    e
 }
 
 /// RE2's error text for a pattern the parser rejects.
@@ -764,10 +790,12 @@ fn extraction_group(re: &Regex) -> Result<usize> {
     }
 }
 
-fn regexp_fn(name: &'static str) -> ScalarFn {
+fn regexp_fn(name: &'static str, compat: bool) -> ScalarFn {
     let cache = ReCache::new();
     strict(move |a| {
-        let re = cache.get(&a[1])?;
+        let re = cache
+            .get(&a[1])
+            .map_err(|e| if compat { e } else { prod_re_err(e) })?;
         let bytes_kind = matches!(a[0], Value::Bytes(_));
         let h = b(&a[0]);
         match name {
@@ -986,8 +1014,9 @@ pub(crate) fn interval_text(iv: &spanbolt_storage::Interval) -> String {
     r
 }
 
-/// FORMAT's `%t` (`literal == false`) and `%T` text of a value.
-fn value_text(v: &Value, literal: bool) -> Result<String> {
+/// FORMAT's `%t` (`literal == false`) and `%T` text of a value. `compat`: the emulator's text
+/// where it differs from Cloud Spanner's.
+fn value_text(v: &Value, literal: bool, compat: bool) -> Result<String> {
     Ok(match v {
         Value::Null => "NULL".into(),
         Value::Bool(x) => x.to_string(),
@@ -1034,7 +1063,15 @@ fn value_text(v: &Value, literal: bool) -> Result<String> {
         }
         Value::Date(d) => {
             let t = crate::time::format_date(*d);
-            if literal { format!("DATE \"{t}\"") } else { t }
+            if literal {
+                format!("DATE \"{t}\"")
+            } else if compat {
+                t
+            } else {
+                // Cloud Spanner's `%t` drops the zero padding of a year before 1000
+                // (`1-01-01`).
+                unpadded_year(&t)
+            }
         }
         Value::Timestamp(t) => {
             let t = crate::time::format_ts(*t, chrono_tz::Tz::UTC);
@@ -1065,14 +1102,14 @@ fn value_text(v: &Value, literal: bool) -> Result<String> {
         Value::Array(xs) => {
             let mut parts = Vec::with_capacity(xs.len());
             for x in xs.iter() {
-                parts.push(value_text(x, literal)?);
+                parts.push(value_text(x, literal, compat)?);
             }
             format!("[{}]", parts.join(", "))
         }
         Value::Struct(xs) => {
             let mut parts = Vec::with_capacity(xs.len());
             for x in xs.iter() {
-                parts.push(value_text(x, literal)?);
+                parts.push(value_text(x, literal, compat)?);
             }
             let body = parts.join(", ");
             if literal && xs.len() < 2 {
@@ -1085,6 +1122,17 @@ fn value_text(v: &Value, literal: bool) -> Result<String> {
             return Err(crate::types::unimplemented("FORMAT of this type"));
         }
     })
+}
+
+/// `t` (`YYYY-MM-DD`) without the year's leading zeros.
+fn unpadded_year(t: &str) -> String {
+    match t.find('-') {
+        Some(4) if t.starts_with('0') => {
+            let y = t[..4].trim_start_matches('0');
+            format!("{}{}", if y.is_empty() { "0" } else { y }, &t[4..])
+        }
+        _ => t.to_string(),
+    }
 }
 
 #[derive(Default, Clone, Copy)]
@@ -1243,7 +1291,9 @@ fn numeric_fixed(n: i128, prec: usize) -> String {
     }
 }
 
-fn format_float(sp: &Spec, conv: char, v: &Value) -> Result<String> {
+/// Production keeps a negative zero's sign as printf does (`%+.3e` of `-0.0`: `-0.000e+00`); the
+/// emulator drops it.
+fn format_float(sp: &Spec, conv: char, v: &Value, emulator_compat: bool) -> Result<String> {
     let prec = sp.prec.unwrap_or(6);
     let (x, numeric) = match v {
         Value::Float64(x) => (*x, None),
@@ -1266,7 +1316,9 @@ fn format_float(sp: &Spec, conv: char, v: &Value) -> Result<String> {
         let sp2 = Spec { zero: false, ..*sp };
         return Ok(finish_number(&sp2, x < 0.0, t, "", true));
     }
-    let neg = numeric.map_or(x < 0.0, |n| n < 0);
+    let neg = numeric.map_or(x < 0.0 || (!emulator_compat && x.is_sign_negative()), |n| {
+        n < 0
+    });
     let a = x.abs();
     let body = match conv {
         'f' | 'F' => match numeric {
@@ -1634,12 +1686,12 @@ fn format_fn(a: &[Value], types: &[Type], emulator_compat: bool) -> Result<Value
                 Value::Int64(x) => format_int(&sp, conv, *x),
                 _ => return Err(out_of_range("Invalid type for FORMAT integer specifier")),
             },
-            'f' | 'F' | 'e' | 'E' | 'g' | 'G' => format_float(&sp, conv, v)?,
+            'f' | 'F' | 'e' | 'E' | 'g' | 'G' => format_float(&sp, conv, v, emulator_compat)?,
             's' => match v {
                 Value::String(x) => pad_text(&sp, x.to_string()),
                 _ => return Err(out_of_range("Invalid type for FORMAT %s specifier")),
             },
-            _ => pad_text(&sp, value_text(v, conv == 'T')?),
+            _ => pad_text(&sp, value_text(v, conv == 'T', emulator_compat)?),
         };
         r.push_str(&piece);
     }
@@ -1715,8 +1767,14 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
             };
             Ok(Value::Array(Arc::from(v)))
         }),
-        "code_points_to_string" => strict(code_points_to_string),
-        "code_points_to_bytes" => strict(code_points_to_bytes),
+        "code_points_to_string" => {
+            let compat = sig.emulator_compat;
+            strict(move |a| code_points_to_string(a, compat))
+        }
+        "code_points_to_bytes" => {
+            let compat = sig.emulator_compat;
+            strict(move |a| code_points_to_bytes(a, compat))
+        }
         "safe_convert_bytes_to_string" => strict(|a| Ok(st(lossy_per_byte(b(&a[0]))))),
         "to_base64" => strict(|a| {
             Ok(st(
@@ -1771,10 +1829,10 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
                 format_fn(a, &types, compat)
             })
         }
-        "regexp_contains" if n == 2 => regexp_fn("regexp_contains"),
-        "regexp_extract" if n == 2 => regexp_fn("regexp_extract"),
-        "regexp_extract_all" if n == 2 => regexp_fn("regexp_extract_all"),
-        "regexp_replace" if n == 3 => regexp_fn("regexp_replace"),
+        "regexp_contains" if n == 2 => regexp_fn("regexp_contains", sig.emulator_compat),
+        "regexp_extract" if n == 2 => regexp_fn("regexp_extract", sig.emulator_compat),
+        "regexp_extract_all" if n == 2 => regexp_fn("regexp_extract_all", sig.emulator_compat),
+        "regexp_replace" if n == 3 => regexp_fn("regexp_replace", sig.emulator_compat),
         _ => return None,
     })
 }
@@ -1834,6 +1892,33 @@ mod tests {
             "Invalid type for argument 2 to FORMAT; Expected integer; Got STRING."
         );
         assert_eq!(spanner("%d-%s", vec![Value::Int64(1), sv("x")]), "1-x");
+    }
+
+    #[test]
+    fn production_differences_in_format_and_code_points() {
+        let spanner = |p: &str, args| fmt_mode(p, args, false);
+        assert_eq!(spanner("%+.3e", vec![Value::Float64(-0.0)]), "-0.000e+00");
+        assert_eq!(fmt("%+.3e", vec![Value::Float64(-0.0)]), "+0.000e+00");
+        assert_eq!(unpadded_year("0001-01-01"), "1-01-01");
+        assert_eq!(unpadded_year("0000-12-31"), "0-12-31");
+        assert_eq!(unpadded_year("2024-01-01"), "2024-01-01");
+        let msg = |a: Value, compat| code_points_to_bytes(&[a], compat).unwrap_err().message;
+        let arr = |c| Value::Array(Arc::from(vec![Value::Int64(c)]));
+        assert_eq!(msg(arr(256), true), "Invalid ASCII value 256");
+        assert_eq!(
+            msg(arr(256), false),
+            "Argument to CODE_POINTS_TO_BYTES contains an invalid codepoint (256)"
+        );
+        let e = code_points_to_string(&[arr(55296)], false).unwrap_err();
+        assert_eq!(
+            e.message,
+            "Argument to CODE_POINTS_TO_STRING contains an invalid codepoint (55296)"
+        );
+        let e = prod_re_err(compile(&sv("\\1")).unwrap_err());
+        assert_eq!(
+            e.message,
+            "Cannot parse regular expression: invalid escape sequence: \\\\1"
+        );
     }
 
     #[test]

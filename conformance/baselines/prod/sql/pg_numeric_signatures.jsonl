@@ -1,0 +1,17 @@
+{"name":"sql/pg_numeric_signatures/abs_string","status":"pass"}
+{"name":"sql/pg_numeric_signatures/bool_divide_int","status":"pass"}
+{"name":"sql/pg_numeric_signatures/ceil_string","status":"pass"}
+{"name":"sql/pg_numeric_signatures/ceiling_bytes","status":"pass"}
+{"name":"sql/pg_numeric_signatures/date_less_than_int","status":"pass"}
+{"name":"sql/pg_numeric_signatures/date_minus_int","status":"pass"}
+{"name":"sql/pg_numeric_signatures/div_string","status":"pass"}
+{"name":"sql/pg_numeric_signatures/floor_bytes","status":"pass"}
+{"name":"sql/pg_numeric_signatures/int_plus_date","status":"pass"}
+{"name":"sql/pg_numeric_signatures/mod_string","status":"pass"}
+{"name":"sql/pg_numeric_signatures/negate_date","status":"pass"}
+{"name":"sql/pg_numeric_signatures/round_string","status":"pass"}
+{"name":"sql/pg_numeric_signatures/sign_bytes","status":"pass"}
+{"name":"sql/pg_numeric_signatures/string_times_int","status":"pass"}
+{"name":"sql/pg_numeric_signatures/sum_string","status":"pass"}
+{"name":"sql/pg_numeric_signatures/trunc_bytes","status":"pass"}
+{"name":"sql/pg_numeric_signatures/untyped_param_plus_date","status":"pass"}

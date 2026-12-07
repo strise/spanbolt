@@ -1,6 +1,7 @@
 //! NET.* functions, ported from GoogleSQL's `functions/net.cc` and `base/net`: glibc `inet_pton`
 //! parsing, GoogleSQL's IPv6 formatting, host extraction and Public Suffix List lookups against
-//! the snapshot the emulator embeds (`public_suffix_list.dat`).
+//! the snapshot the emulator embeds (`public_suffix_list.dat`) under `--emulator-compat`, else a
+//! newer list (`public_suffix_list_prod.dat`) that gives Cloud Spanner's answers.
 //!
 //! Hosts that need IDNA normalisation (upper case or non-ASCII) go through ICU's UTS #46 ToASCII
 //! in GoogleSQL (`base/net/idn_oss.cc`: transitional processing, CheckBidi, no STD3 rules). ASCII
@@ -91,8 +92,14 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
             Ok(Value::Int64(u32::from_be_bytes(quad) as i64))
         }),
         "net.host" => strict(|a| Ok(opt_string(host(text(&a[0]))))),
-        "net.public_suffix" => f(|_, a| domain_fn(a, Psl::public_suffix)),
-        "net.reg_domain" => f(|_, a| domain_fn(a, Psl::top_private_domain)),
+        "net.public_suffix" => {
+            let psl = psl(sig.emulator_compat);
+            f(move |_, a| domain_fn(a, psl, Psl::public_suffix))
+        }
+        "net.reg_domain" => {
+            let psl = psl(sig.emulator_compat);
+            f(move |_, a| domain_fn(a, psl, Psl::top_private_domain))
+        }
         _ => return None,
     })
 }
@@ -419,7 +426,7 @@ fn host(url: &str) -> Option<&str> {
 }
 
 /// NET.PUBLIC_SUFFIX / NET.REG_DOMAIN (`DomainSuffix` in net.cc).
-fn domain_fn(a: &[Value], which: fn(&Psl, &str) -> usize) -> Result<Value> {
+fn domain_fn(a: &[Value], psl: &Psl, which: fn(&Psl, &str) -> usize) -> Result<Value> {
     let Value::String(url) = &a[0] else {
         return Ok(Value::Null);
     };
@@ -438,7 +445,7 @@ fn domain_fn(a: &[Value], which: fn(&Psl, &str) -> usize) -> Result<Value> {
     } else {
         h
     };
-    let start = which(psl(), name);
+    let start = which(psl, name);
     let suffix = &name[start..];
     if suffix.is_empty() {
         return Ok(Value::Null);
@@ -670,9 +677,19 @@ struct Psl {
     nodes: Vec<Node>,
 }
 
-fn psl() -> &'static Psl {
-    static PSL: OnceLock<Psl> = OnceLock::new();
-    PSL.get_or_init(|| Psl::build(include_str!("public_suffix_list.dat")))
+/// The emulator's snapshot under `--emulator-compat`, else a newer list that gives Cloud
+/// Spanner's answers (`public_suffix_list_prod.dat`, from `scripts/gen_psl.py`): it drops the
+/// museum second-level names and retired brand TLDs, and has `bd`, `kh` and `ye` without the
+/// `*.` wildcards. Cloud Spanner's answers in `functions_net.case` match every publicsuffix/list
+/// revision from ccc3b53 (2026-02-27) on.
+fn psl(emulator_compat: bool) -> &'static Psl {
+    static EMULATOR: OnceLock<Psl> = OnceLock::new();
+    static PROD: OnceLock<Psl> = OnceLock::new();
+    if emulator_compat {
+        EMULATOR.get_or_init(|| Psl::build(include_str!("public_suffix_list.dat")))
+    } else {
+        PROD.get_or_init(|| Psl::build(include_str!("public_suffix_list_prod.dat")))
+    }
 }
 
 /// One label of the name with whether a rule matched it; `start` is its byte offset.
@@ -920,10 +937,10 @@ mod tests {
     #[test]
     fn suffixes() {
         fn ps(n: &str) -> &str {
-            &n[psl().public_suffix(n)..]
+            &n[psl(true).public_suffix(n)..]
         }
         fn rd(n: &str) -> &str {
-            &n[psl().top_private_domain(n)..]
+            &n[psl(true).top_private_domain(n)..]
         }
         assert_eq!(ps("www.example.co.uk"), "co.uk");
         assert_eq!(rd("www.example.co.uk"), "example.co.uk");
@@ -932,6 +949,21 @@ mod tests {
         assert_eq!(rd("www.ck"), "www.ck");
         assert_eq!(rd("foo.blogspot.com"), "blogspot.com");
         assert_eq!(ps("foo.unknowntld"), "");
+        assert_eq!(rd("q.zz.bd"), "q.zz.bd");
+        assert_eq!(ps("foo.cbs"), "cbs");
+    }
+
+    #[test]
+    fn production_suffixes() {
+        let p = psl(false);
+        let ps = |n: &'static str| &n[p.public_suffix(n)..];
+        let rd = |n: &'static str| &n[p.top_private_domain(n)..];
+        assert_eq!(ps("www.example.co.uk"), "co.uk");
+        assert_eq!(ps("q.zz.bd"), "bd");
+        assert_eq!(rd("q.zz.bd"), "zz.bd");
+        assert_eq!(ps("foo.agriculture.museum"), "museum");
+        assert_eq!(rd("foo.agriculture.museum"), "agriculture.museum");
+        assert_eq!(ps("foo.cbs"), "");
     }
 
     #[test]

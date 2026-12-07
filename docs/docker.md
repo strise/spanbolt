@@ -220,6 +220,36 @@ in [#213](https://github.com/strise/spanbolt/issues/213)):
   `SPANNER_EMULATOR_HOST` says, and `localhost` may resolve to `::1`, so the script serves on
   `[::]:9010`.
 
+## PostgreSQL client suites
+
+The emulator-backed integration tests of PGAdapter and of the Spanner client libraries, run on
+2026-12-07 against a spanbolt 0.6.0 release build (default production mode, and
+`--emulator-compat`) and against `gcr.io/cloud-spanner-emulator/emulator:1.5.59`, one test
+process at a time. Counts are passed / failed / skipped tests (details in
+[#440](https://github.com/strise/spanbolt/issues/440)):
+
+| Suite (commit) | spanbolt | spanbolt `--emulator-compat` | emulator 1.5.59 |
+|---|---|---|---|
+| [PGAdapter](https://github.com/GoogleCloudPlatform/pgadapter) ITs (`58f8c5b`) | 398 / 56 / 16 | 403 / 51 / 16 | 407 / 47 / 16 |
+| [java-spanner](https://github.com/googleapis/java-spanner) ITs that touch PostgreSQL (`7c46697`) | 407 / 11 / 37 | 410 / 8 / 37 | 418 / 0 / 37 |
+| [java-spanner-jdbc](https://github.com/googleapis/java-spanner-jdbc) ITs (`b30f32e`) | 107 / 0 / 18 | | 107 / 0 / 18 |
+| [nodejs-spanner](https://github.com/googleapis/nodejs-spanner) system tests, both dialects (`cc9dfce`) | 381 / 7 / 0 | 385 / 6 / 0 | 388 / 3 / 0 |
+| [python-spanner](https://github.com/googleapis/python-spanner) system tests, PostgreSQL (`e0b3f18`) | 88 / 1 / 133 | | 88 / 1 / 133 |
+
+- Tests that pass on the emulator and fail on spanbolt have an issue each:
+  [#458](https://github.com/strise/spanbolt/issues/458) (mutation errors on multiplexed sessions),
+  [#459](https://github.com/strise/spanbolt/issues/459) (`google.rpc.resourceinfo-bin` trailer),
+  [#460](https://github.com/strise/spanbolt/issues/460) (ON DELETE CASCADE write and delete in one
+  commit), [#461](https://github.com/strise/spanbolt/issues/461) (GoogleSQL INTERVAL arithmetic),
+  [#462](https://github.com/strise/spanbolt/issues/462) (PostgreSQL `param_types` without a value),
+  [#463](https://github.com/strise/spanbolt/issues/463) (Commit retried after "Row is too large.")
+  and [#464](https://github.com/strise/spanbolt/issues/464) (PGAdapter's SQLAlchemy 2 sample).
+- The remaining production-mode failures come from tests that assert the emulator's behaviour
+  (`isUsingEmulator()`) where spanbolt follows Cloud Spanner. They pass with `--emulator-compat`.
+- PGAdapter's failures on every target are mostly client toolchains missing on the test machine
+  (.NET and others).
+- google-cloud-go skips its PostgreSQL tests when `SPANNER_EMULATOR_HOST` is set.
+
 ## Pre-seeded images
 
 `--snapshot <path>` or `SPANBOLT_SNAPSHOT=<path>` loads a snapshot at start.

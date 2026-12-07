@@ -11,7 +11,7 @@
 {"name":"sql/subqueries/not_exists_anti_join","status":"pass"}
 {"name":"sql/subqueries/not_in_with_null","status":"pass"}
 {"name":"sql/subqueries/scalar_subquery_in_join","status":"pass"}
-{"name":"sql/subqueries/scalar_subquery_multiple_rows","status":"fail","detail":"line 133:\n  status: expected INVALID_ARGUMENT, got OUT_OF_RANGE"}
+{"name":"sql/subqueries/scalar_subquery_multiple_rows","status":"pass"}
 {"name":"sql/subqueries/union_all","status":"pass"}
 {"name":"sql/subqueries/union_column_count_mismatch","status":"pass"}
 {"name":"sql/subqueries/union_distinct","status":"pass"}

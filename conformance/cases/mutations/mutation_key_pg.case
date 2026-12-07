@@ -1,0 +1,74 @@
+# mutation_key.case in a PostgreSQL database (#458).
+tags: mutations pg
+dialect: postgresql
+schema:
+  CREATE TABLE t (
+    k bigint NOT NULL PRIMARY KEY,
+    boolvalue boolean,
+    numericvalue numeric
+  )
+
+case valid_key_commits
+create_session session=m multiplexed
+begin txn=t session=m:
+  insert t cols=k,boolvalue
+  [1, true]
+insert t cols=k,boolvalue txn=t:
+  [1, true]
+commit txn=t
+read t cols=k,boolvalue:
+  all
+expect:
+  columns: k INT64, boolvalue BOOL
+  ["1",true]
+expect@spanner:
+  same
+
+case bool_from_string
+create_session session=m multiplexed
+begin txn=t session=m:
+  insert t cols=k,boolvalue
+  [1, "abc"]
+expect:
+  error: INVALID_ARGUMENT
+  message: Could not parse string_value: "abc" as BOOL
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Failed to initialize transaction due to invalid mutation key.
+
+case numeric_out_of_bounds
+create_session session=m multiplexed
+begin txn=t session=m:
+  insert t cols=k,numericvalue
+  [1, "1e131072"]
+expect:
+  error: INVALID_ARGUMENT
+  message: Could not parse 1e131072 as a PG.NUMERIC. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Failed to initialize transaction due to invalid mutation key.
+
+case numeric_not_a_number
+create_session session=m multiplexed
+begin txn=t session=m:
+  insert t cols=k,numericvalue
+  [1, "abc"]
+expect:
+  error: INVALID_ARGUMENT
+  message: Could not parse abc as a PG.NUMERIC. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Failed to initialize transaction due to invalid mutation key.
+
+case numeric_out_of_bounds_in_commit
+create_session session=m multiplexed
+begin txn=t session=m
+insert t cols=k,numericvalue txn=t:
+  [1, "1e131072"]
+commit txn=t
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse 1e131072 as a PG.NUMERIC. See https://cloud.google.com/spanner/docs/reference/postgresql/data-types for more details
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: whole component of NUMERIC 1e131072 too large

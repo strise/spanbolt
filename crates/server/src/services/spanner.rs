@@ -335,6 +335,36 @@ impl SpannerService {
         }
     }
 
+    /// A multiplexed session's read-write BeginTransaction decodes its `mutation_key` against the
+    /// schema (#458). A value that doesn't decode fails it with INVALID_ARGUMENT, where the same
+    /// mutation in a Commit is FAILED_PRECONDITION or OUT_OF_RANGE: Cloud Spanner says only that
+    /// the key is invalid, the emulator keeps the value's message. A table or column that doesn't
+    /// exist is NOT_FOUND on both (`conformance/cases/mutations/mutation_key*.case`).
+    fn check_mutation_key(&self, txn: &ReadWriteTxn, m: &pb::Mutation) -> Result<(), Status> {
+        use tonic::Code;
+        let catalog = txn.catalog();
+        let pg = txn.database().latest().state.schema.dialect == spanbolt_ddl::Dialect::PostgreSql;
+        let now = self.emu.clock.statement_ts();
+        let compat = self.emu.emulator_compat;
+        match mutation(&catalog, m, now, !compat, pg) {
+            Err(e) if compat && e.code() == Code::FailedPrecondition => {
+                Err(Status::invalid_argument(e.message().to_string()))
+            }
+            Err(e)
+                if !compat
+                    && matches!(
+                        e.code(),
+                        Code::FailedPrecondition | Code::OutOfRange | Code::InvalidArgument
+                    ) =>
+            {
+                Err(Status::invalid_argument(
+                    "Failed to initialize transaction due to invalid mutation key.",
+                ))
+            }
+            r => r.map(|_| ()),
+        }
+    }
+
     fn commit_mutations(
         &self,
         txn: &ReadWriteTxn,
@@ -566,6 +596,18 @@ fn project(
             emulator_compat,
         ));
     }
+    // Cloud Spanner keeps no value for a generated column that isn't STORED; the emulator
+    // computes it on write and reads it back.
+    if let (Target::Table(_), false) = (&view.target, emulator_compat)
+        && let Some(&(_, tc)) = positions
+            .iter()
+            .find(|(_, tc)| tm.columns[*tc].virtual_expr)
+    {
+        return Err(Status::invalid_argument(format!(
+            "Cannot read generated column without STORED attribute '{}', from Spanner's Read API. Use a SQL query to read instead.",
+            tm.columns[tc].name
+        )));
+    }
     // Both Spanners name a queue's DeliverTime so, also a PostgreSQL queue's `deliver_time`.
     let deliver_time = tm.queue.then(|| tm.columns.len() - 1);
     let fields = positions
@@ -641,13 +683,21 @@ fn mutation(
         {
             return Err(e);
         }
+        if let Some(e) = prod_messages
+            .then(|| convert::prod_shape_error(cat, kind, w))
+            .flatten()
+        {
+            return Err(e);
+        }
         let m = Mutation::write(cat, kind, &w.table, &w.columns, &w.values).map_err(|e| {
             match prod_messages {
                 true => convert::prod_write_error(cat, w, e),
                 false => e,
             }
         })?;
-        match prod_messages.then(|| convert::prod_json_number_error(cat, w)) {
+        match prod_messages.then(|| {
+            convert::prod_json_number_error(cat, w).or_else(|| convert::prod_date_error(cat, w))
+        }) {
             Some(Some(e)) => Err(e),
             _ => Ok(m),
         }
@@ -942,9 +992,21 @@ impl Spanner for SpannerService {
         let opts = req
             .options
             .ok_or_else(|| Status::invalid_argument("Missing transaction options."))?;
-        Ok(Response::new(
-            self.begin(&session, &opts, "BeginTransaction")?.1,
-        ))
+        if req.mutation_key.is_some() && !session.multiplexed && !self.emu.emulator_compat {
+            return Err(Status::invalid_argument(
+                "The field mutation_key is not supported in the request for a non multiplexed \
+                 session.",
+            ));
+        }
+        let (reader, txn) = self.begin(&session, &opts, "BeginTransaction")?;
+        if let (Reader::ReadWrite(rw), true, Some(m)) =
+            (&reader, session.multiplexed, &req.mutation_key)
+            && let Err(e) = self.check_mutation_key(rw, m)
+        {
+            self.emu.end_txn(&txn.id);
+            return Err(e);
+        }
+        Ok(Response::new(txn))
     }
 
     async fn commit(
@@ -964,8 +1026,12 @@ impl Spanner for SpannerService {
         };
         let (txn, id) = self.rw_for_commit(&session, req.transaction.as_ref())?;
         let result = self.commit_mutations(&txn, &req.mutations);
-        if let Some(id) = &id {
-            self.emu.end_txn(id);
+        // A transaction whose commit ran stays answerable for a while: a retried Commit repeats
+        // its answer, a read or rollback is refused (`mutations/commit_retry.case`, #463).
+        if let Some(id) = &id
+            && txn.is_finished()
+        {
+            self.emu.finish_txn(id);
         }
         let outcome = result?;
         Ok(Response::new(pb::CommitResponse {
@@ -984,7 +1050,7 @@ impl Spanner for SpannerService {
         let session = self.emu.session(&req.session)?;
         let entry = self.emu.txn(&session, &req.transaction_id)?;
         match &entry.kind {
-            TxnKind::ReadWrite(t) => t.rollback(),
+            TxnKind::ReadWrite(t) => t.rollback().map_err(to_status)?,
             TxnKind::ReadOnly(_) | TxnKind::PartitionedDml(_) => {
                 return Err(not_read_write(
                     matches!(entry.kind, TxnKind::ReadOnly(_)),

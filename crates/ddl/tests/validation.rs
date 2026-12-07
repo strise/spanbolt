@@ -99,7 +99,9 @@ fn rejects_like_the_emulator() {
         (
             "CREATE TABLE D (id STRING(MAX) NOT NULL) PRIMARY KEY (id), INTERLEAVE IN PARENT P",
             Pre,
-            "Table D references parent key column id with incorrect type STRING (should be INT64).",
+            // Production's wording; `--emulator-compat` says `references parent key column id
+            // with incorrect type STRING (should be INT64)`.
+            "Table D key column id (type STRING) is unmatched with the referenced parent key column id (type INT64).",
         ),
         (
             "CREATE TABLE D (id INT64) PRIMARY KEY (id), INTERLEAVE IN PARENT P",
@@ -113,7 +115,8 @@ fn rejects_like_the_emulator() {
         ),
         (
             "CREATE TABLE D (id INT64 NOT NULL, x STRING(MAX), CONSTRAINT fk FOREIGN KEY (x) REFERENCES P (id)) PRIMARY KEY (id)",
-            Pre,
+            // Production's code; the emulator's is FAILED_PRECONDITION (as for the next two).
+            Inv,
             "The column types are different for column `x` of table `D` and column `id` of table `P` in foreign key `fk`.",
         ),
         (
@@ -174,7 +177,7 @@ fn rejects_like_the_emulator() {
         ),
         (
             "CREATE INDEX pi2 ON P(a)",
-            Pre,
+            Inv,
             "Cannot reference ARRAY a in the creation of index pi2.",
         ),
         (
@@ -231,7 +234,7 @@ fn rejects_like_the_emulator() {
         ("DROP INDEX Nope", Nf, "Index not found: Nope"),
         (
             "ALTER TABLE P DROP COLUMN s",
-            Pre,
+            Inv,
             "Cannot drop column s from table P because it is used by index pi.",
         ),
         (

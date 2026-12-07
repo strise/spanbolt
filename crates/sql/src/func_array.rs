@@ -7,6 +7,7 @@ use std::sync::Arc;
 use chrono::Datelike;
 use spanbolt_storage::{Date, Numeric, Result, Value};
 
+use crate::cast::numeric_string;
 use crate::exec::{Cx, Env, Eval};
 use crate::func::{NUMERIC_MAX, ScalarFn, Sig, strict};
 use crate::time::{MAX_DAYS, MIN_DAYS, from_naive_date, naive_date};
@@ -16,11 +17,53 @@ use crate::value_ops::{Key, order_cmp, out_of_range, sql_eq, truthy};
 /// The emulator's limit on the elements of a generated array.
 const MAX_ELEMENTS: i128 = 16_000;
 
-/// Cloud Spanner has no element limit: GENERATE_ARRAY runs out of the query's memory instead
-/// (`max capacity: 270532608 bytes` in its RESOURCE_EXHAUSTED message). At an estimated 16 bytes
-/// an element that is about 16.9 million elements; one million fit, a hundred million don't.
+/// Cloud Spanner has no element limit: GENERATE_ARRAY runs out of the query's memory instead.
+/// Measured on Cloud Spanner over INT64: 50 million elements fit, 60 million don't.
+const PROD_MAX_ELEMENTS: i128 = 50_000_000;
+/// The soft limit and the capacity Cloud Spanner's out-of-memory message names.
+const PROD_SOFT_LIMIT_BYTES: i128 = 68_157_440;
 const PROD_MEMORY_BYTES: i128 = 270_532_608;
-const PROD_MAX_ELEMENTS: i128 = PROD_MEMORY_BYTES / 16;
+
+/// Cloud Spanner's RESOURCE_EXHAUSTED message for a GENERATE_ARRAY that ran out of memory. Its
+/// byte counts don't vary between runs or with the array's size, only with the element type: the
+/// evaluator holds `held` bytes (269889661 for INT64, 269816904 for FLOAT64) and its buffer, with
+/// a segment of 266241 bytes, can't get the next one of 532481. Cloud Spanner cuts the message at
+/// 1021 characters followed by `...`.
+fn out_of_memory(held: i128) -> String {
+    let (limit, cap) = (PROD_SOFT_LIMIT_BYTES, PROD_MEMORY_BYTES);
+    let (segment, requested) = (266_241, 532_481);
+    let total = held + segment;
+    let runtime = || {
+        format!(
+            "Query runtime: Total reserved memory: {total} bytes (required memory: {total} bytes, \
+             optional memory: 0 bytes); soft limit: {limit} bytes; max capacity: {cap} bytes; \
+             max overage: 0 bytes."
+        )
+    };
+    let reservation = |requested: i128, reserved: i128| {
+        format!(
+            "Requested: {requested} byte(s). Already reserved: {reserved} byte(s). Limit: \
+             {limit} byte(s). Memory reservation type: REQUIRED. {}",
+            runtime()
+        )
+    };
+    let msg = format!(
+        "GenerateArrayEvaluator ran out of memory during buffering one value (original error \
+         message 'GenerateArrayEvaluator ran out of memory. {} Details: ColumnValueBuffer cannot \
+         reserve {requested} bytes to create a new segment The operation GenerateArrayEvaluator \
+         (operator type : REQUIRED) is reserving the most memory ({held} bytes). Max Memory \
+         Operator Pool: Total reserved memory: 0 bytes (required memory: 0 bytes, optional \
+         memory: 0 bytes); max capacity: {limit} bytes; overage: 0 bytes; max overage: 0 \
+         bytes.'). {}",
+        reservation(requested, segment),
+        reservation(0, held),
+    );
+    if msg.len() > 1024 {
+        format!("{}...", &msg[..1021])
+    } else {
+        msg
+    }
+}
 
 fn arr(v: &Value) -> &[Value] {
     match v {
@@ -39,6 +82,9 @@ fn array(v: Vec<Value>) -> Value {
 struct Gen {
     name: &'static str,
     emulator: bool,
+    /// The bytes Cloud Spanner's evaluator holds when an array of this element type runs out of
+    /// memory.
+    held: i128,
 }
 
 impl Gen {
@@ -56,9 +102,7 @@ impl Gen {
         } else {
             spanbolt_storage::Error::new(
                 spanbolt_storage::Code::ResourceExhausted,
-                format!(
-                    "GenerateArrayEvaluator ran out of memory. Limit: {PROD_MEMORY_BYTES} byte(s)."
-                ),
+                out_of_memory(self.held),
             )
         }
     }
@@ -115,6 +159,19 @@ fn generate_array(g: Gen, a: &[Value]) -> Result<Value> {
                 Value::Numeric(x) => x.0,
                 _ => 1_000_000_000,
             });
+            if !g.emulator
+                && step != 0
+                && ((step > 0 && s.0 <= e.0) || (step < 0 && s.0 >= e.0))
+                && (e.0 - s.0) / step + 1 > PROD_MAX_ELEMENTS
+            {
+                // Over NUMERIC Cloud Spanner counts the elements first, naming the call.
+                return Err(out_of_range(format!(
+                    "GENERATE_ARRAY({}, {}, {}) would produce too many elements.",
+                    numeric_string(*s),
+                    numeric_string(*e),
+                    numeric_string(Numeric(step))
+                )));
+            }
             let n = g.count(s.0, e.0, step)?;
             let mut out = Vec::with_capacity(n as usize);
             for k in 0..n {
@@ -661,19 +718,26 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
             Ok(Value::Bool(true))
         }),
         "generate_array" => match sig.args.first()? {
-            Type::Int64 | Type::Float64 | Type::Numeric => {
+            t @ (Type::Int64 | Type::Float64 | Type::Numeric) => {
                 let g = Gen {
                     name: "GENERATE_ARRAY",
                     emulator: sig.emulator_compat,
+                    held: if *t == Type::Float64 {
+                        269_816_904
+                    } else {
+                        269_889_661
+                    },
                 };
                 strict(move |a| generate_array(g, a))
             }
             _ => return None,
         },
         "generate_date_array" => {
+            // Never runs out of memory: there are fewer than 4 million dates.
             let g = Gen {
                 name: "GENERATE_DATE_ARRAY",
                 emulator: sig.emulator_compat,
+                held: 269_889_661,
             };
             strict(move |a| generate_date_array(g, a))
         }
@@ -688,10 +752,12 @@ mod tests {
     const EMU: Gen = Gen {
         name: "GENERATE_ARRAY",
         emulator: true,
+        held: 269_889_661,
     };
     const PROD: Gen = Gen {
         name: "GENERATE_ARRAY",
         emulator: false,
+        held: 269_889_661,
     };
 
     #[test]
@@ -734,6 +800,31 @@ mod tests {
         assert_eq!(xs.len(), 16001);
         let e = generate_array(PROD, &[Value::Int64(1), Value::Int64(100_000_000)]).unwrap_err();
         assert_eq!(e.code, spanbolt_storage::Code::ResourceExhausted);
+    }
+
+    #[test]
+    fn out_of_memory_is_cloud_spanners() {
+        // conformance/cases/sql/functions.case, arrays_056.
+        let int64 = concat!(
+            "GenerateArrayEvaluator ran out of memory during buffering one value (original",
+            " error message 'GenerateArrayEvaluator ran out of memory. Requested: 532481",
+            " byte(s). Already reserved: 266241 byte(s). Limit: 68157440 byte(s). Memory",
+            " reservation type: REQUIRED. Query runtime: Total reserved memory: 270155902",
+            " bytes (required memory: 270155902 bytes, optional memory: 0 bytes); soft limit:",
+            " 68157440 bytes; max capacity: 270532608 bytes; max overage: 0 bytes. Details:",
+            " ColumnValueBuffer cannot reserve 532481 bytes to create a new segment The",
+            " operation GenerateArrayEvaluator (operator type : REQUIRED) is reserving the",
+            " most memory (269889661 bytes). Max Memory Operator Pool: Total reserved memory:",
+            " 0 bytes (required memory: 0 bytes, optional memory: 0 bytes); max capacity:",
+            " 68157440 bytes; overage: 0 bytes; max overage: 0 bytes.'). Requested: 0",
+            " byte(s). Already reserved: 269889661 byte(s). Limit: 68157440 byte(s). Memory",
+            " reservation type: REQUIRED. Query runtime: Total reserved memory: 270155902",
+            " bytes (required memory: 27...",
+        );
+        let e = generate_array(PROD, &[Value::Int64(1), Value::Int64(100_000_000)]).unwrap_err();
+        assert_eq!(e.code, spanbolt_storage::Code::ResourceExhausted);
+        assert_eq!(e.message, int64);
+        assert!(out_of_memory(269_816_904).contains("Already reserved: 269816904 byte(s)"));
     }
 
     #[test]

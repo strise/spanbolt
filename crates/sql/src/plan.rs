@@ -1434,7 +1434,11 @@ impl<'c> Planner<'c> {
                         .expr
                         .as_ref()
                         .ok_or_else(|| Error::internal("computed column without expr"));
-                    match e.and_then(|e| self.expr(e, &scope)) {
+                    let e = e.and_then(|e| {
+                        let ev = self.expr(e, &scope)?;
+                        self.open_slice_end(cc, e, ev, &scope)
+                    });
+                    match e {
                         Ok(e) => exprs.push(e),
                         Err(e) => {
                             self.search_rules.select_list = select_list;
@@ -3542,6 +3546,38 @@ impl<'c> Planner<'c> {
             _ => {}
         }
         Ok(None)
+    }
+
+    /// spanner_pg translates a PostgreSQL slice `xs[a:b]` into a subquery over
+    /// `$subquery1(array_to_slice, start_offset, end_offset)`; an open upper bound (`xs[a:]`)
+    /// becomes `end_offset = pg.array_upper(xs, 1)`, NULL for an empty array, which makes the
+    /// whole slice NULL. Cloud Spanner answers `[]` there (2026-W49), so in production mode an
+    /// empty array's open end is 0 and the slice selects nothing. The emulator keeps NULL.
+    fn open_slice_end(
+        &mut self,
+        cc: &ResolvedComputedColumnProto,
+        e: &AnyResolvedExprProto,
+        ev: Eval,
+        scope: &Scope,
+    ) -> Result<Eval> {
+        if self.opts.emulator_compat {
+            return Ok(ev);
+        }
+        let named = cc.column.as_ref().is_some_and(|c| {
+            c.table_name.as_deref() == Some("$subquery1") && c.name.as_deref() == Some("end_offset")
+        });
+        let Some(b) = call_base(e).filter(|b| named && full_fn_name(b) == "Spanner:pg.array_upper")
+        else {
+            return Ok(ev);
+        };
+        let Some(a) = b.argument_list.first() else {
+            return Ok(ev);
+        };
+        let arr = self.expr(a, scope)?;
+        Ok(Arc::new(move |cx: &Cx, env: &Env| match arr(cx, env)? {
+            Value::Array(xs) if xs.is_empty() => Ok(Value::Int64(0)),
+            _ => ev(cx, env),
+        }))
     }
 
     fn call(&mut self, b: &ResolvedFunctionCallBaseProto, scope: &Scope) -> Result<Eval> {

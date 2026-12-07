@@ -34,6 +34,9 @@ const CONSTRUCTED: &str = "Unsupported query shape: This query returns a STRUCT 
     STRUCT except as arrays-of-structs. Rephrase your query to produce the struct value with an \
     array subquery: ARRAY(SELECT AS STRUCT expr ...) or flatten the structs fields into the result.";
 
+const NULL_STRUCT: &str = "Unsupported query shape: This query can return a null-valued struct, \
+    which is not supported by Spanner.";
+
 /// How a column gets its value.
 enum Def<'a> {
     Expr(&'a AnyResolvedExprProto),
@@ -403,6 +406,9 @@ impl<'a> Results<'a> {
             else {
                 continue;
             };
+            if self.null_struct_column(id, depth + 1) {
+                return Err(Error::new(Code::Unimplemented, NULL_STRUCT));
+            }
             if let Some(Def::Expr(x)) = self.defs.get(&id)
                 && let Some(E::ResolvedMakeStructNode(m)) = x.node.as_ref()
             {
@@ -412,6 +418,36 @@ impl<'a> Results<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Whether a nested table's struct is a NULL literal (`ARRAY(SELECT CAST(NULL AS STRUCT<...>))`):
+    /// Spanner rejects it even when the subquery returns no row.
+    fn null_struct_column(&self, id: i64, depth: usize) -> bool {
+        if depth > MAX_DEPTH {
+            return false;
+        }
+        match self.defs.get(&id) {
+            Some(Def::Expr(x)) => self.null_struct(x, depth + 1),
+            Some(Def::Same(ids)) => ids.iter().any(|&i| self.null_struct_column(i, depth + 1)),
+            _ => false,
+        }
+    }
+
+    fn null_struct(&self, e: &'a AnyResolvedExprProto, depth: usize) -> bool {
+        if depth > MAX_DEPTH {
+            return false;
+        }
+        match e.node.as_ref() {
+            Some(E::ResolvedLiteralNode(_)) => crate::plan::is_null_literal(e),
+            Some(E::ResolvedCastNode(c)) => c
+                .expr
+                .as_deref()
+                .is_some_and(|x| self.null_struct(x, depth + 1)),
+            Some(E::ResolvedColumnRefNode(c)) => {
+                self.null_struct_column(column_id(&c.column), depth)
+            }
+            _ => false,
+        }
     }
 
     /// Whether the value is or is made from an array built with constructor syntax.

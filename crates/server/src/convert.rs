@@ -176,8 +176,8 @@ fn prod_value_error(
 /// element type for an ARRAY column. A NUMERIC, PG.NUMERIC or JSON string that doesn't parse gets
 /// its parser's error instead, and PG.JSONB values a bare INVALID_ARGUMENT. Only runs on a failed
 /// write.
-/// Production hides an expression index key's generated column: a write naming it finds no
-/// such column. So it does a TOKENLIST column in a GoogleSQL database; in a PostgreSQL one such a
+/// Production hides a generated column that isn't STORED, an expression index key's among them:
+/// a write naming it finds no such column. So it does a TOKENLIST column in a GoogleSQL database; in a PostgreSQL one such a
 /// write fails with INTERNAL.
 pub fn prod_hidden_column_error(
     cat: &spanbolt_storage::Catalog,
@@ -197,7 +197,8 @@ pub fn prod_hidden_column_error(
                 ))
             });
         }
-        (cm.expr.is_some() && spanbolt_ddl::expression_index_of(&cm.name).is_some()).then(|| {
+        let hidden = cm.virtual_expr || spanbolt_ddl::expression_index_of(&cm.name).is_some();
+        (cm.expr.is_some() && hidden).then(|| {
             spanbolt_storage::Error::not_found(format!(
                 "Column not found in table {}: {n}",
                 tm.name
@@ -285,6 +286,7 @@ fn prod_decode_error(
         | ColumnType::Int64
         | ColumnType::Float32
         | ColumnType::Float64
+        | ColumnType::Numeric
         | ColumnType::Date
         | ColumnType::Timestamp
         | ColumnType::Bytes(_)
@@ -480,6 +482,134 @@ pub fn prod_pg_numeric_error(
             .filter(|(_, c)| numeric(c))
             .find_map(|(v, _)| spanbolt_storage::wire::prod_pg_numeric_error(v))
     })
+}
+
+/// Production Spanner's error for a write whose columns repeat one, or whose rows don't have one
+/// value per column, checked in the order `Mutation::write` checks them; `None` leaves the write
+/// to it. A repeated column's error renders the mutation as production does:
+/// `insert(T,(A,B,B),(1,'x','y'))`.
+pub fn prod_shape_error(
+    cat: &spanbolt_storage::Catalog,
+    kind: spanbolt_storage::WriteKind,
+    w: &pb::mutation::Write,
+) -> Option<spanbolt_storage::Error> {
+    use spanbolt_storage::Error;
+    let tm = cat.table_id(&w.table).map(|t| cat.table(t))?;
+    let mut seen = Vec::with_capacity(w.columns.len());
+    for n in &w.columns {
+        let c = tm.column(n)?;
+        if tm.columns[c].expr.is_some() {
+            return None;
+        }
+        if seen.contains(&c) {
+            return Some(Error::invalid_argument(format!(
+                "Multiple values for column {}. Mutation: {}",
+                tm.columns[c].name,
+                render_write(kind, w, tm)
+            )));
+        }
+        seen.push(c);
+    }
+    w.values
+        .iter()
+        .any(|r| r.values.len() != seen.len())
+        .then(|| Error::invalid_argument("Mutation has mismatched number of columns and values."))
+}
+
+/// A write as production Spanner prints it in an error: `op(table,(columns),(row),...)`.
+fn render_write(
+    kind: spanbolt_storage::WriteKind,
+    w: &pb::mutation::Write,
+    tm: &spanbolt_storage::TableMeta,
+) -> String {
+    use spanbolt_storage::{Value, WriteKind};
+    let op = match kind {
+        WriteKind::Insert => "insert",
+        WriteKind::Update => "update",
+        WriteKind::InsertOrUpdate => "insert_or_update",
+        WriteKind::Replace => "replace",
+    };
+    let value = |v: &prost_types::Value, c: Option<usize>| {
+        let decoded = c.and_then(|c| spanbolt_storage::wire::decode(v, &tm.columns[c].ty).ok());
+        match decoded {
+            Some(Value::Null) => "NULL".to_string(),
+            Some(Value::String(s)) => format!("'{s}'"),
+            Some(Value::Bool(b)) => b.to_string(),
+            Some(Value::Int64(i)) => i.to_string(),
+            _ => match &v.kind {
+                Some(prost_types::value::Kind::StringValue(s)) => format!("'{s}'"),
+                Some(prost_types::value::Kind::NumberValue(n)) => n.to_string(),
+                Some(prost_types::value::Kind::BoolValue(b)) => b.to_string(),
+                _ => "NULL".to_string(),
+            },
+        }
+    };
+    let cols: Vec<_> = w.columns.iter().map(|n| tm.column(n)).collect();
+    let rows: Vec<String> = w
+        .values
+        .iter()
+        .map(|r| {
+            let vals: Vec<String> = r
+                .values
+                .iter()
+                .zip(&cols)
+                .map(|(v, &c)| value(v, c))
+                .collect();
+            format!("({})", vals.join(","))
+        })
+        .collect();
+    format!(
+        "{op}({},({}),{})",
+        w.table,
+        w.columns.join(","),
+        rows.join(",")
+    )
+}
+
+/// Production Spanner's error for a DATE value that isn't `YYYY-MM-DD` exactly, such as
+/// `2024-1-2`, which the emulator reads as 2024-01-02. Values that don't decode keep their error.
+pub fn prod_date_error(
+    cat: &spanbolt_storage::Catalog,
+    w: &pb::mutation::Write,
+) -> Option<spanbolt_storage::Error> {
+    use prost_types::value::Kind;
+    let tm = cat.table_id(&w.table).map(|t| cat.table(t))?;
+    let strict = |s: &str| {
+        let b = s.as_bytes();
+        b.len() == 10
+            && b.iter().enumerate().all(|(i, &c)| {
+                if i == 4 || i == 7 {
+                    c == b'-'
+                } else {
+                    c.is_ascii_digit()
+                }
+            })
+    };
+    let loose = |v: &prost_types::Value| match &v.kind {
+        Some(Kind::StringValue(s)) => !strict(s),
+        _ => false,
+    };
+    for (n, i) in w.columns.iter().zip(0..) {
+        let Some(cm) = tm.column(n).map(|c| &tm.columns[c]) else {
+            continue;
+        };
+        let bad = match &cm.ty {
+            ColumnType::Date => w.values.iter().filter_map(|r| r.values.get(i)).any(loose),
+            ColumnType::Array(e) if **e == ColumnType::Date => {
+                w.values.iter().filter_map(|r| r.values.get(i)).any(
+                    |v| matches!(&v.kind, Some(Kind::ListValue(l)) if l.values.iter().any(loose)),
+                )
+            }
+            _ => false,
+        };
+        if bad {
+            return Some(spanbolt_storage::Error::failed_precondition(format!(
+                "Invalid value for column {} in table {}: Expected DATE.",
+                cm.name, tm.name
+            )));
+        }
+    }
+    None
 }
 
 /// Production Spanner's error for a write of a JSON number that its JSON type can't hold exactly,

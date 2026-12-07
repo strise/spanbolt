@@ -20,7 +20,7 @@
 {"name":"sql/functions_stats/stddev_numeric_random_0","status":"pass"}
 {"name":"sql/functions_stats/stddev_numeric_random_1","status":"fail","detail":"line 402:\n  rows (unordered): expected 1, got 1\n    - [5.747710614995113e+27,3.3036177313727497e+55]\n    + [5.747710614995113e+27,3.303617731372749e+55]"}
 {"name":"sql/functions_stats/stddev_numeric_single","status":"pass"}
-{"name":"sql/functions_stats/stddev_pop_names","status":"fail","detail":"line 303:\n  message:\n    - Unsupported aggregate function: stddev_pop\n    + Unsupported built-in function: STDDEV_POP"}
+{"name":"sql/functions_stats/stddev_pop_names","status":"pass"}
 {"name":"sql/functions_stats/stddev_random_0","status":"fail","detail":"line 353:\n  rows (unordered): expected 1, got 1\n    - [0.622462367367749,0.38745939878906244,0.622462367367749]\n    + [0.6224623673677488,0.3874593987890623,0.6224623673677488]"}
 {"name":"sql/functions_stats/stddev_random_1","status":"fail","detail":"line 363:\n  rows (unordered): expected 1, got 1\n    - [3.498336489986297,12.238358197169644,3.498336489986297]\n    + [3.498336489985038,12.238358197160835,3.498336489985038]"}
 {"name":"sql/functions_stats/stddev_random_2","status":"fail","detail":"line 373:\n  rows (unordered): expected 1, got 1\n    - [5.051728107837888e+24,2.551995687551937e+49,5.051728107837888e+24]\n    + [5.05172810783789e+24,2.551995687551938e+49,5.05172810783789e+24]"}
@@ -32,4 +32,4 @@
 {"name":"sql/functions_stats/stddev_whole_table","status":"fail","detail":"line 115:\n  rows (unordered): expected 1, got 1\n    - [12.528512935046855,12.781997372054391,9.090909088600003e+18,156.96363636363637]\n    + [12.528512935046855,12.781997372054391,9.0909090886e+18,156.96363636363637]"}
 {"name":"sql/functions_stats/stddev_window","status":"pass"}
 {"name":"sql/functions_stats/stddev_with_nulls_unnest","status":"pass"}
-{"name":"sql/functions_stats/var_pop_name","status":"fail","detail":"line 313:\n  message:\n    - Unsupported aggregate function: var_pop\n    + Unsupported built-in function: VAR_POP"}
+{"name":"sql/functions_stats/var_pop_name","status":"pass"}

@@ -335,6 +335,36 @@ impl SpannerService {
         }
     }
 
+    /// A multiplexed session's read-write BeginTransaction decodes its `mutation_key` against the
+    /// schema (#458). A value that doesn't decode fails it with INVALID_ARGUMENT, where the same
+    /// mutation in a Commit is FAILED_PRECONDITION or OUT_OF_RANGE: Cloud Spanner says only that
+    /// the key is invalid, the emulator keeps the value's message. A table or column that doesn't
+    /// exist is NOT_FOUND on both (`conformance/cases/mutations/mutation_key*.case`).
+    fn check_mutation_key(&self, txn: &ReadWriteTxn, m: &pb::Mutation) -> Result<(), Status> {
+        use tonic::Code;
+        let catalog = txn.catalog();
+        let pg = txn.database().latest().state.schema.dialect == spanbolt_ddl::Dialect::PostgreSql;
+        let now = self.emu.clock.statement_ts();
+        let compat = self.emu.emulator_compat;
+        match mutation(&catalog, m, now, !compat, pg) {
+            Err(e) if compat && e.code() == Code::FailedPrecondition => {
+                Err(Status::invalid_argument(e.message().to_string()))
+            }
+            Err(e)
+                if !compat
+                    && matches!(
+                        e.code(),
+                        Code::FailedPrecondition | Code::OutOfRange | Code::InvalidArgument
+                    ) =>
+            {
+                Err(Status::invalid_argument(
+                    "Failed to initialize transaction due to invalid mutation key.",
+                ))
+            }
+            r => r.map(|_| ()),
+        }
+    }
+
     fn commit_mutations(
         &self,
         txn: &ReadWriteTxn,
@@ -962,9 +992,22 @@ impl Spanner for SpannerService {
         let opts = req
             .options
             .ok_or_else(|| Status::invalid_argument("Missing transaction options."))?;
-        Ok(Response::new(
-            self.begin(&session, &opts, "BeginTransaction")?.1,
-        ))
+        if req.mutation_key.is_some() && !session.multiplexed && !self.emu.emulator_compat {
+            return Err(Status::invalid_argument(
+                "The field mutation_key is not supported in the request for a non multiplexed \
+                 session.",
+            ));
+        }
+        let (reader, txn) = self.begin(&session, &opts, "BeginTransaction")?;
+        if let (Reader::ReadWrite(rw), true, Some(m)) =
+            (&reader, session.multiplexed, &req.mutation_key)
+        {
+            if let Err(e) = self.check_mutation_key(rw, m) {
+                self.emu.end_txn(&txn.id);
+                return Err(e);
+            }
+        }
+        Ok(Response::new(txn))
     }
 
     async fn commit(

@@ -566,21 +566,9 @@ fn reject_ttl_over_no_action(schema: &Schema, stmt: &Statement) -> Result<(), St
     Ok(())
 }
 
-/// Cloud Spanner's code for dropping an indexed column of a PostgreSQL database, and its wording
-/// for a DROP of a sequence or view that doesn't exist and for schemas.
+/// Cloud Spanner's wording for a DROP of a sequence or view that doesn't exist in a PostgreSQL
+/// database, and for schemas.
 fn production_pg_error(stmt: &Statement, e: Status) -> Status {
-    if e.code() == tonic::Code::FailedPrecondition
-        && matches!(
-            stmt,
-            Statement::AlterTable {
-                action: AlterTable::DropColumn { .. },
-                ..
-            }
-        )
-        && e.message().contains("because it is used by index")
-    {
-        return Status::invalid_argument(e.message());
-    }
     if let Statement::DropSchema { name, .. } = stmt
         && e.code() == tonic::Code::FailedPrecondition
         && e.message().starts_with("Cannot drop schema")

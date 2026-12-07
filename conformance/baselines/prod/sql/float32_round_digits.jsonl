@@ -1,0 +1,7 @@
+{"name":"sql/float32_round_digits/float32_round_big","status":"pass"}
+{"name":"sql/float32_round_digits/float32_round_digits","status":"pass"}
+{"name":"sql/float32_round_digits/float32_round_overflow","status":"pass"}
+{"name":"sql/float32_round_digits/float32_round_precision","status":"pass"}
+{"name":"sql/float32_round_digits/float32_round_special","status":"pass"}
+{"name":"sql/float32_round_digits/float32_trunc_big","status":"pass"}
+{"name":"sql/float32_round_digits/float32_trunc_digits","status":"pass"}

@@ -1,0 +1,27 @@
+{"name":"sql/untyped_param_values/bool_string","status":"pass"}
+{"name":"sql/untyped_param_values/bool_string_ok","status":"pass"}
+{"name":"sql/untyped_param_values/bytes_bad","status":"pass"}
+{"name":"sql/untyped_param_values/ceil_number","status":"pass"}
+{"name":"sql/untyped_param_values/date_bad","status":"pass"}
+{"name":"sql/untyped_param_values/date_number","status":"pass"}
+{"name":"sql/untyped_param_values/float32_cast","status":"pass"}
+{"name":"sql/untyped_param_values/float32_cast_string","status":"pass"}
+{"name":"sql/untyped_param_values/float64_nan","status":"pass"}
+{"name":"sql/untyped_param_values/float64_number","status":"pass"}
+{"name":"sql/untyped_param_values/float64_string","status":"pass"}
+{"name":"sql/untyped_param_values/float64_string_bad","status":"pass"}
+{"name":"sql/untyped_param_values/floor_null","status":"pass"}
+{"name":"sql/untyped_param_values/floor_number_frac","status":"pass"}
+{"name":"sql/untyped_param_values/floor_string","status":"pass"}
+{"name":"sql/untyped_param_values/int_bool","status":"pass"}
+{"name":"sql/untyped_param_values/int_number_big","status":"pass"}
+{"name":"sql/untyped_param_values/int_string","status":"pass"}
+{"name":"sql/untyped_param_values/int_string_bad","status":"pass"}
+{"name":"sql/untyped_param_values/interval_bad","status":"unimplemented","detail":"line 306: UNIMPLEMENTED: Function ADD is not supported by spanbolt yet."}
+{"name":"sql/untyped_param_values/json_bad","status":"pass"}
+{"name":"sql/untyped_param_values/numeric_bad","status":"pass"}
+{"name":"sql/untyped_param_values/numeric_number","status":"pass"}
+{"name":"sql/untyped_param_values/string_bool","status":"pass"}
+{"name":"sql/untyped_param_values/string_number","status":"pass"}
+{"name":"sql/untyped_param_values/timestamp_bad","status":"pass"}
+{"name":"sql/untyped_param_values/trunc_number","status":"pass"}

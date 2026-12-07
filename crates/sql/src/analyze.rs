@@ -126,6 +126,11 @@ fn prod_analyzer_error(mut e: Error) -> Error {
     if e.code == Code::Unimplemented {
         return e;
     }
+    // A missing parameter binding, as production words it at execution too.
+    if let Some(name) = e.message.strip_prefix("Incomplete query parameters ") {
+        e.message = format!("No parameter found for binding: {name}");
+        return e;
+    }
     // Spanner names FORMAT's integer type: `Expected INT64` where GoogleSQL says `integer`.
     if e.message.starts_with("Invalid type for argument ") && e.message.contains(" to FORMAT; ") {
         e.message = e

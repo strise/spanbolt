@@ -1,6 +1,6 @@
-{"name":"api/sessions/delete_session_malformed_names","status":"fail","detail":"line 50:\n  status: expected INVALID_ARGUMENT, got OK\nline 56:\n  message:\n    - Invalid DeleteSession request.\n    + Invalid session uri: sessions\nline 63:\n  status: expected INVALID_ARGUMENT, got OK\nline 69:\n  message:\n    - Invalid DeleteSession request.\n    + Invalid session uri: session/a\nline 76:\n  message:\n    - Invalid DeleteSession request.\n    + Invalid database uri: sessions/a"}
-{"name":"api/sessions/delete_session_multiplexed","status":"fail","detail":"line 36:\n  message:\n    - Multiplexed sessions may not be deleted\n    + Multiplexed sessions may not be deleted."}
-{"name":"api/sessions/delete_session_never_created","status":"fail","detail":"line 27:\n  status: expected NOT_FOUND, got OK"}
+{"name":"api/sessions/delete_session_malformed_names","status":"pass"}
+{"name":"api/sessions/delete_session_multiplexed","status":"pass"}
+{"name":"api/sessions/delete_session_never_created","status":"pass"}
 {"name":"api/sessions/delete_session_twice","status":"pass"}
 {"name":"api/sessions/last_use_advances_with_a_query","status":"fail","detail":"line 106:\n  counts: expected Some([0]), got Some([1])"}
 {"name":"api/sessions/last_use_is_the_get_session_call","status":"fail","detail":"line 119:\n  counts: expected Some([0]), got Some([1])"}

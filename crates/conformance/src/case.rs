@@ -611,8 +611,7 @@ fn parse_step(b: &Block) -> Result<Step, String> {
     }
     let wants_body = !matches!(
         verb,
-        Verb::Begin
-            | Verb::Commit
+        Verb::Commit
             | Verb::Rollback
             | Verb::GetDdl
             | Verb::GetDatabase
@@ -629,7 +628,15 @@ fn parse_step(b: &Block) -> Result<Step, String> {
             | Verb::DropDatabase
             | Verb::CompareTs
     );
-    if wants_body && (!has_body || b.body.iter().all(|l| l.trim().is_empty())) {
+    // A read-write `begin` may carry its `mutation_key`: one mutation, written as in `batch_write`.
+    if verb == Verb::Begin {
+        if b.body.iter().any(|l| !l.trim().is_empty()) {
+            let groups = mutation_groups(&b.body)?;
+            if groups.len() != 1 || groups[0].len() != 1 {
+                return Err("`begin` takes one mutation, its mutation_key".into());
+            }
+        }
+    } else if wants_body && (!has_body || b.body.iter().all(|l| l.trim().is_empty())) {
         return Err(format!("`{verb_text}` needs a body"));
     }
     if !wants_body && b.body.iter().any(|l| !l.trim().is_empty()) {

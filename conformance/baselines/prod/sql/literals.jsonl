@@ -7,7 +7,7 @@
 {"name":"sql/literals/float_param_round_trip","status":"pass"}
 {"name":"sql/literals/int64_edges","status":"pass"}
 {"name":"sql/literals/int64_param_as_string","status":"pass"}
-{"name":"sql/literals/int64_param_invalid","status":"fail","detail":"line 181:\n  status: expected INVALID_ARGUMENT, got FAILED_PRECONDITION"}
+{"name":"sql/literals/int64_param_invalid","status":"pass"}
 {"name":"sql/literals/interval_values","status":"pass"}
 {"name":"sql/literals/null_typed_values","status":"pass"}
 {"name":"sql/literals/numeric_edges","status":"pass"}
@@ -16,5 +16,5 @@
 {"name":"sql/literals/string_literal_forms","status":"pass"}
 {"name":"sql/literals/struct_in_array_result","status":"pass"}
 {"name":"sql/literals/timestamp_nanos_param","status":"pass"}
-{"name":"sql/literals/timestamp_param_offset","status":"fail","detail":"line 78:\n  status: expected INVALID_ARGUMENT, got FAILED_PRECONDITION"}
+{"name":"sql/literals/timestamp_param_offset","status":"pass"}
 {"name":"sql/literals/uuid_values","status":"pass"}

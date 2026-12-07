@@ -1170,7 +1170,7 @@
 {"name":"sql/functions/misc_014","status":"pass"}
 {"name":"sql/functions/misc_015","status":"pass"}
 {"name":"sql/functions/misc_016","status":"pass"}
-{"name":"sql/functions/misc_017","status":"fail","detail":"line 16009:\n  message:\n    - ERROR function called with NULL value.\n    + ERROR function called with NULL value"}
+{"name":"sql/functions/misc_017","status":"pass"}
 {"name":"sql/functions/misc_018","status":"pass"}
 {"name":"sql/functions/misc_019","status":"pass"}
 {"name":"sql/functions/misc_020","status":"pass"}

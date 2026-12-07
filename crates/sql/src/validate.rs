@@ -14,12 +14,20 @@ static SUPPORTED: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
         .collect()
 });
 
-/// Rejects GoogleSQL built-ins that Spanner does not support (BigQuery-only functions).
-pub fn function(full_name: &str) -> Result<()> {
+/// Built-ins Cloud Spanner supports that the emulator's allowlist lacks: allowed in production
+/// mode only.
+const PRODUCTION_ONLY: &[&str] = &["split_substr"];
+
+/// Rejects GoogleSQL built-ins that Spanner does not support (BigQuery-only functions). With
+/// `emulator_compat`, also the ones only Cloud Spanner has.
+pub fn function(full_name: &str, emulator_compat: bool) -> Result<()> {
     let (group, name) = full_name
         .rsplit_once(':')
         .unwrap_or(("GoogleSQL", full_name));
-    if group.eq_ignore_ascii_case("GoogleSQL") && !SUPPORTED.contains(name) {
+    if group.eq_ignore_ascii_case("GoogleSQL")
+        && !SUPPORTED.contains(name)
+        && (emulator_compat || !PRODUCTION_ONLY.contains(&name))
+    {
         return Err(Error::new(
             Code::Unimplemented,
             format!(

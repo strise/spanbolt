@@ -2967,7 +2967,7 @@ impl<'c> Planner<'c> {
         if ns.where_expr.is_some() || !call.group_by_list.is_empty() {
             return Err(unimplemented("This aggregate modifier"));
         }
-        crate::validate::function(full_fn_name(base))?;
+        crate::validate::function(full_fn_name(base), self.opts.emulator_compat)?;
         let first_arg = base.argument_list.first().and_then(|a| type_of(a).ok());
         // Production has no count over a PostgreSQL numeric or jsonb (count of numeric[] is
         // fine).
@@ -3546,7 +3546,7 @@ impl<'c> Planner<'c> {
 
     fn call(&mut self, b: &ResolvedFunctionCallBaseProto, scope: &Scope) -> Result<Eval> {
         self.hint_rules.check(Node::FunctionCall, &b.hint_list)?;
-        crate::validate::function(full_fn_name(b))?;
+        crate::validate::function(full_fn_name(b), self.opts.emulator_compat)?;
         let name = fn_name(b).to_string();
         self.analysis_error(&name, b)?;
         if crate::search::is_search_function(&name) {

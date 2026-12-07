@@ -237,7 +237,7 @@ impl SchemaExprs {
         if let Some(f) = uses
             .functions
             .iter()
-            .find(|f| crate::validate::function(f).is_err())
+            .find(|f| crate::validate::function(f, compat).is_err())
         {
             let name = bare_name(f).trim_start_matches('$');
             return Err(wrap(&if compat {

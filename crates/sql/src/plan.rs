@@ -3553,6 +3553,8 @@ impl<'c> Planner<'c> {
     /// becomes `end_offset = pg.array_upper(xs, 1)`, NULL for an empty array, which makes the
     /// whole slice NULL. Cloud Spanner answers `[]` there (2026-W49), so in production mode an
     /// empty array's open end is 0 and the slice selects nothing. The emulator keeps NULL.
+    /// A bound written out as `array_upper(xs, 1)` stays NULL in both: its literal `1` has a
+    /// parse location, the translation's does not (`pg/arrays/slice_explicit_upper`).
     fn open_slice_end(
         &mut self,
         cc: &ResolvedComputedColumnProto,
@@ -3566,8 +3568,16 @@ impl<'c> Planner<'c> {
         let named = cc.column.as_ref().is_some_and(|c| {
             c.table_name.as_deref() == Some("$subquery1") && c.name.as_deref() == Some("end_offset")
         });
-        let Some(b) = call_base(e).filter(|b| named && full_fn_name(b) == "Spanner:pg.array_upper")
-        else {
+        let synthesized = |a: &AnyResolvedExprProto| {
+            matches!(a.node.as_ref(), Some(E::ResolvedLiteralNode(l))
+                if l.parent.as_ref().and_then(|p| p.parent.as_ref())
+                    .and_then(|n| n.parse_location_range.as_ref()).is_none())
+        };
+        let Some(b) = call_base(e).filter(|b| {
+            named
+                && full_fn_name(b) == "Spanner:pg.array_upper"
+                && b.argument_list.get(1).is_some_and(synthesized)
+        }) else {
             return Ok(ev);
         };
         let Some(a) = b.argument_list.first() else {

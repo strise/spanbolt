@@ -1703,8 +1703,8 @@
 {"name":"sql/functions/string_109","status":"pass"}
 {"name":"sql/functions/string_110","status":"pass"}
 {"name":"sql/functions/string_111","status":"pass"}
-{"name":"sql/functions/string_112","status":"unimplemented","detail":"line 2428: UNIMPLEMENTED: Unsupported built-in function: to_base32"}
-{"name":"sql/functions/string_113","status":"unimplemented","detail":"line 2438: UNIMPLEMENTED: Unsupported built-in function: from_base32"}
+{"name":"sql/functions/string_112","status":"pass"}
+{"name":"sql/functions/string_113","status":"pass"}
 {"name":"sql/functions/string_114","status":"pass"}
 {"name":"sql/functions/string_115","status":"pass"}
 {"name":"sql/functions/string_116","status":"pass"}
@@ -1721,11 +1721,11 @@
 {"name":"sql/functions/string_127","status":"pass"}
 {"name":"sql/functions/string_128","status":"pass"}
 {"name":"sql/functions/string_129","status":"pass"}
-{"name":"sql/functions/string_130","status":"unimplemented","detail":"line 2592: UNIMPLEMENTED: Unsupported built-in function: SPLIT_SUBSTR"}
-{"name":"sql/functions/string_131","status":"unimplemented","detail":"line 2602: UNIMPLEMENTED: Unsupported built-in function: SPLIT_SUBSTR"}
-{"name":"sql/functions/string_132","status":"unimplemented","detail":"line 2612: UNIMPLEMENTED: Unsupported built-in function: SPLIT_SUBSTR"}
-{"name":"sql/functions/string_133","status":"unimplemented","detail":"line 2622: UNIMPLEMENTED: Unsupported built-in function: SPLIT_SUBSTR"}
-{"name":"sql/functions/string_134","status":"unimplemented","detail":"line 2632: UNIMPLEMENTED: Unsupported built-in function: SPLIT_SUBSTR"}
+{"name":"sql/functions/string_130","status":"pass"}
+{"name":"sql/functions/string_131","status":"pass"}
+{"name":"sql/functions/string_132","status":"pass"}
+{"name":"sql/functions/string_133","status":"pass"}
+{"name":"sql/functions/string_134","status":"pass"}
 {"name":"sql/functions/string_135","status":"fail","detail":"line 2642:\n  message:\n    - Unsupported built-in function: regexp_instr.\n    + Unsupported built-in function: REGEXP_INSTR"}
 {"name":"sql/functions/string_136","status":"fail","detail":"line 2652:\n  message:\n    - Unsupported built-in function: regexp_instr.\n    + Unsupported built-in function: REGEXP_INSTR"}
 {"name":"sql/functions/string_137","status":"fail","detail":"line 2662:\n  message:\n    - Unsupported built-in function: regexp_instr.\n    + Unsupported built-in function: REGEXP_INSTR"}

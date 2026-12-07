@@ -971,15 +971,20 @@ fn check_index_rewrite(
     Ok(())
 }
 
-fn check_commit_ts(tm: &TableMeta, col: usize) -> Result<()> {
+/// A commit timestamp written to a column without `allow_commit_timestamp`. The emulator names
+/// the column `Table.Column`; Cloud Spanner (`prod`) names only the column in DML.
+fn check_commit_ts(tm: &TableMeta, col: usize, prod: bool) -> Result<()> {
     if tm.columns[col].allow_commit_timestamp {
         return Ok(());
     }
+    let column = match prod {
+        true => tm.columns[col].name.clone(),
+        false => format!("{}.{}", tm.name, tm.columns[col].name),
+    };
     Err(Error::constraint(
         Code::FailedPrecondition,
         format!(
-            "Cannot write commit timestamp because the allow_commit_timestamp column option is not set to true for column {}.{}, or for all corresponding shared key columns in this table's interleaved table hierarchy.",
-            tm.name, tm.columns[col].name
+            "Cannot write commit timestamp because the allow_commit_timestamp column option is not set to true for column {column}, or for all corresponding shared key columns in this table's interleaved table hierarchy."
         ),
     ))
 }
@@ -1005,7 +1010,7 @@ fn eval_vals(
                 row.push(Value::Null);
             }
             Val::CommitTs => {
-                check_commit_ts(tm, *col)?;
+                check_commit_ts(tm, *col, cx.state.prod_messages)?;
                 ts_cells.push((r, row.len()));
                 row.push(Value::Null);
             }
@@ -1386,7 +1391,7 @@ fn run_upsert(
                 if let Some(c) = copy
                     && pending_col(r, *c)
                 {
-                    check_commit_ts(tm, *col)?;
+                    check_commit_ts(tm, *col, cx.state.prod_messages)?;
                     cells.push((k, row.len()));
                     row.push(Value::Null);
                     continue;
@@ -1395,7 +1400,7 @@ fn run_upsert(
                     Val::Expr(e) => row.push(e(cx, &env)?),
                     Val::Default => row.push(Value::Null),
                     Val::CommitTs => {
-                        check_commit_ts(tm, *col)?;
+                        check_commit_ts(tm, *col, cx.state.prod_messages)?;
                         cells.push((k, row.len()));
                         row.push(Value::Null);
                     }
@@ -1427,9 +1432,10 @@ fn run_upsert(
 /// What partitioned DML can't run. The emulator returns THEN RETURN rows; Cloud Spanner rejects them.
 pub fn check_partitioned(d: &DmlPlan, emulator_compat: bool) -> Result<()> {
     if let Kind::Insert { .. } = d.kind {
-        return Err(Error::invalid_argument(
-            "INSERT is not supported for Partitioned DML",
-        ));
+        return Err(Error::invalid_argument(match emulator_compat {
+            true => "INSERT is not supported for Partitioned DML",
+            false => "INSERT is not supported for Partitioned DML.",
+        }));
     }
     if d.has_subquery {
         return Err(Error::invalid_argument(

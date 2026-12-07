@@ -8,7 +8,7 @@
 //! - TOKENIZE_FULLTEXT marks the first and last position of every value `(boundary)` and
 //!   `(end_boundary)`; alternates (`foo@bar` next to `foo`) share a position.
 //! - TOKENIZE_SUBSTRING prints the n-grams shorter than `ngram_size_max` as one sorted set first,
-//!   then each word's longest n-grams, with `<gap(1)>` between words.
+//!   then, `<gap(25)>` on, each word's longest n-grams, with `<gap(1)>` between words.
 //! - TOKENIZE_NGRAMS puts the shorter n-grams in the position of the first longest one.
 //! - Array elements and TOKENLIST_CONCAT parts are `<gap(25)>` apart. A concatenated list that adds
 //!   nothing still leaves its gap behind; an array element that adds nothing doesn't.
@@ -722,12 +722,20 @@ fn substring(body: &[&[u8]], max: i64, min: i64) -> Vec<Item> {
         .flatten()
         .collect();
     short.retain(|g| !long.contains(g.as_slice()));
+    short_then_values(short, values_out)
+}
+
+/// A TOKENIZE_SUBSTRING list's items: the sorted set of short n-grams, then each value's, all
+/// `<gap(25)>` apart. Since the 2026-W50 re-record Cloud Spanner puts that gap after the short
+/// n-grams too (`[a, al, h, ...], <gap(25)>, alph, lpha`); before, the first value followed them
+/// directly.
+fn short_then_values(short: Vec<Vec<u8>>, values: Vec<Vec<Item>>) -> Vec<Item> {
     let mut out = Vec::new();
     if !short.is_empty() {
         out.push(Item::Pos(short, Vec::new()));
     }
-    for (j, v) in values_out.into_iter().enumerate() {
-        if j > 0 {
+    for v in values {
+        if !out.is_empty() {
             out.push(Item::Gap(VALUE_GAP));
         }
         out.extend(v);
@@ -835,17 +843,7 @@ fn relative_substring(body: &[&[u8]], max: i64, min: i64, types: i64) -> Vec<Ite
         .flatten()
         .collect();
     short.retain(|g| !long.contains(g));
-    let mut out = Vec::new();
-    if !short.is_empty() {
-        out.push(Item::Pos(short, Vec::new()));
-    }
-    for (j, v) in values_out.into_iter().enumerate() {
-        if j > 0 {
-            out.push(Item::Gap(VALUE_GAP));
-        }
-        out.extend(v);
-    }
-    out
+    short_then_values(short, values_out)
 }
 
 fn ngrams(body: &[&[u8]], max: i64) -> Vec<Item> {
@@ -941,16 +939,16 @@ mod tests {
         };
         assert_eq!(
             sub(s("alpha beta"), 4, 1),
-            "[a, al, alp, b, be, bet, e, et, eta, h, ha, l, lp, lph, p, ph, pha, t, ta], alph, lpha, <gap(1)>, beta"
+            "[a, al, alp, b, be, bet, e, et, eta, h, ha, l, lp, lph, p, ph, pha, t, ta], <gap(25)>, alph, lpha, <gap(1)>, beta"
         );
         assert_eq!(
             sub(s("a bc def"), 3, 2),
-            "[de, ef], a, <gap(1)>, bc, <gap(1)>, def"
+            "[de, ef], <gap(25)>, a, <gap(1)>, bc, <gap(1)>, def"
         );
-        assert_eq!(sub(s("aaaaaa"), 2, 1), "a, aa, aa, aa, aa, aa");
+        assert_eq!(sub(s("aaaaaa"), 2, 1), "a, <gap(25)>, aa, aa, aa, aa, aa");
         assert_eq!(
             sub(arr(&["ab", "cdefg"]), 4, 1),
-            "[a, b, c, cd, cde, d, de, def, e, ef, efg, f, fg, g], ab, <gap(25)>, cdef, defg"
+            "[a, b, c, cd, cde, d, de, def, e, ef, efg, f, fg, g], <gap(25)>, ab, <gap(25)>, cdef, defg"
         );
 
         let ng = |v: Value| debug(tokens::tokenize_ngrams(&[v], false)).unwrap();
@@ -982,21 +980,21 @@ mod tests {
         };
         assert_eq!(
             sub("alpha beta", &["all"]),
-            "[^, ^^a, ^^alp, ^a, ^al, ^b, ^be, a, a^, a^^, a^b, al, alp, b, be, bet, e, et, eta, eta^^, h, ha, ha^, l, lp, lph, p, ph, pha, t, ta, ta^], ^^al, ^alp, alph, lpha, pha^, ha^b, a^be, ^bet, beta, eta^, ta^^"
+            "[^, ^^a, ^^alp, ^a, ^al, ^b, ^be, a, a^, a^^, a^b, al, alp, b, be, bet, e, et, eta, eta^^, h, ha, ha^, l, lp, lph, p, ph, pha, t, ta, ta^], <gap(25)>, ^^al, ^alp, alph, lpha, pha^, ha^b, a^be, ^bet, beta, eta^, ta^^"
         );
         assert_eq!(
             sub("alpha beta", &["word_prefix"]),
-            "[^a, ^al, ^b, ^be, a, al, alp, b, be, bet, e, et, eta, h, ha, l, lp, lph, p, ph, pha, t, ta], ^alp, alph, lpha, <gap(1)>, ^bet, beta"
+            "[^a, ^al, ^b, ^be, a, al, alp, b, be, bet, e, et, eta, h, ha, l, lp, lph, p, ph, pha, t, ta], <gap(25)>, ^alp, alph, lpha, <gap(1)>, ^bet, beta"
         );
         assert_eq!(
             sub("alpha beta", &["value_suffix"]),
-            "[a, a^^, al, alp, b, be, bet, e, et, eta, eta^^, h, ha, l, lp, lph, p, ph, pha, t, ta], alph, lpha, <gap(1)>, beta, eta^, ta^^"
+            "[a, a^^, al, alp, b, be, bet, e, et, eta, eta^^, h, ha, l, lp, lph, p, ph, pha, t, ta], <gap(25)>, alph, lpha, <gap(1)>, beta, eta^, ta^^"
         );
         assert_eq!(
             sub("a bc def", &["word_prefix", "value_suffix"]),
-            "[^a, ^b, ^bc, ^d, ^de, ^def, b, c, d, de, def^^, e, ef, ef^^, f, f^^], a, <gap(1)>, bc, <gap(1)>, def"
+            "[^a, ^b, ^bc, ^d, ^de, ^def, b, c, d, de, def^^, e, ef, ef^^, f, f^^], <gap(25)>, a, <gap(1)>, bc, <gap(1)>, def"
         );
-        assert_eq!(sub("x", &["all"]), "[^^x, ^x, x^, x^^], x");
+        assert_eq!(sub("x", &["all"]), "[^^x, ^x, x^, x^^], <gap(25)>, x");
     }
 
     #[test]

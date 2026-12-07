@@ -8,10 +8,16 @@
 //!
 //! NUMERIC input follows `NumericValue::VarianceAggregator`: exact sums of the scaled values and
 //! of their squares, then one correctly rounded division in f64.
+//!
+//! That is the emulator (`--emulator-compat`). Cloud Spanner computes differently; see
+//! [`production`].
 
 use std::cmp::Ordering;
 
-use spanbolt_storage::Value;
+use spanbolt_storage::{Result, Value};
+
+use crate::func_array::format_g;
+use crate::value_ops::out_of_range;
 
 /// Which statistic to finish with.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -20,8 +26,119 @@ pub enum Stat {
     VarSamp,
 }
 
-pub fn finish<'v>(stat: Stat, vals: impl Iterator<Item = &'v Value>) -> Value {
+pub fn finish<'v>(
+    stat: Stat,
+    vals: impl Iterator<Item = &'v Value>,
+    emulator_compat: bool,
+) -> Result<Value> {
     let vals: Vec<&Value> = vals.collect();
+    if !emulator_compat {
+        return production(stat, &vals);
+    }
+    Ok(emulator(stat, vals))
+}
+
+/// Cloud Spanner's STDDEV and VARIANCE, worked out from its answers (#426).
+///
+/// It always computes the standard deviation and squares it for VARIANCE, so a variance is
+/// `sd * sd` in f64 (`VARIANCE([3, 4])` is 0.5000000000000001).
+///
+/// NUMERIC input takes the exact variance as GoogleSQL does ([`numeric`]), then that square root.
+/// Other input (INT64, and FLOAT32 as the analyser casts it to FLOAT64) runs one pass over f64 in
+/// input order, with checked arithmetic that
+/// fails with `double overflow: a op b` where the emulator returns Infinity:
+///
+/// ```text
+/// mean = sum / (n - 1)          // before x is added, n counting x
+/// d    = mean - x               // checked
+///        d * d                  // checked, for the overflow only
+/// sum  = sum + x                // checked
+/// m2   = m2 + fma(-d, d / n, d * d)     // d * d * (n - 1) / n when d is not finite
+/// sd   = sqrt(m2 / (n - 1))
+/// ```
+///
+/// This is a fit, not Spanner's source: the fused multiply-add (an x86 build contracting
+/// `d * d - d * (d / n)`) gives every recorded answer outside DISTINCT plans, and over every
+/// prefix of two 150- and 200-value random inputs probed on Cloud Spanner it is exact for one and
+/// within 1 ulp for the other; no form tried did better. With an infinite `d` it would give
+/// `inf - inf`, where Spanner keeps Infinity, hence the plain product there. So `[-inf, 1.0]` and
+/// `[inf, -inf]` are Infinity (the emulator gives NaN), while the same infinity twice
+/// (`d = inf - inf`) and any NaN give NaN.
+///
+/// With a DISTINCT aggregate anywhere in the query Spanner feeds every aggregate its rows in an
+/// order of its own (hash-like), so those answers can differ from this in the last bits.
+fn production(stat: Stat, vals: &[&Value]) -> Result<Value> {
+    let sd = if vals.iter().any(|v| matches!(v, Value::Numeric(_))) {
+        match numeric(Stat::StddevSamp, vals) {
+            Value::Float64(sd) => sd,
+            other => return Ok(other),
+        }
+    } else {
+        let mut n: u64 = 0;
+        let mut sum = 0.0f64;
+        let mut m2 = 0.0f64;
+        for v in vals {
+            let x = match v {
+                Value::Float64(f) => *f,
+                Value::Float32(f) => *f as f64,
+                Value::Int64(i) => *i as f64,
+                _ => continue,
+            };
+            if n == 0 {
+                n = 1;
+                sum = x;
+                continue;
+            }
+            let mean = sum / n as f64;
+            n += 1;
+            let d = checked(mean, x, '-')?;
+            checked(d, d, '*')?;
+            sum = checked(sum, x, '+')?;
+            let nf = n as f64;
+            let term = if d.is_finite() {
+                (-d).mul_add(d / nf, d * d)
+            } else {
+                d * d * (nf - 1.0) / nf
+            };
+            let next = m2 + term;
+            if next.is_infinite() && m2.is_finite() && term.is_finite() {
+                return Err(out_of_range(format!(
+                    "double overflow: {} + {}",
+                    format_g(m2),
+                    format_g(term)
+                )));
+            }
+            m2 = next;
+        }
+        if n <= 1 {
+            return Ok(Value::Null);
+        }
+        (m2 / (n - 1) as f64).sqrt()
+    };
+    Ok(Value::Float64(match stat {
+        Stat::StddevSamp => sd,
+        Stat::VarSamp => sd * sd,
+    }))
+}
+
+/// Checked f64 arithmetic: an infinite result from finite operands is an overflow.
+fn checked(x: f64, y: f64, op: char) -> Result<f64> {
+    let r = match op {
+        '+' => x + y,
+        '-' => x - y,
+        _ => x * y,
+    };
+    if r.is_infinite() && x.is_finite() && y.is_finite() {
+        return Err(out_of_range(format!(
+            "double overflow: {} {op} {}",
+            format_g(x),
+            format_g(y)
+        )));
+    }
+    Ok(r)
+}
+
+fn emulator(stat: Stat, vals: Vec<&Value>) -> Value {
     if vals.iter().any(|v| matches!(v, Value::Numeric(_))) {
         return numeric(stat, &vals);
     }
@@ -586,6 +703,146 @@ mod tests {
         assert_eq!(q(9.0).sqrt().to_f64(), 3.0);
         assert_eq!(q(1.5).sub(q(1.5)).to_f64(), 0.0);
         assert_eq!(q(1e308).mul(q(10.0)).to_f64(), f64::INFINITY);
+    }
+
+    fn prod(stat: Stat, xs: &[f64]) -> Result<Value> {
+        let vals: Vec<Value> = xs.iter().map(|x| Value::Float64(*x)).collect();
+        finish(stat, vals.iter(), false)
+    }
+
+    fn prod_f64(stat: Stat, xs: &[f64]) -> f64 {
+        match prod(stat, xs).unwrap() {
+            Value::Float64(f) => f,
+            v => panic!("{v:?}"),
+        }
+    }
+
+    fn prod_err(xs: &[f64]) -> String {
+        prod(Stat::StddevSamp, xs)
+            .unwrap_err()
+            .to_string()
+            .trim_start_matches("OutOfRange: ")
+            .to_string()
+    }
+
+    // Cloud Spanner's answers, from conformance/cases/sql/functions_stats.case and probes on
+    // stage (#426).
+    #[test]
+    fn production_matches_spanner() {
+        let v = |xs: &[f64]| prod_f64(Stat::VarSamp, xs);
+        let s = |xs: &[f64]| prod_f64(Stat::StddevSamp, xs);
+        assert_eq!(v(&[1.0, 2.0, 3.0, 4.0]), 1.6666666666666665);
+        assert_eq!(s(&[1.0, 2.0, 3.0, 4.0]), 1.2909944487358056);
+        assert_eq!(v(&[3.0, 4.0]), 0.5000000000000001);
+        let f32s = [0.1f32 as f64, 0.7f32 as f64, 2.5f32 as f64];
+        assert_eq!(s(&f32s), 1.248999600992032);
+        assert_eq!(v(&f32s), 1.5600000032782555);
+        assert_eq!(v(&[1.0, 2.0, 2.0, 7.0]), 7.333333333333332);
+        let tenths = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1];
+        assert_eq!(v(&tenths), 0.11000000000000003);
+        let precision = [
+            1e8 + 1.0,
+            1e8 + 2.0,
+            1e8 + 3.0,
+            1e8 + 4.0,
+            1e8 + 5.0,
+            1e8 + 6.0,
+            0.3,
+            1e-9,
+            123456.789,
+        ];
+        assert_eq!(s(&precision), 49979438.27501175);
+        assert_eq!(v(&precision), 2497944250285709.5);
+        assert_eq!(s(&[3.0, 5.0, 5.0, 15.0]), 5.416025603090641);
+        let i = i64::MAX as f64;
+        assert_eq!(v(&[i, -i]), 1.7014118346046927e38);
+        assert_eq!(s(&[i, -i, 5.0]), 9.223372036854776e18);
+    }
+
+    #[test]
+    fn production_non_finite() {
+        let s = |xs: &[f64]| prod_f64(Stat::StddevSamp, xs);
+        let (inf, nan) = (f64::INFINITY, f64::NAN);
+        for xs in [
+            &[-inf, 1.0][..],
+            &[1.0, -inf],
+            &[inf, 1.0],
+            &[1.0, 2.0, inf],
+            &[inf, 1.0, 2.0],
+            &[1.0, 2.0, -inf, 3.0],
+            &[1e300, 1e300, inf],
+            &[inf, -inf],
+        ] {
+            assert_eq!(s(xs), inf, "{xs:?}");
+        }
+        for xs in [
+            &[inf, inf][..],
+            &[inf, inf, 1.0],
+            &[nan, 1.0],
+            &[1.0, nan],
+            &[inf, nan],
+        ] {
+            assert!(s(xs).is_nan(), "{xs:?}");
+        }
+        assert_eq!(prod(Stat::VarSamp, &[inf]).unwrap(), Value::Null);
+    }
+
+    #[test]
+    fn production_overflow() {
+        let max = f64::MAX;
+        assert_eq!(
+            prod_err(&[max, -max]),
+            "double overflow: 1.79769e+308 - -1.79769e+308"
+        );
+        assert_eq!(
+            prod_err(&[-max, max]),
+            "double overflow: -1.79769e+308 - 1.79769e+308"
+        );
+        assert_eq!(
+            prod_err(&[1.0, max, -max]),
+            "double overflow: -1.79769e+308 * -1.79769e+308"
+        );
+        assert_eq!(
+            prod_err(&[1e300, -1e300, 1e-300, 5e299]),
+            "double overflow: 2e+300 * 2e+300"
+        );
+        assert_eq!(
+            prod_err(&[1.3e154, -1.3e154]),
+            "double overflow: 2.6e+154 * 2.6e+154"
+        );
+        assert_eq!(
+            prod_err(&[1e160, -1e160, 0.0]),
+            "double overflow: 2e+160 * 2e+160"
+        );
+        assert_eq!(
+            prod_err(&[max, max]),
+            "double overflow: 1.79769e+308 + 1.79769e+308"
+        );
+    }
+
+    #[test]
+    fn production_numeric() {
+        use spanbolt_storage::Numeric;
+        let n = |s: &str| Value::Numeric(Numeric::parse(s).unwrap());
+        let vals = [n("1"), n("2"), n("4")];
+        assert_eq!(
+            finish(Stat::StddevSamp, vals.iter(), false).unwrap(),
+            Value::Float64(1.5275252316519468)
+        );
+        assert_eq!(
+            finish(Stat::VarSamp, vals.iter(), false).unwrap(),
+            Value::Float64(2.3333333333333335)
+        );
+        let h = [n("0.1"), n("0.2"), n("0.3"), n("0.4")];
+        assert_eq!(
+            finish(Stat::VarSamp, h.iter(), false).unwrap(),
+            Value::Float64(0.016666666666666663)
+        );
+        // The emulator keeps GoogleSQL's correctly rounded variance.
+        assert_eq!(
+            finish(Stat::VarSamp, h.iter(), true).unwrap(),
+            Value::Float64(0.016666666666666666)
+        );
     }
 
     #[test]

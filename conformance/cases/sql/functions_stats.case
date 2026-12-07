@@ -407,3 +407,89 @@ expect:
 expect@spanner:
   columns: a FLOAT64, b FLOAT64
   [5.747710614995113e+27,3.3036177313727497e+55]
+
+case stddev_overflow_sum
+query:
+  SELECT STDDEV(x) AS a, VARIANCE(x) AS b FROM UNNEST([1.7976931348623157e308, 1.7976931348623157e308]) AS x
+expect:
+  columns: a FLOAT64, b FLOAT64
+  [0.0,0.0]
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: double overflow: 1.79769e+308 + 1.79769e+308
+
+case stddev_overflow_square_after_first
+query:
+  SELECT STDDEV(x) AS a FROM UNNEST([1.0, 1.7976931348623157e308, -1.7976931348623157e308]) AS x
+expect:
+  columns: a FLOAT64
+  [1.7976931348623157e+308]
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: double overflow: -1.79769e+308 * -1.79769e+308
+
+case stddev_overflow_square_small
+query:
+  SELECT STDDEV(x) AS a, VARIANCE(x) AS b FROM UNNEST([1.3e154, -1.3e154]) AS x
+expect:
+  columns: a FLOAT64, b FLOAT64
+  [1.8384776310850235e+154,"Infinity"]
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: double overflow: 2.6e+154 * 2.6e+154
+
+case stddev_infinities
+query:
+  SELECT VARIANCE(x) AS a, STDDEV(x) AS b FROM UNNEST([CAST('inf' AS FLOAT64), CAST('-inf' AS FLOAT64)]) AS x
+expect:
+  columns: a FLOAT64, b FLOAT64
+  ["NaN","NaN"]
+expect@spanner:
+  columns: a FLOAT64, b FLOAT64
+  ["Infinity","Infinity"]
+
+case stddev_infinity_twice
+query:
+  SELECT VARIANCE(x) AS a, STDDEV(x) AS b FROM UNNEST([CAST('inf' AS FLOAT64), CAST('inf' AS FLOAT64), 1.0]) AS x
+expect:
+  columns: a FLOAT64, b FLOAT64
+  ["NaN","NaN"]
+expect@spanner:
+  same
+
+case stddev_infinity_late
+query:
+  SELECT VARIANCE(x) AS a, STDDEV(x) AS b FROM UNNEST([1.0, 2.0, CAST('-inf' AS FLOAT64), 3.0]) AS x
+expect:
+  columns: a FLOAT64, b FLOAT64
+  ["NaN","NaN"]
+expect@spanner:
+  columns: a FLOAT64, b FLOAT64
+  ["Infinity","Infinity"]
+
+case stddev_nan_after_infinity
+query:
+  SELECT VARIANCE(x) AS a, STDDEV(x) AS b FROM UNNEST([CAST('inf' AS FLOAT64), CAST('nan' AS FLOAT64)]) AS x
+expect:
+  columns: a FLOAT64, b FLOAT64
+  ["NaN","NaN"]
+expect@spanner:
+  same
+
+case stddev_int64_extremes
+query:
+  SELECT STDDEV(x) AS a, VARIANCE(x) AS b FROM UNNEST([9223372036854775807, -9223372036854775807, 5]) AS x
+expect:
+  columns: a FLOAT64, b FLOAT64
+  [9.223372036854776e+18,8.507059173023462e+37]
+expect@spanner:
+  same
+
+case stddev_numeric_small
+query:
+  SELECT STDDEV(x) AS a, VARIANCE(x) AS b FROM UNNEST([NUMERIC '1', NUMERIC '2', NUMERIC '4']) AS x
+expect:
+  columns: a FLOAT64, b FLOAT64
+  [1.5275252316519468,2.3333333333333335]
+expect@spanner:
+  same

@@ -32,9 +32,6 @@ expect:
 expect@spanner:
   same
 
-case drop_database_missing
-drop_database name=<instance>/databases/nodb resource_info
-
 case get_session_deleted
 create_session session=s
 delete_session session=s

@@ -148,6 +148,9 @@ pub struct TxnEntry {
     pub kind: TxnKind,
     /// `IdleClock` milliseconds.
     pub created: u64,
+    /// When its commit ran (`IdleClock` milliseconds), `u64::MAX` until then: a committed
+    /// transaction stays answerable for [`FINISHED_TXN_IDLE`], for clients that retry a Commit.
+    pub finished: std::sync::atomic::AtomicU64,
 }
 
 pub struct Emulator {
@@ -257,6 +260,9 @@ impl Operations {
 /// Transactions idle this long are dropped by the sweeper.
 pub const TXN_IDLE: Duration = Duration::from_secs(3600);
 
+/// Transactions whose commit ran are dropped by the sweeper this long after it.
+pub const FINISHED_TXN_IDLE: Duration = Duration::from_secs(60);
+
 /// How often each database runs its row deletion policies by default. Cloud Spanner deletes
 /// expired rows in the background, typically within 72 hours; once an hour keeps a short test's
 /// databases (and every conformance case's) from ever seeing a sweep they didn't ask for.
@@ -303,6 +309,14 @@ impl Emulator {
     /// Opaque, unique-per-process id text for sessions and operations.
     pub fn opaque_id(&self) -> String {
         format!("{:016x}{:08x}", self.id_salt, self.next_id())
+    }
+
+    /// Whether `id` is one [`Emulator::opaque_id`] has handed out in this process.
+    pub fn issued_id(&self, id: &str) -> bool {
+        id.strip_prefix(&format!("{:016x}", self.id_salt))
+            .filter(|n| n.len() >= 8 && n.bytes().all(|b| b.is_ascii_hexdigit()))
+            .and_then(|n| u64::from_str_radix(n, 16).ok())
+            .is_some_and(|n| n >= 1 && n < self.next_id.load(Ordering::Relaxed))
     }
 
     // ---- instances ----
@@ -467,10 +481,14 @@ impl Emulator {
         };
         entry.db.mark_dropped();
         self.remove_sessions_under(&format!("{name}/sessions/"));
-        // Like the emulator: a dropped database's operations are gone (GetOperation: NOT_FOUND).
-        self.operations
-            .lock()
-            .remove_under(&format!("{name}/operations/"));
+        // The emulator drops a dropped database's operations (GetOperation: NOT_FOUND 'Operation
+        // not found'). Production keeps them: ListDatabaseOperations on the instance still lists
+        // them, while GetOperation and ListOperations on them answer 'Database not found'.
+        if self.emulator_compat {
+            self.operations
+                .lock()
+                .remove_under(&format!("{name}/operations/"));
+        }
         Ok(())
     }
 
@@ -549,10 +567,21 @@ impl Emulator {
         page.finish()
     }
 
-    /// Like the emulator: deleting a session that does not exist (never did, already deleted or
-    /// expired) succeeds, and a multiplexed session cannot be deleted (it goes with its database).
+    /// DeleteSession. A multiplexed session cannot be deleted (it goes with its database). The
+    /// emulator parses the name leniently and answers OK for any session it doesn't have. Production
+    /// answers one message for every malformed name, OK for a session that existed (deleting twice
+    /// is OK) and NOT_FOUND for one that never did: spanbolt tells those apart by whether this
+    /// process issued the session id ([`Emulator::issued_id`]), so it keeps no tombstones.
     pub fn delete_session(&self, name: &str) -> Result<(), Status> {
-        crate::names::validate_session_name(name)?;
+        let id = if self.emulator_compat {
+            crate::names::validate_session_name(name)?;
+            None
+        } else {
+            Some(
+                crate::names::strict_session_id(name)
+                    .ok_or_else(|| Status::invalid_argument("Invalid DeleteSession request."))?,
+            )
+        };
         if self
             .sessions
             .remove_if(name, |_, s| !s.multiplexed)
@@ -560,8 +589,16 @@ impl Emulator {
         {
             self.txns.retain(|_, t| t.session != name);
         } else if self.sessions.contains_key(name) {
-            return Err(Status::invalid_argument(
-                "Multiplexed sessions may not be deleted.",
+            return Err(Status::invalid_argument(if self.emulator_compat {
+                "Multiplexed sessions may not be deleted."
+            } else {
+                "Multiplexed sessions may not be deleted"
+            }));
+        } else if id.is_some_and(|id| !self.issued_id(id)) {
+            return Err(resource_not_found(
+                "Session",
+                "google.spanner.v1.Session",
+                name,
             ));
         }
         Ok(())
@@ -600,6 +637,7 @@ impl Emulator {
                 session: session.name.clone(),
                 kind,
                 created: self.idle.now(),
+                finished: std::sync::atomic::AtomicU64::new(u64::MAX),
             }),
         );
         if !session.multiplexed {
@@ -627,6 +665,15 @@ impl Emulator {
         Ok(t)
     }
 
+    /// Marks a transaction's commit as run: the sweeper drops it [`FINISHED_TXN_IDLE`] later.
+    pub fn finish_txn(&self, id: &[u8]) {
+        if let Ok(raw) = <[u8; 8]>::try_from(id)
+            && let Some(t) = self.txns.get(&u64::from_be_bytes(raw))
+        {
+            t.finished.store(self.idle.now(), Ordering::Relaxed);
+        }
+    }
+
     pub fn end_txn(&self, id: &[u8]) {
         if let Ok(raw) = <[u8; 8]>::try_from(id) {
             self.txns.remove(&u64::from_be_bytes(raw));
@@ -642,8 +689,12 @@ impl Emulator {
         let now = self.idle.now();
         self.sessions.retain(|_, s| !s.expired(now));
         let txn_idle = TXN_IDLE.as_millis();
+        let finished_idle = FINISHED_TXN_IDLE.as_millis();
         self.txns.retain(|_, t| {
+            let finished = t.finished.load(Ordering::Relaxed);
             let keep = u128::from(now.saturating_sub(t.created)) < txn_idle
+                && (finished == u64::MAX
+                    || u128::from(now.saturating_sub(finished)) < finished_idle)
                 && self.sessions.contains_key(&t.session);
             if keep && let TxnKind::ReadOnly(ro) = &t.kind {
                 ro.release_if_idle();
@@ -704,7 +755,29 @@ impl Emulator {
         op
     }
 
+    /// Production answers 'Database not found' for an operation (or the operations collection)
+    /// of a database that doesn't exist, dropped ones included; the emulator looks the operation
+    /// up regardless.
+    pub fn check_operation_database(&self, name: &str) -> Result<(), Status> {
+        if self.emulator_compat {
+            return Ok(());
+        }
+        let Some(i) = name.rfind("/operations") else {
+            return Ok(());
+        };
+        let rest = &name[i + "/operations".len()..];
+        if !(rest.is_empty() || rest.starts_with('/')) {
+            return Ok(());
+        }
+        let db = &name[..i];
+        if crate::names::database_name(db).is_err() {
+            return Ok(());
+        }
+        self.database(db).map(|_| ())
+    }
+
     pub fn operation(&self, name: &str) -> Result<Operation, Status> {
+        self.check_operation_database(name)?;
         self.operations
             .lock()
             .get(name)
@@ -717,6 +790,7 @@ impl Emulator {
     }
 
     pub fn delete_operation(&self, name: &str) -> Result<(), Status> {
+        self.check_operation_database(name)?;
         self.operations
             .lock()
             .remove(name)
@@ -894,5 +968,27 @@ mod operation_tests {
         let left: Vec<_> = ops.under("").map(|o| o.name.clone()).collect();
         assert_eq!(left, ["ab/operations/1", "b/operations/1"]);
         assert_eq!(ops.by_age.len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod id_tests {
+    use super::*;
+
+    #[test]
+    fn issued_ids() {
+        let emu = Emulator::default();
+        let id = emu.opaque_id();
+        assert!(emu.issued_id(&id));
+        // Well-formed but not yet issued, or from another process.
+        let next = format!(
+            "{:016x}{:08x}",
+            emu.id_salt,
+            emu.next_id.load(Ordering::Relaxed)
+        );
+        assert!(!emu.issued_id(&next));
+        assert!(!emu.issued_id(&format!("{:016x}{:08x}", emu.id_salt ^ 1, 1)));
+        assert!(!emu.issued_id("nosuchsession"));
+        assert!(!emu.issued_id(""));
     }
 }

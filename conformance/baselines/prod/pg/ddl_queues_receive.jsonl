@@ -1,5 +1,5 @@
 {"name":"pg/ddl_queues_receive/apis_and_transactions","status":"pass"}
-{"name":"pg/ddl_queues_receive/arguments","status":"fail","detail":"line 47:\n  status: expected OK, got INVALID_ARGUMENT\n  columns:\n    - id INT64\n    + (none)"}
+{"name":"pg/ddl_queues_receive/arguments","status":"pass"}
 {"name":"pg/ddl_queues_receive/batch_size","status":"pass"}
 {"name":"pg/ddl_queues_receive/combined","status":"pass"}
 {"name":"pg/ddl_queues_receive/receive","status":"pass"}

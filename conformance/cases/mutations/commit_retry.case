@@ -1,0 +1,212 @@
+# A Commit sent again on the same transaction (#463): nodejs-spanner retries one that failed with
+# RESOURCE_EXHAUSTED. Its `large reads` row is ~11 MB of mutations, over the 10 MiB "Row is too
+# large." limit that DML meets (row_size.case), but Cloud Spanner commits a mutation's row that
+# size, in cells under the per-cell limits (10 MiB BYTES, 2.5 Mi STRING characters). After a
+# commit, failed or not, Cloud Spanner answers a retried Commit as it answered the first, and
+# refuses a read, query or rollback; the emulator rolls back a transaction whose commit failed and
+# fails a query with the commit's error. `commit keep` leaves the transaction open for the next
+# `commit`.
+tags: mutations
+schema:
+  CREATE TABLE T (
+    K INT64 NOT NULL,
+    B1 BYTES(MAX),
+    B2 BYTES(MAX),
+    B3 BYTES(MAX),
+    B4 BYTES(MAX),
+    S STRING(MAX),
+    A ARRAY<STRING(MAX)>,
+  ) PRIMARY KEY (K)
+insert T cols=K,S:
+  [1, "one"]
+
+case row_too_large_then_commit_again
+begin txn=t
+insert T cols=K,B1,B2,B3,B4 txn=t:
+  [2, "$repeat(YWFh,1000000)", "$repeat(YWFh,1000000)", "$repeat(YWFh,1000000)", "$repeat(YWFh,1000000)"]
+commit txn=t keep
+commit txn=t
+read T cols=K:
+  all
+expect:
+  columns: K INT64
+  ["1"]
+  ["2"]
+expect@spanner:
+  same
+
+case row_too_large_then_commit_three_times
+begin txn=t
+insert T cols=K,B1,B2,B3,B4 txn=t:
+  [2, "$repeat(YWFh,1000000)", "$repeat(YWFh,1000000)", "$repeat(YWFh,1000000)", "$repeat(YWFh,1000000)"]
+commit txn=t keep
+commit txn=t keep
+commit txn=t
+read T cols=K:
+  all
+expect:
+  columns: K INT64
+  ["1"]
+  ["2"]
+expect@spanner:
+  same
+
+case row_too_large_then_rollback
+begin txn=t
+insert T cols=K,B1,B2,B3,B4 txn=t:
+  [2, "$repeat(YWFh,1000000)", "$repeat(YWFh,1000000)", "$repeat(YWFh,1000000)", "$repeat(YWFh,1000000)"]
+commit txn=t keep
+rollback txn=t
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot rollback a transaction after it has been committed.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot rollback a transaction after Commit() has been called.
+
+case row_too_large_then_query
+begin txn=t
+insert T cols=K,B1,B2,B3,B4 txn=t:
+  [2, "$repeat(YWFh,1000000)", "$repeat(YWFh,1000000)", "$repeat(YWFh,1000000)", "$repeat(YWFh,1000000)"]
+commit txn=t keep
+query txn=t:
+  SELECT K FROM T
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot read or query using a transaction after it has been committed or rolledback.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot start a read or query within a transaction after Commit() or Rollback() has been called.
+rollback txn=t
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot rollback a transaction after it has been committed.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot rollback a transaction after Commit() has been called.
+
+case string_too_large_then_commit_again
+begin txn=t
+insert T cols=K,S,A txn=t:
+  [2, "$repeat(a,2000000)", ["$repeat(a,2000000)", "$repeat(a,2000000)", "$repeat(a,2000000)", "$repeat(a,2000000)", "$repeat(a,2000000)"]]
+commit txn=t keep
+commit txn=t
+read T cols=K:
+  all
+expect:
+  columns: K INT64
+  ["1"]
+  ["2"]
+expect@spanner:
+  same
+
+case committed_then_commit_again
+begin txn=t
+insert T cols=K,S txn=t:
+  [2, "two"]
+commit txn=t keep
+commit txn=t
+read T cols=K,S:
+  all
+expect:
+  columns: K INT64, S STRING
+  ["1","one"]
+  ["2","two"]
+expect@spanner:
+  same
+
+case already_exists_then_commit_again
+begin txn=t
+insert T cols=K,S txn=t:
+  [1, "again"]
+commit txn=t keep
+expect:
+  error: ALREADY_EXISTS
+  message: Table T: Row {Int64(1)} already exists.
+expect@spanner:
+  error: ALREADY_EXISTS
+  message: Row [1] in table T already exists
+commit txn=t
+expect:
+  error: ALREADY_EXISTS
+  message: Table T: Row {Int64(1)} already exists.
+expect@spanner:
+  error: ALREADY_EXISTS
+  message: Row [1] in table T already exists
+
+case already_exists_then_rollback
+begin txn=t
+insert T cols=K,S txn=t:
+  [1, "again"]
+commit txn=t keep
+expect:
+  error: ALREADY_EXISTS
+  message: Table T: Row {Int64(1)} already exists.
+expect@spanner:
+  error: ALREADY_EXISTS
+  message: Row [1] in table T already exists
+rollback txn=t
+expect:
+  ok
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot rollback a transaction after Commit() has been called.
+
+case already_exists_then_query
+begin txn=t
+insert T cols=K,S txn=t:
+  [1, "again"]
+commit txn=t keep
+expect:
+  error: ALREADY_EXISTS
+  message: Table T: Row {Int64(1)} already exists.
+expect@spanner:
+  error: ALREADY_EXISTS
+  message: Row [1] in table T already exists
+query txn=t:
+  SELECT K FROM T
+expect:
+  error: ALREADY_EXISTS
+  message: Table T: Row {Int64(1)} already exists.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot start a read or query within a transaction after Commit() or Rollback() has been called.
+
+case already_exists_then_dml
+begin txn=t
+insert T cols=K,S txn=t:
+  [1, "again"]
+commit txn=t keep
+expect:
+  error: ALREADY_EXISTS
+  message: Table T: Row {Int64(1)} already exists.
+expect@spanner:
+  error: ALREADY_EXISTS
+  message: Row [1] in table T already exists
+dml txn=t:
+  INSERT INTO T (K, S) VALUES (3, 'three')
+expect:
+  error: ALREADY_EXISTS
+  message: Table T: Row {Int64(1)} already exists.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot start a read or query within a transaction after Commit() or Rollback() has been called.
+
+case update_missing_then_commit_again
+begin txn=t
+update T cols=K,S txn=t:
+  [9, "nine"]
+commit txn=t keep
+expect:
+  error: NOT_FOUND
+  message: Table T: Row {Int64(9)} not found.
+expect@spanner:
+  error: NOT_FOUND
+  message: Row [9] in table T is missing. Row cannot be updated.
+commit txn=t
+expect:
+  error: NOT_FOUND
+  message: Table T: Row {Int64(9)} not found.
+expect@spanner:
+  error: NOT_FOUND
+  message: Row [9] in table T is missing. Row cannot be updated.

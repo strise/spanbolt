@@ -1,0 +1,82 @@
+# A `param_types` entry with no value in `params` (#462). nodejs-spanner's pgOid test sends
+# `{sql: 'SELECT $1', params: {p1: 1234}, types: {v: 'pgOid'}}`.
+tags: pg params
+dialect: postgresql
+schema:
+  CREATE TABLE t (
+    id bigint NOT NULL,
+    v varchar,
+    PRIMARY KEY (id)
+  )
+insert t cols=id,v:
+  [1, "one"]
+
+case type_name_not_a_param
+query:
+  SELECT $1
+params:
+  @p1 INT64 = 1234
+  @v PG_OID
+expect:
+  columns: ?column? INT64
+  ["1234"]
+expect@spanner:
+  same
+
+case type_for_unused_param
+query:
+  SELECT id FROM t WHERE id = $1
+params:
+  @p1 INT64 = 1
+  @p2 STRING
+expect:
+  columns: id INT64
+  ["1"]
+expect@spanner:
+  same
+
+case type_without_value_for_used_param
+query:
+  SELECT id FROM t WHERE id = $1
+params:
+  @p1 INT64
+expect:
+  error: INVALID_ARGUMENT
+  message: Incomplete query parameters p1
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No parameter found for binding: p1
+
+case type_without_value_plan
+query plan:
+  SELECT id FROM t WHERE id = $1
+params:
+  @p1 INT64
+expect:
+  columns: id INT64
+  undeclared: p1 INT64
+expect@spanner:
+  same
+
+case type_without_value_dml
+dml:
+  UPDATE t SET v = 'x' WHERE id = $1
+params:
+  @p1 INT64 = 1
+  @w PG_OID
+expect:
+  count: 1
+expect@spanner:
+  same
+
+case type_name_not_a_param_untyped_value
+query:
+  SELECT $1::bigint AS x
+params:
+  @p1 ? = 7
+  @v PG_OID
+expect:
+  columns: x INT64
+  ["7"]
+expect@spanner:
+  same

@@ -1,0 +1,127 @@
+# NOT_FOUND errors and the `google.rpc.resourceinfo-bin` trailer that carries their ResourceInfo
+# (#459): the Java client reads it to raise DatabaseNotFoundException, InstanceNotFoundException
+# and SessionNotFoundException. Steps flagged `resource_info` observe it as `resource:`.
+tags: api errors
+schema:
+  CREATE TABLE T (Id INT64 NOT NULL) PRIMARY KEY (Id)
+
+case get_database_missing
+get_database name=<instance>/databases/nodb resource_info
+expect:
+  error: NOT_FOUND
+  message: Database not found: projects/conformance/instances/conformance/databases/nodb
+  resource: {"description":"Database does not exist.","details":"same","name":"projects/conformance/instances/conformance/databases/nodb","owner":"","type":"type.googleapis.com/google.spanner.admin.database.v1.Database"}
+expect@spanner:
+  same
+
+case get_database_instance_missing
+get_database name=<project>/instances/spanbolt-nosuch/databases/nodb resource_info
+expect:
+  error: NOT_FOUND
+  message: Instance not found: projects/conformance/instances/spanbolt-nosuch
+  resource: {"description":"Instance does not exist.","details":"same","name":"projects/conformance/instances/spanbolt-nosuch","owner":"","type":"type.googleapis.com/google.spanner.admin.instance.v1.Instance"}
+expect@spanner:
+  same
+
+case get_database_ddl_missing
+get_ddl name=<instance>/databases/nodb resource_info
+expect:
+  error: NOT_FOUND
+  message: Database not found: projects/conformance/instances/conformance/databases/nodb
+  resource: {"description":"Database does not exist.","details":"same","name":"projects/conformance/instances/conformance/databases/nodb","owner":"","type":"type.googleapis.com/google.spanner.admin.database.v1.Database"}
+expect@spanner:
+  same
+
+case drop_database_missing
+drop_database name=<instance>/databases/nodb resource_info
+
+case get_session_deleted
+create_session session=s
+delete_session session=s
+get_session session=s resource_info
+expect:
+  error: NOT_FOUND
+  message: Session not found: <session>
+  resource: {"description":"Session does not exist.","details":"same","name":"<session>","owner":"","type":"type.googleapis.com/google.spanner.v1.Session"}
+expect@spanner:
+  same
+
+case delete_session_never_created
+delete_session name=<db>/sessions/nosuchsession resource_info
+expect@spanner:
+  error: NOT_FOUND
+  message: Session not found: <db>/sessions/nosuchsession
+  resource: {"description":"Session does not exist.","details":"same","name":"<db>/sessions/nosuchsession","owner":"","type":"type.googleapis.com/google.spanner.v1.Session"}
+
+case read_missing_table
+read Nope cols=Id resource_info:
+  all
+expect:
+  error: NOT_FOUND
+  message: Table not found: Nope
+  resource: none
+expect@spanner:
+  error: NOT_FOUND
+  message: Table not found: Nope
+  resource: {"description":"Table not found","details":"same","name":"Nope","owner":"","type":"spanner.googleapis.com/Table"}
+
+case read_missing_column
+read T cols=Nope resource_info:
+  all
+expect:
+  error: NOT_FOUND
+  message: Column not found in table T: Nope
+  resource: none
+expect@spanner:
+  error: NOT_FOUND
+  message: Column not found in table T: Nope
+  resource: {"description":"","details":"same","name":"Nope","owner":"","type":"spanner.googleapis.com/Column"}
+
+case read_missing_index
+read T cols=Id index=Nope resource_info:
+  all
+expect:
+  error: NOT_FOUND
+  message: No index 'Nope' was found for table 'T'.
+  resource: none
+expect@spanner:
+  error: NOT_FOUND
+  message: Index not found on table T: Nope
+  resource: {"description":"Index not found on table T","details":"same","name":"Nope","owner":"","type":"spanner.googleapis.com/Index"}
+
+case insert_missing_table
+insert Nope cols=Id resource_info:
+  [1]
+expect:
+  error: NOT_FOUND
+  message: Table not found: Nope
+  resource: none
+expect@spanner:
+  error: NOT_FOUND
+  message: Table not found: Nope
+  resource: {"description":"Table not found","details":"same","name":"Nope","owner":"","type":"spanner.googleapis.com/Table"}
+
+case insert_missing_column
+insert T cols=Id,Nope resource_info:
+  [1, 2]
+expect:
+  error: NOT_FOUND
+  message: Column not found in table T: Nope
+  resource: none
+expect@spanner:
+  error: NOT_FOUND
+  message: Column not found in table T: Nope
+  resource: {"description":"","details":"same","name":"Nope","owner":"","type":"spanner.googleapis.com/Column"}
+
+case delete_missing_table
+delete Nope resource_info:
+  [1]
+expect:
+  error: NOT_FOUND
+  message: Table not found: Nope
+  resource: none
+expect@spanner:
+  error: NOT_FOUND
+  message: Table not found: Nope
+  resource: {"description":"Table not found","details":"same","name":"Nope","owner":"","type":"spanner.googleapis.com/Table"}
+

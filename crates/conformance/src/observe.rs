@@ -32,7 +32,13 @@ pub struct Observation {
     pub statements: Option<Vec<String>>,
     /// Column types of `rows` (actual observations only), for placeholder detection.
     pub row_types: Vec<Type>,
+    /// Steps flagged `resource_info`: the error's `google.rpc.resourceinfo-bin` trailer as JSON,
+    /// or `none` without one.
+    pub resource: Option<String>,
 }
+
+/// The trailer Cloud Spanner and the emulator send with a NOT_FOUND for a missing resource.
+pub const RESOURCE_INFO_TRAILER: &str = "google.rpc.resourceinfo-bin";
 
 pub const NOW: &str = "<now>";
 pub const ANY: &str = "<any>";
@@ -42,6 +48,50 @@ pub const DB_ID: &str = "<dbid>";
 impl Observation {
     pub fn from_status(s: &tonic::Status) -> Self {
         Self::error(code_name(s.code()), s.message())
+    }
+
+    /// `resource:` for a step flagged `resource_info`: the `ResourceInfo` in the status's
+    /// `google.rpc.resourceinfo-bin` trailer, as JSON, with `"details"` telling whether
+    /// `grpc-status-details-bin` carries the same one (`same`), another (`differs`) or none
+    /// (`none`). `none` alone: neither carries one; `{"details": {...}}`: only the details do.
+    pub fn resource_info(s: &tonic::Status) -> String {
+        use prost::Message;
+        use spanbolt_proto::google::rpc::{ResourceInfo, Status};
+        let json = |i: &ResourceInfo| {
+            serde_json::json!({
+                "type": i.resource_type,
+                "name": i.resource_name,
+                "owner": i.owner,
+                "description": i.description,
+            })
+        };
+        let in_details = Status::decode(s.details()).ok().and_then(|st| {
+            st.details
+                .iter()
+                .find(|a| a.type_url.ends_with("/google.rpc.ResourceInfo"))
+                .and_then(|a| ResourceInfo::decode(&*a.value).ok())
+        });
+        let Some(v) = s.metadata().get_bin(RESOURCE_INFO_TRAILER) else {
+            return match in_details {
+                Some(d) => serde_json::json!({ "details": json(&d) }).to_string(),
+                None => "none".into(),
+            };
+        };
+        let Some(info) = v
+            .to_bytes()
+            .ok()
+            .and_then(|b| ResourceInfo::decode(&*b).ok())
+        else {
+            return "undecodable".into();
+        };
+        let mut out = json(&info);
+        out["details"] = match in_details {
+            Some(d) if d == info => "same",
+            Some(_) => "differs",
+            None => "none",
+        }
+        .into();
+        out.to_string()
     }
 
     pub fn error(code: &str, message: &str) -> Self {
@@ -62,6 +112,7 @@ impl Observation {
             && self.count.is_none()
             && self.counts.is_none()
             && self.statements.is_none()
+            && self.resource.is_none()
     }
 
     pub fn error_code(&self) -> Option<&str> {
@@ -85,6 +136,9 @@ impl Observation {
                 Some(MessageRule::Regex(r)) => out.push(format!("message~: {}", r.as_str())),
                 None => {}
             }
+        }
+        if let Some(r) = &self.resource {
+            out.push(format!("resource: {r}"));
         }
         if let Some(c) = self.count {
             out.push(format!("count: {c}"));
@@ -144,6 +198,11 @@ impl Observation {
             if s.contains(id) {
                 *s = s.replace(id, DB_ID);
             }
+        }
+        if let Some(r) = &mut self.resource
+            && r.contains(id)
+        {
+            *r = r.replace(id, DB_ID);
         }
         self
     }
@@ -376,6 +435,19 @@ fn same_but_instance(expected: &str, got: &str) -> bool {
     INSTANCE.is_match(expected) && mask(expected) == mask(got)
 }
 
+/// Whether two `resource:` lines differ only in the project and instance the resource name has.
+fn same_resource_but_instance(expected: &str, got: &str) -> bool {
+    static INSTANCE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(r#"projects/[^/\s"]+/instances/[^/\s"]+"#).expect("instance pattern")
+    });
+    let mask = |m: &str| {
+        INSTANCE
+            .replace_all(m, "projects/-/instances/-")
+            .into_owned()
+    };
+    mask(expected) == mask(got)
+}
+
 /// Compares an observation with its expectation; `Err` carries a readable diff.
 pub fn compare(expected: &Observation, actual: &Observation, ordered: bool) -> Result<(), String> {
     let mut diffs = Vec::new();
@@ -403,6 +475,18 @@ pub fn compare(expected: &Observation, actual: &Observation, ordered: bool) -> R
             };
             diffs.push(format!("message:\n  - {want}\n  + {got}"));
         }
+    }
+    if expected.resource != actual.resource
+        && !matches!(
+            (&expected.resource, &actual.resource),
+            (Some(e), Some(a)) if same_resource_but_instance(e, a)
+        )
+    {
+        diffs.push(format!(
+            "resource:\n  - {}\n  + {}",
+            expected.resource.as_deref().unwrap_or("(none)"),
+            actual.resource.as_deref().unwrap_or("(none)")
+        ));
     }
     if expected.count != actual.count {
         diffs.push(format!(

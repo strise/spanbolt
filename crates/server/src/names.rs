@@ -71,6 +71,19 @@ pub fn validate_session_name(name: &str) -> Result<(), Status> {
     Ok(())
 }
 
+/// The session id of a well-formed `projects/P/instances/I/databases/D/sessions/S` (every id
+/// non-empty, nothing after it), as production's DeleteSession requires; `None` otherwise.
+pub fn strict_session_id(name: &str) -> Option<&str> {
+    match name.split('/').collect::<Vec<_>>().as_slice() {
+        ["projects", p, "instances", i, "databases", d, "sessions", s]
+            if [p, i, d, s].iter().all(|x| !x.is_empty()) =>
+        {
+            Some(*s)
+        }
+        _ => None,
+    }
+}
+
 pub fn validate_instance_id(id: &str) -> Result<(), Status> {
     let b = id.as_bytes();
     let ok = (2..=64).contains(&b.len())
@@ -171,6 +184,23 @@ mod tests {
             Some("Invalid instance uri: p")
         );
         assert_eq!(msg("").as_deref(), Some("Invalid project uri: "));
+    }
+
+    /// Production's DeleteSession (`conformance/cases/api/sessions.case`).
+    #[test]
+    fn strict_session_names() {
+        let db = "projects/p/instances/i/databases/d";
+        assert_eq!(strict_session_id(&format!("{db}/sessions/s1")), Some("s1"));
+        for bad in [
+            format!("{db}/sessions/"),
+            format!("{db}/sessions"),
+            format!("{db}/sessions/a/b"),
+            format!("{db}/session/a"),
+            "projects/p/instances/i/sessions/a".to_string(),
+            "projects//instances/i/databases/d/sessions/a".to_string(),
+        ] {
+            assert_eq!(strict_session_id(&bad), None, "{bad}");
+        }
     }
 
     #[test]

@@ -1,0 +1,2 @@
+{"name":"sql/information_schema_plan_txn/plan_in_rw_txn","status":"pass"}
+{"name":"sql/information_schema_plan_txn/unused_cte_in_rw_txn","status":"pass"}

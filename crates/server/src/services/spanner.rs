@@ -23,6 +23,26 @@ pub struct SpannerService {
 const NOT_READ_WRITE: &str =
     "Cannot commit or rollback a read-only or partitioned-dml transaction.";
 
+/// Commit or Rollback of a transaction that is not read-write. The emulator answers one message for
+/// both; Cloud Spanner names the RPC for a read-only transaction.
+fn not_read_write(read_only: bool, rpc: &str, emulator_compat: bool) -> Status {
+    Status::failed_precondition(if read_only && !emulator_compat {
+        format!("Cannot {rpc} a read-only transaction.")
+    } else {
+        NOT_READ_WRITE.to_string()
+    })
+}
+
+/// A rejected timestamp bound: the emulator says what is wrong, Cloud Spanner answers
+/// `Bad <RPC> request.`
+fn bad_bound(rpc: &str, emulator_compat: bool, emulator: String) -> Status {
+    Status::invalid_argument(if emulator_compat {
+        emulator
+    } else {
+        format!("Bad {rpc} request.")
+    })
+}
+
 /// The transaction a read or query runs in, after resolving its selector.
 enum Reader {
     ReadOnly(ReadOnlyTxn),
@@ -39,14 +59,21 @@ struct Resolved {
     read_ts: Option<spanbolt_storage::Timestamp>,
 }
 
-fn bound(ro: &pb::transaction_options::ReadOnly) -> Result<TimestampBound, Status> {
+fn bound(
+    ro: &pb::transaction_options::ReadOnly,
+    rpc: &str,
+    emulator_compat: bool,
+) -> Result<TimestampBound, Status> {
     use pb::transaction_options::read_only::TimestampBound as B;
+    let duration = |d| {
+        convert::duration(d).map_err(|e| bad_bound(rpc, emulator_compat, e.message().to_string()))
+    };
     Ok(match &ro.timestamp_bound {
         None | Some(B::Strong(_)) => TimestampBound::Strong,
         Some(B::MinReadTimestamp(t)) => TimestampBound::MinReadTimestamp(convert::timestamp(t)?),
         Some(B::ReadTimestamp(t)) => TimestampBound::ReadTimestamp(convert::timestamp(t)?),
-        Some(B::MaxStaleness(d)) => TimestampBound::MaxStaleness(convert::duration(d)?),
-        Some(B::ExactStaleness(d)) => TimestampBound::ExactStaleness(convert::duration(d)?),
+        Some(B::MaxStaleness(d)) => TimestampBound::MaxStaleness(duration(d)?),
+        Some(B::ExactStaleness(d)) => TimestampBound::ExactStaleness(duration(d)?),
     })
 }
 
@@ -94,6 +121,7 @@ impl SpannerService {
         &self,
         session: &Session,
         opts: &pb::TransactionOptions,
+        rpc: &str,
     ) -> Result<(Reader, pb::Transaction), Status> {
         use pb::transaction_options::Mode;
         match &opts.mode {
@@ -118,16 +146,21 @@ impl SpannerService {
                 ))
             }
             Some(Mode::ReadOnly(ro)) => {
-                let bound = bound(ro)?;
+                let compat = self.emu.emulator_compat;
+                let bound = bound(ro, rpc, compat)?;
                 let single_use_only = match bound {
                     TimestampBound::MaxStaleness(_) => Some("max_staleness"),
                     TimestampBound::MinReadTimestamp(_) => Some("min_read_timestamp"),
                     _ => None,
                 };
                 if let Some(b) = single_use_only {
-                    return Err(Status::invalid_argument(format!(
-                        "Timestamp bound: {b} for read can be only be used for a single use transaction."
-                    )));
+                    return Err(bad_bound(
+                        rpc,
+                        compat,
+                        format!(
+                            "Timestamp bound: {b} for read can be only be used for a single use transaction."
+                        ),
+                    ));
                 }
                 let open = OpenReadOnlyTxn::begin(session.db.clone(), bound).map_err(to_status)?;
                 let txn = open.reader().map_err(to_status)?;
@@ -173,8 +206,9 @@ impl SpannerService {
         &self,
         session: &Session,
         sel: Option<&pb::TransactionSelector>,
+        rpc: &str,
     ) -> Result<Resolved, Status> {
-        self.resolve_resumed(session, sel, None)
+        self.resolve_resumed(session, sel, None, rpc)
     }
 
     /// Like `resolve`; a single-use read resumed from `resume` reads the token's snapshot.
@@ -183,6 +217,7 @@ impl SpannerService {
         session: &Session,
         sel: Option<&pb::TransactionSelector>,
         resume: Option<&ResumeToken>,
+        rpc: &str,
     ) -> Result<Resolved, Status> {
         use pb::transaction_selector::Selector;
         let pinned = resume.and_then(|t| t.read_ts);
@@ -201,7 +236,8 @@ impl SpannerService {
             }
             Some(Selector::SingleUse(opts)) => match &opts.mode {
                 Some(pb::transaction_options::Mode::ReadOnly(ro)) => {
-                    let txn = single_use(bound(ro)?).map_err(to_status)?;
+                    let txn =
+                        single_use(bound(ro, rpc, self.emu.emulator_compat)?).map_err(to_status)?;
                     // Clients read the timestamp of a single-use read from the result metadata.
                     let begun = ro.return_read_timestamp.then(|| pb::Transaction {
                         read_timestamp: Some(txn.read_ts.to_proto()),
@@ -231,7 +267,7 @@ impl SpannerService {
                 })
             }
             Some(Selector::Begin(opts)) => {
-                let (reader, txn) = self.begin(session, opts)?;
+                let (reader, txn) = self.begin(session, opts, rpc)?;
                 Ok(Resolved {
                     reader,
                     begun: Some(txn),
@@ -248,7 +284,7 @@ impl SpannerService {
             self.emu.emulator_compat,
         )?;
         let session = self.data_session(&req.session)?;
-        let resolved = self.resolve(&session, req.transaction.as_ref())?;
+        let resolved = self.resolve(&session, req.transaction.as_ref(), "Read")?;
         let compat = self.emu.emulator_compat;
         let view = read_view(&resolved.reader, req, compat)?;
         let mut c = Collect::default();
@@ -276,9 +312,11 @@ impl SpannerService {
                 let entry = self.emu.txn(session, id)?;
                 match &entry.kind {
                     TxnKind::ReadWrite(t) => Ok((t.clone(), Some(id.clone()))),
-                    TxnKind::ReadOnly(_) | TxnKind::PartitionedDml(_) => {
-                        Err(Status::failed_precondition(NOT_READ_WRITE))
-                    }
+                    TxnKind::ReadOnly(_) | TxnKind::PartitionedDml(_) => Err(not_read_write(
+                        matches!(entry.kind, TxnKind::ReadOnly(_)),
+                        "commit",
+                        self.emu.emulator_compat,
+                    )),
                 }
             }
             Some(T::SingleUseTransaction(opts)) => match &opts.mode {
@@ -294,6 +332,36 @@ impl SpannerService {
                 )),
             },
             None => Err(Status::invalid_argument("Commit requires a transaction.")),
+        }
+    }
+
+    /// A multiplexed session's read-write BeginTransaction decodes its `mutation_key` against the
+    /// schema (#458). A value that doesn't decode fails it with INVALID_ARGUMENT, where the same
+    /// mutation in a Commit is FAILED_PRECONDITION or OUT_OF_RANGE: Cloud Spanner says only that
+    /// the key is invalid, the emulator keeps the value's message. A table or column that doesn't
+    /// exist is NOT_FOUND on both (`conformance/cases/mutations/mutation_key*.case`).
+    fn check_mutation_key(&self, txn: &ReadWriteTxn, m: &pb::Mutation) -> Result<(), Status> {
+        use tonic::Code;
+        let catalog = txn.catalog();
+        let pg = txn.database().latest().state.schema.dialect == spanbolt_ddl::Dialect::PostgreSql;
+        let now = self.emu.clock.statement_ts();
+        let compat = self.emu.emulator_compat;
+        match mutation(&catalog, m, now, !compat, pg) {
+            Err(e) if compat && e.code() == Code::FailedPrecondition => {
+                Err(Status::invalid_argument(e.message().to_string()))
+            }
+            Err(e)
+                if !compat
+                    && matches!(
+                        e.code(),
+                        Code::FailedPrecondition | Code::OutOfRange | Code::InvalidArgument
+                    ) =>
+            {
+                Err(Status::invalid_argument(
+                    "Failed to initialize transaction due to invalid mutation key.",
+                ))
+            }
+            r => r.map(|_| ()),
         }
     }
 
@@ -528,6 +596,18 @@ fn project(
             emulator_compat,
         ));
     }
+    // Cloud Spanner keeps no value for a generated column that isn't STORED; the emulator
+    // computes it on write and reads it back.
+    if let (Target::Table(_), false) = (&view.target, emulator_compat)
+        && let Some(&(_, tc)) = positions
+            .iter()
+            .find(|(_, tc)| tm.columns[*tc].virtual_expr)
+    {
+        return Err(Status::invalid_argument(format!(
+            "Cannot read generated column without STORED attribute '{}', from Spanner's Read API. Use a SQL query to read instead.",
+            tm.columns[tc].name
+        )));
+    }
     // Both Spanners name a queue's DeliverTime so, also a PostgreSQL queue's `deliver_time`.
     let deliver_time = tm.queue.then(|| tm.columns.len() - 1);
     let fields = positions
@@ -603,13 +683,21 @@ fn mutation(
         {
             return Err(e);
         }
+        if let Some(e) = prod_messages
+            .then(|| convert::prod_shape_error(cat, kind, w))
+            .flatten()
+        {
+            return Err(e);
+        }
         let m = Mutation::write(cat, kind, &w.table, &w.columns, &w.values).map_err(|e| {
             match prod_messages {
                 true => convert::prod_write_error(cat, w, e),
                 false => e,
             }
         })?;
-        match prod_messages.then(|| convert::prod_json_number_error(cat, w)) {
+        match prod_messages.then(|| {
+            convert::prod_json_number_error(cat, w).or_else(|| convert::prod_date_error(cat, w))
+        }) {
             Some(Some(e)) => Err(e),
             _ => Ok(m),
         }
@@ -688,7 +776,12 @@ impl SpannerService {
         )?;
         let session = self.data_session(&req.session)?;
         let resume = ResumeToken::decode(&req.resume_token)?;
-        let resolved = self.resolve_resumed(&session, req.transaction.as_ref(), resume.as_ref())?;
+        let resolved = self.resolve_resumed(
+            &session,
+            req.transaction.as_ref(),
+            resume.as_ref(),
+            "ExecuteStreamingSql",
+        )?;
         let emu = self.emu.clone();
         stream::spawn(move |emit, closed| {
             let mut w = PartialWriter::new(emit)
@@ -715,7 +808,12 @@ impl SpannerService {
         )?;
         let session = self.data_session(&req.session)?;
         let resume = ResumeToken::decode(&req.resume_token)?;
-        let resolved = self.resolve_resumed(&session, req.transaction.as_ref(), resume.as_ref())?;
+        let resolved = self.resolve_resumed(
+            &session,
+            req.transaction.as_ref(),
+            resume.as_ref(),
+            "StreamingRead",
+        )?;
         // Errors in the table, index, columns or key set fail the RPC before it streams.
         let compat = self.emu.emulator_compat;
         let view = read_view(&resolved.reader, &req, compat)?;
@@ -814,7 +912,7 @@ impl Spanner for SpannerService {
             self.emu.emulator_compat,
         )?;
         let session = self.data_session(&req.session)?;
-        let resolved = self.resolve(&session, req.transaction.as_ref())?;
+        let resolved = self.resolve(&session, req.transaction.as_ref(), "ExecuteSql")?;
         let mut rs = self
             .emu
             .sql
@@ -853,7 +951,7 @@ impl Spanner for SpannerService {
         );
         let req = req.into_inner();
         let session = self.data_session(&req.session)?;
-        let resolved = self.resolve(&session, req.transaction.as_ref())?;
+        let resolved = self.resolve(&session, req.transaction.as_ref(), "ExecuteBatchDml")?;
         let Reader::ReadWrite(txn) = &resolved.reader else {
             return Err(Status::failed_precondition(
                 "ExecuteBatchDml requires a read-write transaction.",
@@ -894,7 +992,21 @@ impl Spanner for SpannerService {
         let opts = req
             .options
             .ok_or_else(|| Status::invalid_argument("Missing transaction options."))?;
-        Ok(Response::new(self.begin(&session, &opts)?.1))
+        if req.mutation_key.is_some() && !session.multiplexed && !self.emu.emulator_compat {
+            return Err(Status::invalid_argument(
+                "The field mutation_key is not supported in the request for a non multiplexed \
+                 session.",
+            ));
+        }
+        let (reader, txn) = self.begin(&session, &opts, "BeginTransaction")?;
+        if let (Reader::ReadWrite(rw), true, Some(m)) =
+            (&reader, session.multiplexed, &req.mutation_key)
+            && let Err(e) = self.check_mutation_key(rw, m)
+        {
+            self.emu.end_txn(&txn.id);
+            return Err(e);
+        }
+        Ok(Response::new(txn))
     }
 
     async fn commit(
@@ -914,8 +1026,12 @@ impl Spanner for SpannerService {
         };
         let (txn, id) = self.rw_for_commit(&session, req.transaction.as_ref())?;
         let result = self.commit_mutations(&txn, &req.mutations);
-        if let Some(id) = &id {
-            self.emu.end_txn(id);
+        // A transaction whose commit ran stays answerable for a while: a retried Commit repeats
+        // its answer, a read or rollback is refused (`mutations/commit_retry.case`, #463).
+        if let Some(id) = &id
+            && txn.is_finished()
+        {
+            self.emu.finish_txn(id);
         }
         let outcome = result?;
         Ok(Response::new(pb::CommitResponse {
@@ -934,9 +1050,13 @@ impl Spanner for SpannerService {
         let session = self.emu.session(&req.session)?;
         let entry = self.emu.txn(&session, &req.transaction_id)?;
         match &entry.kind {
-            TxnKind::ReadWrite(t) => t.rollback(),
+            TxnKind::ReadWrite(t) => t.rollback().map_err(to_status)?,
             TxnKind::ReadOnly(_) | TxnKind::PartitionedDml(_) => {
-                return Err(Status::failed_precondition(NOT_READ_WRITE));
+                return Err(not_read_write(
+                    matches!(entry.kind, TxnKind::ReadOnly(_)),
+                    "rollback",
+                    self.emu.emulator_compat,
+                ));
             }
         }
         self.emu.end_txn(&req.transaction_id);
@@ -950,7 +1070,7 @@ impl Spanner for SpannerService {
         let req = req.into_inner();
         let session = self.data_session(&req.session)?;
         let partitions = self.emu.sql.partition_query(&session.db, &req)?;
-        let resolved = self.resolve(&session, req.transaction.as_ref())?;
+        let resolved = self.resolve(&session, req.transaction.as_ref(), "PartitionQuery")?;
         Ok(Response::new(pb::PartitionResponse {
             partitions,
             transaction: resolved.begun,
@@ -963,7 +1083,7 @@ impl Spanner for SpannerService {
     ) -> Result<Response<pb::PartitionResponse>, Status> {
         let req = req.into_inner();
         let session = self.data_session(&req.session)?;
-        let resolved = self.resolve(&session, req.transaction.as_ref())?;
+        let resolved = self.resolve(&session, req.transaction.as_ref(), "PartitionRead")?;
         let Reader::ReadOnly(txn) = &resolved.reader else {
             return Err(Status::invalid_argument(
                 "Partitioned reads require a read-only transaction.",

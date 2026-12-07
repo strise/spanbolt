@@ -1,0 +1,6 @@
+{"name":"pg/param_types_unused/type_for_unused_param","status":"pass"}
+{"name":"pg/param_types_unused/type_name_not_a_param","status":"pass"}
+{"name":"pg/param_types_unused/type_name_not_a_param_untyped_value","status":"pass"}
+{"name":"pg/param_types_unused/type_without_value_dml","status":"pass"}
+{"name":"pg/param_types_unused/type_without_value_for_used_param","status":"pass"}
+{"name":"pg/param_types_unused/type_without_value_plan","status":"pass"}

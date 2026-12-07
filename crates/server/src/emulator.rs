@@ -148,6 +148,9 @@ pub struct TxnEntry {
     pub kind: TxnKind,
     /// `IdleClock` milliseconds.
     pub created: u64,
+    /// When its commit ran (`IdleClock` milliseconds), `u64::MAX` until then: a committed
+    /// transaction stays answerable for [`FINISHED_TXN_IDLE`], for clients that retry a Commit.
+    pub finished: std::sync::atomic::AtomicU64,
 }
 
 pub struct Emulator {
@@ -256,6 +259,9 @@ impl Operations {
 
 /// Transactions idle this long are dropped by the sweeper.
 pub const TXN_IDLE: Duration = Duration::from_secs(3600);
+
+/// Transactions whose commit ran are dropped by the sweeper this long after it.
+pub const FINISHED_TXN_IDLE: Duration = Duration::from_secs(60);
 
 /// How often each database runs its row deletion policies by default. Cloud Spanner deletes
 /// expired rows in the background, typically within 72 hours; once an hour keeps a short test's
@@ -397,6 +403,17 @@ impl Emulator {
             .cloned()
             .ok_or_else(not_found)?;
         Ok(db)
+    }
+
+    /// The database `name` for GetDatabase, which looks up its instance first: a missing instance
+    /// answers `Instance not found`, as on the emulator and Cloud Spanner.
+    pub fn database_checking_instance(&self, name: &str) -> Result<Arc<DatabaseEntry>, Status> {
+        if let Ok(dn) = names::database_name(name)
+            && !self.instances.read().contains_key(dn.instance)
+        {
+            return Err(instance_not_found(dn.instance));
+        }
+        self.database(name)
     }
 
     /// Registers a database. `make` runs only when the name is free.
@@ -631,6 +648,7 @@ impl Emulator {
                 session: session.name.clone(),
                 kind,
                 created: self.idle.now(),
+                finished: std::sync::atomic::AtomicU64::new(u64::MAX),
             }),
         );
         if !session.multiplexed {
@@ -658,6 +676,15 @@ impl Emulator {
         Ok(t)
     }
 
+    /// Marks a transaction's commit as run: the sweeper drops it [`FINISHED_TXN_IDLE`] later.
+    pub fn finish_txn(&self, id: &[u8]) {
+        if let Ok(raw) = <[u8; 8]>::try_from(id)
+            && let Some(t) = self.txns.get(&u64::from_be_bytes(raw))
+        {
+            t.finished.store(self.idle.now(), Ordering::Relaxed);
+        }
+    }
+
     pub fn end_txn(&self, id: &[u8]) {
         if let Ok(raw) = <[u8; 8]>::try_from(id) {
             self.txns.remove(&u64::from_be_bytes(raw));
@@ -673,8 +700,12 @@ impl Emulator {
         let now = self.idle.now();
         self.sessions.retain(|_, s| !s.expired(now));
         let txn_idle = TXN_IDLE.as_millis();
+        let finished_idle = FINISHED_TXN_IDLE.as_millis();
         self.txns.retain(|_, t| {
+            let finished = t.finished.load(Ordering::Relaxed);
             let keep = u128::from(now.saturating_sub(t.created)) < txn_idle
+                && (finished == u64::MAX
+                    || u128::from(now.saturating_sub(finished)) < finished_idle)
                 && self.sessions.contains_key(&t.session);
             if keep && let TxnKind::ReadOnly(ro) = &t.kind {
                 ro.release_if_idle();

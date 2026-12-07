@@ -31,6 +31,7 @@
 {"name":"pg/search/snippet_null","status":"pass"}
 {"name":"pg/search/snippet_options","status":"pass"}
 {"name":"pg/search/token_function_search","status":"pass"}
+{"name":"pg/search/token_text_array_search","status":"pass"}
 {"name":"pg/search/tokenize_bool_search","status":"pass"}
 {"name":"pg/search/tokenize_fulltext_select","status":"pass"}
 {"name":"pg/search/tokenize_in_select_list","status":"pass"}

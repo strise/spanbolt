@@ -39,6 +39,7 @@
 #include "nlohmann/json.hpp"
 #include "re2/re2.h"
 #include "backend/query/queryable_table.h"
+#include "third_party/spanner_pg/bootstrap_catalog/bootstrap_catalog.h"
 #include "shim/pg.h"
 #include "shim/spanner_functions.h"
 
@@ -295,6 +296,8 @@ absl::StatusOr<SharedBase*> BaseFor(const json& features) {
   if (!status.ok()) return status;
   if (production) spanbolt::UseSpannerFormatCheck(&base->builtins);
   spanbolt::AddSpannerFunctions(&base->builtins, GlobalTypes(), production);
+  // The emulator's GoogleSQL builtins carry spanner_pg's signatures too.
+  if (!production && !postgresql) spanbolt::pg::AddEmulatorSignatures(&base->builtins);
   if (postgresql) base->pg_functions = spanbolt::pg::Functions();
   SharedBase* out = base.release();
   bases->emplace(key, out);
@@ -1194,10 +1197,17 @@ namespace {
 // A queue's TVFs as the emulator declares them (QueryableQueueReceiveTvf and
 // QueryableQueueRenewLeaseTvf, backend/query/queue/queryable_queue_tvfs.cc):
 // RECEIVE_<queue> returns the queue's columns and the receive columns,
-// RENEWLEASE_<queue> the old and new lease tokens and their expiry.
+// RENEWLEASE_<queue> the old and new lease tokens and their expiry. Each
+// receive argument defaults to NULL. With named_defaults_only (Cloud Spanner's
+// PostgreSQL dialect) the defaults apply only to a call that names its
+// arguments: `receive_q(max_duration => '1s')` runs, `receive_q('1s')` does
+// not exist (kSpanboltNamedDefaultsOnly in spanner_pg's bootstrap_catalog.h).
 absl::Status AddQueue(gsql_catalog& cat, const json& doc) {
   const bool pg = doc.value("pg", false);
-  const bool optional = doc.value("optional_args", true);
+  const int64_t context_id =
+      doc.value("named_defaults_only", false)
+          ? postgres_translator::kSpanboltNamedDefaultsOnly
+          : 0;
   auto arg = [&](std::vector<googlesql::FunctionArgumentType>& args,
                  const char* name, const googlesql::Type* type,
                  bool can_omit) {
@@ -1211,12 +1221,13 @@ absl::Status AddQueue(gsql_catalog& cat, const json& doc) {
   };
   auto add = [&](const std::string& name,
                  std::vector<googlesql::TVFSchemaColumn> columns,
-                 std::vector<googlesql::FunctionArgumentType> args) {
+                 std::vector<googlesql::FunctionArgumentType> args,
+                 int64_t context_id) {
     googlesql::TVFRelation schema(std::move(columns));
     googlesql::FunctionSignature signature(
         googlesql::FunctionArgumentType::RelationWithSchema(
             schema, /*extra_relation_input_columns_allowed=*/false),
-        args, /*context_ptr=*/nullptr);
+        args, context_id);
     cat.tables->AddOwnedTableValuedFunction(
         name, std::make_unique<googlesql::FixedOutputSchemaTVF>(
                   std::vector<std::string>{name}, signature, schema));
@@ -1244,10 +1255,12 @@ absl::Status AddQueue(gsql_catalog& cat, const json& doc) {
         pg ? "spanner_last_batch_message" : "SpannerLastBatchMessage",
         googlesql::types::BoolType());
     std::vector<googlesql::FunctionArgumentType> args;
-    arg(args, "max_batch_size", googlesql::types::Int64Type(), optional);
-    arg(args, "priority", googlesql::types::Int64Type(), optional);
-    arg(args, "max_duration", string, optional);
-    add(receive, std::move(columns), std::move(args));
+    arg(args, "max_batch_size", googlesql::types::Int64Type(),
+        /*can_omit=*/true);
+    arg(args, "priority", googlesql::types::Int64Type(),
+        /*can_omit=*/true);
+    arg(args, "max_duration", string, /*can_omit=*/true);
+    add(receive, std::move(columns), std::move(args), context_id);
   }
 
   const std::string renew = doc.value("renew", "");
@@ -1265,7 +1278,7 @@ absl::Status AddQueue(gsql_catalog& cat, const json& doc) {
          googlesql::TVFSchemaColumn(pg ? "spanner_lease_expiration_timestamp"
                                        : "SpannerLeaseExpirationTimestamp",
                                     timestamp)},
-        std::move(args));
+        std::move(args), /*context_id=*/0);
   }
   return absl::OkStatus();
 }

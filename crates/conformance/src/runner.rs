@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use prost::Message as _;
 use prost_types::{ListValue, Timestamp};
 use serde_json::Value as Json;
 use spanbolt_proto::control::{self as ctl, control_client::ControlClient};
@@ -673,11 +674,14 @@ fn code_from_name(name: &str) -> Code {
         .unwrap_or(Code::Unknown)
 }
 
+#[derive(Clone)]
 struct Txn {
     id: Vec<u8>,
     session: String,
     seqno: i64,
     mutations: Vec<pb::Mutation>,
+    /// From a multiplexed session's BeginTransaction; sent back on Commit.
+    precommit_token: Option<pb::MultiplexedSessionPrecommitToken>,
 }
 
 struct Ctx<'a> {
@@ -884,13 +888,17 @@ impl<'a> Ctx<'a> {
         let mut fields = std::collections::BTreeMap::new();
         let mut types = HashMap::new();
         for p in &step.params {
+            let Some(value) = &p.value else {
+                types.insert(p.name.clone(), value::parse_type(&p.type_text)?);
+                continue;
+            };
             if p.type_text == "?" {
-                fields.insert(p.name.clone(), value::json_untyped(&p.value));
+                fields.insert(p.name.clone(), value::json_untyped(value));
                 continue;
             }
             let t = value::parse_type(&p.type_text)?;
-            let resolved = self.saved_timestamp_param(&p.value, &t)?;
-            let v = resolved.as_ref().unwrap_or(&p.value);
+            let resolved = self.saved_timestamp_param(value, &t)?;
+            let v = resolved.as_ref().unwrap_or(value);
             fields.insert(p.name.clone(), value::json_to_typed(v, &t)?);
             types.insert(p.name.clone(), t);
         }
@@ -997,6 +1005,7 @@ impl<'a> Ctx<'a> {
         session: &str,
         id: Vec<u8>,
         mutations: Vec<pb::Mutation>,
+        precommit_token: Option<pb::MultiplexedSessionPrecommitToken>,
     ) -> Result<pb::CommitResponse, Status> {
         Ok(self
             .t
@@ -1005,6 +1014,7 @@ impl<'a> Ctx<'a> {
                 session: session.to_string(),
                 transaction: Some(pb::commit_request::Transaction::TransactionId(id)),
                 mutations,
+                precommit_token,
                 ..Default::default()
             })
             .await?
@@ -1228,6 +1238,20 @@ impl<'a> Ctx<'a> {
     async fn run(&mut self, step: &Step) -> Result<Observation, String> {
         let obs = match self.run_inner(step).await? {
             Ok(o) => o,
+            Err(s) if step.has_flag("resource_info") => {
+                // A saved session's name changes from run to run.
+                let s = match step.opts.get("session") {
+                    Some(label) => {
+                        let name = self.named_session(label)?;
+                        self.session_status(s, Some(&name))
+                    }
+                    None => s,
+                };
+                Observation {
+                    resource: Some(Observation::resource_info(&s)),
+                    ..Observation::from_status(&s)
+                }
+            }
             Err(s) => Observation::from_status(&s),
         };
         Ok(obs.mask_db_id(self.db_id()))
@@ -1349,13 +1373,38 @@ impl<'a> Ctx<'a> {
                     rw_options(step)
                 };
                 // Each transaction gets its own session: a session runs one transaction at a time.
-                let session = match Self::create_session(self.t, &self.db).await {
-                    Ok(s) => s,
-                    Err(s) => return Ok(Err(s)),
+                // `session=S` begins it in a session saved by `create_session` (multiplexed ones
+                // run many).
+                let session = match step.opts.get("session") {
+                    Some(label) => self.named_session(label)?,
+                    None => match Self::create_session(self.t, &self.db).await {
+                        Ok(s) => {
+                            self.sessions.push(s.clone());
+                            s
+                        }
+                        Err(s) => return Ok(Err(s)),
+                    },
                 };
-                self.sessions.push(session.clone());
+                let mutation_key = match step.body.iter().any(|l| !l.trim().is_empty()) {
+                    true => {
+                        let groups = crate::case::mutation_groups(&step.body)?;
+                        Some(mutation(&groups[0][0])?)
+                    }
+                    false => None,
+                };
                 Self::wait(step).await?;
-                match self.begin_txn(&session, options).await {
+                let begun = self
+                    .t
+                    .spanner()
+                    .begin_transaction(pb::BeginTransactionRequest {
+                        session: session.clone(),
+                        options: Some(options),
+                        mutation_key,
+                        ..Default::default()
+                    })
+                    .await
+                    .map(|r| r.into_inner());
+                match begun {
                     Ok(t) => {
                         if let (Some(save), Some(ts)) = (step.opts.get("save"), t.read_timestamp) {
                             self.timestamps.insert(save.clone(), ts);
@@ -1368,6 +1417,7 @@ impl<'a> Ctx<'a> {
                                 session,
                                 seqno: 0,
                                 mutations: Vec::new(),
+                                precommit_token: t.precommit_token,
                             },
                         );
                         Ok(Ok(Observation::default()))
@@ -1377,12 +1427,18 @@ impl<'a> Ctx<'a> {
             }
             Verb::Commit => {
                 let name = step.txn().unwrap_or("default");
-                let txn = self
-                    .txns
-                    .remove(name)
-                    .ok_or_else(|| format!("no open transaction `{name}`"))?;
+                // `keep` leaves the transaction open, so a later `commit` retries it as clients do.
+                let txn = if step.has_flag("keep") {
+                    self.txns.get(name).cloned()
+                } else {
+                    self.txns.remove(name)
+                }
+                .ok_or_else(|| format!("no open transaction `{name}`"))?;
                 Ok(
-                    match self.commit_id(&txn.session, txn.id, txn.mutations).await {
+                    match self
+                        .commit_id(&txn.session, txn.id, txn.mutations, txn.precommit_token)
+                        .await
+                    {
                         Ok(r) => {
                             self.save_ts(step, &r);
                             Ok(Observation::default())
@@ -1442,7 +1498,7 @@ impl<'a> Ctx<'a> {
                     .t
                     .db_admin()
                     .get_database_ddl(da::GetDatabaseDdlRequest {
-                        database: self.db.clone(),
+                        database: self.database_name(step),
                     })
                     .await
                     .map(|r| Observation {
@@ -1454,7 +1510,7 @@ impl<'a> Ctx<'a> {
                 .t
                 .db_admin()
                 .get_database(da::GetDatabaseRequest {
-                    name: self.db.clone(),
+                    name: self.database_name(step),
                 })
                 .await
                 .map(|r| Observation {
@@ -1479,7 +1535,7 @@ impl<'a> Ctx<'a> {
                 .t
                 .db_admin()
                 .drop_database(da::DropDatabaseRequest {
-                    database: self.db.clone(),
+                    database: self.database_name(step),
                 })
                 .await
                 .map(|_| Observation::default())),
@@ -1682,11 +1738,78 @@ impl<'a> Ctx<'a> {
 
     /// A saved session's name in an error message becomes `<session>`, the database's `<db>`.
     fn session_status(&self, s: Status, saved: Option<&str>) -> Status {
-        let mut msg = s.message().to_string();
-        if let Some(name) = saved {
-            msg = msg.replace(name, "<session>");
+        let mask = |text: &str| {
+            let text = match saved {
+                Some(name) => text.replace(name, "<session>"),
+                None => text.to_string(),
+            };
+            text.replace(&self.db, "<db>")
+        };
+        // The `ResourceInfo` trailer names the session too.
+        let mut metadata = tonic::metadata::MetadataMap::new();
+        if let Some(info) = s
+            .metadata()
+            .get_bin(crate::observe::RESOURCE_INFO_TRAILER)
+            .and_then(|v| v.to_bytes().ok())
+            .and_then(|b| spanbolt_proto::google::rpc::ResourceInfo::decode(&*b).ok())
+        {
+            let info = spanbolt_proto::google::rpc::ResourceInfo {
+                resource_name: mask(&info.resource_name),
+                description: mask(&info.description),
+                ..info
+            };
+            metadata.insert_bin(
+                crate::observe::RESOURCE_INFO_TRAILER,
+                tonic::metadata::MetadataValue::from_bytes(&info.encode_to_vec()),
+            );
         }
-        Status::new(s.code(), msg.replace(&self.db, "<db>"))
+        // So do the status details.
+        let details = spanbolt_proto::google::rpc::Status::decode(s.details())
+            .ok()
+            .filter(|st| !st.details.is_empty())
+            .map(|mut st| {
+                for a in &mut st.details {
+                    if let Ok(i) = spanbolt_proto::google::rpc::ResourceInfo::decode(&*a.value)
+                        && a.type_url.ends_with("/google.rpc.ResourceInfo")
+                    {
+                        let i = spanbolt_proto::google::rpc::ResourceInfo {
+                            resource_name: mask(&i.resource_name),
+                            description: mask(&i.description),
+                            ..i
+                        };
+                        a.value = i.encode_to_vec();
+                    }
+                }
+                st.message = mask(&st.message);
+                st.encode_to_vec()
+            });
+        match details {
+            Some(d) => {
+                Status::with_details_and_metadata(s.code(), mask(s.message()), d.into(), metadata)
+            }
+            None => Status::with_metadata(s.code(), mask(s.message()), metadata),
+        }
+    }
+
+    /// `name=TEXT` of a database step, else the case database. In TEXT `<db>` stands for the
+    /// case database, `<instance>` for its instance (`projects/P/instances/I`) and `<project>` for
+    /// its project (`projects/P`).
+    fn database_name(&self, step: &Step) -> String {
+        let instance = self
+            .db
+            .split_once("/databases/")
+            .map_or(self.db.as_str(), |(i, _)| i);
+        step.opts.get("name").map_or_else(
+            || self.db.clone(),
+            |n| {
+                n.replace("<db>", &self.db)
+                    .replace("<instance>", instance)
+                    .replace(
+                        "<project>",
+                        instance.split_once("/instances/").map_or("", |(p, _)| p),
+                    )
+            },
+        )
     }
 
     /// `create_session session=NAME [multiplexed]`: CreateSession, saving the name under NAME.
@@ -1856,7 +1979,7 @@ impl<'a> Ctx<'a> {
                 return Ok(Err(s));
             }
         };
-        Ok(match self.commit_id(&session, id, Vec::new()).await {
+        Ok(match self.commit_id(&session, id, Vec::new(), None).await {
             Ok(r) => {
                 self.save_ts(step, &r);
                 Ok(obs)
@@ -2003,7 +2126,7 @@ impl<'a> Ctx<'a> {
         if auto {
             if failed {
                 self.rollback_id(&session, id).await;
-            } else if let Err(s) = self.commit_id(&session, id, Vec::new()).await {
+            } else if let Err(s) = self.commit_id(&session, id, Vec::new(), None).await {
                 return Ok(Err(s));
             }
         }
@@ -2138,7 +2261,7 @@ fn mutation(step: &Step) -> Result<pb::Mutation, String> {
             for line in step.body.iter().map(|l| l.trim()).filter(|l| !l.is_empty()) {
                 let j: serde_json::Value =
                     serde_json::from_str(line).map_err(|e| format!("row `{line}`: {e}"))?;
-                values.push(value::json_row(&j)?);
+                values.push(value::json_row(&repeat(j)?)?);
             }
             let w = pb::mutation::Write {
                 table,
@@ -2156,6 +2279,26 @@ fn mutation(step: &Step) -> Result<pb::Mutation, String> {
     };
     Ok(pb::Mutation {
         operation: Some(op),
+    })
+}
+
+/// A mutation value `"$repeat(TEXT,N)"` is TEXT N times, for rows too large to write out
+/// (`"$repeat(YWFh,4000000)"` is 12 MB of `a` in BYTES).
+fn repeat(j: serde_json::Value) -> Result<serde_json::Value, String> {
+    use serde_json::Value as J;
+    Ok(match j {
+        J::String(s) => match s.strip_prefix("$repeat(").and_then(|r| r.strip_suffix(')')) {
+            Some(args) => {
+                let (text, n) = args
+                    .rsplit_once(',')
+                    .ok_or_else(|| format!("`{s}`: expected $repeat(TEXT,N)"))?;
+                let n: usize = n.trim().parse().map_err(|e| format!("`{s}`: {e}"))?;
+                J::String(text.repeat(n))
+            }
+            None => J::String(s),
+        },
+        J::Array(a) => J::Array(a.into_iter().map(repeat).collect::<Result<_, _>>()?),
+        other => other,
     })
 }
 

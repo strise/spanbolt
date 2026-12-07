@@ -42,7 +42,7 @@ pub fn strict(g: impl Fn(&[Value]) -> Result<Value> + Send + Sync + 'static) -> 
 }
 
 pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
-    // `+`/`-` on dates, timestamps and intervals belong to func_time.
+    // Arithmetic on dates, timestamps and intervals belongs to func_time.
     let numeric = |t: &Type| {
         matches!(
             t,
@@ -53,8 +53,10 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
     if let Some(f) = crate::func_pg::over_pg_types(sig) {
         return Some(f);
     }
-    let core_ok =
-        !matches!(sig.name, "$add" | "$subtract" | "$unary_minus") || sig.args.iter().all(numeric);
+    let core_ok = !matches!(
+        sig.name,
+        "$add" | "$subtract" | "$unary_minus" | "$multiply" | "$divide"
+    ) || sig.args.iter().all(numeric);
     core_ok
         .then(|| core(sig))
         .flatten()

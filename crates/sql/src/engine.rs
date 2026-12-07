@@ -670,14 +670,13 @@ impl Engine {
         let pg = cat.schema.dialect == spanbolt_ddl::Dialect::PostgreSql;
         // The emulator binds `$1` from a parameter named `1`; production refuses that name.
         let digits = pg && self.opts.emulator_compat;
+        // A `param_types` entry without a value names no parameter to check: Cloud Spanner and
+        // the emulator ignore one that matches no placeholder (`pg/param_types_unused.case`).
         if pg {
-            let mut names: Vec<&String> = st
+            let names: Vec<&String> = st
                 .params
                 .map(|p| p.fields.keys().collect())
                 .unwrap_or_default();
-            let mut typed: Vec<&String> = st.param_types.keys().collect();
-            typed.sort();
-            names.extend(typed);
             if let Some(bad) = names
                 .into_iter()
                 .find(|n| !pg_param_name(&param_name(n, digits)))
@@ -702,6 +701,9 @@ impl Engine {
             }
         }
         for (name, t) in st.param_types {
+            if pg && !pg_param_name(&param_name(name, digits)) {
+                continue;
+            }
             decl.insert(
                 param_name(name, digits).into_owned(),
                 serde_json::Value::String(types::gsql_name(&types::from_spanner(t)?)),
@@ -986,9 +988,10 @@ impl Engine {
                     out.push(Value::Null);
                     continue;
                 }
-                // The PostgreSQL translator types a parameter the request leaves out; the
-                // emulator's evaluator then reports it missing. Production words it as GoogleSQL.
-                let what = if p.pg && self.opts.emulator_compat {
+                // A parameter that is typed (by the request, or by the PostgreSQL translator) but
+                // has no value: the emulator's evaluator reports it missing. Production words it
+                // as GoogleSQL.
+                let what = if self.opts.emulator_compat {
                     "Incomplete query parameters"
                 } else {
                     "No parameter found for binding:"
@@ -1137,15 +1140,18 @@ impl Engine {
                     use pb::transaction_selector::Selector;
                     // Without a selector the emulator treats the request as a read-only
                     // transaction, not a single-use one, and says so.
-                    let single_use = matches!(
-                        req.transaction.as_ref().and_then(|t| t.selector.as_ref()),
-                        Some(Selector::SingleUse(_))
-                    );
-                    return Err(Error::invalid_argument(if single_use {
-                        "DML statements may not be performed in single-use transactions, to avoid replay."
-                    } else {
-                        "DML statements can only be performed in a read-write or partitioned-dml transaction. Current transaction type is ReadOnly."
-                    }));
+                    // Cloud Spanner words a read-only transaction's rejection without the
+                    // partitioned-dml clause; its answer without a selector is unrecorded.
+                    let selector = req.transaction.as_ref().and_then(|t| t.selector.as_ref());
+                    return Err(Error::invalid_argument(
+                        if matches!(selector, Some(Selector::SingleUse(_))) {
+                            "DML statements may not be performed in single-use transactions, to avoid replay."
+                        } else if selector.is_some() && !self.opts.emulator_compat {
+                            "DML statements can only be performed in a read-write transaction."
+                        } else {
+                            "DML statements can only be performed in a read-write or partitioned-dml transaction. Current transaction type is ReadOnly."
+                        },
+                    ));
                 }
                 p.check_read_only(self.opts.emulator_compat)?;
                 t.check_expired()?;
@@ -1957,6 +1963,21 @@ fn prod_param_error(v: &prost_types::Value, ty: &Type, name: &str, e: Error) -> 
         Type::PgOid => Error::invalid_argument(format!(
             "Invalid value for bind parameter {name}: Expected PG_OID."
         )),
+        // A scalar of these types names the type it expected, as a mutation's value does.
+        Type::Bool
+        | Type::Int64
+        | Type::Float32
+        | Type::Float64
+        | Type::Date
+        | Type::Timestamp
+        | Type::Bytes(_)
+            if elem == ty =>
+        {
+            Error::invalid_argument(format!(
+                "Invalid value for bind parameter {name}: Expected {}.",
+                spanbolt_storage::value::type_name(ty)
+            ))
+        }
         _ => e,
     }
 }

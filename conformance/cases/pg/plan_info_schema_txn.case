@@ -1,0 +1,169 @@
+# QueryMode PLAN of a query that reads information_schema, inside a read-write transaction (#464).
+# PGAdapter describes each statement with a PLAN request in the client's transaction, and psycopg's
+# TypeInfo query reads information_schema.schemata; a NORMAL query on information_schema in a
+# read-write transaction fails on Cloud Spanner (sql/information_schema.case info_schema_in_rw_txn).
+tags: pg information_schema
+dialect: postgresql
+schema:
+  CREATE TABLE t (
+    id bigint NOT NULL,
+    v varchar,
+    PRIMARY KEY (id)
+  )
+
+case plan_in_rw_txn
+begin txn=w
+query plan txn=w:
+  SELECT table_name FROM information_schema.tables WHERE table_name = $1
+expect:
+  columns: table_name STRING
+  undeclared: p1 STRING
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Unsupported concurrency mode in query using INFORMATION_SCHEMA.
+query txn=w:
+  SELECT table_name FROM information_schema.tables WHERE table_name = $1
+params:
+  @p1 STRING = "t"
+expect:
+  columns: table_name STRING
+  ["t"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Unsupported concurrency mode in query using INFORMATION_SCHEMA.
+rollback txn=w
+
+case plan_cte_in_rw_txn
+begin txn=w
+query plan txn=w:
+  WITH ns AS (SELECT CASE schema_name WHEN 'pg_catalog' THEN 11 WHEN 'public' THEN 2200 ELSE 0 END AS oid, schema_name AS nspname FROM information_schema.schemata), ty AS (SELECT 16 AS oid, 'bool' AS typname, 11 AS typnamespace UNION ALL SELECT 25 AS oid, 'text' AS typname, 11 AS typnamespace) SELECT ty.typname, ty.oid FROM ty JOIN ns ON ns.oid = ty.typnamespace WHERE ty.typname = $1 ORDER BY ty.oid
+expect:
+  columns: typname STRING, oid INT64
+  undeclared: p1 STRING
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Unsupported concurrency mode in query using INFORMATION_SCHEMA.
+dml txn=w:
+  INSERT INTO t (id, v) VALUES (1, 'a')
+expect:
+  count: 1
+expect@spanner:
+  same
+commit txn=w
+
+case plan_in_rw_txn_after_dml
+begin txn=w
+dml txn=w:
+  INSERT INTO t (id, v) VALUES (2, 'b')
+expect:
+  count: 1
+expect@spanner:
+  same
+query plan txn=w:
+  SELECT column_name FROM information_schema.columns WHERE table_name = $1 ORDER BY column_name
+expect:
+  columns: column_name STRING
+  undeclared: p1 STRING
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Unsupported concurrency mode in query using INFORMATION_SCHEMA.
+commit txn=w
+query:
+  SELECT id, v FROM t ORDER BY id
+expect:
+  columns: id INT64, v STRING
+  ["2","b"]
+expect@spanner:
+  same
+
+# PGAdapter retries that failed describe as a single-use query with no parameters at all.
+case unbound_param_no_params_info_schema
+query undeclared stream:
+  SELECT table_name FROM information_schema.tables WHERE table_name = $1
+expect:
+  error: INVALID_ARGUMENT
+  message: Incomplete query parameters p1
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No parameter found for binding: p1
+
+case unbound_param_no_params_info_schema_unary
+query undeclared:
+  SELECT table_name FROM information_schema.tables WHERE table_name = $1
+expect:
+  error: INVALID_ARGUMENT
+  message: Incomplete query parameters p1
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No parameter found for binding: p1
+
+case unbound_param_no_params_table
+query undeclared stream:
+  SELECT id, v FROM t WHERE v = $1
+expect:
+  error: INVALID_ARGUMENT
+  message: Incomplete query parameters p1
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No parameter found for binding: p1
+
+case unbound_param_no_params_cte
+query undeclared stream:
+  WITH ns AS (SELECT CASE schema_name WHEN 'pg_catalog' THEN 11 WHEN 'public' THEN 2200 ELSE 0 END AS oid, schema_name AS nspname FROM information_schema.schemata), ty AS (SELECT 16 AS oid, 'bool' AS typname, 11 AS typnamespace UNION ALL SELECT 25 AS oid, 'text' AS typname, 11 AS typnamespace) SELECT ty.typname, ty.oid FROM ty JOIN ns ON ns.oid = ty.typnamespace WHERE ty.typname = $1 ORDER BY ty.oid
+expect:
+  error: INVALID_ARGUMENT
+  message: Incomplete query parameters p1
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No parameter found for binding: p1
+
+case unbound_param_no_params_select
+query undeclared:
+  SELECT $1
+expect:
+  error: INVALID_ARGUMENT
+  message: Incomplete query parameters p1
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No parameter found for binding: p1
+
+# psycopg's TypeInfo query, as PGAdapter rewrites it: a CTE over information_schema that the query
+# never reads.
+case unused_cte_plan_in_rw_txn
+begin txn=w
+query plan txn=w:
+  WITH ns AS (SELECT schema_name AS nspname FROM information_schema.schemata), ty AS (SELECT 16 AS oid, 'bool' AS typname UNION ALL SELECT 25 AS oid, 'text' AS typname) SELECT ty.typname, ty.oid FROM ty WHERE ty.typname = $1 ORDER BY ty.oid
+expect:
+  columns: typname STRING, oid INT64
+  undeclared: p1 STRING
+expect@spanner:
+  same
+query txn=w:
+  WITH ns AS (SELECT schema_name AS nspname FROM information_schema.schemata), ty AS (SELECT 16 AS oid, 'bool' AS typname UNION ALL SELECT 25 AS oid, 'text' AS typname) SELECT ty.typname, ty.oid FROM ty WHERE ty.typname = $1 ORDER BY ty.oid
+params:
+  @p1 STRING = "text"
+expect:
+  columns: typname STRING, oid INT64
+  ["text","25"]
+expect@spanner:
+  same
+dml txn=w:
+  INSERT INTO t (id, v) VALUES (3, 'c')
+expect:
+  count: 1
+expect@spanner:
+  same
+commit txn=w
+
+
+case used_cte_in_scalar_subquery_rw_txn
+begin txn=w
+query txn=w:
+  WITH ns AS (SELECT schema_name FROM information_schema.schemata) SELECT (SELECT count(*) FROM ns WHERE schema_name = 'public') AS n
+expect:
+  columns: n INT64
+  ["1"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Unsupported concurrency mode in query using INFORMATION_SCHEMA.
+rollback txn=w

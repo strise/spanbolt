@@ -4,7 +4,7 @@
 {"name":"sql/arrays/array_includes_any","status":"pass"}
 {"name":"sql/arrays/array_length","status":"pass"}
 {"name":"sql/arrays/array_offset_ordinal","status":"pass"}
-{"name":"sql/arrays/array_offset_out_of_range","status":"fail","detail":"line 265:\n  message:\n    - Array index 5 is out of bounds.\n    + Array index 5 is out of bounds"}
+{"name":"sql/arrays/array_offset_out_of_range","status":"pass"}
 {"name":"sql/arrays/array_select_as_struct","status":"pass"}
 {"name":"sql/arrays/array_subquery_scalar","status":"pass"}
 {"name":"sql/arrays/array_to_string_generate","status":"pass"}
@@ -12,7 +12,7 @@
 {"name":"sql/arrays/coalesce_empty_array","status":"pass"}
 {"name":"sql/arrays/exists_unnest_column","status":"pass"}
 {"name":"sql/arrays/struct_param_fields","status":"pass"}
-{"name":"sql/arrays/typed_empty_struct_array","status":"fail","detail":"line 178:\n  status: expected UNIMPLEMENTED, got OK\n  columns:\n    - (none)\n    + empty ARRAY<STRUCT<id STRING, name STRING, created TIMESTAMP>>\n  rows (unordered): expected 0, got 1\n    + [[]]"}
+{"name":"sql/arrays/typed_empty_struct_array","status":"pass"}
 {"name":"sql/arrays/unnest_param_as_rows","status":"pass"}
 {"name":"sql/arrays/unnest_single_row","status":"pass"}
 {"name":"sql/arrays/unnest_struct_join_table","status":"pass"}

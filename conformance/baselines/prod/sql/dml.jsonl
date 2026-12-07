@@ -2,7 +2,7 @@
 {"name":"sql/dml/delete_in_unnest","status":"pass"}
 {"name":"sql/dml/delete_where_true","status":"pass"}
 {"name":"sql/dml/dml_in_single_use_query","status":"pass"}
-{"name":"sql/dml/insert_commit_timestamp_function","status":"fail","detail":"line 200:\n  message:\n    - Cannot write commit timestamp because the allow_commit_timestamp column option is not set to true for column Created, or for all corresponding shared key columns in this table's interleaved table hierarchy.\n    + Cannot write commit timestamp because the allow_commit_timestamp column option is not set to true for column Teams.Created, or for all corresponding shared key columns in this table's interleaved table hierarchy."}
+{"name":"sql/dml/insert_commit_timestamp_function","status":"pass"}
 {"name":"sql/dml/insert_duplicate","status":"pass"}
 {"name":"sql/dml/insert_missing_parent","status":"pass"}
 {"name":"sql/dml/insert_multi_row_then_return","status":"pass"}

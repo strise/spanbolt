@@ -1566,12 +1566,10 @@ impl Writer {
         for (v, &c) in values.iter().zip(columns) {
             self.check_value(tm, c, v)?;
         }
-        if self.state.prod_messages && row_bytes(values) > MAX_ROW_BYTES {
-            // A DML statement keeps its writes, the row included, and fails once it has run:
-            // Cloud Spanner commits them with the transaction (`row_size.case`).
-            if !(self.dml || self.notes_dml) {
-                return Err(row_too_large());
-            }
+        // The limit is on DML: a DML statement keeps its writes, the row included, and fails
+        // once it has run, and Cloud Spanner commits them with the transaction (`row_size.case`).
+        // Cloud Spanner commits a mutation's larger row (`commit_retry.case`, #463).
+        if self.state.prod_messages && self.dml && row_bytes(values) > MAX_ROW_BYTES {
             self.row_too_large = true;
         }
         self.mutations += columns.len();
@@ -1820,13 +1818,21 @@ impl Writer {
             }
             Value::Array(items) => self.check_array(tm, cm, items),
             Value::Timestamp(ts) if cm.allow_commit_timestamp && *ts > self.max_ts => {
-                Err(Error::constraint(
-                    Code::FailedPrecondition,
+                let message = if self.state.prod_messages {
+                    format!(
+                        "Cannot write timestamps in the future {} > {} (current time) because the allow_commit_timestamp column option is set to true for column {}.{}, or for a corresponding shared key column in this table's interleaved table hierarchy.",
+                        ts.to_rfc3339(),
+                        self.max_ts.to_rfc3339(),
+                        tm.name,
+                        cm.name
+                    )
+                } else {
                     format!(
                         "Cannot write timestamps in the future, found: {}",
                         ts.format_offset()
-                    ),
-                ))
+                    )
+                };
+                Err(Error::constraint(Code::FailedPrecondition, message))
             }
             _ => Ok(()),
         }

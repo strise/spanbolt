@@ -864,6 +864,12 @@ fn numeric_json(n: spanbolt_storage::Numeric, stringify: bool) -> Option<J> {
 }
 
 fn to_j(v: &Value, t: &Type, stringify: bool, ctx: &str) -> Result<J> {
+    to_j_in(v, t, stringify, ctx, false)
+}
+
+/// `v` as JSON. With `neg_zero` a negative zero keeps its sign (`-0.0`), as production's TO_JSON
+/// gives it; the emulator's answers `0.0`.
+fn to_j_in(v: &Value, t: &Type, stringify: bool, ctx: &str, neg_zero: bool) -> Result<J> {
     Ok(match v {
         Value::Null => J::Null,
         Value::Bool(b) => J::Bool(*b),
@@ -885,7 +891,14 @@ fn to_j(v: &Value, t: &Type, stringify: bool, ctx: &str) -> Result<J> {
             } else if x.is_infinite() {
                 J::Str(if x > 0.0 { "Infinity" } else { "-Infinity" }.into())
             } else if x == 0.0 {
-                J::Num("0.0".into())
+                J::Num(
+                    if neg_zero && x.is_sign_negative() {
+                        "-0.0"
+                    } else {
+                        "0.0"
+                    }
+                    .into(),
+                )
             } else {
                 J::Num(double_text(x))
             }
@@ -917,7 +930,7 @@ fn to_j(v: &Value, t: &Type, stringify: bool, ctx: &str) -> Result<J> {
             };
             J::Arr(
                 xs.iter()
-                    .map(|x| to_j(x, et, stringify, ctx))
+                    .map(|x| to_j_in(x, et, stringify, ctx, neg_zero))
                     .collect::<Result<Vec<J>>>()?,
             )
         }
@@ -932,7 +945,7 @@ fn to_j(v: &Value, t: &Type, stringify: bool, ctx: &str) -> Result<J> {
                     .get(k)
                     .map(|(n, t)| (n.clone().unwrap_or_default(), t))
                     .unwrap_or((String::new(), &Type::Bool));
-                let j = to_j(x, ft, stringify, ctx)?;
+                let j = to_j_in(x, ft, stringify, ctx, neg_zero)?;
                 if !ms.iter().any(|(n, _)| *n == name) {
                     ms.push((name, j));
                 }
@@ -952,14 +965,20 @@ fn not_a(what: &str) -> Error {
     out_of_range(format!("The provided JSON input is not {what}"))
 }
 
-fn wide_mode(a: &[Value], k: usize, msg: &str) -> Result<Option<Wide>> {
+/// `msg` is the emulator's error prefix for an unknown mode; Cloud Spanner (`compat` false) uses
+/// PARSE_JSON's wording, listing the valid modes, for every function.
+fn wide_mode(a: &[Value], k: usize, msg: &str, compat: bool) -> Result<Option<Wide>> {
     match a.get(k) {
         None => Ok(Some(Wide::Round)),
         Some(Value::Null) => Ok(None),
         Some(Value::String(m)) => match m.as_ref() {
             "exact" => Ok(Some(Wide::Exact)),
             "round" => Ok(Some(Wide::Round)),
-            other => Err(out_of_range(format!("{msg}{other}"))),
+            other if compat => Err(out_of_range(format!("{msg}{other}"))),
+            other => Err(out_of_range(format!(
+                "Invalid `wide_number_mode` specified for PARSE_JSON: {other}. \
+                 Valid modes are 'exact' and 'round'."
+            ))),
         },
         Some(_) => Ok(None),
     }
@@ -1172,13 +1191,19 @@ fn subscript(a: &[Value]) -> Result<Value> {
     })
 }
 
-fn json_object(a: &[Value], types: &[Type]) -> Result<Value> {
+/// A NULL key is OUT_OF_RANGE in the emulator and INVALID_ARGUMENT, with other wording for a
+/// single key, in Cloud Spanner (`compat` false).
+fn json_object(a: &[Value], types: &[Type], compat: bool) -> Result<Value> {
     let ctx = "Invalid input to JSON_OBJECT: ";
     let err = |m: &str| out_of_range(format!("{ctx}{m}"));
+    let null_key = |emulator: &str, spanner: &str| match compat {
+        true => err(emulator),
+        false => Error::invalid_argument(format!("{ctx}{spanner}")),
+    };
     let mut ms: Vec<(String, J)> = Vec::new();
     let mut add = |k: &Value, v: &Value, t: &Type| -> Result<()> {
         let Value::String(k) = k else {
-            return Err(err("A key cannot be NULL"));
+            return Err(null_key("A key cannot be NULL", "Key cannot be null"));
         };
         let j = to_j(v, t, false, ctx)?;
         if !ms.iter().any(|(x, _)| x.as_str() == k.as_ref()) {
@@ -1188,7 +1213,10 @@ fn json_object(a: &[Value], types: &[Type]) -> Result<Value> {
     };
     if let [Type::Array(_), vt @ Type::Array(_)] = types {
         let Value::Array(keys) = &a[0] else {
-            return Err(err("The keys array cannot be NULL"));
+            return Err(null_key(
+                "The keys array cannot be NULL",
+                "The keys array cannot be NULL",
+            ));
         };
         let Value::Array(vals) = &a[1] else {
             return Err(err("The values array cannot be NULL"));
@@ -1399,7 +1427,9 @@ enum Mutator {
 
 /// JSON_SET / JSON_ARRAY_APPEND / JSON_ARRAY_INSERT: `(doc, path, value, [path, value]..., [flag])`.
 /// A NULL flag returns the document unchanged; a NULL path skips its pair.
-fn mutate(a: &[Value], types: &[Type], m: Mutator) -> Result<Value> {
+/// The emulator prefixes JSON_SET's path errors with `Invalid input to JSON_SET: `; Cloud
+/// Spanner (`compat` false) reports them alone.
+fn mutate(a: &[Value], types: &[Type], m: Mutator, compat: bool) -> Result<Value> {
     if a[0].is_null() {
         return Ok(Value::Null);
     }
@@ -1414,7 +1444,7 @@ fn mutate(a: &[Value], types: &[Type], m: Mutator) -> Result<Value> {
         Some(_) => return Ok(a[0].clone()),
     };
     let (name, prefixed) = match m {
-        Mutator::Set => ("JSON_SET", true),
+        Mutator::Set => ("JSON_SET", compat),
         Mutator::Append => ("JSON_ARRAY_APPEND", false),
         Mutator::Insert => ("JSON_ARRAY_INSERT", false),
     };
@@ -1628,6 +1658,7 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
                 a,
                 1,
                 "Invalid `wide_number_mode` specified for PARSE_JSON: ",
+                cx.cat.emulator_compat,
             )?
             else {
                 return Ok(Value::Null);
@@ -1644,9 +1675,10 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
         "to_json" | "safe_to_json" => {
             let t = first?.clone();
             let safe = sig.name == "safe_to_json";
+            let neg_zero = !sig.emulator_compat;
             f(move |_, a| {
                 let stringify = matches!(a.get(1), Some(Value::Bool(true)));
-                match to_j(&a[0], &t, stringify, "") {
+                match to_j_in(&a[0], &t, stringify, "", neg_zero) {
                     Ok(j) => Ok(json_value(&j)),
                     Err(_) if safe => Ok(Value::Null),
                     Err(e) => Err(e),
@@ -1674,11 +1706,13 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
             _ => Err(not_a("a boolean")),
         }),
         "int64" if on_json => strict(|a| to_int64(&load(&a[0])?)),
-        "float64" if on_json => f(|_, a| {
+        "float64" if on_json => f(|cx, a| {
             if a[0].is_null() {
                 return Ok(Value::Null);
             }
-            let Some(wide) = wide_mode(a, 1, "Invalid `wide_number_mode` specified: ")? else {
+            let compat = cx.cat.emulator_compat;
+            let Some(wide) = wide_mode(a, 1, "Invalid `wide_number_mode` specified: ", compat)?
+            else {
                 return Ok(Value::Null);
             };
             to_float64(&load(&a[0])?, wide)
@@ -1691,7 +1725,7 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
         "lax_int64" if on_json => strict(|a| Ok(lax_int64(&load(&a[0])?))),
         "lax_float64" if on_json => strict(|a| Ok(lax_float64(&load(&a[0])?))),
         "lax_string" if on_json => strict(|a| Ok(lax_string(&load(&a[0])?))),
-        "json_keys" if on_json => f(|_, a| {
+        "json_keys" if on_json => f(|cx, a| {
             if a.iter().any(Value::is_null) {
                 return Ok(Value::Null);
             }
@@ -1701,7 +1735,10 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
                 match v {
                     Value::Int64(d) => {
                         if *d <= 0 {
-                            return Err(out_of_range("max_depth must be positive."));
+                            return Err(out_of_range(match cx.cat.emulator_compat {
+                                true => "max_depth must be positive.".to_string(),
+                                false => format!("max_depth must be positive. provided value: {d}"),
+                            }));
                         }
                         depth = *d;
                     }
@@ -1724,15 +1761,17 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
             )))
         }),
         "$subscript" if on_json => strict(subscript),
-        "json_remove" if on_json => f(|_, a| {
+        "json_remove" if on_json => f(|cx, a| {
             if a[0].is_null() {
                 return Ok(Value::Null);
             }
             let mut j = load(&a[0])?;
             for p in &a[1..] {
                 let Value::String(p) = p else { continue };
-                let steps = parse_mut_path(p).map_err(|e| {
-                    out_of_range(format!("Invalid input to JSON_REMOVE: {}", e.message))
+                let steps = parse_mut_path(p).map_err(|e| match cx.cat.emulator_compat {
+                    true => out_of_range(format!("Invalid input to JSON_REMOVE: {}", e.message)),
+                    // Cloud Spanner reports the path error alone.
+                    false => e,
                 })?;
                 if steps.is_empty() {
                     return Err(out_of_range("The JSONPath cannot be '$'"));
@@ -1754,7 +1793,7 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
                 "json_array_append" => Mutator::Append,
                 _ => Mutator::Insert,
             };
-            f(move |_, a| mutate(a, &types, m))
+            f(move |cx, a| mutate(a, &types, m, cx.cat.emulator_compat))
         }
         "json_contains" if on_json => {
             strict(|a| Ok(Value::Bool(json_contains(&load(&a[0])?, &load(&a[1])?))))
@@ -1768,11 +1807,13 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
                 "float32_array" => "float32_array",
                 _ => "float32",
             };
-            f(move |_, a| {
+            f(move |cx, a| {
                 if a[0].is_null() {
                     return Ok(Value::Null);
                 }
-                let Some(wide) = wide_mode(a, 1, "Invalid `wide_number_mode` specified: ")? else {
+                let compat = cx.cat.emulator_compat;
+                let Some(wide) = wide_mode(a, 1, "Invalid `wide_number_mode` specified: ", compat)?
+                else {
                     return Ok(Value::Null);
                 };
                 let j = load(&a[0])?;
@@ -1785,17 +1826,22 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
         }
         "json_array" => {
             let types = sig.args.to_vec();
-            f(move |_, a| {
+            f(move |cx, a| {
+                // Cloud Spanner reports a conversion error without the emulator's prefix.
+                let ctx = match cx.cat.emulator_compat {
+                    true => "Invalid input to JSON_ARRAY: ",
+                    false => "",
+                };
                 let mut xs = Vec::with_capacity(a.len());
                 for (v, t) in a.iter().zip(&types) {
-                    xs.push(to_j(v, t, false, "Invalid input to JSON_ARRAY: ")?);
+                    xs.push(to_j(v, t, false, ctx)?);
                 }
                 Ok(json_value(&J::Arr(xs)))
             })
         }
         "json_object" => {
             let types = sig.args.to_vec();
-            f(move |_, a| json_object(a, &types))
+            f(move |cx, a| json_object(a, &types, cx.cat.emulator_compat))
         }
         _ => return None,
     })

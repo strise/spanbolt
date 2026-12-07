@@ -785,6 +785,22 @@ pub(crate) fn layout_rows(cat: &SqlCatalog, table: &str) -> Result<Vec<Row>> {
                 let (ty, val) = option_value(v);
                 out.push(vec![s(""), s(""), s(k), s(ty), s(&val)]);
             }
+            // Production reports the key visualizer on, unless the database sets it
+            // (`pg_info` adds a PostgreSQL database's row).
+            let pg = schema.dialect == spanbolt_ddl::Dialect::PostgreSql;
+            let set = schema
+                .options
+                .iter()
+                .any(|(k, _)| k.eq_ignore_ascii_case("enable_key_visualizer"));
+            if !compat && !pg && !set {
+                out.push(vec![
+                    s(""),
+                    s(""),
+                    s("enable_key_visualizer"),
+                    s("BOOL"),
+                    s("TRUE"),
+                ]);
+            }
         }
         "VIEWS" => {
             for v in schema.views.values() {

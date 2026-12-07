@@ -97,7 +97,7 @@ diff -ruN -x _ a/third_party/spanner_pg/bootstrap_catalog/BUILD b/third_party/sp
 diff -ruN -x _ a/third_party/spanner_pg/bootstrap_catalog/bootstrap_catalog.h b/third_party/spanner_pg/bootstrap_catalog/bootstrap_catalog.h
 --- a/third_party/spanner_pg/bootstrap_catalog/bootstrap_catalog.h
 +++ b/third_party/spanner_pg/bootstrap_catalog/bootstrap_catalog.h
-@@ -47,6 +47,18 @@
+@@ -47,6 +47,27 @@
  
  namespace postgres_translator {
  
@@ -112,6 +112,15 @@ diff -ruN -x _ a/third_party/spanner_pg/bootstrap_catalog/bootstrap_catalog.h b/
 +inline bool SpanboltCloudSpannerOnlyProc(Oid oid) {
 +  return oid == 50021 || oid == 50027;
 +}
++
++// SPANBOLT: the `context_id` of a table-valued function signature whose
++// argument defaults apply only to a call that names its arguments. Cloud
++// Spanner's spanner.receive_<queue> takes `max_duration => '1s'` alone, but a
++// positional call must give every argument: `receive_q('1s')` does not exist.
++// PostgreSQL's pg_proc can't say that (pronargdefaults counts trailing
++// defaults for both kinds of call), so FuncnameGetCandidates asks
++// SpanboltPositionalCallTakesDefaults (interface/catalog_wrappers.h).
++inline constexpr int64_t kSpanboltNamedDefaultsOnly = 0x53504e44;  // "SPND"
 +
  // Makes the PostgreSQL Bootstrap Catalog system catalog objects (types,
  // functions, etc.) available to Spanner PG, bypassing the need to startup a full
@@ -163,7 +172,27 @@ diff -ruN -x _ a/third_party/spanner_pg/catalog/BUILD b/third_party/spanner_pg/c
 diff -ruN -x _ a/third_party/spanner_pg/catalog/catalog_wrappers.cc b/third_party/spanner_pg/catalog/catalog_wrappers.cc
 --- a/third_party/spanner_pg/catalog/catalog_wrappers.cc
 +++ b/third_party/spanner_pg/catalog/catalog_wrappers.cc
-@@ -1383,8 +1383,20 @@
+@@ -1347,6 +1347,19 @@
+       .value_or(InvalidOid);
+ }
+ 
++// SPANBOLT BEGIN
++extern "C" bool SpanboltPositionalCallTakesDefaults(Oid proc_oid) {
++  absl::StatusOr<postgres_translator::CatalogAdapter*> adapter =
++      postgres_translator::GetCatalogAdapter();
++  if (!adapter.ok()) return true;
++  absl::StatusOr<const googlesql::TableValuedFunction*> tvf =
++      (*adapter)->GetTVFFromOid(proc_oid);
++  if (!tvf.ok() || (*tvf)->NumSignatures() != 1) return true;
++  return (*tvf)->GetSignature(0)->context_id() !=
++         postgres_translator::kSpanboltNamedDefaultsOnly;
++}
++// SPANBOLT END
++
+ extern "C" void GetProcsBySchemaAndFuncNames(const char* schema_name,
+                                              const char* func_name,
+                                              const FormData_pg_proc*** outlist,
+@@ -1383,8 +1396,20 @@
    // TODO: Migrate filtering to GetProcsByNameFromBootstrapCatalog
    // once GetProcsByName is deleted.
    std::vector<const FormData_pg_proc*> matched_procs;
@@ -724,6 +753,22 @@ diff -ruN -x _ a/third_party/spanner_pg/interface/BUILD b/third_party/spanner_pg
          "//third_party/spanner_pg/bootstrap_catalog:bootstrap_catalog_accessor_impl",
          "//third_party/spanner_pg/shims:error_shim",
          "//third_party/spanner_pg/src/backend:backend_with_shims",
+diff -ruN -x _ a/third_party/spanner_pg/interface/catalog_wrappers.h b/third_party/spanner_pg/interface/catalog_wrappers.h
+--- a/third_party/spanner_pg/interface/catalog_wrappers.h
++++ b/third_party/spanner_pg/interface/catalog_wrappers.h
+@@ -224,6 +224,12 @@
+                                   const FormData_pg_proc*** outlist,
+                                   size_t* outcount);
+ 
++// SPANBOLT: whether a positional call to the proc may leave out arguments
++// that have defaults. False for a table-valued function whose signature
++// carries kSpanboltNamedDefaultsOnly (bootstrap_catalog.h): its defaults apply
++// only to a call that names its arguments.
++bool SpanboltPositionalCallTakesDefaults(Oid proc_oid);
++
+ // Checks if the TABLESAMPLE sampling method is supported in Spangres.
+ void TableSampleFunctionSupportedInSpangres(const char* name_path,
+                                             bool* out_is_supported);
 diff -ruN -x _ a/third_party/spanner_pg/postgres_includes/BUILD b/third_party/spanner_pg/postgres_includes/BUILD
 --- a/third_party/spanner_pg/postgres_includes/BUILD
 +++ b/third_party/spanner_pg/postgres_includes/BUILD
@@ -775,6 +820,21 @@ diff -ruN -x _ a/third_party/spanner_pg/src/backend/catalog/BUILD b/third_party/
      """,
      tools = [
          "genbki.pl",
+diff -ruN -x _ a/third_party/spanner_pg/src/backend/catalog/namespace.c b/third_party/spanner_pg/src/backend/catalog/namespace.c
+--- a/third_party/spanner_pg/src/backend/catalog/namespace.c
++++ b/third_party/spanner_pg/src/backend/catalog/namespace.c
+@@ -1185,6 +1185,11 @@
+ 				/* Ignore if not enough default expressions */
+ 				if (nargs + procform->pronargdefaults < pronargs)
+ 					continue;
++				// SPANBOLT BEGIN
++				/* Defaults that only a call naming its arguments may use */
++				if (!SpanboltPositionalCallTakesDefaults(procform->oid))
++					continue;
++				// SPANBOLT END
+ 				use_defaults = true;
+ 				any_special = true;
+ 			}
 diff -ruN -x _ a/third_party/spanner_pg/src/backend/utils/BUILD b/third_party/spanner_pg/src/backend/utils/BUILD
 --- a/third_party/spanner_pg/src/backend/utils/BUILD
 +++ b/third_party/spanner_pg/src/backend/utils/BUILD

@@ -1,0 +1,158 @@
+# BeginTransaction's mutation_key (#458): a read-write transaction begun on a multiplexed session
+# names one of its mutations, which the server decodes against the schema. A value that doesn't
+# parse fails the BeginTransaction with INVALID_ARGUMENT, where the same mutation in a Commit is
+# FAILED_PRECONDITION. nodejs-spanner and java-spanner begin mutation-only transactions so.
+tags: mutations
+schema:
+  CREATE TABLE T (
+    K INT64 NOT NULL,
+    BoolValue BOOL,
+    NumericValue NUMERIC,
+    S STRING(MAX),
+  ) PRIMARY KEY (K)
+
+case valid_key_commits
+create_session session=m multiplexed
+begin txn=t session=m:
+  insert T cols=K,BoolValue
+  [1, true]
+insert T cols=K,BoolValue txn=t:
+  [1, true]
+commit txn=t
+read T cols=K,BoolValue:
+  all
+expect:
+  columns: K INT64, BoolValue BOOL
+  ["1",true]
+expect@spanner:
+  same
+
+case bool_from_string
+create_session session=m multiplexed
+begin txn=t session=m:
+  insert T cols=K,BoolValue
+  [1, "abc"]
+expect:
+  error: INVALID_ARGUMENT
+  message: Could not parse string_value: "abc" as BOOL
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Failed to initialize transaction due to invalid mutation key.
+
+case numeric_too_precise
+create_session session=m multiplexed
+begin txn=t session=m:
+  insert T cols=K,NumericValue
+  [1, "3.1415926535"]
+expect:
+  error: INVALID_ARGUMENT
+  message: Could not parse 3.1415926535 as a NUMERIC. The NUMERIC type supports 38 digits of precision and 9 digits of scale. See https://cloud.google.com/spanner/docs/data-types for more details
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Failed to initialize transaction due to invalid mutation key.
+
+case numeric_too_large
+create_session session=m multiplexed
+begin txn=t session=m:
+  insert T cols=K,NumericValue
+  [1, "1e40"]
+expect:
+  error: INVALID_ARGUMENT
+  message: Could not parse 1e40 as a NUMERIC. The NUMERIC type supports 38 digits of precision and 9 digits of scale. See https://cloud.google.com/spanner/docs/data-types for more details
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Failed to initialize transaction due to invalid mutation key.
+
+case int64_from_string
+create_session session=m multiplexed
+begin txn=t session=m:
+  update T cols=K,S
+  ["one", "x"]
+expect:
+  error: INVALID_ARGUMENT
+  message: Could not parse one as an integer
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Failed to initialize transaction due to invalid mutation key.
+
+case delete_key_wrong_type
+create_session session=m multiplexed
+begin txn=t session=m:
+  delete T
+  ["one"]
+expect:
+  error: INVALID_ARGUMENT
+  message: Could not parse one as an integer
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Failed to initialize transaction due to invalid mutation key.
+
+case unknown_table
+create_session session=m multiplexed
+begin txn=t session=m:
+  insert Nope cols=K
+  [1]
+expect:
+  error: NOT_FOUND
+  message: Table not found: Nope
+expect@spanner:
+  same
+
+case unknown_column
+create_session session=m multiplexed
+begin txn=t session=m:
+  insert T cols=K,Nope
+  [1, 2]
+expect:
+  error: NOT_FOUND
+  message: Column not found in table T: Nope
+expect@spanner:
+  same
+
+case regular_session_invalid_key
+create_session session=r
+begin txn=t session=r:
+  insert T cols=K,BoolValue
+  [1, "abc"]
+expect:
+  ok
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The field mutation_key is not supported in the request for a non multiplexed session.
+
+case regular_session_valid_key
+create_session session=r
+begin txn=t session=r:
+  insert T cols=K,BoolValue
+  [1, true]
+expect:
+  ok
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: The field mutation_key is not supported in the request for a non multiplexed session.
+
+case bool_from_string_in_commit
+create_session session=m multiplexed
+begin txn=t session=m
+insert T cols=K,BoolValue txn=t:
+  [1, "abc"]
+commit txn=t
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse string_value: "abc" as BOOL
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Invalid value for column BoolValue in table T: Expected BOOL.
+
+case numeric_too_precise_in_commit
+create_session session=m multiplexed
+begin txn=t session=m
+insert T cols=K,NumericValue txn=t:
+  [1, "3.1415926535"]
+commit txn=t
+expect:
+  error: FAILED_PRECONDITION
+  message: Could not parse 3.1415926535 as a NUMERIC. The NUMERIC type supports 38 digits of precision and 9 digits of scale. See https://cloud.google.com/spanner/docs/data-types for more details
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: fractional component of NUMERIC 3.1415926535 too large

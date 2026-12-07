@@ -678,6 +678,8 @@ struct Txn {
     session: String,
     seqno: i64,
     mutations: Vec<pb::Mutation>,
+    /// From a multiplexed session's BeginTransaction; sent back on Commit.
+    precommit_token: Option<pb::MultiplexedSessionPrecommitToken>,
 }
 
 struct Ctx<'a> {
@@ -997,6 +999,7 @@ impl<'a> Ctx<'a> {
         session: &str,
         id: Vec<u8>,
         mutations: Vec<pb::Mutation>,
+        precommit_token: Option<pb::MultiplexedSessionPrecommitToken>,
     ) -> Result<pb::CommitResponse, Status> {
         Ok(self
             .t
@@ -1005,6 +1008,7 @@ impl<'a> Ctx<'a> {
                 session: session.to_string(),
                 transaction: Some(pb::commit_request::Transaction::TransactionId(id)),
                 mutations,
+                precommit_token,
                 ..Default::default()
             })
             .await?
@@ -1349,13 +1353,38 @@ impl<'a> Ctx<'a> {
                     rw_options(step)
                 };
                 // Each transaction gets its own session: a session runs one transaction at a time.
-                let session = match Self::create_session(self.t, &self.db).await {
-                    Ok(s) => s,
-                    Err(s) => return Ok(Err(s)),
+                // `session=S` begins it in a session saved by `create_session` (multiplexed ones
+                // run many).
+                let session = match step.opts.get("session") {
+                    Some(label) => self.named_session(label)?,
+                    None => match Self::create_session(self.t, &self.db).await {
+                        Ok(s) => {
+                            self.sessions.push(s.clone());
+                            s
+                        }
+                        Err(s) => return Ok(Err(s)),
+                    },
                 };
-                self.sessions.push(session.clone());
+                let mutation_key = match step.body.iter().any(|l| !l.trim().is_empty()) {
+                    true => {
+                        let groups = crate::case::mutation_groups(&step.body)?;
+                        Some(mutation(&groups[0][0])?)
+                    }
+                    false => None,
+                };
                 Self::wait(step).await?;
-                match self.begin_txn(&session, options).await {
+                let begun = self
+                    .t
+                    .spanner()
+                    .begin_transaction(pb::BeginTransactionRequest {
+                        session: session.clone(),
+                        options: Some(options),
+                        mutation_key,
+                        ..Default::default()
+                    })
+                    .await
+                    .map(|r| r.into_inner());
+                match begun {
                     Ok(t) => {
                         if let (Some(save), Some(ts)) = (step.opts.get("save"), t.read_timestamp) {
                             self.timestamps.insert(save.clone(), ts);
@@ -1368,6 +1397,7 @@ impl<'a> Ctx<'a> {
                                 session,
                                 seqno: 0,
                                 mutations: Vec::new(),
+                                precommit_token: t.precommit_token,
                             },
                         );
                         Ok(Ok(Observation::default()))
@@ -1382,7 +1412,10 @@ impl<'a> Ctx<'a> {
                     .remove(name)
                     .ok_or_else(|| format!("no open transaction `{name}`"))?;
                 Ok(
-                    match self.commit_id(&txn.session, txn.id, txn.mutations).await {
+                    match self
+                        .commit_id(&txn.session, txn.id, txn.mutations, txn.precommit_token)
+                        .await
+                    {
                         Ok(r) => {
                             self.save_ts(step, &r);
                             Ok(Observation::default())
@@ -1856,7 +1889,7 @@ impl<'a> Ctx<'a> {
                 return Ok(Err(s));
             }
         };
-        Ok(match self.commit_id(&session, id, Vec::new()).await {
+        Ok(match self.commit_id(&session, id, Vec::new(), None).await {
             Ok(r) => {
                 self.save_ts(step, &r);
                 Ok(obs)
@@ -2003,7 +2036,7 @@ impl<'a> Ctx<'a> {
         if auto {
             if failed {
                 self.rollback_id(&session, id).await;
-            } else if let Err(s) = self.commit_id(&session, id, Vec::new()).await {
+            } else if let Err(s) = self.commit_id(&session, id, Vec::new(), None).await {
                 return Ok(Err(s));
             }
         }

@@ -3783,6 +3783,11 @@ impl<'c> Planner<'c> {
                                 .unwrap_or_default()
                         ),
                     ),
+                    // INTERVAL * FLOAT64, which only the emulator evaluates.
+                    "$multiply" if !self.opts.emulator_compat => Error::new(
+                        Code::Unimplemented,
+                        "Unsupported built-in function: $multiply.",
+                    ),
                     "to_base32" | "from_base32" => Error::new(
                         Code::Unimplemented,
                         format!("Unsupported built-in function: {name}"),

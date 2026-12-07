@@ -97,21 +97,25 @@ diff -ruN -x _ a/third_party/spanner_pg/bootstrap_catalog/BUILD b/third_party/sp
 diff -ruN -x _ a/third_party/spanner_pg/bootstrap_catalog/bootstrap_catalog.h b/third_party/spanner_pg/bootstrap_catalog/bootstrap_catalog.h
 --- a/third_party/spanner_pg/bootstrap_catalog/bootstrap_catalog.h
 +++ b/third_party/spanner_pg/bootstrap_catalog/bootstrap_catalog.h
-@@ -47,6 +47,27 @@
+@@ -47,6 +47,31 @@
  
  namespace postgres_translator {
  
-+// SPANBOLT: procs Cloud Spanner declares but maps to no GoogleSQL function, so
-+// a call to one fails with "Postgres function ... is not supported" (the
-+// `spanbolt_cloud_spanner_only` signatures in
-+// codegen/emulator_postgresql_catalog.textproto): spanner.token(text[]) and
-+// spanner.tokenize_number(double precision, ...). The emulator has neither, so
-+// its parser says "function ... does not exist". FilterEnabledFunctionsAndSignatures
-+// never maps them, and GetProcsBySchemaAndFuncNames finds them only when the
-+// call's language options carry SPANBOLT_PRODUCTION.
++// SPANBOLT: procs Cloud Spanner declares and the emulator lacks, so the
++// emulator's parser says "function ... does not exist" (the signatures the
++// patch adds to codegen/emulator_postgresql_catalog.textproto with oids 50021
++// and 50027): spanner.token(text[]) and
++// spanner.tokenize_number(double precision, ...). GetProcsBySchemaAndFuncNames
++// finds them only when the call's language options carry SPANBOLT_PRODUCTION.
 +inline bool SpanboltCloudSpannerOnlyProc(Oid oid) {
 +  return oid == 50021 || oid == 50027;
 +}
++
++// SPANBOLT: the one of them Cloud Spanner maps to no GoogleSQL function, so a
++// call says "Postgres function ... is not supported": tokenize_number(double
++// precision, ...). FilterEnabledFunctionsAndSignatures never maps it.
++// spanner.token(text[]) maps to TOKEN over ARRAY<STRING> (since 2026-W49).
++inline bool SpanboltUnmappedProc(Oid oid) { return oid == 50027; }
 +
 +// SPANBOLT: the `context_id` of a table-valued function signature whose
 +// argument defaults apply only to a call that names its arguments. Cloud
@@ -255,7 +259,7 @@ diff -ruN -x _ a/third_party/spanner_pg/catalog/spangres_function_filter.cc b/th
                         IsEnabledInCatalog(signature.enable_in_catalog()));
        if (!is_enabled_in_catalog) continue;
 +      // SPANBOLT: a pg_proc entry without a mapping, as in Cloud Spanner.
-+      if (SpanboltCloudSpannerOnlyProc(signature.oid())) continue;
++      if (SpanboltUnmappedProc(signature.oid())) continue;
  
        (*function_proto.add_signatures()) = signature;
      }

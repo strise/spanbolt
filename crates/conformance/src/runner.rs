@@ -884,13 +884,17 @@ impl<'a> Ctx<'a> {
         let mut fields = std::collections::BTreeMap::new();
         let mut types = HashMap::new();
         for p in &step.params {
+            let Some(value) = &p.value else {
+                types.insert(p.name.clone(), value::parse_type(&p.type_text)?);
+                continue;
+            };
             if p.type_text == "?" {
-                fields.insert(p.name.clone(), value::json_untyped(&p.value));
+                fields.insert(p.name.clone(), value::json_untyped(value));
                 continue;
             }
             let t = value::parse_type(&p.type_text)?;
-            let resolved = self.saved_timestamp_param(&p.value, &t)?;
-            let v = resolved.as_ref().unwrap_or(&p.value);
+            let resolved = self.saved_timestamp_param(value, &t)?;
+            let v = resolved.as_ref().unwrap_or(value);
             fields.insert(p.name.clone(), value::json_to_typed(v, &t)?);
             types.insert(p.name.clone(), t);
         }

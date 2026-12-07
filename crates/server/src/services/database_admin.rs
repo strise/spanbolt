@@ -1140,11 +1140,35 @@ impl DatabaseAdmin for DatabaseAdminService {
 
     async fn list_database_operations(
         &self,
-        _: Request<da::ListDatabaseOperationsRequest>,
+        req: Request<da::ListDatabaseOperationsRequest>,
     ) -> Result<Response<da::ListDatabaseOperationsResponse>, Status> {
-        // Like the emulator, which leaves the method unimplemented (an empty message); the
-        // longrunning ListOperations on `<database>/operations` lists a database's operations.
-        Err(Status::unimplemented(""))
+        // The emulator leaves the method unimplemented (an empty message); its longrunning
+        // ListOperations on `<database>/operations` lists a database's operations.
+        if self.emu.emulator_compat {
+            return Err(Status::unimplemented(""));
+        }
+        let req = req.get_ref();
+        names::instance_from_name(&req.parent)?;
+        self.emu.instance(&req.parent)?;
+        let keep = crate::services::operations::operation_filter(&req.filter)?;
+        // Every database's operations, dropped databases' included (production keeps listing
+        // them, `Emulator::drop_database`); backups' are ListBackupOperations'.
+        let ops = self
+            .emu
+            .operations_under(&format!("{}/databases/", req.parent))
+            .into_iter()
+            .filter(|o| {
+                o.name
+                    .split_once("/databases/")
+                    .is_some_and(|(_, rest)| rest.split('/').nth(1) == Some("operations"))
+            })
+            .filter(|o| keep(o));
+        let (operations, next_page_token) =
+            page(ops, |o: &Operation| &o.name, req.page_size, &req.page_token);
+        Ok(Response::new(da::ListDatabaseOperationsResponse {
+            operations,
+            next_page_token,
+        }))
     }
 
     async fn list_backup_operations(

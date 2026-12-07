@@ -1,0 +1,405 @@
+# Arithmetic on INTERVAL values: +, - and unary minus between INTERVALs, * and / by INT64,
+# TIMESTAMP +/- INTERVAL and TIMESTAMP - TIMESTAMP (#461). The schema is java-spanner's ITIntervalTest's.
+tags: sql function interval
+schema:
+  CREATE TABLE IntervalTable (key STRING(MAX), create_time TIMESTAMP, expiry_time TIMESTAMP, expiry_within_month BOOL AS (expiry_time - create_time < INTERVAL 30 DAY), interval_array_len INT64 AS (ARRAY_LENGTH(ARRAY<INTERVAL>[INTERVAL '1-2 3 4:5:6' YEAR TO SECOND]))) PRIMARY KEY (key)
+
+case interval_add
+query:
+  SELECT INTERVAL '1' DAY + INTERVAL '1' MONTH AS a, INTERVAL '1-2 3 4:5:6.789' YEAR TO SECOND + INTERVAL '-3 -25' DAY TO HOUR AS b
+expect:
+  columns: a INTERVAL, b INTERVAL
+  ["P1M1D","P1Y2MT-20H-54M-53.211S"]
+expect@spanner:
+  same
+
+case interval_subtract
+query:
+  SELECT INTERVAL '1' DAY - INTERVAL '1' MONTH AS a, INTERVAL '10:20:30.123456789' HOUR TO SECOND - INTERVAL '1-1 1 1:1:1' YEAR TO SECOND AS b
+expect:
+  columns: a INTERVAL, b INTERVAL
+  ["P-1M1D","P-1Y-1M-1DT9H19M29.123456789S"]
+expect@spanner:
+  same
+
+case interval_unary_minus
+query:
+  SELECT -INTERVAL '1-2 3 4:5:6.5' YEAR TO SECOND AS a, -(INTERVAL '-3' DAY) AS b
+expect:
+  columns: a INTERVAL, b INTERVAL
+  ["P-1Y-2M-3DT-4H-5M-6.5S","P3D"]
+expect@spanner:
+  same
+
+case interval_multiply
+query:
+  SELECT INTERVAL '1-2 3 4:5:6.5' YEAR TO SECOND * 3 AS a, -2 * INTERVAL '7' DAY AS b, INTERVAL 1 HOUR * 0 AS c
+expect:
+  columns: a INTERVAL, b INTERVAL, c INTERVAL
+  ["P3Y6M9DT12H15M19.5S","P-14D","P0Y"]
+expect@spanner:
+  same
+
+case interval_divide
+query:
+  SELECT INTERVAL '1-1' YEAR TO MONTH / 2 AS a, INTERVAL '3' DAY / 2 AS b, INTERVAL '1' SECOND / 3 AS c, INTERVAL '-7 5' DAY TO HOUR / -4 AS d, INTERVAL '1-1 1 1:1:1' YEAR TO SECOND / 7 AS e
+expect:
+  columns: a INTERVAL, b INTERVAL, c INTERVAL, d INTERVAL, e INTERVAL
+  ["P6M15D","P1DT12H","PT0.333333333S","P1DT16H45M","P1M25DT20H43M0.142857142S"]
+expect@spanner:
+  same
+
+case interval_divide_by_zero
+query:
+  SELECT INTERVAL 1 DAY / 0 AS a
+expect:
+  error: OUT_OF_RANGE
+  message: Interval division by zero
+expect@spanner:
+  same
+
+case interval_null_operands
+query:
+  SELECT INTERVAL 1 DAY + CAST(NULL AS INTERVAL) AS a, CAST(NULL AS INTERVAL) - INTERVAL 1 DAY AS b, -CAST(NULL AS INTERVAL) AS c, INTERVAL 1 DAY * CAST(NULL AS INT64) AS d, CAST(NULL AS INTERVAL) / 2 AS e
+expect:
+  columns: a INTERVAL, b INTERVAL, c INTERVAL, d INTERVAL, e INTERVAL
+  [null,null,null,null,null]
+expect@spanner:
+  same
+
+case interval_add_overflow
+query:
+  SELECT INTERVAL 10000 YEAR + INTERVAL 1 MONTH AS a
+expect:
+  error: OUT_OF_RANGE
+  message: Interval field months '120001' is out of range -120000 to 120000
+expect@spanner:
+  same
+
+case interval_add_days_overflow
+query:
+  SELECT INTERVAL 3660000 DAY + INTERVAL 1 DAY AS a
+expect:
+  error: OUT_OF_RANGE
+  message: Interval field days '3660001' is out of range -3660000 to 3660000
+expect@spanner:
+  same
+
+case interval_add_nanos_overflow
+query:
+  SELECT MAKE_INTERVAL(hour => 87840000) + INTERVAL 1 SECOND AS a
+expect:
+  error: OUT_OF_RANGE
+  message: Interval field nanoseconds '316224000001000000000' is out of range -316224000000000000000 to 316224000000000000000
+expect@spanner:
+  same
+
+case interval_multiply_overflow
+query:
+  SELECT INTERVAL 5000 YEAR * 3 AS a
+expect:
+  error: OUT_OF_RANGE
+  message: Interval field months '180000' is out of range -120000 to 120000
+expect@spanner:
+  same
+
+case interval_multiply_int64_max
+query:
+  SELECT INTERVAL 1 DAY * 9223372036854775807 AS a
+expect:
+  error: OUT_OF_RANGE
+  message: Interval field days '9223372036854775807' is out of range -3660000 to 3660000
+expect@spanner:
+  same
+
+case interval_multiply_float
+query:
+  SELECT INTERVAL 1 DAY * 1.5 AS a
+expect:
+  columns: a INTERVAL
+  ["P1DT12H"]
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: Unsupported built-in function: $multiply.
+
+case interval_add_int64
+query:
+  SELECT INTERVAL 1 DAY + 1 AS a
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for operator + Argument types: INTERVAL, INT64 Signature: (PG.NUMERIC) + (PG.NUMERIC) Argument 1: Unable to coerce type INTERVAL to expected type PG.NUMERIC Signature: INT64 + INT64 Argument 1: Unable to coerce type INTERVAL to expected type INT64 Signature: FLOAT64 + FLOAT64 Argument 1: Unable to coerce type INTERVAL to expected type FLOAT64 Signature: NUMERIC + NUMERIC Argument 1: Unable to coerce type INTERVAL to expected type NUMERIC Signature: TIMESTAMP + INTERVAL Argument 1: Unable to coerce type INTERVAL to expected type TIMESTAMP Signature: INTERVAL + TIMESTAMP Argument 2: Unable to coerce type INT64 to expected type TIMESTAMP Signature: INTERVAL + INTERVAL Argument 2: Unable to coerce type INT64 to expected type INTERVAL [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No matching signature for operator +\n Argument types: INTERVAL, INT64\n Signature: INT64 + INT64\n Argument 1: Unable to coerce type INTERVAL to expected type INT64\n Signature: FLOAT64 + FLOAT64\n Argument 1: Unable to coerce type INTERVAL to expected type FLOAT64\n Signature: NUMERIC + NUMERIC\n Argument 1: Unable to coerce type INTERVAL to expected type NUMERIC\n Signature: TIMESTAMP + INTERVAL\n Argument 1: Unable to coerce type INTERVAL to expected type TIMESTAMP\n Signature: INTERVAL + TIMESTAMP\n Argument 2: Unable to coerce type INT64 to expected type TIMESTAMP\n Signature: INTERVAL + INTERVAL\n Argument 2: Unable to coerce type INT64 to expected type INTERVAL [at 1:8]
+
+
+
+case timestamp_interval_overflow
+query:
+  SELECT TIMESTAMP '9999-12-31 00:00:00+00' + INTERVAL 1 DAY AS a
+expect:
+  error: OUT_OF_RANGE
+  message: Unix picoseconds value is out of allowed range between -62135596800000000000000 to 253402300799999999999999
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Adding 24 HOUR to timestamp 9999-12-30 16:00:00-08 causes overflow
+
+case timestamp_interval_underflow
+query:
+  SELECT TIMESTAMP '0001-01-01 00:00:00+00' - INTERVAL 1 MONTH AS a
+expect:
+  error: OUT_OF_RANGE
+  message: TIMESTAMP +/- INTERVAL is not supported for intervals with non-zero MONTH or YEAR part.
+expect@spanner:
+  same
+
+case timestamp_minus_timestamp
+query:
+  SELECT TIMESTAMP '2004-12-15 04:53:54+00' - TIMESTAMP '2004-11-30 04:53:54+00' AS a, TIMESTAMP '2024-01-01 00:00:00+00' - TIMESTAMP '2024-01-02 03:04:05.123456+00' AS b, TIMESTAMP '9999-12-31 23:59:59.999999+00' - TIMESTAMP '0001-01-01 00:00:00+00' AS c
+expect:
+  columns: a INTERVAL, b INTERVAL, c INTERVAL
+  ["PT360H","PT-27H-4M-5.123456S","PT87649415H59M59.999999S"]
+expect@spanner:
+  same
+
+case date_minus_date
+query:
+  SELECT DATE '2024-03-01' - DATE '2024-02-01' AS a
+expect:
+  columns: a INTERVAL
+  ["P29D"]
+expect@spanner:
+  same
+
+case date_plus_interval
+query:
+  SELECT DATE '2024-03-01' + INTERVAL 1 DAY AS a
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for operator + Argument types: DATE, INTERVAL Signature: (PG.NUMERIC) + (PG.NUMERIC) Argument 1: Unable to coerce type DATE to expected type PG.NUMERIC Signature: INT64 + INT64 Argument 1: Unable to coerce type DATE to expected type INT64 Signature: FLOAT64 + FLOAT64 Argument 1: Unable to coerce type DATE to expected type FLOAT64 Signature: NUMERIC + NUMERIC Argument 1: Unable to coerce type DATE to expected type NUMERIC Signature: TIMESTAMP + INTERVAL Argument 1: Unable to coerce type DATE to expected type TIMESTAMP Signature: INTERVAL + TIMESTAMP Argument 1: Unable to coerce type DATE to expected type INTERVAL Signature: INTERVAL + INTERVAL Argument 1: Unable to coerce type DATE to expected type INTERVAL [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No matching signature for operator +\n Argument types: DATE, INTERVAL\n Signature: INT64 + INT64\n Argument 1: Unable to coerce type DATE to expected type INT64\n Signature: FLOAT64 + FLOAT64\n Argument 1: Unable to coerce type DATE to expected type FLOAT64\n Signature: NUMERIC + NUMERIC\n Argument 1: Unable to coerce type DATE to expected type NUMERIC\n Signature: TIMESTAMP + INTERVAL\n Argument 1: Unable to coerce type DATE to expected type TIMESTAMP\n Signature: INTERVAL + TIMESTAMP\n Argument 1: Unable to coerce type DATE to expected type INTERVAL\n Signature: INTERVAL + INTERVAL\n Argument 1: Unable to coerce type DATE to expected type INTERVAL [at 1:8]
+
+case interval_param_timestamp_minus
+query:
+  SELECT TIMESTAMP('2004-11-30T10:23:54+0530') - @p1 AS a, @p1 + @p1 AS b, -@p1 AS c
+params:
+  @p1 INTERVAL = "P30D"
+expect:
+  columns: a TIMESTAMP, b INTERVAL, c INTERVAL
+  ["2004-10-31T04:53:54Z","P60D","P-30D"]
+expect@spanner:
+  same
+
+case interval_param_untyped_compare
+query:
+  SELECT (INTERVAL '1' DAY > @p1) AS a, INTERVAL 1 DAY + @p1 AS b
+params:
+  @p1 INTERVAL = "PT1H"
+expect:
+  columns: a BOOL, b INTERVAL
+  [true,"P1DT1H"]
+expect@spanner:
+  same
+
+case interval_arithmetic_in_where
+insert IntervalTable cols=key,create_time,expiry_time:
+  ["a", "2004-08-30T04:53:54Z", "2004-12-15T04:53:54Z"]
+  ["b", "2004-11-30T04:53:54Z", "2004-12-15T04:53:54Z"]
+query:
+  SELECT key, expiry_within_month, interval_array_len, expiry_time - create_time AS d FROM IntervalTable WHERE create_time < TIMESTAMP('2004-11-30T10:23:54+0530') - @p1 OR expiry_time - create_time < INTERVAL 20 DAY ORDER BY key
+params:
+  @p1 INTERVAL = "P30D"
+expect:
+  columns: key STRING, expiry_within_month BOOL, interval_array_len INT64, d INTERVAL
+  ["a",false,"1","PT2568H"]
+  ["b",true,"1","PT360H"]
+expect@spanner:
+  same
+
+case interval_sum_of_differences
+insert IntervalTable cols=key,create_time,expiry_time:
+  ["a", "2004-08-30T04:53:54Z", "2004-12-15T04:53:54Z"]
+  ["b", "2004-11-30T04:53:54Z", "2004-12-15T04:53:54.5Z"]
+query:
+  SELECT MAX(expiry_time - create_time) AS mx, MIN(expiry_time - create_time) AS mn FROM IntervalTable
+expect:
+  columns: mx INTERVAL, mn INTERVAL
+  ["PT2568H","PT360H0.5S"]
+expect@spanner:
+  same
+
+case timestamp_plus_interval
+query:
+  SELECT INTERVAL '1 2:3:4.5' DAY TO SECOND + TIMESTAMP '2024-03-09 12:00:00+00' AS a, TIMESTAMP '2024-03-31 00:00:00+00' + INTERVAL '1 1:1:1.000000001' DAY TO SECOND AS b, TIMESTAMP '2024-03-31 00:00:00+00' + INTERVAL '-40 -1' DAY TO HOUR AS c
+expect:
+  columns: a TIMESTAMP, b TIMESTAMP, c TIMESTAMP
+  ["2024-03-10T14:03:04.5Z","2024-04-01T01:01:01.000000001Z","2024-02-19T23:00:00Z"]
+expect@spanner:
+  same
+
+case timestamp_minus_interval
+query:
+  SELECT TIMESTAMP '2024-03-10 12:00:00+00' - INTERVAL '1 2' DAY TO HOUR AS a, TIMESTAMP '2024-02-29 00:00:00+00' - INTERVAL '-366' DAY AS b, TIMESTAMP '2024-02-29 00:00:00.000001+00' - INTERVAL '0.000000001' SECOND AS c
+expect:
+  columns: a TIMESTAMP, b TIMESTAMP, c TIMESTAMP
+  ["2024-03-09T10:00:00Z","2025-03-01T00:00:00Z","2024-02-29T00:00:00.000000999Z"]
+expect@spanner:
+  same
+
+case timestamp_plus_interval_months
+query:
+  SELECT TIMESTAMP '2024-01-31 12:00:00+00' + INTERVAL 1 MONTH AS a
+expect:
+  error: OUT_OF_RANGE
+  message: TIMESTAMP +/- INTERVAL is not supported for intervals with non-zero MONTH or YEAR part.
+expect@spanner:
+  same
+
+case timestamp_minus_interval_years
+query:
+  SELECT TIMESTAMP '2024-02-29 00:00:00+00' - INTERVAL '-1' YEAR AS a
+expect:
+  error: OUT_OF_RANGE
+  message: TIMESTAMP +/- INTERVAL is not supported for intervals with non-zero MONTH or YEAR part.
+expect@spanner:
+  same
+
+case timestamp_plus_interval_months_and_days
+query:
+  SELECT TIMESTAMP '2024-01-31 12:00:00+00' + INTERVAL '0-1 1' YEAR TO DAY AS a
+expect:
+  error: OUT_OF_RANGE
+  message: TIMESTAMP +/- INTERVAL is not supported for intervals with non-zero MONTH or YEAR part.
+expect@spanner:
+  same
+
+case timestamp_interval_dst
+query:
+  SELECT TIMESTAMP '2024-03-09 12:00:00-08' + INTERVAL 1 DAY AS a, TIMESTAMP '2024-03-09 12:00:00-08' + INTERVAL 24 HOUR AS b
+expect:
+  columns: a TIMESTAMP, b TIMESTAMP
+  ["2024-03-10T20:00:00Z","2024-03-10T20:00:00Z"]
+expect@spanner:
+  same
+
+case timestamp_interval_underflow_days
+query:
+  SELECT TIMESTAMP '0001-01-01 00:00:00+00' - INTERVAL 1 SECOND AS a
+expect:
+  error: OUT_OF_RANGE
+  message: Unix picoseconds value is out of allowed range between -62135596800000000000000 to 253402300799999999999999
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Adding -1000000 MICROSECOND to timestamp timestamp(0000-12-31 16:07:01.000000-07:52) causes overflow
+
+case interval_multiply_float_param
+query:
+  SELECT INTERVAL '1-1 1 1:1:1' YEAR TO SECOND * @f AS a, @f * INTERVAL 3 DAY AS b
+params:
+  @f FLOAT64 = 0.5
+expect:
+  columns: a INTERVAL, b INTERVAL
+  ["P6M15DT12H30M30.5S","P1DT12H"]
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: Unsupported built-in function: $multiply.
+
+case interval_divide_float
+query:
+  SELECT INTERVAL 3 DAY / 2.5 AS a
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for operator / Argument types: INTERVAL, FLOAT64 Signature: (PG.NUMERIC) / (PG.NUMERIC) Argument 1: Unable to coerce type INTERVAL to expected type PG.NUMERIC Signature: FLOAT64 / FLOAT64 Argument 1: Unable to coerce type INTERVAL to expected type FLOAT64 Signature: NUMERIC / NUMERIC Argument 1: Unable to coerce type INTERVAL to expected type NUMERIC Signature: INTERVAL / INT64 Argument 2: Unable to coerce type FLOAT64 to expected type INT64 [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No matching signature for operator /\n Argument types: INTERVAL, FLOAT64\n Signature: FLOAT64 / FLOAT64\n Argument 1: Unable to coerce type INTERVAL to expected type FLOAT64\n Signature: NUMERIC / NUMERIC\n Argument 1: Unable to coerce type INTERVAL to expected type NUMERIC\n Signature: INTERVAL / INT64\n Argument 2: Unable to coerce type FLOAT64 to expected type INT64 [at 1:8]
+
+case interval_multiply_nan
+query:
+  SELECT INTERVAL 1 DAY * CAST('nan' AS FLOAT64) AS a
+expect:
+  error: OUT_OF_RANGE
+  message: Interval overflow during multiplication
+expect@spanner:
+  error: UNIMPLEMENTED
+  message: Unsupported built-in function: $multiply.
+
+case interval_multiply_numeric
+query:
+  SELECT INTERVAL 1 DAY * NUMERIC '1.5' AS a
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for operator * Argument types: INTERVAL, NUMERIC Signature: (PG.NUMERIC) * (PG.NUMERIC) Argument 1: Unable to coerce type INTERVAL to expected type PG.NUMERIC Signature: INT64 * INT64 Argument 1: Unable to coerce type INTERVAL to expected type INT64 Signature: FLOAT64 * FLOAT64 Argument 1: Unable to coerce type INTERVAL to expected type FLOAT64 Signature: NUMERIC * NUMERIC Argument 1: Unable to coerce type INTERVAL to expected type NUMERIC Signature: INTERVAL * INT64 Argument 2: Unable to coerce type NUMERIC to expected type INT64 Signature: INT64 * INTERVAL Argument 1: Unable to coerce type INTERVAL to expected type INT64 Signature: INTERVAL * FLOAT64 At least one argument must have a floating point type Signature: FLOAT64 * INTERVAL Argument 1: Unable to coerce type INTERVAL to expected type FLOAT64 [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No matching signature for operator *\n Argument types: INTERVAL, NUMERIC\n Signature: INT64 * INT64\n Argument 1: Unable to coerce type INTERVAL to expected type INT64\n Signature: FLOAT64 * FLOAT64\n Argument 1: Unable to coerce type INTERVAL to expected type FLOAT64\n Signature: NUMERIC * NUMERIC\n Argument 1: Unable to coerce type INTERVAL to expected type NUMERIC\n Signature: INTERVAL * INT64\n Argument 2: Unable to coerce type NUMERIC to expected type INT64\n Signature: INT64 * INTERVAL\n Argument 1: Unable to coerce type INTERVAL to expected type INT64\n Signature: INTERVAL * FLOAT64\n At least one argument must have a floating point type\n Signature: FLOAT64 * INTERVAL\n Argument 1: Unable to coerce type INTERVAL to expected type FLOAT64 [at 1:8]
+
+case timestamp_interval_overflow_days_and_time
+query:
+  SELECT TIMESTAMP '9999-12-31 00:00:00+00' + INTERVAL '1 1' DAY TO HOUR AS a
+expect:
+  error: OUT_OF_RANGE
+  message: Unix picoseconds value is out of allowed range between -62135596800000000000000 to 253402300799999999999999
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Adding 24 HOUR to timestamp 9999-12-30 16:00:00-08 causes overflow
+
+case timestamp_interval_overflow_time
+query:
+  SELECT TIMESTAMP '9999-12-31 23:00:00.25+00' + INTERVAL '1:00:00.5' HOUR TO SECOND AS a
+expect:
+  error: OUT_OF_RANGE
+  message: Unix picoseconds value is out of allowed range between -62135596800000000000000 to 253402300799999999999999
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Adding 3600500000 MICROSECOND to timestamp timestamp(9999-12-31 16:00:00.750000-08:00) causes overflow
+
+case timestamp_interval_overflow_nanos
+query:
+  SELECT TIMESTAMP '9999-12-31 23:59:59.999999+00' + INTERVAL '0.000000001' SECOND AS a
+expect:
+  columns: a TIMESTAMP
+  ["9999-12-31T23:59:59.999999001Z"]
+expect@spanner:
+  same
+
+case timestamp_interval_overflow_days_only_time_fits
+query:
+  SELECT TIMESTAMP '9999-12-30 12:00:00+00' + INTERVAL '1 -13' DAY TO HOUR AS a
+expect:
+  columns: a TIMESTAMP
+  ["9999-12-30T23:00:00Z"]
+expect@spanner:
+  same
+
+case timestamp_interval_underflow_year_one
+query:
+  SELECT TIMESTAMP '0001-01-02 12:00:00+00' - INTERVAL 2 DAY AS a
+expect:
+  error: OUT_OF_RANGE
+  message: Unix picoseconds value is out of allowed range between -62135596800000000000000 to 253402300799999999999999
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Adding -48 HOUR to timestamp 0001-01-02 04:08:00-07:52 causes overflow
+
+case timestamp_interval_underflow_seconds_year_one
+query:
+  SELECT TIMESTAMP '0001-01-01 12:00:00+00' - INTERVAL '13:00:00' HOUR TO SECOND AS a
+expect:
+  error: OUT_OF_RANGE
+  message: Unix picoseconds value is out of allowed range between -62135596800000000000000 to 253402300799999999999999
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Adding -46800000000 MICROSECOND to timestamp timestamp(0000-12-31 15:07:02.000000-07:52) causes overflow
+
+case timestamp_minus_interval_overflow
+query:
+  SELECT TIMESTAMP '9999-12-31 00:00:00+00' - INTERVAL -1 DAY AS a
+expect:
+  error: OUT_OF_RANGE
+  message: Unix picoseconds value is out of allowed range between -62135596800000000000000 to 253402300799999999999999
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Adding 24 HOUR to timestamp 9999-12-30 16:00:00-08 causes overflow

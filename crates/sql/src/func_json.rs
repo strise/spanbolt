@@ -864,6 +864,12 @@ fn numeric_json(n: spanbolt_storage::Numeric, stringify: bool) -> Option<J> {
 }
 
 fn to_j(v: &Value, t: &Type, stringify: bool, ctx: &str) -> Result<J> {
+    to_j_in(v, t, stringify, ctx, false)
+}
+
+/// `v` as JSON. With `neg_zero` a negative zero keeps its sign (`-0.0`), as production's TO_JSON
+/// gives it; the emulator's answers `0.0`.
+fn to_j_in(v: &Value, t: &Type, stringify: bool, ctx: &str, neg_zero: bool) -> Result<J> {
     Ok(match v {
         Value::Null => J::Null,
         Value::Bool(b) => J::Bool(*b),
@@ -885,7 +891,14 @@ fn to_j(v: &Value, t: &Type, stringify: bool, ctx: &str) -> Result<J> {
             } else if x.is_infinite() {
                 J::Str(if x > 0.0 { "Infinity" } else { "-Infinity" }.into())
             } else if x == 0.0 {
-                J::Num("0.0".into())
+                J::Num(
+                    if neg_zero && x.is_sign_negative() {
+                        "-0.0"
+                    } else {
+                        "0.0"
+                    }
+                    .into(),
+                )
             } else {
                 J::Num(double_text(x))
             }
@@ -917,7 +930,7 @@ fn to_j(v: &Value, t: &Type, stringify: bool, ctx: &str) -> Result<J> {
             };
             J::Arr(
                 xs.iter()
-                    .map(|x| to_j(x, et, stringify, ctx))
+                    .map(|x| to_j_in(x, et, stringify, ctx, neg_zero))
                     .collect::<Result<Vec<J>>>()?,
             )
         }
@@ -932,7 +945,7 @@ fn to_j(v: &Value, t: &Type, stringify: bool, ctx: &str) -> Result<J> {
                     .get(k)
                     .map(|(n, t)| (n.clone().unwrap_or_default(), t))
                     .unwrap_or((String::new(), &Type::Bool));
-                let j = to_j(x, ft, stringify, ctx)?;
+                let j = to_j_in(x, ft, stringify, ctx, neg_zero)?;
                 if !ms.iter().any(|(n, _)| *n == name) {
                     ms.push((name, j));
                 }
@@ -1662,9 +1675,10 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
         "to_json" | "safe_to_json" => {
             let t = first?.clone();
             let safe = sig.name == "safe_to_json";
+            let neg_zero = !sig.emulator_compat;
             f(move |_, a| {
                 let stringify = matches!(a.get(1), Some(Value::Bool(true)));
-                match to_j(&a[0], &t, stringify, "") {
+                match to_j_in(&a[0], &t, stringify, "", neg_zero) {
                     Ok(j) => Ok(json_value(&j)),
                     Err(_) if safe => Ok(Value::Null),
                     Err(e) => Err(e),

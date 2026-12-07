@@ -374,14 +374,45 @@ fn unit_nanos(part: i64) -> Option<i128> {
     })
 }
 
-fn timestamp_add(neg: bool) -> ScalarFn {
+/// TIMESTAMP_ADD and TIMESTAMP_SUB. Cloud Spanner reports every overflow as GoogleSQL's
+/// `Adding <n> <PART> to timestamp <t> causes overflow`, with `t` in the database's time zone, DAY
+/// counted as 24 HOUR and subtracting INT64_MIN as adding INT64_MAX; the emulator checks the
+/// interval and the result separately.
+fn timestamp_add(neg: bool, compat: bool, db: Zone) -> ScalarFn {
     strict(move |a| {
         let t = tsv(&a[0]);
         let part = int(&a[2]);
         let unit = unit_nanos(part)
             .ok_or_else(|| crate::types::unimplemented("TIMESTAMP_ADD of this date part"))?;
-        let v = int(&a[1]) as i128;
-        let v = if neg { -v } else { v };
+        let raw = int(&a[1]);
+        let v = if neg { -(raw as i128) } else { raw as i128 };
+        if !compat {
+            let added = if neg {
+                raw.checked_neg().unwrap_or(i64::MAX)
+            } else {
+                raw
+            };
+            let overflow = |n: i64, p: i64| {
+                out_of_range(format!(
+                    "Adding {n} {} to timestamp {} causes overflow",
+                    part_name(p),
+                    db.format_ts(t)
+                ))
+            };
+            let (shown, shown_part) = if part == DAY {
+                match added.checked_mul(24) {
+                    Some(h) => (h, HOUR),
+                    None => return Err(overflow(added, DAY)),
+                }
+            } else {
+                (added, part)
+            };
+            let r = nanos_of(t) + v * unit;
+            if !(MIN_NANOS..=MAX_NANOS).contains(&r) {
+                return Err(overflow(shown, shown_part));
+            }
+            return Ok(Value::Timestamp(Timestamp::from_nanos(r)));
+        }
         if v.abs() > (MAX_NANOS - MIN_NANOS) / unit {
             return Err(out_of_range(format!(
                 "TIMESTAMP_ADD interval value {v} at {} exceeds allowed range",
@@ -392,15 +423,53 @@ fn timestamp_add(neg: bool) -> ScalarFn {
     })
 }
 
-fn timestamp_diff() -> ScalarFn {
-    strict(|a| {
+/// `t` as absl::FormatTime's RFC 3339 default shows it in an error: unpadded year, civil time
+/// to the second, the offset truncated to minutes (`0-12-31T16:07:02-07:52`).
+fn rfc3339_error_string(t: Timestamp, zone: Zone) -> String {
+    let n = zone.local(t);
+    let mut out = format!(
+        "{}-{:02}-{:02}T{:02}:{:02}:{:02}",
+        n.year(),
+        n.month(),
+        n.day(),
+        n.hour(),
+        n.minute(),
+        n.second()
+    );
+    if t.nanos != 0 {
+        out.push('.');
+        out.push_str(format!("{:09}", t.nanos).trim_end_matches('0'));
+    }
+    let off = zone.offset(t);
+    let a = off.abs() / 60;
+    out.push_str(&format!(
+        "{}{:02}:{:02}",
+        if off < 0 { '-' } else { '+' },
+        a / 60,
+        a % 60
+    ));
+    out
+}
+
+fn timestamp_diff(compat: bool, db: Zone) -> ScalarFn {
+    strict(move |a| {
         let part = int(&a[2]);
         let unit = unit_nanos(part)
             .ok_or_else(|| crate::types::unimplemented("TIMESTAMP_DIFF of this date part"))?;
-        let d = (nanos_of(tsv(&a[0])) - nanos_of(tsv(&a[1]))) / unit;
-        i64::try_from(d)
-            .map(Value::Int64)
-            .map_err(|_| out_of_range("TIMESTAMP_DIFF int64 overflow"))
+        let (x, y) = (tsv(&a[0]), tsv(&a[1]));
+        let d = (nanos_of(x) - nanos_of(y)) / unit;
+        i64::try_from(d).map(Value::Int64).map_err(|_| {
+            if compat {
+                out_of_range("TIMESTAMP_DIFF int64 overflow")
+            } else {
+                out_of_range(format!(
+                    "TIMESTAMP_DIFF at {} precision between values of {} and {} causes overflow",
+                    part_name(part),
+                    rfc3339_error_string(x, db),
+                    rfc3339_error_string(y, db)
+                ))
+            }
+        })
     })
 }
 
@@ -454,7 +523,9 @@ fn add_months(d: NaiveDate, months: i64) -> Option<NaiveDate> {
     NaiveDate::from_ymd_opt(y, m, d.day().min(last))
 }
 
-fn date_add(neg: bool) -> ScalarFn {
+/// DATE_ADD and DATE_SUB. Subtracting INT64_MIN overflows as `Subtracting` in the emulator and
+/// as adding INT64_MAX in Cloud Spanner.
+fn date_add(neg: bool, compat: bool) -> ScalarFn {
     strict(move |a| {
         let d = datev(&a[0]);
         let raw = int(&a[1]);
@@ -462,7 +533,8 @@ fn date_add(neg: bool) -> ScalarFn {
         let v = if neg { raw.checked_neg() } else { Some(raw) };
         let overflow = || {
             let (verb, shown, prep) = match (neg, raw.checked_neg()) {
-                (true, None) => ("Subtracting", raw, "from"),
+                (true, None) if compat => ("Subtracting", raw, "from"),
+                (true, None) => ("Adding", i64::MAX, "to"),
                 (true, Some(n)) => ("Adding", n, "to"),
                 (false, _) => ("Adding", raw, "to"),
             };
@@ -531,8 +603,15 @@ fn date_of(t: Timestamp, zone: Zone) -> Result<Value> {
     })
 }
 
-fn micros_to_ts(v: i64, scale: i64) -> Result<Value> {
+/// TIMESTAMP_SECONDS, TIMESTAMP_MILLIS and TIMESTAMP_MICROS: out of range is OUT_OF_RANGE
+/// naming the value in the emulator, INVALID_ARGUMENT in Cloud Spanner.
+fn micros_to_ts(v: i64, scale: i64, compat: bool) -> Result<Value> {
     let err = || {
+        if !compat {
+            return spanbolt_storage::Error::invalid_argument(
+                "The input int64 value for the given timestamp scale is out of range.",
+            );
+        }
         out_of_range(format!(
             "Input value {v} cannot be converted into a TIMESTAMP, because it would be out of the allowed range between -62135596800000000 to 253402300799999999 (microseconds)"
         ))
@@ -603,6 +682,7 @@ fn constructors(sig: &Sig) -> Option<ScalarFn> {
 
 pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
     let db = db_zone(sig);
+    let compat = sig.emulator_compat;
     Some(match sig.name {
         "current_timestamp" => f(|cx, _| Ok(Value::Timestamp(cx.now))),
         "current_date" => f(move |cx, a| {
@@ -622,12 +702,12 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
             let zone = zone_arg(a, 1, db)?;
             date_of(tsv(&a[0]), zone)
         }),
-        "timestamp_add" => timestamp_add(false),
-        "timestamp_sub" => timestamp_add(true),
-        "timestamp_diff" => timestamp_diff(),
+        "timestamp_add" => timestamp_add(false, compat, db),
+        "timestamp_sub" => timestamp_add(true, compat, db),
+        "timestamp_diff" => timestamp_diff(compat, db),
         "timestamp_trunc" => strict(move |a| timestamp_trunc(a, db)),
-        "date_add" => date_add(false),
-        "date_sub" => date_add(true),
+        "date_add" => date_add(false, compat),
+        "date_sub" => date_add(true, compat),
         "date_diff" => date_diff(),
         "date_trunc" => date_trunc(),
         "date" | "timestamp" => constructors(sig)?,
@@ -641,15 +721,19 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
             Ok(Value::Int64(n.div_euclid(1000) as i64))
         }),
         "unix_date" => strict(|a| Ok(Value::Int64(datev(&a[0]).0 as i64))),
-        "timestamp_seconds" => strict(|a| micros_to_ts(int(&a[0]), 1_000_000)),
-        "timestamp_millis" => strict(|a| micros_to_ts(int(&a[0]), 1000)),
-        "timestamp_micros" => strict(|a| micros_to_ts(int(&a[0]), 1)),
-        "date_from_unix_date" => strict(|a| {
+        "timestamp_seconds" => strict(move |a| micros_to_ts(int(&a[0]), 1_000_000, compat)),
+        "timestamp_millis" => strict(move |a| micros_to_ts(int(&a[0]), 1000, compat)),
+        "timestamp_micros" => strict(move |a| micros_to_ts(int(&a[0]), 1, compat)),
+        "date_from_unix_date" => strict(move |a| {
             let v = int(&a[0]);
             date_value(v).ok_or_else(|| {
-                out_of_range(format!(
-                    "DATE_FROM_UNIX_DATE range is {MIN_DAYS} to {MAX_DAYS} but saw {v}"
-                ))
+                out_of_range(if compat {
+                    format!("DATE_FROM_UNIX_DATE range is {MIN_DAYS} to {MAX_DAYS} but saw {v}")
+                } else {
+                    format!(
+                        "Invalid date value [{v}]. The valid value range is [{MIN_DAYS}, {MAX_DAYS}]."
+                    )
+                })
             })
         }),
         "format_timestamp" => strict(move |a| {
@@ -665,9 +749,11 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
         }),
         "parse_timestamp" => strict(move |a| {
             let zone = zone_arg(a, 2, db)?;
-            parse_time(text(&a[0]), text(&a[1]), zone, false)
+            parse_time(text(&a[0]), text(&a[1]), zone, false, compat)
         }),
-        "parse_date" => strict(|a| parse_time(text(&a[0]), text(&a[1]), Zone::Fixed(0), true)),
+        "parse_date" => {
+            strict(move |a| parse_time(text(&a[0]), text(&a[1]), Zone::Fixed(0), true, compat))
+        }
         _ => return None,
     })
 }
@@ -1075,7 +1161,16 @@ impl<'a> Input<'a> {
     }
 }
 
-fn parse_elements(fmt: &str, inp: &mut Input, fl: &mut Fields, date_only: bool) -> Result<bool> {
+/// Parses `inp` by `fmt` into `fl`. Cloud Spanner (`compat` unset) parses the day-of-year, week,
+/// weekday and ISO elements but ignores their values, so the date falls back to January 1 of the
+/// parsed year; the emulator resolves `%j`, `%U` and `%W` and refuses the rest.
+fn parse_elements(
+    fmt: &str,
+    inp: &mut Input,
+    fl: &mut Fields,
+    date_only: bool,
+    compat: bool,
+) -> Result<bool> {
     let mut rest = fmt;
     let fail = Ok(false);
     while !rest.is_empty() {
@@ -1140,6 +1235,19 @@ fn parse_elements(fmt: &str, inp: &mut Input, fl: &mut Fields, date_only: bool) 
             )));
         }
         let ok = match spec {
+            "j" | "U" | "OU" | "W" | "OW" | "u" | "Ou" | "w" | "Ow" | "G" | "g" | "V" | "OV"
+                if !compat =>
+            {
+                let (digits, lo, hi) = match spec {
+                    "j" => (3, 1, 366),
+                    "u" | "Ou" => (1, 1, 7),
+                    "w" | "Ow" => (1, 0, 6),
+                    "g" => (2, 0, 99),
+                    "G" => (if rest.starts_with('%') { 4 } else { 5 }, 0, 99_999),
+                    _ => (2, 0, 53),
+                };
+                inp.range(digits, lo, hi).map(|_| ())
+            }
             "%" => inp.lit('%'),
             "n" | "t" => {
                 inp.skip_ws();
@@ -1215,37 +1323,37 @@ fn parse_elements(fmt: &str, inp: &mut Input, fl: &mut Fields, date_only: bool) 
                 fl.nanos = n;
             }),
             "F" => {
-                if !parse_elements("%Y-%m-%d", inp, fl, date_only)? {
+                if !parse_elements("%Y-%m-%d", inp, fl, date_only, compat)? {
                     return fail;
                 }
                 Some(())
             }
             "T" | "X" | "EX" => {
-                if !parse_elements("%H:%M:%S", inp, fl, date_only)? {
+                if !parse_elements("%H:%M:%S", inp, fl, date_only, compat)? {
                     return fail;
                 }
                 Some(())
             }
             "D" | "x" | "Ex" => {
-                if !parse_elements("%m/%d/%y", inp, fl, date_only)? {
+                if !parse_elements("%m/%d/%y", inp, fl, date_only, compat)? {
                     return fail;
                 }
                 Some(())
             }
             "R" => {
-                if !parse_elements("%H:%M", inp, fl, date_only)? {
+                if !parse_elements("%H:%M", inp, fl, date_only, compat)? {
                     return fail;
                 }
                 Some(())
             }
             "r" => {
-                if !parse_elements("%I:%M:%S %p", inp, fl, date_only)? {
+                if !parse_elements("%I:%M:%S %p", inp, fl, date_only, compat)? {
                     return fail;
                 }
                 Some(())
             }
             "c" | "Ec" => {
-                if !parse_elements("%a %b %e %H:%M:%S %Y", inp, fl, date_only)? {
+                if !parse_elements("%a %b %e %H:%M:%S %Y", inp, fl, date_only, compat)? {
                     return fail;
                 }
                 Some(())
@@ -1272,12 +1380,12 @@ fn parse_elements(fmt: &str, inp: &mut Input, fl: &mut Fields, date_only: bool) 
     Ok(true)
 }
 
-fn parse_time(fmt: &str, s: &str, default: Zone, date_only: bool) -> Result<Value> {
+fn parse_time(fmt: &str, s: &str, default: Zone, date_only: bool, compat: bool) -> Result<Value> {
     let mut fl = Fields::default();
     let mut inp = Input { s, orig: s, fmt };
     inp.skip_ws();
     let failed = || out_of_range(format!("Failed to parse input string \"{s}\""));
-    if !parse_elements(fmt, &mut inp, &mut fl, date_only)? {
+    if !parse_elements(fmt, &mut inp, &mut fl, date_only, compat)? {
         return Err(failed());
     }
     inp.skip_ws();
@@ -1393,6 +1501,19 @@ mod tests {
             Ok(Value::Timestamp(t)) => t.to_rfc3339(),
             other => format!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn diff_error_timestamps() {
+        let la = Zone::parse("America/Los_Angeles").unwrap();
+        assert_eq!(
+            rfc3339_error_string(ts("0001-01-01 00:00:00Z"), la),
+            "0-12-31T16:07:02-07:52"
+        );
+        assert_eq!(
+            rfc3339_error_string(ts("2020-07-01 00:00:00.12Z"), la),
+            "2020-06-30T17:00:00.12-07:00"
+        );
     }
 
     #[test]

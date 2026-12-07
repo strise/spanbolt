@@ -1,0 +1,2 @@
+{"name":"pg/error_wording_text_key/dml_insert_duplicate_text_key_in_transaction","status":"pass"}
+{"name":"pg/error_wording_text_key/dml_insert_duplicate_text_key_with_space","status":"pass"}

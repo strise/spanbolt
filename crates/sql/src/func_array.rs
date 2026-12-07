@@ -382,7 +382,7 @@ fn checked(x: f64, y: f64, op: char) -> Result<f64> {
 
 /// C's `%g` (six significant digits, trailing zeros dropped), as the distance functions print
 /// overflowing operands.
-fn format_g(f: f64) -> String {
+pub(crate) fn format_g(f: f64) -> String {
     if f == 0.0 {
         return if f.is_sign_negative() { "-0" } else { "0" }.to_string();
     }

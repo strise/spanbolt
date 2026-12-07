@@ -674,11 +674,14 @@ fn code_from_name(name: &str) -> Code {
         .unwrap_or(Code::Unknown)
 }
 
+#[derive(Clone)]
 struct Txn {
     id: Vec<u8>,
     session: String,
     seqno: i64,
     mutations: Vec<pb::Mutation>,
+    /// From a multiplexed session's BeginTransaction; sent back on Commit.
+    precommit_token: Option<pb::MultiplexedSessionPrecommitToken>,
 }
 
 struct Ctx<'a> {
@@ -885,13 +888,17 @@ impl<'a> Ctx<'a> {
         let mut fields = std::collections::BTreeMap::new();
         let mut types = HashMap::new();
         for p in &step.params {
+            let Some(value) = &p.value else {
+                types.insert(p.name.clone(), value::parse_type(&p.type_text)?);
+                continue;
+            };
             if p.type_text == "?" {
-                fields.insert(p.name.clone(), value::json_untyped(&p.value));
+                fields.insert(p.name.clone(), value::json_untyped(value));
                 continue;
             }
             let t = value::parse_type(&p.type_text)?;
-            let resolved = self.saved_timestamp_param(&p.value, &t)?;
-            let v = resolved.as_ref().unwrap_or(&p.value);
+            let resolved = self.saved_timestamp_param(value, &t)?;
+            let v = resolved.as_ref().unwrap_or(value);
             fields.insert(p.name.clone(), value::json_to_typed(v, &t)?);
             types.insert(p.name.clone(), t);
         }
@@ -998,6 +1005,7 @@ impl<'a> Ctx<'a> {
         session: &str,
         id: Vec<u8>,
         mutations: Vec<pb::Mutation>,
+        precommit_token: Option<pb::MultiplexedSessionPrecommitToken>,
     ) -> Result<pb::CommitResponse, Status> {
         Ok(self
             .t
@@ -1006,6 +1014,7 @@ impl<'a> Ctx<'a> {
                 session: session.to_string(),
                 transaction: Some(pb::commit_request::Transaction::TransactionId(id)),
                 mutations,
+                precommit_token,
                 ..Default::default()
             })
             .await?
@@ -1364,13 +1373,38 @@ impl<'a> Ctx<'a> {
                     rw_options(step)
                 };
                 // Each transaction gets its own session: a session runs one transaction at a time.
-                let session = match Self::create_session(self.t, &self.db).await {
-                    Ok(s) => s,
-                    Err(s) => return Ok(Err(s)),
+                // `session=S` begins it in a session saved by `create_session` (multiplexed ones
+                // run many).
+                let session = match step.opts.get("session") {
+                    Some(label) => self.named_session(label)?,
+                    None => match Self::create_session(self.t, &self.db).await {
+                        Ok(s) => {
+                            self.sessions.push(s.clone());
+                            s
+                        }
+                        Err(s) => return Ok(Err(s)),
+                    },
                 };
-                self.sessions.push(session.clone());
+                let mutation_key = match step.body.iter().any(|l| !l.trim().is_empty()) {
+                    true => {
+                        let groups = crate::case::mutation_groups(&step.body)?;
+                        Some(mutation(&groups[0][0])?)
+                    }
+                    false => None,
+                };
                 Self::wait(step).await?;
-                match self.begin_txn(&session, options).await {
+                let begun = self
+                    .t
+                    .spanner()
+                    .begin_transaction(pb::BeginTransactionRequest {
+                        session: session.clone(),
+                        options: Some(options),
+                        mutation_key,
+                        ..Default::default()
+                    })
+                    .await
+                    .map(|r| r.into_inner());
+                match begun {
                     Ok(t) => {
                         if let (Some(save), Some(ts)) = (step.opts.get("save"), t.read_timestamp) {
                             self.timestamps.insert(save.clone(), ts);
@@ -1383,6 +1417,7 @@ impl<'a> Ctx<'a> {
                                 session,
                                 seqno: 0,
                                 mutations: Vec::new(),
+                                precommit_token: t.precommit_token,
                             },
                         );
                         Ok(Ok(Observation::default()))
@@ -1392,12 +1427,18 @@ impl<'a> Ctx<'a> {
             }
             Verb::Commit => {
                 let name = step.txn().unwrap_or("default");
-                let txn = self
-                    .txns
-                    .remove(name)
-                    .ok_or_else(|| format!("no open transaction `{name}`"))?;
+                // `keep` leaves the transaction open, so a later `commit` retries it as clients do.
+                let txn = if step.has_flag("keep") {
+                    self.txns.get(name).cloned()
+                } else {
+                    self.txns.remove(name)
+                }
+                .ok_or_else(|| format!("no open transaction `{name}`"))?;
                 Ok(
-                    match self.commit_id(&txn.session, txn.id, txn.mutations).await {
+                    match self
+                        .commit_id(&txn.session, txn.id, txn.mutations, txn.precommit_token)
+                        .await
+                    {
                         Ok(r) => {
                             self.save_ts(step, &r);
                             Ok(Observation::default())
@@ -1938,7 +1979,7 @@ impl<'a> Ctx<'a> {
                 return Ok(Err(s));
             }
         };
-        Ok(match self.commit_id(&session, id, Vec::new()).await {
+        Ok(match self.commit_id(&session, id, Vec::new(), None).await {
             Ok(r) => {
                 self.save_ts(step, &r);
                 Ok(obs)
@@ -2085,7 +2126,7 @@ impl<'a> Ctx<'a> {
         if auto {
             if failed {
                 self.rollback_id(&session, id).await;
-            } else if let Err(s) = self.commit_id(&session, id, Vec::new()).await {
+            } else if let Err(s) = self.commit_id(&session, id, Vec::new(), None).await {
                 return Ok(Err(s));
             }
         }
@@ -2220,7 +2261,7 @@ fn mutation(step: &Step) -> Result<pb::Mutation, String> {
             for line in step.body.iter().map(|l| l.trim()).filter(|l| !l.is_empty()) {
                 let j: serde_json::Value =
                     serde_json::from_str(line).map_err(|e| format!("row `{line}`: {e}"))?;
-                values.push(value::json_row(&j)?);
+                values.push(value::json_row(&repeat(j)?)?);
             }
             let w = pb::mutation::Write {
                 table,
@@ -2238,6 +2279,26 @@ fn mutation(step: &Step) -> Result<pb::Mutation, String> {
     };
     Ok(pb::Mutation {
         operation: Some(op),
+    })
+}
+
+/// A mutation value `"$repeat(TEXT,N)"` is TEXT N times, for rows too large to write out
+/// (`"$repeat(YWFh,4000000)"` is 12 MB of `a` in BYTES).
+fn repeat(j: serde_json::Value) -> Result<serde_json::Value, String> {
+    use serde_json::Value as J;
+    Ok(match j {
+        J::String(s) => match s.strip_prefix("$repeat(").and_then(|r| r.strip_suffix(')')) {
+            Some(args) => {
+                let (text, n) = args
+                    .rsplit_once(',')
+                    .ok_or_else(|| format!("`{s}`: expected $repeat(TEXT,N)"))?;
+                let n: usize = n.trim().parse().map_err(|e| format!("`{s}`: {e}"))?;
+                J::String(text.repeat(n))
+            }
+            None => J::String(s),
+        },
+        J::Array(a) => J::Array(a.into_iter().map(repeat).collect::<Result<_, _>>()?),
+        other => other,
     })
 }
 

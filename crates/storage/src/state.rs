@@ -1111,6 +1111,12 @@ pub struct Writer {
     notes_dml: bool,
     /// A DML write passed [`MAX_ROW_BYTES`] ([`Writer::take_row_too_large`]).
     row_too_large: bool,
+    /// The spans this writer's deletes covered, per table: an Update of a key in one fails
+    /// ([`Writer::deleted_then_updated`]).
+    deleted: Vec<(TableId, Span)>,
+    /// Keys in `deleted` written again since: by an Insert or InsertOrUpdate, and in production by
+    /// a Replace too.
+    reinserted: std::collections::HashSet<(TableId, Key)>,
 }
 
 impl Writer {
@@ -1131,6 +1137,8 @@ impl Writer {
             notes: None,
             notes_dml: false,
             row_too_large: false,
+            deleted: Vec::new(),
+            reinserted: std::collections::HashSet::new(),
         }
     }
 
@@ -1480,6 +1488,7 @@ impl Writer {
                 for k in doomed {
                     self.delete_row(*table, &k)?;
                 }
+                self.note_deleted(*table, spans);
                 Ok(())
             }
             Mutation::Ack {
@@ -1491,6 +1500,7 @@ impl Writer {
                 let tm = catalog.table(*table);
                 let k: Key = Arc::from(crate::key::encode_key(key, &tm.pk_order)?);
                 self.mutations += 1;
+                self.note_deleted(*table, vec![Span::Point(k.clone())]);
                 if self.state.tables[*table].get(&*k).is_some() {
                     return self.delete_row(*table, &k);
                 }
@@ -1566,12 +1576,10 @@ impl Writer {
         for (v, &c) in values.iter().zip(columns) {
             self.check_value(tm, c, v)?;
         }
-        if self.state.prod_messages && row_bytes(values) > MAX_ROW_BYTES {
-            // A DML statement keeps its writes, the row included, and fails once it has run:
-            // Cloud Spanner commits them with the transaction (`row_size.case`).
-            if !(self.dml || self.notes_dml) {
-                return Err(row_too_large());
-            }
+        // The limit is on DML: a DML statement keeps its writes, the row included, and fails
+        // once it has run, and Cloud Spanner commits them with the transaction (`row_size.case`).
+        // Cloud Spanner commits a mutation's larger row (`commit_retry.case`, #463).
+        if self.state.prod_messages && self.dml && row_bytes(values) > MAX_ROW_BYTES {
             self.row_too_large = true;
         }
         self.mutations += columns.len();
@@ -1623,6 +1631,20 @@ impl Writer {
             return Err(key_too_large(&tm.name, None, size, prod));
         }
         let key: Key = Arc::from(&self.buf[..]);
+        if !self.deleted.is_empty() {
+            match kind {
+                WriteKind::Update => {
+                    if self.deleted_unwritten(t, &key) {
+                        return Err(self.deleted_then_updated(tm, key_pos, values));
+                    }
+                }
+                // The emulator keeps a replaced key in the deleted ranges; Cloud Spanner doesn't.
+                WriteKind::Replace if !prod => {}
+                _ => {
+                    self.reinserted.insert((t, key.clone()));
+                }
+            }
+        }
         let existing = self.state.tables[t].get(&key).cloned();
         let kind = match (kind, &existing) {
             (WriteKind::InsertOrUpdate, Some(_)) => WriteKind::Update,
@@ -1746,6 +1768,48 @@ impl Writer {
             }
             WriteKind::InsertOrUpdate => Err(Error::internal("unresolved insert_or_update")),
         }
+    }
+
+    /// Records the spans a Delete or Ack covered: a key in them is no longer written again.
+    fn note_deleted(&mut self, t: TableId, spans: Vec<Span>) {
+        if !self.reinserted.is_empty() {
+            self.reinserted
+                .retain(|(rt, k)| *rt != t || !spans.iter().any(|s| s.contains(k)));
+        }
+        self.deleted.extend(spans.into_iter().map(|s| (t, s)));
+    }
+
+    /// Whether this writer deleted `key` of `t` and hasn't written it again since.
+    fn deleted_unwritten(&self, t: TableId, key: &Key) -> bool {
+        self.deleted
+            .iter()
+            .any(|(dt, s)| *dt == t && s.contains(key))
+            && !self.reinserted.contains(&(t, key.clone()))
+    }
+
+    /// An Update of a row the same commit deleted (`conformance/cases/mutations/delete_then_update.case`).
+    fn deleted_then_updated(
+        &self,
+        tm: &TableMeta,
+        key_pos: &[Option<usize>],
+        values: &[Value],
+    ) -> Error {
+        if self.state.prod_messages {
+            let key: Vec<Value> = key_pos
+                .iter()
+                .map(|p| p.map_or(Value::Null, |p| values[p].clone()))
+                .collect();
+            return Error::invalid_argument(format!(
+                "Transaction deletes a row that must exist to write to row {} in table {}.",
+                prod_key(&key),
+                tm.name
+            ));
+        }
+        Error::invalid_argument(format!(
+            "Row {} in {} was deleted and then updated in the same transaction.",
+            row_key_debug(tm, key_pos, values),
+            tm.name
+        ))
     }
 
     /// An update of a row that doesn't exist. Cloud Spanner words it by what the write would

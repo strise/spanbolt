@@ -759,6 +759,16 @@ fn mutations_label(ms: &[pb::Mutation]) -> String {
 }
 
 impl SpannerService {
+    /// In production mode, `s` with the `ResourceInfo` Cloud Spanner attaches when a read or
+    /// mutation names a missing table, column or index.
+    fn prod_not_found(&self, s: Status) -> Status {
+        if self.emu.emulator_compat {
+            s
+        } else {
+            crate::status::schema_object_not_found(s)
+        }
+    }
+
     /// The session `name`, for a query, read or write.
     fn data_session(&self, name: &str) -> Result<Arc<Session>, Status> {
         self.emu.session(name)
@@ -816,7 +826,7 @@ impl SpannerService {
         )?;
         // Errors in the table, index, columns or key set fail the RPC before it streams.
         let compat = self.emu.emulator_compat;
-        let view = read_view(&resolved.reader, &req, compat)?;
+        let view = read_view(&resolved.reader, &req, compat).map_err(|s| self.prod_not_found(s))?;
         let precommit_token = read_precommit(&self.emu, &session, &resolved, &req);
         stream::spawn(move |emit, _| {
             let mut w = PartialWriter::new(emit)
@@ -969,7 +979,10 @@ impl Spanner for SpannerService {
 
     async fn read(&self, req: Request<pb::ReadRequest>) -> Result<Response<pb::ResultSet>, Status> {
         timing::note(req.extensions(), || read_label(req.get_ref()), None);
-        Ok(Response::new(self.execute_read(req.get_ref())?))
+        Ok(Response::new(
+            self.execute_read(req.get_ref())
+                .map_err(|s| self.prod_not_found(s))?,
+        ))
     }
 
     type StreamingReadStream = ResultStream<pb::PartialResultSet>;
@@ -1026,10 +1039,14 @@ impl Spanner for SpannerService {
         };
         let (txn, id) = self.rw_for_commit(&session, req.transaction.as_ref())?;
         let result = self.commit_mutations(&txn, &req.mutations);
-        if let Some(id) = &id {
-            self.emu.end_txn(id);
+        // A transaction whose commit ran stays answerable for a while: a retried Commit repeats
+        // its answer, a read or rollback is refused (`mutations/commit_retry.case`, #463).
+        if let Some(id) = &id
+            && txn.is_finished()
+        {
+            self.emu.finish_txn(id);
         }
-        let outcome = result?;
+        let outcome = result.map_err(|s| self.prod_not_found(s))?;
         Ok(Response::new(pb::CommitResponse {
             commit_timestamp: Some(outcome.ts.to_proto()),
             commit_stats: req
@@ -1046,7 +1063,7 @@ impl Spanner for SpannerService {
         let session = self.emu.session(&req.session)?;
         let entry = self.emu.txn(&session, &req.transaction_id)?;
         match &entry.kind {
-            TxnKind::ReadWrite(t) => t.rollback(),
+            TxnKind::ReadWrite(t) => t.rollback().map_err(to_status)?,
             TxnKind::ReadOnly(_) | TxnKind::PartitionedDml(_) => {
                 return Err(not_read_write(
                     matches!(entry.kind, TxnKind::ReadOnly(_)),

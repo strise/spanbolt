@@ -411,8 +411,10 @@ fn finish(cx: &Cx, env: &Env, spec: &AggSpec, acc: Acc) -> Result<Value> {
             mean_finish(m, n)
         }
         AggKind::Avg => avg(vals(), &spec.ret)?,
-        AggKind::StddevSamp => agg_variance::finish(Stat::StddevSamp, vals()),
-        AggKind::VarSamp => agg_variance::finish(Stat::VarSamp, vals()),
+        AggKind::StddevSamp => {
+            agg_variance::finish(Stat::StddevSamp, vals(), cx.cat.emulator_compat)?
+        }
+        AggKind::VarSamp => agg_variance::finish(Stat::VarSamp, vals(), cx.cat.emulator_compat)?,
         AggKind::PgMin => vals()
             .fold(None, |best: Option<&Value>, v| match best {
                 Some(b) if !pg_less(v, b) => Some(b),

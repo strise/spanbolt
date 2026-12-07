@@ -188,12 +188,12 @@ Steps take `key=value` options in the header. `txn=NAME` runs the step in a tran
 | `change_stream [token=P] [any_record_order] [resume\|ends]:` | SQL reading a change stream | Runs the SQL (`ExecuteStreamingSql`, single-use strong) with the parameter `P` (default `t`; `p3` for PostgreSQL's `$3`) NULL, then once per child partition token it returns, following children up to 64 partitions. Expects `columns: change_records` and one row per record, by shape: the initial query's child partitions records (`["child_partitions", record_sequence, children, [parents per child]]`), then every data change record by commit (`["data", "tN", "xN", record_sequence, is_last, table, mod_type, value_capture_type, records, partitions, tag, is_system, column_types, mods]`, commits and transactions numbered in order). Heartbeats and the child partitions records partitions end with are left out: the emulator splits partitions on a timer. `any_record_order` compares a transaction's data change records without regard to order against the emulator's expectations (by table, mod type and keys, with `record_sequence` and `is_last` masked): the emulator orders tables by hash. With `resume`, the child partitions are read at the same time, each cut at its first heartbeat and resumed with the resume token of its last partial result set; the step's `between:` mutations commit (once) while the partition that carried a data change record is cut. With `ends`, only the initial query's partitions are read, and after the other rows come the child partitions records each ended with (a move, split or merge): `["partition_end", children, [parents per child]]`, sorted: the emulator's partition tokens are random, so which partition moves and which splits varies (#331). |
 | `partition_query [txn=] [bound=]:` | SQL | `PartitionQuery` in the read-only transaction `txn=` or one begun inline (`bound=`, strong by default); expects `counts: [1]` when it returns partitions (`[0]` for none), or the error. |
 | `begin [txn=NAME] [ro] [bound=] [session=S]` | optional: one mutation, as in `batch_write` | `BeginTransaction` (read-write unless `ro`), in a session of its own or in `S`, saved by `create_session`. A body is sent as the `mutation_key`; a multiplexed session's precommit token goes back with the `commit`. |
-| `commit [txn=NAME] [save=TS]` | – | Commits buffered mutations. |
+| `commit [txn=NAME] [save=TS] [keep]` | – | Commits buffered mutations. `keep` leaves the transaction open, so a later `commit` sends the same Commit again. |
 | `rollback [txn=NAME]` | – | |
 | `ddl [op=NAME] [protos\|protos=NAME]:` | DDL statements | `UpdateDatabaseDdl`, waits for the operation (`op=` saves its name; `protos` sends a `proto:` block as its `proto_descriptors`). `<dbid>` stands for the case database's id, in the statements and in the error message (`ALTER DATABASE \`<dbid>\` SET OPTIONS (...)`). |
-| `get_ddl` | – | `GetDatabaseDdl`; expects `statements:`. |
+| `get_ddl [name=TEXT]` | – | `GetDatabaseDdl`; expects `statements:`. |
 | `get_operation op=NAME [meta]` | – | `GetOperation` on the operation saved by `ddl op=NAME`; expects `counts: [1]` (done). With `meta`: `counts: [done, failed, statements, commit_timestamps]` from its `UpdateDatabaseDdlMetadata`, or `[-1]` when the `UpdateDatabaseDdl` request itself failed. |
-| `get_database` | – | `GetDatabase`; expects the database's `version_retention_period` as a one-row result. |
+| `get_database [name=TEXT]` | – | `GetDatabase`; expects the database's `version_retention_period` as a one-row result. |
 | `update_database drop_protection=true\|false` | – | `UpdateDatabase` setting `enable_drop_protection` (the update mask names only it), then waits for the operation. The harness turns protection off again to drop the case database. |
 | `list_database_roles` | – | Pages through `ListDatabaseRoles`; expects one row per role, its name without the `<database>/databaseRoles/` prefix. |
 | `list_sessions [create=K] [page_size=N]` | – | Creates K sessions, then pages through `ListSessions`; expects `counts:` (sessions per page). |
@@ -213,11 +213,24 @@ read-write `begin` sends the transaction with `exclude_txn_from_change_streams` 
 
 The flag `data_boost` on `query` and `read` sets `data_boost_enabled`.
 
+`name=TEXT` on `get_database`, `get_ddl` and `drop_database` names another database than the
+case's: in TEXT `<db>` is the case database, `<instance>` its instance (`projects/P/instances/I`)
+and `<project>` its project (`projects/P`), e.g. `get_database name=<instance>/databases/nodb`.
+
+The flag `resource_info` on any step observes, when the step fails, the `ResourceInfo` in the
+error's `google.rpc.resourceinfo-bin` trailer as a `resource:` line (`resource: none` without one).
+The Java client raises `DatabaseNotFoundException` and the like from that trailer. The line is
+JSON, with `"details"` telling whether `grpc-status-details-bin` carries the same `ResourceInfo`
+(`same`), a different one (`differs`) or none (`none`). A saved session's name reads `<session>`
+there and in the message, the case database `<db>`.
+
 `save=TS` stores the commit timestamp under `TS`; on a read-only `begin` or a single-use `read`/`query` it
 asks for `return_read_timestamp` and stores the read timestamp. `wait=D` on `begin`, `read` and `query`
 sleeps before the request; `bound=` accepts `strong`,
 `read_timestamp:TS`, `min_read_timestamp:TS`, `exact_staleness:10s`, `max_staleness:10s`
 (durations: `ms`, `s`, `m`, `h`).
+A mutation value `"$repeat(TEXT,N)"` is TEXT repeated N times, for large rows (`"$repeat(YWFh,1000000)"`
+is 3 MB of `a` in BYTES).
 A `TIMESTAMP` parameter may name a saved timestamp, `"$TS"`, optionally offset, `"$TS+1s"`, or
 the time the step runs, `"$now-1h"`.
 
@@ -253,6 +266,7 @@ expect:
   undeclared: p1 INT64, p2 STRING     # `plan`/`undeclared` steps: ResultSetMetadata.undeclared_parameters
   plan: relational; scans: T TableScan; root rows: 2   # `explain`/`profile` steps: the plan's summary
   stats: cpu_time=msecs ... rows_returned=2           # `profile` steps: the query stats' summary
+  resource: {"description":...}       # steps flagged resource_info: the NOT_FOUND's ResourceInfo trailer
   statements:                         # get_ddl; one JSON string per following line
   "CREATE TABLE ..."
 ```

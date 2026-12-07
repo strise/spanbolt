@@ -253,6 +253,9 @@ pub struct Planner<'c> {
     with_queries: Vec<WithQuery>,
     /// References to each WITH query (lowercase name) outside expression subqueries.
     with_refs: HashMap<String, usize>,
+    /// Every WITH query reference planned so far (lowercase names), in subqueries too: which
+    /// WITH queries the statement reads.
+    with_ref_log: Vec<String>,
     /// The statement has an expression subquery (`EXISTS`, `IN`, scalar, `ARRAY`) outside its
     /// WITH queries.
     with_subqueries: bool,
@@ -1178,6 +1181,7 @@ impl<'c> Planner<'c> {
             partition_subqueries: Vec::new(),
             with_queries: Vec::new(),
             with_refs: HashMap::new(),
+            with_ref_log: Vec::new(),
             with_subqueries: false,
             expr_subquery_depth: 0,
             with_entry_depth: 0,
@@ -1192,6 +1196,44 @@ impl<'c> Planner<'c> {
             queue: None,
             ann: ann::Ann::default(),
         }
+    }
+
+    /// After a WITH scan's body: the WITH queries the body reads, directly or through other WITH
+    /// queries of the scan, add their INFORMATION_SCHEMA reads and outer WITH references
+    /// (`entry_reads`, per entry); the others are dropped. `log_start` is where the scan's
+    /// references begin in `with_ref_log`; what remains there afterwards refers to outer WITH
+    /// queries.
+    fn with_entries_read(
+        &mut self,
+        w: &ResolvedWithScanProto,
+        log_start: usize,
+        entry_reads: Vec<(bool, Vec<String>)>,
+    ) {
+        let names: Vec<String> = w
+            .with_entry_list
+            .iter()
+            .map(|e| {
+                e.with_query_name
+                    .as_deref()
+                    .unwrap_or("")
+                    .to_ascii_lowercase()
+            })
+            .collect();
+        let mut pending = self.with_ref_log.split_off(log_start);
+        let mut read = vec![false; names.len()];
+        let mut outer_refs = Vec::new();
+        while let Some(name) = pending.pop() {
+            match names.iter().position(|n| *n == name) {
+                Some(i) if !read[i] => {
+                    read[i] = true;
+                    self.reads_info_schema |= entry_reads[i].0;
+                    pending.extend(entry_reads[i].1.iter().cloned());
+                }
+                Some(_) => {}
+                None => outer_refs.push(name),
+            }
+        }
+        self.with_ref_log.extend(outer_refs);
     }
 
     /// The statement is PostgreSQL, translated by spanner_pg.
@@ -1578,15 +1620,26 @@ impl<'c> Planner<'c> {
                 // A WITH query counts `with_query_size` toward the search size limit, not the
                 // scans planned for it.
                 let relation_scans = self.relation_scans;
+                // Cloud Spanner refuses INFORMATION_SCHEMA in a read-write transaction only when
+                // the statement reads it: a WITH query nothing reads doesn't count (PGAdapter's
+                // pg_catalog rewrites add such WITH queries over information_schema).
+                let reads_info_schema = std::mem::take(&mut self.reads_info_schema);
+                let log_start = self.with_ref_log.len();
+                let mut entry_reads = Vec::new();
                 for e in &w.with_entry_list {
                     let sub = e
                         .with_subquery
                         .as_ref()
                         .ok_or_else(|| Error::internal("with entry without query"))?;
+                    let mark = self.with_ref_log.len();
                     self.with_entry_depth += 1;
                     let p = self.scan(sub, outer);
                     self.with_entry_depth -= 1;
                     let p = p?;
+                    entry_reads.push((
+                        std::mem::take(&mut self.reads_info_schema),
+                        self.with_ref_log.split_off(mark),
+                    ));
                     let pos = positions(&p.layout, &scan_columns(sub))?;
                     entries.push((
                         e.with_query_name.clone().unwrap_or_default(),
@@ -1618,6 +1671,8 @@ impl<'c> Planner<'c> {
                     .as_deref()
                     .ok_or_else(|| Error::internal("with without body"))?;
                 let b = self.scan(body, outer)?;
+                self.reads_info_schema |= reads_info_schema;
+                self.with_entries_read(w, log_start, entry_reads);
                 Ok(Planned {
                     op: Box::new(With {
                         entries,
@@ -1627,10 +1682,11 @@ impl<'c> Planner<'c> {
                 })
             }
             S::ResolvedWithRefScanNode(r) => {
+                let name = r.with_query_name.as_deref().unwrap_or("");
                 if self.expr_subquery_depth == 0 {
-                    let name = r.with_query_name.as_deref().unwrap_or("");
                     *self.with_refs.entry(name.to_ascii_lowercase()).or_default() += 1;
                 }
+                self.with_ref_log.push(name.to_ascii_lowercase());
                 Ok(Planned {
                     op: Box::new(WithRef {
                         name: r.with_query_name.clone().unwrap_or_default(),

@@ -528,6 +528,18 @@ fn project(
             emulator_compat,
         ));
     }
+    // Cloud Spanner keeps no value for a generated column that isn't STORED; the emulator
+    // computes it on write and reads it back.
+    if let (Target::Table(_), false) = (&view.target, emulator_compat)
+        && let Some(&(_, tc)) = positions
+            .iter()
+            .find(|(_, tc)| tm.columns[*tc].virtual_expr)
+    {
+        return Err(Status::invalid_argument(format!(
+            "Cannot read generated column without STORED attribute '{}', from Spanner's Read API. Use a SQL query to read instead.",
+            tm.columns[tc].name
+        )));
+    }
     // Both Spanners name a queue's DeliverTime so, also a PostgreSQL queue's `deliver_time`.
     let deliver_time = tm.queue.then(|| tm.columns.len() - 1);
     let fields = positions
@@ -603,13 +615,21 @@ fn mutation(
         {
             return Err(e);
         }
+        if let Some(e) = prod_messages
+            .then(|| convert::prod_shape_error(cat, kind, w))
+            .flatten()
+        {
+            return Err(e);
+        }
         let m = Mutation::write(cat, kind, &w.table, &w.columns, &w.values).map_err(|e| {
             match prod_messages {
                 true => convert::prod_write_error(cat, w, e),
                 false => e,
             }
         })?;
-        match prod_messages.then(|| convert::prod_json_number_error(cat, w)) {
+        match prod_messages.then(|| {
+            convert::prod_json_number_error(cat, w).or_else(|| convert::prod_date_error(cat, w))
+        }) {
             Some(Some(e)) => Err(e),
             _ => Ok(m),
         }

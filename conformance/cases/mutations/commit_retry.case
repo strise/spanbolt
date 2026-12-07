@@ -91,6 +91,14 @@ insert T cols=K,S,A txn=t:
   [2, "$repeat(a,2000000)", ["$repeat(a,2000000)", "$repeat(a,2000000)", "$repeat(a,2000000)", "$repeat(a,2000000)", "$repeat(a,2000000)"]]
 commit txn=t keep
 commit txn=t
+read T cols=K:
+  all
+expect:
+  columns: K INT64
+  ["1"]
+  ["2"]
+expect@spanner:
+  same
 
 case committed_then_commit_again
 begin txn=t

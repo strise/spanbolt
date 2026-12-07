@@ -72,7 +72,7 @@
 {"name":"sql/functions/arrays_072","status":"pass"}
 {"name":"sql/functions/arrays_073","status":"fail","detail":"line 8330:\n  status: expected RESOURCE_EXHAUSTED, got OUT_OF_RANGE"}
 {"name":"sql/functions/arrays_074","status":"pass"}
-{"name":"sql/functions/arrays_075","status":"fail","detail":"line 8349:\n  message:\n    - Unsupported built-in function: generate_timestamp_array.\n    + Unsupported built-in function: GENERATE_TIMESTAMP_ARRAY"}
+{"name":"sql/functions/arrays_075","status":"pass"}
 {"name":"sql/functions/farm_fingerprint_001","status":"pass"}
 {"name":"sql/functions/farm_fingerprint_002","status":"pass"}
 {"name":"sql/functions/farm_fingerprint_003","status":"pass"}
@@ -735,37 +735,37 @@
 {"name":"sql/functions/json_093","status":"pass"}
 {"name":"sql/functions/json_094","status":"pass"}
 {"name":"sql/functions/json_095","status":"pass"}
-{"name":"sql/functions/json_096","status":"fail","detail":"line 9221:\n  message:\n    - Unsupported function: TO_JSON_STRING is not supported on values of type INT64\n    + TO_JSON_STRING is not supported on values of type INT64"}
-{"name":"sql/functions/json_097","status":"fail","detail":"line 9231:\n  message:\n    - Unsupported function: TO_JSON_STRING is not supported on values of type INT64\n    + TO_JSON_STRING is not supported on values of type INT64"}
-{"name":"sql/functions/json_098","status":"fail","detail":"line 9241:\n  message:\n    - Unsupported function: TO_JSON_STRING is not supported on values of type FLOAT64\n    + TO_JSON_STRING is not supported on values of type FLOAT64"}
-{"name":"sql/functions/json_099","status":"fail","detail":"line 9251:\n  message:\n    - Unsupported function: TO_JSON_STRING is not supported on values of type FLOAT64\n    + TO_JSON_STRING is not supported on values of type FLOAT64"}
-{"name":"sql/functions/json_100","status":"fail","detail":"line 9261:\n  message:\n    - Unsupported function: TO_JSON_STRING is not supported on values of type FLOAT64\n    + TO_JSON_STRING is not supported on values of type FLOAT64"}
-{"name":"sql/functions/json_101","status":"fail","detail":"line 9271:\n  message:\n    - Unsupported function: TO_JSON_STRING is not supported on values of type FLOAT64\n    + TO_JSON_STRING is not supported on values of type FLOAT64"}
-{"name":"sql/functions/json_102","status":"fail","detail":"line 9281:\n  message:\n    - Unsupported function: TO_JSON_STRING is not supported on values of type FLOAT64\n    + TO_JSON_STRING is not supported on values of type FLOAT64"}
-{"name":"sql/functions/json_103","status":"fail","detail":"line 9291:\n  message:\n    - Unsupported function: TO_JSON_STRING is not supported on values of type NUMERIC\n    + TO_JSON_STRING is not supported on values of type NUMERIC"}
-{"name":"sql/functions/json_104","status":"fail","detail":"line 9301:\n  message:\n    - Unsupported function: TO_JSON_STRING is not supported on values of type NUMERIC\n    + TO_JSON_STRING is not supported on values of type NUMERIC"}
-{"name":"sql/functions/json_105","status":"fail","detail":"line 9311:\n  message:\n    - Unsupported function: TO_JSON_STRING is not supported on values of type STRING\n    + TO_JSON_STRING is not supported on values of type STRING"}
-{"name":"sql/functions/json_106","status":"fail","detail":"line 9321:\n  message:\n    - Unsupported function: TO_JSON_STRING is not supported on values of type BYTES\n    + TO_JSON_STRING is not supported on values of type BYTES"}
-{"name":"sql/functions/json_107","status":"fail","detail":"line 9331:\n  message:\n    - Unsupported function: TO_JSON_STRING is not supported on values of type BOOL\n    + TO_JSON_STRING is not supported on values of type BOOL"}
-{"name":"sql/functions/json_108","status":"fail","detail":"line 9341:\n  message:\n    - Unsupported function: TO_JSON_STRING is not supported on values of type INT64\n    + TO_JSON_STRING is not supported on values of type INT64"}
-{"name":"sql/functions/json_109","status":"fail","detail":"line 9351:\n  message:\n    - Unsupported function: TO_JSON_STRING is not supported on values of type DATE\n    + TO_JSON_STRING is not supported on values of type DATE"}
-{"name":"sql/functions/json_110","status":"fail","detail":"line 9361:\n  message:\n    - Unsupported function: TO_JSON_STRING is not supported on values of type TIMESTAMP\n    + TO_JSON_STRING is not supported on values of type TIMESTAMP"}
-{"name":"sql/functions/json_111","status":"fail","detail":"line 9371:\n  message:\n    - Unsupported function: TO_JSON_STRING is not supported on values of type TIMESTAMP\n    + TO_JSON_STRING is not supported on values of type TIMESTAMP"}
-{"name":"sql/functions/json_112","status":"fail","detail":"line 9381:\n  message:\n    - Unsupported function: TO_JSON_STRING is not supported on values of type ARRAY<INT64>\n    + TO_JSON_STRING is not supported on values of type ARRAY<INT64>"}
-{"name":"sql/functions/json_113","status":"fail","detail":"line 9391:\n  message:\n    - Unsupported function: TO_JSON_STRING is not supported on values of type STRUCT<a INT64, b STRING>\n    + TO_JSON_STRING is not supported on values of type STRUCT<a INT64, b STRING>"}
-{"name":"sql/functions/json_114","status":"fail","detail":"line 9401:\n  message:\n    - Unsupported function: TO_JSON_STRING is not supported on values of type STRUCT<INT64, INT64>\n    + TO_JSON_STRING is not supported on values of type STRUCT<INT64, INT64>"}
-{"name":"sql/functions/json_115","status":"fail","detail":"line 9411:\n  message:\n    - Unsupported function: TO_JSON_STRING is not supported on values of type STRUCT<b INT64, a INT64>\n    + TO_JSON_STRING is not supported on values of type STRUCT<b INT64, a INT64>"}
+{"name":"sql/functions/json_096","status":"pass"}
+{"name":"sql/functions/json_097","status":"pass"}
+{"name":"sql/functions/json_098","status":"pass"}
+{"name":"sql/functions/json_099","status":"pass"}
+{"name":"sql/functions/json_100","status":"pass"}
+{"name":"sql/functions/json_101","status":"pass"}
+{"name":"sql/functions/json_102","status":"pass"}
+{"name":"sql/functions/json_103","status":"pass"}
+{"name":"sql/functions/json_104","status":"pass"}
+{"name":"sql/functions/json_105","status":"pass"}
+{"name":"sql/functions/json_106","status":"pass"}
+{"name":"sql/functions/json_107","status":"pass"}
+{"name":"sql/functions/json_108","status":"pass"}
+{"name":"sql/functions/json_109","status":"pass"}
+{"name":"sql/functions/json_110","status":"pass"}
+{"name":"sql/functions/json_111","status":"pass"}
+{"name":"sql/functions/json_112","status":"pass"}
+{"name":"sql/functions/json_113","status":"pass"}
+{"name":"sql/functions/json_114","status":"pass"}
+{"name":"sql/functions/json_115","status":"pass"}
 {"name":"sql/functions/json_116","status":"pass"}
-{"name":"sql/functions/json_117","status":"fail","detail":"line 9430:\n  message:\n    - Unsupported function: TO_JSON_STRING is not supported on values of type ARRAY<INT64>\n    + TO_JSON_STRING is not supported on values of type ARRAY<INT64>"}
-{"name":"sql/functions/json_118","status":"fail","detail":"line 9440:\n  message:\n    - Unsupported function: TO_JSON_STRING is not supported on values of type STRUCT<a INT64, b ARRAY<INT64>>\n    + TO_JSON_STRING is not supported on values of type STRUCT<a INT64, b ARRAY<INT64>>"}
-{"name":"sql/functions/json_119","status":"fail","detail":"line 9450:\n  message:\n    - Unsupported function: TO_JSON_STRING is not supported on values of type ARRAY<INT64>\n    + TO_JSON_STRING is not supported on values of type ARRAY<INT64>"}
-{"name":"sql/functions/json_120","status":"fail","detail":"line 9460:\n  message:\n    - Unsupported function: TO_JSON_STRING is not supported on values of type STRUCT<a INT64>\n    + TO_JSON_STRING is not supported on values of type STRUCT<a INT64>"}
-{"name":"sql/functions/json_121","status":"fail","detail":"line 9470:\n  message:\n    - Unsupported function: TO_JSON_STRING is not supported on values of type INTERVAL\n    + TO_JSON_STRING is not supported on values of type INTERVAL"}
-{"name":"sql/functions/json_122","status":"fail","detail":"line 9480:\n  message:\n    - Unsupported function: TO_JSON_STRING is not supported on values of type FLOAT32\n    + TO_JSON_STRING is not supported on values of type FLOAT32"}
-{"name":"sql/functions/json_123","status":"fail","detail":"line 9490:\n  message:\n    - Unsupported function: TO_JSON_STRING is not supported on values of type FLOAT64\n    + TO_JSON_STRING is not supported on values of type FLOAT64"}
-{"name":"sql/functions/json_124","status":"fail","detail":"line 9500:\n  message:\n    - Unsupported function: TO_JSON_STRING is not supported on values of type FLOAT64\n    + TO_JSON_STRING is not supported on values of type FLOAT64"}
-{"name":"sql/functions/json_125","status":"fail","detail":"line 9510:\n  message:\n    - Unsupported function: TO_JSON_STRING is not supported on values of type FLOAT64\n    + TO_JSON_STRING is not supported on values of type FLOAT64"}
-{"name":"sql/functions/json_126","status":"fail","detail":"line 9520:\n  message:\n    - Unsupported function: TO_JSON_STRING is not supported on values of type FLOAT64\n    + TO_JSON_STRING is not supported on values of type FLOAT64"}
+{"name":"sql/functions/json_117","status":"pass"}
+{"name":"sql/functions/json_118","status":"pass"}
+{"name":"sql/functions/json_119","status":"pass"}
+{"name":"sql/functions/json_120","status":"pass"}
+{"name":"sql/functions/json_121","status":"pass"}
+{"name":"sql/functions/json_122","status":"pass"}
+{"name":"sql/functions/json_123","status":"pass"}
+{"name":"sql/functions/json_124","status":"pass"}
+{"name":"sql/functions/json_125","status":"pass"}
+{"name":"sql/functions/json_126","status":"pass"}
 {"name":"sql/functions/json_127","status":"pass"}
 {"name":"sql/functions/json_128","status":"pass"}
 {"name":"sql/functions/json_129","status":"pass"}
@@ -854,10 +854,10 @@
 {"name":"sql/functions/json_212","status":"pass"}
 {"name":"sql/functions/json_213","status":"pass"}
 {"name":"sql/functions/json_214","status":"pass"}
-{"name":"sql/functions/json_215","status":"fail","detail":"line 10324:\n  message:\n    - Unsupported built-in function: json_extract.\n    + Unsupported built-in function: JSON_EXTRACT"}
-{"name":"sql/functions/json_216","status":"fail","detail":"line 10334:\n  message:\n    - Unsupported built-in function: json_extract_scalar.\n    + Unsupported built-in function: JSON_EXTRACT_SCALAR"}
-{"name":"sql/functions/json_217","status":"fail","detail":"line 10344:\n  message:\n    - Unsupported built-in function: json_extract_array.\n    + Unsupported built-in function: JSON_EXTRACT_ARRAY"}
-{"name":"sql/functions/json_218","status":"fail","detail":"line 10354:\n  message:\n    - Unsupported built-in function: json_extract_string_array.\n    + Unsupported built-in function: JSON_EXTRACT_STRING_ARRAY"}
+{"name":"sql/functions/json_215","status":"pass"}
+{"name":"sql/functions/json_216","status":"pass"}
+{"name":"sql/functions/json_217","status":"pass"}
+{"name":"sql/functions/json_218","status":"pass"}
 {"name":"sql/functions/json_219","status":"pass"}
 {"name":"sql/functions/json_220","status":"pass"}
 {"name":"sql/functions/json_221","status":"pass"}
@@ -993,7 +993,7 @@
 {"name":"sql/functions/json_351","status":"pass"}
 {"name":"sql/functions/json_352","status":"pass"}
 {"name":"sql/functions/json_353","status":"pass"}
-{"name":"sql/functions/json_354","status":"fail","detail":"line 11598:\n  message:\n    - Unsupported function: TO_JSON_STRING is not supported on values of type INT64\n    + TO_JSON_STRING is not supported on values of type INT64"}
+{"name":"sql/functions/json_354","status":"pass"}
 {"name":"sql/functions/json_355","status":"pass"}
 {"name":"sql/functions/json_356","status":"pass"}
 {"name":"sql/functions/json_357","status":"pass"}
@@ -1476,7 +1476,7 @@
 {"name":"sql/functions/regex_042","status":"pass"}
 {"name":"sql/functions/regex_043","status":"fail","detail":"line 4009:\n  message:\n    - Cannot parse regular expression: invalid escape sequence: \\\\1\n    + Cannot parse regular expression: invalid escape sequence: \\1"}
 {"name":"sql/functions/regex_044","status":"pass"}
-{"name":"sql/functions/regex_045","status":"fail","detail":"line 4028:\n  message:\n    - Unsupported built-in function: regexp_instr.\n    + Unsupported built-in function: REGEXP_INSTR"}
+{"name":"sql/functions/regex_045","status":"pass"}
 {"name":"sql/functions/regex_046","status":"pass"}
 {"name":"sql/functions/regex_047","status":"pass"}
 {"name":"sql/functions/regex_048","status":"pass"}
@@ -1665,26 +1665,26 @@
 {"name":"sql/functions/string_071","status":"pass"}
 {"name":"sql/functions/string_072","status":"pass"}
 {"name":"sql/functions/string_073","status":"pass"}
-{"name":"sql/functions/string_074","status":"fail","detail":"line 2067:\n  message:\n    - Unsupported built-in function: left.\n    + Unsupported built-in function: LEFT"}
-{"name":"sql/functions/string_075","status":"fail","detail":"line 2077:\n  message:\n    - Unsupported built-in function: left.\n    + Unsupported built-in function: LEFT"}
-{"name":"sql/functions/string_076","status":"fail","detail":"line 2087:\n  message:\n    - Unsupported built-in function: left.\n    + Unsupported built-in function: LEFT"}
-{"name":"sql/functions/string_077","status":"fail","detail":"line 2097:\n  message:\n    - Unsupported built-in function: right.\n    + Unsupported built-in function: RIGHT"}
-{"name":"sql/functions/string_078","status":"fail","detail":"line 2107:\n  message:\n    - Unsupported built-in function: right.\n    + Unsupported built-in function: RIGHT"}
-{"name":"sql/functions/string_079","status":"fail","detail":"line 2117:\n  message:\n    - Unsupported built-in function: left.\n    + Unsupported built-in function: LEFT"}
-{"name":"sql/functions/string_080","status":"fail","detail":"line 2127:\n  message:\n    - Unsupported built-in function: right.\n    + Unsupported built-in function: RIGHT"}
+{"name":"sql/functions/string_074","status":"pass"}
+{"name":"sql/functions/string_075","status":"pass"}
+{"name":"sql/functions/string_076","status":"pass"}
+{"name":"sql/functions/string_077","status":"pass"}
+{"name":"sql/functions/string_078","status":"pass"}
+{"name":"sql/functions/string_079","status":"pass"}
+{"name":"sql/functions/string_080","status":"pass"}
 {"name":"sql/functions/string_081","status":"pass"}
 {"name":"sql/functions/string_082","status":"pass"}
 {"name":"sql/functions/string_083","status":"pass"}
 {"name":"sql/functions/string_084","status":"pass"}
-{"name":"sql/functions/string_085","status":"fail","detail":"line 2173:\n  message:\n    - Unsupported built-in function: ascii.\n    + Unsupported built-in function: ASCII"}
-{"name":"sql/functions/string_086","status":"fail","detail":"line 2183:\n  message:\n    - Unsupported built-in function: ascii.\n    + Unsupported built-in function: ASCII"}
-{"name":"sql/functions/string_087","status":"fail","detail":"line 2193:\n  message:\n    - Unsupported built-in function: ascii.\n    + Unsupported built-in function: ASCII"}
-{"name":"sql/functions/string_088","status":"fail","detail":"line 2203:\n  message:\n    - Unsupported built-in function: chr.\n    + Unsupported built-in function: CHR"}
-{"name":"sql/functions/string_089","status":"fail","detail":"line 2213:\n  message:\n    - Unsupported built-in function: chr.\n    + Unsupported built-in function: CHR"}
-{"name":"sql/functions/string_090","status":"fail","detail":"line 2223:\n  message:\n    - Unsupported built-in function: chr.\n    + Unsupported built-in function: CHR"}
-{"name":"sql/functions/string_091","status":"fail","detail":"line 2233:\n  message:\n    - Unsupported built-in function: chr.\n    + Unsupported built-in function: CHR"}
-{"name":"sql/functions/string_092","status":"fail","detail":"line 2243:\n  message:\n    - Unsupported built-in function: unicode.\n    + Unsupported built-in function: UNICODE"}
-{"name":"sql/functions/string_093","status":"fail","detail":"line 2253:\n  message:\n    - Unsupported built-in function: unicode.\n    + Unsupported built-in function: UNICODE"}
+{"name":"sql/functions/string_085","status":"pass"}
+{"name":"sql/functions/string_086","status":"pass"}
+{"name":"sql/functions/string_087","status":"pass"}
+{"name":"sql/functions/string_088","status":"pass"}
+{"name":"sql/functions/string_089","status":"pass"}
+{"name":"sql/functions/string_090","status":"pass"}
+{"name":"sql/functions/string_091","status":"pass"}
+{"name":"sql/functions/string_092","status":"pass"}
+{"name":"sql/functions/string_093","status":"pass"}
 {"name":"sql/functions/string_094","status":"pass"}
 {"name":"sql/functions/string_095","status":"pass"}
 {"name":"sql/functions/string_096","status":"pass"}
@@ -1721,15 +1721,15 @@
 {"name":"sql/functions/string_127","status":"pass"}
 {"name":"sql/functions/string_128","status":"pass"}
 {"name":"sql/functions/string_129","status":"pass"}
-{"name":"sql/functions/string_130","status":"unimplemented","detail":"line 2592: UNIMPLEMENTED: Unsupported built-in function: SPLIT_SUBSTR"}
-{"name":"sql/functions/string_131","status":"unimplemented","detail":"line 2602: UNIMPLEMENTED: Unsupported built-in function: SPLIT_SUBSTR"}
-{"name":"sql/functions/string_132","status":"unimplemented","detail":"line 2612: UNIMPLEMENTED: Unsupported built-in function: SPLIT_SUBSTR"}
-{"name":"sql/functions/string_133","status":"unimplemented","detail":"line 2622: UNIMPLEMENTED: Unsupported built-in function: SPLIT_SUBSTR"}
-{"name":"sql/functions/string_134","status":"unimplemented","detail":"line 2632: UNIMPLEMENTED: Unsupported built-in function: SPLIT_SUBSTR"}
-{"name":"sql/functions/string_135","status":"fail","detail":"line 2642:\n  message:\n    - Unsupported built-in function: regexp_instr.\n    + Unsupported built-in function: REGEXP_INSTR"}
-{"name":"sql/functions/string_136","status":"fail","detail":"line 2652:\n  message:\n    - Unsupported built-in function: regexp_instr.\n    + Unsupported built-in function: REGEXP_INSTR"}
-{"name":"sql/functions/string_137","status":"fail","detail":"line 2662:\n  message:\n    - Unsupported built-in function: regexp_instr.\n    + Unsupported built-in function: REGEXP_INSTR"}
-{"name":"sql/functions/string_138","status":"fail","detail":"line 2672:\n  message:\n    - Unsupported built-in function: regexp_instr.\n    + Unsupported built-in function: REGEXP_INSTR"}
+{"name":"sql/functions/string_130","status":"unimplemented","detail":"line 2592: UNIMPLEMENTED: Unsupported built-in function: split_substr."}
+{"name":"sql/functions/string_131","status":"unimplemented","detail":"line 2602: UNIMPLEMENTED: Unsupported built-in function: split_substr."}
+{"name":"sql/functions/string_132","status":"unimplemented","detail":"line 2612: UNIMPLEMENTED: Unsupported built-in function: split_substr."}
+{"name":"sql/functions/string_133","status":"unimplemented","detail":"line 2622: UNIMPLEMENTED: Unsupported built-in function: split_substr."}
+{"name":"sql/functions/string_134","status":"unimplemented","detail":"line 2632: UNIMPLEMENTED: Unsupported built-in function: split_substr."}
+{"name":"sql/functions/string_135","status":"pass"}
+{"name":"sql/functions/string_136","status":"pass"}
+{"name":"sql/functions/string_137","status":"pass"}
+{"name":"sql/functions/string_138","status":"pass"}
 {"name":"sql/functions/time_001","status":"pass"}
 {"name":"sql/functions/time_002","status":"pass"}
 {"name":"sql/functions/time_003","status":"pass"}

@@ -15,18 +15,23 @@ static SUPPORTED: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
 });
 
 /// Rejects GoogleSQL built-ins that Spanner does not support (BigQuery-only functions).
-pub fn function(full_name: &str) -> Result<()> {
+///
+/// The emulator names the function in upper case; Cloud Spanner writes it as called, in lower
+/// case, with a period, and says "aggregate function" without one for an aggregate.
+pub fn function(full_name: &str, emulator_compat: bool, aggregate: bool) -> Result<()> {
     let (group, name) = full_name
         .rsplit_once(':')
         .unwrap_or(("GoogleSQL", full_name));
     if group.eq_ignore_ascii_case("GoogleSQL") && !SUPPORTED.contains(name) {
-        return Err(Error::new(
-            Code::Unimplemented,
-            format!(
-                "Unsupported built-in function: {}",
-                name.trim_start_matches('$').to_uppercase()
-            ),
-        ));
+        let name = name.trim_start_matches('$');
+        let message = if emulator_compat {
+            format!("Unsupported built-in function: {}", name.to_uppercase())
+        } else if aggregate {
+            format!("Unsupported aggregate function: {}", name.to_lowercase())
+        } else {
+            format!("Unsupported built-in function: {}.", name.to_lowercase())
+        };
+        return Err(Error::new(Code::Unimplemented, message));
     }
     Ok(())
 }

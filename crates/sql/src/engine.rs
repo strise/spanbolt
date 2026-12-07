@@ -1137,15 +1137,18 @@ impl Engine {
                     use pb::transaction_selector::Selector;
                     // Without a selector the emulator treats the request as a read-only
                     // transaction, not a single-use one, and says so.
-                    let single_use = matches!(
-                        req.transaction.as_ref().and_then(|t| t.selector.as_ref()),
-                        Some(Selector::SingleUse(_))
-                    );
-                    return Err(Error::invalid_argument(if single_use {
-                        "DML statements may not be performed in single-use transactions, to avoid replay."
-                    } else {
-                        "DML statements can only be performed in a read-write or partitioned-dml transaction. Current transaction type is ReadOnly."
-                    }));
+                    // Cloud Spanner words a read-only transaction's rejection without the
+                    // partitioned-dml clause; its answer without a selector is unrecorded.
+                    let selector = req.transaction.as_ref().and_then(|t| t.selector.as_ref());
+                    return Err(Error::invalid_argument(
+                        if matches!(selector, Some(Selector::SingleUse(_))) {
+                            "DML statements may not be performed in single-use transactions, to avoid replay."
+                        } else if selector.is_some() && !self.opts.emulator_compat {
+                            "DML statements can only be performed in a read-write transaction."
+                        } else {
+                            "DML statements can only be performed in a read-write or partitioned-dml transaction. Current transaction type is ReadOnly."
+                        },
+                    ));
                 }
                 p.check_read_only(self.opts.emulator_compat)?;
                 t.check_expired()?;

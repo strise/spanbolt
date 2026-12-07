@@ -8,7 +8,7 @@
 {"name":"mutations/constraints/delete_all_keyset","status":"pass"}
 {"name":"mutations/constraints/delete_child_keeps_parent","status":"pass"}
 {"name":"mutations/constraints/delete_missing_row_is_ok","status":"pass"}
-{"name":"mutations/constraints/duplicate_column_in_write","status":"fail","detail":"line 179:\n  message:\n    - Multiple values for column Name. Mutation: insert(Parent,(P,Name,Name),(3,'x','y'))\n    + Multiple values for column Name."}
+{"name":"mutations/constraints/duplicate_column_in_write","status":"pass"}
 {"name":"mutations/constraints/duplicate_key_insert","status":"pass"}
 {"name":"mutations/constraints/duplicate_key_same_mutation","status":"pass"}
 {"name":"mutations/constraints/foreign_key_blocks_delete","status":"pass"}
@@ -38,5 +38,5 @@
 {"name":"mutations/constraints/unknown_table","status":"pass"}
 {"name":"mutations/constraints/update_after_insert_same_commit","status":"pass"}
 {"name":"mutations/constraints/update_missing_row","status":"pass"}
-{"name":"mutations/constraints/value_count_mismatch","status":"fail","detail":"line 189:\n  message:\n    - Mutation has mismatched number of columns and values.\n    + Mutation column and value size mismatch: Found: 2 columns and 1 values"}
+{"name":"mutations/constraints/value_count_mismatch","status":"pass"}
 {"name":"mutations/constraints/write_generated_column","status":"pass"}

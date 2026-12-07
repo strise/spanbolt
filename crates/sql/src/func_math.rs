@@ -211,7 +211,9 @@ fn decimal_round(x: f64, digits: i64, mode: RMode) -> f64 {
     if x.is_sign_negative() { -v } else { v }
 }
 
-fn float_round(name: &'static str, x: f64, digits: i64, mode: RMode) -> Result<f64> {
+/// On overflow the emulator names the digits argument with its sign flipped
+/// (`ROUND(1.5e+308, 308)` for `ROUND(1.5e308, -308)`); production names it as written.
+fn float_round(name: &'static str, x: f64, digits: i64, mode: RMode, compat: bool) -> Result<f64> {
     if !x.is_finite() {
         return Ok(x);
     }
@@ -222,17 +224,27 @@ fn float_round(name: &'static str, x: f64, digits: i64, mode: RMode) -> Result<f
     if !r.is_finite() {
         return Err(fp_overflow(
             name,
-            &[Value::Float64(x), Value::Int64(-digits)],
+            &[
+                Value::Float64(x),
+                Value::Int64(if compat { -digits } else { digits }),
+            ],
         ));
     }
     Ok(r)
 }
 
 fn rounding(name: &'static str, sig: &Sig, mode: RMode) -> Option<ScalarFn> {
+    let compat = sig.emulator_compat;
     match (sig.args.first()?, sig.args.len()) {
         (Type::Float64, 1 | 2) => Some(strict(move |a| {
             let d = a.get(1).map(int).unwrap_or(0);
-            Ok(Value::Float64(float_round(name, fl(&a[0]), d, mode)?))
+            Ok(Value::Float64(float_round(
+                name,
+                fl(&a[0]),
+                d,
+                mode,
+                compat,
+            )?))
         })),
         (Type::Float32, 1) => Some(strict(move |a| match &a[0] {
             Value::Float32(x) => Ok(Value::Float32(fround(*x as f64, mode) as f32)),
@@ -341,7 +353,7 @@ fn safe_arith(op: &'static str, sig: &Sig) -> Option<ScalarFn> {
     }))
 }
 
-fn bytes_bitwise(op: &'static str) -> ScalarFn {
+fn bytes_bitwise(op: &'static str, compat: bool) -> ScalarFn {
     strict(move |a| match (&a[0], &a[1]) {
         (Value::Int64(x), Value::Int64(y)) => Ok(Value::Int64(match op {
             "&" => x & y,
@@ -349,6 +361,16 @@ fn bytes_bitwise(op: &'static str) -> ScalarFn {
             _ => x ^ y,
         })),
         (Value::Bytes(x), Value::Bytes(y)) => {
+            if x.len() != y.len() && !compat {
+                let name = match op {
+                    "&" => "And",
+                    "|" => "Or",
+                    _ => "Xor",
+                };
+                return Err(out_of_range(format!(
+                    "Mismatched length of BYTES values in Bitwise {name}."
+                )));
+            }
             if x.len() != y.len() {
                 return Err(out_of_range(format!(
                     "Bitwise binary operator for BYTES requires equal length of the inputs. Got {} bytes on the left hand side and {} bytes on the right hand side.",
@@ -639,9 +661,9 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
             }
             _ => Err(Error::internal("bad BIT_REVERSE operands")),
         }),
-        "$bitwise_and" => bytes_bitwise("&"),
-        "$bitwise_or" => bytes_bitwise("|"),
-        "$bitwise_xor" => bytes_bitwise("^"),
+        "$bitwise_and" => bytes_bitwise("&", sig.emulator_compat),
+        "$bitwise_or" => bytes_bitwise("|", sig.emulator_compat),
+        "$bitwise_xor" => bytes_bitwise("^", sig.emulator_compat),
         "$bitwise_not" => strict(|a| match &a[0] {
             Value::Int64(x) => Ok(Value::Int64(!x)),
             Value::Bytes(b) => Ok(Value::Bytes(b.iter().map(|x| !x).collect())),

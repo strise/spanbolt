@@ -579,8 +579,9 @@ impl Database {
         w.set_notes_dml(false);
         w.set_draws(Some(self.draws()));
         let before_rest = w.mutation_count();
+        let mut cascade = spanbolt_storage::fk_restrict::CascadeWrites::default();
         for (i, m) in rest.iter().enumerate() {
-            if let Err(e) = w.apply(m) {
+            if let Err(e) = cascade.check(&latest.state, m).and_then(|()| w.apply(m)) {
                 return Err(w.required_then_inserted(&rest[i + 1..]).unwrap_or(e));
             }
         }

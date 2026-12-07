@@ -1,0 +1,331 @@
+# A commit may not both write and delete one row of a table that a foreign key with ON DELETE
+# CASCADE references (#460; java-spanner's ITForeignKeyDeleteCascadeTest
+# ...onConflictDueToParentTable). Writes count when they name a referenced column; a table only a
+# NO ACTION foreign key references, and the referencing table, are not restricted.
+tags: mutations
+schema:
+  CREATE TABLE Singer (
+    singer_id INT64 NOT NULL,
+    first_name STRING(1024),
+  ) PRIMARY KEY (singer_id);
+  CREATE TABLE Concert (
+    venue_id INT64 NOT NULL,
+    singer_id INT64 NOT NULL,
+    CONSTRAINT Fk FOREIGN KEY (singer_id) REFERENCES Singer (singer_id) ON DELETE CASCADE,
+  ) PRIMARY KEY (venue_id, singer_id);
+  CREATE TABLE Band (
+    band_id INT64 NOT NULL,
+    name STRING(1024),
+  ) PRIMARY KEY (band_id);
+  CREATE TABLE Gig (
+    gig_id INT64 NOT NULL,
+    band_id INT64 NOT NULL,
+    CONSTRAINT GigBand FOREIGN KEY (band_id) REFERENCES Band (band_id),
+  ) PRIMARY KEY (gig_id)
+insert Singer cols=singer_id,first_name:
+  [1, "one"]
+  [2, "two"]
+insert Concert cols=venue_id,singer_id:
+  [10, 1]
+insert Band cols=band_id,name:
+  [1, "one"]
+
+case insert_then_delete
+begin txn=t
+insert Singer cols=singer_id,first_name txn=t:
+  [4, "x"]
+delete Singer txn=t:
+  [4]
+commit txn=t
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot write and delete the row with key [{Int64(4)} ... {Int64(4)}+) in the foreign key referenced table Singer within the same transaction.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot write a value for the referenced column `Singer.singer_id` and delete it in the same transaction.
+read Singer cols=singer_id:
+  all
+expect:
+  columns: singer_id INT64
+  ["1"]
+  ["2"]
+expect@spanner:
+  same
+
+case delete_then_insert
+begin txn=t
+delete Singer txn=t:
+  [2]
+insert Singer cols=singer_id,first_name txn=t:
+  [2, "again"]
+commit txn=t
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot write and delete the row with key {Int64(2)} in the foreign key referenced table Singer within the same transaction.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot write a value for the referenced column `Singer.singer_id` and delete it in the same transaction.
+read Singer cols=singer_id,first_name:
+  all
+expect:
+  columns: singer_id INT64, first_name STRING
+  ["1","one"]
+  ["2","two"]
+expect@spanner:
+  same
+
+case update_then_delete
+begin txn=t
+update Singer cols=singer_id,first_name txn=t:
+  [1, "uno"]
+delete Singer txn=t:
+  [1]
+commit txn=t
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot write and delete the row with key [{Int64(1)} ... {Int64(1)}+) in the foreign key referenced table Singer within the same transaction.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot write a value for the referenced column `Singer.singer_id` and delete it in the same transaction.
+read Concert cols=venue_id,singer_id:
+  all
+expect:
+  columns: venue_id INT64, singer_id INT64
+  ["10","1"]
+expect@spanner:
+  same
+
+case insert_or_update_then_delete
+begin txn=t
+insert_or_update Singer cols=singer_id,first_name txn=t:
+  [5, "five"]
+delete Singer txn=t:
+  [5]
+commit txn=t
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot write and delete the row with key [{Int64(5)} ... {Int64(5)}+) in the foreign key referenced table Singer within the same transaction.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot write a value for the referenced column `Singer.singer_id` and delete it in the same transaction.
+
+case insert_then_delete_range
+begin txn=t
+insert Singer cols=singer_id,first_name txn=t:
+  [4, "x"]
+delete Singer txn=t:
+  range [3] .. [5]
+commit txn=t
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot write and delete the row with key [{Int64(3)} ... {Int64(5)}+) in the foreign key referenced table Singer within the same transaction.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot write a value for the referenced column `Singer.singer_id` and delete it in the same transaction.
+
+case insert_then_delete_open_range
+begin txn=t
+insert Singer cols=singer_id,first_name txn=t:
+  [4, "x"]
+delete Singer txn=t:
+  range [3] <..< [5]
+commit txn=t
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot write and delete the row with key [{Int64(3)}+ ... {Int64(5)}) in the foreign key referenced table Singer within the same transaction.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot write a value for the referenced column `Singer.singer_id` and delete it in the same transaction.
+
+case delete_range_then_insert
+begin txn=t
+delete Singer txn=t:
+  range [1] ..< [3]
+insert Singer cols=singer_id,first_name txn=t:
+  [2, "again"]
+commit txn=t
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot write and delete the row with key {Int64(2)} in the foreign key referenced table Singer within the same transaction.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot write a value for the referenced column `Singer.singer_id` and delete it in the same transaction.
+
+case insert_then_delete_all
+begin txn=t
+insert Singer cols=singer_id,first_name txn=t:
+  [4, "x"]
+delete Singer txn=t:
+  all
+commit txn=t
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot write and delete the row with key [{} ... {∞}) in the foreign key referenced table Singer within the same transaction.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot write a value for the referenced column `Singer.singer_id` and delete it in the same transaction.
+
+case insert_then_delete_other_key
+begin txn=t
+insert Singer cols=singer_id,first_name txn=t:
+  [4, "x"]
+delete Singer txn=t:
+  [2]
+commit txn=t
+read Singer cols=singer_id:
+  all
+expect:
+  columns: singer_id INT64
+  ["1"]
+  ["4"]
+expect@spanner:
+  same
+read Concert cols=venue_id,singer_id:
+  all
+expect:
+  columns: venue_id INT64, singer_id INT64
+  ["10","1"]
+expect@spanner:
+  same
+
+case replace_existing
+begin txn=t
+replace Singer cols=singer_id,first_name txn=t:
+  [1, "uno"]
+commit txn=t
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot write and delete the row with key {Int64(1)} in the foreign key referenced table Singer within the same transaction.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot write a value for the referenced column `Singer.singer_id` and delete it in the same transaction.
+read Singer cols=singer_id,first_name:
+  all
+expect:
+  columns: singer_id INT64, first_name STRING
+  ["1","one"]
+  ["2","two"]
+expect@spanner:
+  same
+
+case replace_twice
+begin txn=t
+replace Singer cols=singer_id,first_name txn=t:
+  [3, "a"]
+replace Singer cols=singer_id,first_name txn=t:
+  [3, "b"]
+commit txn=t
+expect:
+  error: FAILED_PRECONDITION
+  message: Cannot write and delete the row with key {Int64(3)} in the foreign key referenced table Singer within the same transaction.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Cannot write a value for the referenced column `Singer.singer_id` and delete it in the same transaction.
+
+case batch_write_group
+batch_write:
+  group
+  insert Singer cols=singer_id,first_name
+  [4, "x"]
+  delete Singer
+  [4]
+  group
+  insert Singer cols=singer_id,first_name
+  [5, "y"]
+expect:
+  [0,"FAILED_PRECONDITION"]
+  [1,"OK"]
+expect@spanner:
+  same
+
+case separate_commits
+insert Singer cols=singer_id,first_name:
+  [4, "x"]
+delete Singer:
+  [4]
+read Singer cols=singer_id:
+  all
+expect:
+  columns: singer_id INT64
+  ["1"]
+  ["2"]
+expect@spanner:
+  same
+
+case dml_insert_then_mutation_delete
+begin txn=t
+dml txn=t:
+  INSERT INTO Singer (singer_id, first_name) VALUES (4, 'x')
+expect:
+  count: 1
+expect@spanner:
+  same
+delete Singer txn=t:
+  [4]
+commit txn=t
+read Singer cols=singer_id:
+  all
+expect:
+  columns: singer_id INT64
+  ["1"]
+  ["2"]
+expect@spanner:
+  same
+
+case mutation_delete_then_dml_insert
+begin txn=t
+delete Singer txn=t:
+  [2]
+dml txn=t:
+  INSERT INTO Singer (singer_id, first_name) VALUES (2, 'again')
+expect:
+  error: ALREADY_EXISTS
+  message: Failed to insert row with primary key ({pk#singer_id:2}) due to previously existing row
+expect@spanner:
+  error: ALREADY_EXISTS
+  message: Row [2] in table Singer already exists
+commit txn=t
+expect:
+  error: ALREADY_EXISTS
+  message: Failed to insert row with primary key ({pk#singer_id:2}) due to previously existing row
+expect@spanner:
+  error: ALREADY_EXISTS
+  message: Row [2] in table Singer already exists
+read Singer cols=singer_id,first_name:
+  all
+expect:
+  columns: singer_id INT64, first_name STRING
+  ["1","one"]
+  ["2","two"]
+expect@spanner:
+  same
+
+case no_action_insert_then_delete
+begin txn=t
+insert Band cols=band_id,name txn=t:
+  [4, "x"]
+delete Band txn=t:
+  [4]
+commit txn=t
+read Band cols=band_id:
+  all
+expect:
+  columns: band_id INT64
+  ["1"]
+expect@spanner:
+  same
+
+case referencing_insert_then_delete
+begin txn=t
+insert Concert cols=venue_id,singer_id txn=t:
+  [20, 2]
+delete Concert txn=t:
+  [20, 2]
+commit txn=t
+read Concert cols=venue_id,singer_id:
+  all
+expect:
+  columns: venue_id INT64, singer_id INT64
+  ["10","1"]
+expect@spanner:
+  same

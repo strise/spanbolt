@@ -1,0 +1,12 @@
+{"name":"mutations/mutation_key/bool_from_string","status":"pass"}
+{"name":"mutations/mutation_key/bool_from_string_in_commit","status":"pass"}
+{"name":"mutations/mutation_key/delete_key_wrong_type","status":"pass"}
+{"name":"mutations/mutation_key/int64_from_string","status":"pass"}
+{"name":"mutations/mutation_key/numeric_too_large","status":"pass"}
+{"name":"mutations/mutation_key/numeric_too_precise","status":"pass"}
+{"name":"mutations/mutation_key/numeric_too_precise_in_commit","status":"pass"}
+{"name":"mutations/mutation_key/regular_session_invalid_key","status":"pass"}
+{"name":"mutations/mutation_key/regular_session_valid_key","status":"pass"}
+{"name":"mutations/mutation_key/unknown_column","status":"pass"}
+{"name":"mutations/mutation_key/unknown_table","status":"pass"}
+{"name":"mutations/mutation_key/valid_key_commits","status":"pass"}

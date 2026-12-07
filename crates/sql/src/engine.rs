@@ -1957,6 +1957,21 @@ fn prod_param_error(v: &prost_types::Value, ty: &Type, name: &str, e: Error) -> 
         Type::PgOid => Error::invalid_argument(format!(
             "Invalid value for bind parameter {name}: Expected PG_OID."
         )),
+        // A scalar of these types names the type it expected, as a mutation's value does.
+        Type::Bool
+        | Type::Int64
+        | Type::Float32
+        | Type::Float64
+        | Type::Date
+        | Type::Timestamp
+        | Type::Bytes(_)
+            if elem == ty =>
+        {
+            Error::invalid_argument(format!(
+                "Invalid value for bind parameter {name}: Expected {}.",
+                spanbolt_storage::value::type_name(ty)
+            ))
+        }
         _ => e,
     }
 }

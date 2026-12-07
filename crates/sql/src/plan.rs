@@ -544,7 +544,7 @@ const EMULATOR_NULL_STRUCT_ARRAY: &str = "Unsupported query shape: Spanner does 
     constructor syntax for a null-valued array of struct.";
 
 /// A NULL literal (`NULL`, of whatever type).
-fn is_null_literal(e: &AnyResolvedExprProto) -> bool {
+pub fn is_null_literal(e: &AnyResolvedExprProto) -> bool {
     matches!(e.node.as_ref(), Some(E::ResolvedLiteralNode(l))
         if l.value.as_ref().is_some_and(|v| v.value.as_ref().is_none_or(|x| x.value.is_none())))
 }
@@ -3917,9 +3917,12 @@ impl<'c> Planner<'c> {
                         _ => {
                             let first = it.next().transpose()?;
                             if it.next().transpose()?.is_some() {
-                                return Err(crate::value_ops::out_of_range(
-                                    "More than one element",
-                                ));
+                                return Err(match compat {
+                                    true => crate::value_ops::out_of_range("More than one element"),
+                                    false => Error::invalid_argument(
+                                        "A scalar subquery returned more than one row.",
+                                    ),
+                                });
                             }
                             Ok(first
                                 .and_then(|r| r.get(pos).cloned())

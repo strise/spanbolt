@@ -283,7 +283,8 @@ fn distinct(a: &Value, b: &Value) -> bool {
     }
 }
 
-fn array_index(name: &'static str) -> ScalarFn {
+/// `compat`: the emulator's message lacks Cloud Spanner's final period.
+fn array_index(name: &'static str, compat: bool) -> ScalarFn {
     let ordinal = name.contains("ordinal");
     let safe = name.starts_with("$safe");
     f(move |_, a| {
@@ -294,7 +295,10 @@ fn array_index(name: &'static str) -> ScalarFn {
         match usize::try_from(idx).ok().and_then(|k| arr.get(k)) {
             Some(v) => Ok(v.clone()),
             None if safe => Ok(Value::Null),
-            None => Err(out_of_range(format!("Array index {i} is out of bounds"))),
+            None => Err(out_of_range(format!(
+                "Array index {i} is out of bounds{}",
+                if compat { "" } else { "." }
+            ))),
         }
     })
 }
@@ -383,10 +387,10 @@ fn core(sig: &Sig) -> Option<ScalarFn> {
             let compat = sig.emulator_compat;
             f(move |_, a| crate::value_ops::make_array(a.to_vec(), compat))
         }
-        "$array_at_offset" => array_index("$array_at_offset"),
-        "$array_at_ordinal" => array_index("$array_at_ordinal"),
-        "$safe_array_at_offset" => array_index("$safe_array_at_offset"),
-        "$safe_array_at_ordinal" => array_index("$safe_array_at_ordinal"),
+        "$array_at_offset" => array_index("$array_at_offset", sig.emulator_compat),
+        "$array_at_ordinal" => array_index("$array_at_ordinal", sig.emulator_compat),
+        "$safe_array_at_offset" => array_index("$safe_array_at_offset", sig.emulator_compat),
+        "$safe_array_at_ordinal" => array_index("$safe_array_at_ordinal", sig.emulator_compat),
         _ => return None,
     })
 }

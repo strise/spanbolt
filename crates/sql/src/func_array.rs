@@ -13,7 +13,14 @@ use crate::time::{MAX_DAYS, MIN_DAYS, from_naive_date, naive_date};
 use crate::types::Type;
 use crate::value_ops::{Key, order_cmp, out_of_range, sql_eq, truthy};
 
+/// The emulator's limit on the elements of a generated array.
 const MAX_ELEMENTS: i128 = 16_000;
+
+/// Cloud Spanner has no element limit: GENERATE_ARRAY runs out of the query's memory instead
+/// (`max capacity: 270532608 bytes` in its RESOURCE_EXHAUSTED message). At an estimated 16 bytes
+/// an element that is about 16.9 million elements; one million fit, a hundred million don't.
+const PROD_MEMORY_BYTES: i128 = 270_532_608;
+const PROD_MAX_ELEMENTS: i128 = PROD_MEMORY_BYTES / 16;
 
 fn arr(v: &Value) -> &[Value] {
     match v {
@@ -26,38 +33,77 @@ fn array(v: Vec<Value>) -> Value {
     Value::Array(Arc::from(v))
 }
 
-fn too_many() -> spanbolt_storage::Error {
-    out_of_range("Cannot generate arrays with more than 16000 elements.")
+/// GENERATE_ARRAY or GENERATE_DATE_ARRAY, with the limits and messages of the emulator
+/// (`--emulator-compat`) or of Cloud Spanner.
+#[derive(Clone, Copy)]
+struct Gen {
+    name: &'static str,
+    emulator: bool,
 }
 
-fn step_zero() -> spanbolt_storage::Error {
-    out_of_range("Sequence step cannot be 0.")
-}
-
-/// Element count of `start..=end` by `step` (all scaled to integers).
-fn count(start: i128, end: i128, step: i128) -> Result<i128> {
-    if step == 0 {
-        return Err(step_zero());
+impl Gen {
+    fn max_elements(self) -> i128 {
+        if self.emulator {
+            MAX_ELEMENTS
+        } else {
+            PROD_MAX_ELEMENTS
+        }
     }
-    let n = if (step > 0 && start > end) || (step < 0 && start < end) {
-        0
-    } else {
-        (end - start) / step + 1
-    };
-    if n > MAX_ELEMENTS {
-        return Err(too_many());
+
+    fn too_many(self) -> spanbolt_storage::Error {
+        if self.emulator {
+            out_of_range("Cannot generate arrays with more than 16000 elements.")
+        } else {
+            spanbolt_storage::Error::new(
+                spanbolt_storage::Code::ResourceExhausted,
+                format!(
+                    "GenerateArrayEvaluator ran out of memory. Limit: {PROD_MEMORY_BYTES} byte(s)."
+                ),
+            )
+        }
     }
-    Ok(n)
+
+    fn step_zero(self) -> spanbolt_storage::Error {
+        if self.emulator {
+            out_of_range("Sequence step cannot be 0.")
+        } else {
+            out_of_range(format!("{} step cannot be 0.", self.name))
+        }
+    }
+
+    fn nan(self) -> spanbolt_storage::Error {
+        if self.emulator {
+            out_of_range("Sequence start, end, and step cannot be NaN.")
+        } else {
+            out_of_range(format!("{} start, end, and step cannot be NaN.", self.name))
+        }
+    }
+
+    /// Element count of `start..=end` by `step` (all scaled to integers).
+    fn count(self, start: i128, end: i128, step: i128) -> Result<i128> {
+        if step == 0 {
+            return Err(self.step_zero());
+        }
+        let n = if (step > 0 && start > end) || (step < 0 && start < end) {
+            0
+        } else {
+            (end - start) / step + 1
+        };
+        if n > self.max_elements() {
+            return Err(self.too_many());
+        }
+        Ok(n)
+    }
 }
 
-fn generate_array(a: &[Value]) -> Result<Value> {
+fn generate_array(g: Gen, a: &[Value]) -> Result<Value> {
     Ok(match (&a[0], &a[1], a.get(2)) {
         (Value::Int64(s), Value::Int64(e), st) => {
             let step = st.map_or(1, |v| match v {
                 Value::Int64(x) => *x,
                 _ => 1,
             });
-            let n = count(*s as i128, *e as i128, step as i128)?;
+            let n = g.count(*s as i128, *e as i128, step as i128)?;
             array(
                 (0..n)
                     .map(|k| Value::Int64((*s as i128 + k * step as i128) as i64))
@@ -69,7 +115,7 @@ fn generate_array(a: &[Value]) -> Result<Value> {
                 Value::Numeric(x) => x.0,
                 _ => 1_000_000_000,
             });
-            let n = count(s.0, e.0, step)?;
+            let n = g.count(s.0, e.0, step)?;
             let mut out = Vec::with_capacity(n as usize);
             for k in 0..n {
                 let v = s.0 + k * step;
@@ -86,17 +132,27 @@ fn generate_array(a: &[Value]) -> Result<Value> {
                 _ => 1.0,
             });
             if s.is_nan() || e.is_nan() || step.is_nan() {
-                return Err(out_of_range("Sequence start, end, and step cannot be NaN."));
+                return Err(g.nan());
             }
             if step == 0.0 {
-                return Err(step_zero());
+                return Err(g.step_zero());
             }
             if (step > 0.0 && s > e) || (step < 0.0 && s < e) {
                 return Ok(array(Vec::new()));
             }
             let span = ((e - s) / step).floor();
-            if !span.is_finite() || span + 1.0 > MAX_ELEMENTS as f64 {
-                return Err(too_many());
+            if !span.is_finite() && !g.emulator {
+                // Cloud Spanner names the call, with the step it defaulted.
+                return Err(out_of_range(format!(
+                    "GENERATE_ARRAY({}, {}, {}) would produce too many elements.",
+                    format_g(*s),
+                    format_g(*e),
+                    format_g(step)
+                )));
+            }
+            let max = g.max_elements();
+            if !span.is_finite() || span + 1.0 > max as f64 {
+                return Err(g.too_many());
             }
             let mut out = Vec::new();
             let mut k = 0.0f64;
@@ -106,8 +162,8 @@ fn generate_array(a: &[Value]) -> Result<Value> {
                     break;
                 }
                 out.push(Value::Float64(v));
-                if out.len() as i128 > MAX_ELEMENTS {
-                    return Err(too_many());
+                if out.len() as i128 > max {
+                    return Err(g.too_many());
                 }
                 k += 1.0;
             }
@@ -129,7 +185,7 @@ fn add_months(d: Date, months: i64) -> Option<i64> {
     Some(from_naive_date(r).0 as i64)
 }
 
-fn generate_date_array(a: &[Value]) -> Result<Value> {
+fn generate_date_array(g: Gen, a: &[Value]) -> Result<Value> {
     let (Value::Date(s), Value::Date(e)) = (&a[0], &a[1]) else {
         return Ok(Value::Null);
     };
@@ -138,7 +194,7 @@ fn generate_date_array(a: &[Value]) -> Result<Value> {
         _ => (1, 3),
     };
     if step == 0 {
-        return Err(step_zero());
+        return Err(g.step_zero());
     }
     let (days, months) = match part {
         3 => (Some(step as i128), None),
@@ -153,7 +209,7 @@ fn generate_date_array(a: &[Value]) -> Result<Value> {
         }
     };
     if let Some(d) = days {
-        let n = count(s.0 as i128, e.0 as i128, d)?;
+        let n = g.count(s.0 as i128, e.0 as i128, d)?;
         let mut out = Vec::with_capacity(n as usize);
         for k in 0..n {
             let v = s.0 as i128 + k * d;
@@ -164,7 +220,7 @@ fn generate_date_array(a: &[Value]) -> Result<Value> {
         }
         return Ok(array(out));
     }
-    let m = i64::try_from(months.unwrap_or(1)).map_err(|_| too_many())?;
+    let m = i64::try_from(months.unwrap_or(1)).map_err(|_| g.too_many())?;
     let ascending = m > 0;
     let mut out = Vec::new();
     let mut cur = s.0 as i64;
@@ -173,8 +229,8 @@ fn generate_date_array(a: &[Value]) -> Result<Value> {
             break;
         }
         out.push(Value::Date(Date(cur as i32)));
-        if out.len() as i128 > MAX_ELEMENTS {
-            return Err(too_many());
+        if out.len() as i128 > g.max_elements() {
+            return Err(g.too_many());
         }
         match add_months(Date(cur as i32), m) {
             Some(next) if (MIN_DAYS as i64..=MAX_DAYS as i64).contains(&next) => cur = next,
@@ -307,8 +363,125 @@ enum Distance {
     Dot,
 }
 
-/// COSINE_DISTANCE, EUCLIDEAN_DISTANCE and DOT_PRODUCT over two non-NULL arrays, in double
-/// precision (FLOAT32 and INT64 elements are widened first).
+impl Distance {
+    fn name(self) -> &'static str {
+        match self {
+            Distance::Cosine => "COSINE_DISTANCE",
+            Distance::Euclidean => "EUCLIDEAN_DISTANCE",
+            Distance::Dot => "DOT_PRODUCT",
+        }
+    }
+}
+
+fn zero_vector() -> spanbolt_storage::Error {
+    spanbolt_storage::Error::invalid_argument("Cannot compute cosine distance against zero vector.")
+}
+
+/// The finished distance from the sums: the dot product (or squared distance) and the squared
+/// norms. None when a cosine distance has a zero vector.
+fn finish(kind: Distance, acc: f64, na: f64, nb: f64) -> Option<f64> {
+    Some(match kind {
+        Distance::Dot => acc,
+        Distance::Euclidean => acc.sqrt(),
+        Distance::Cosine => {
+            if na == 0.0 || nb == 0.0 {
+                return None;
+            }
+            1.0 - acc / (na.sqrt() * nb.sqrt())
+        }
+    })
+}
+
+/// Cloud Spanner's sums over two FLOAT32 arrays, in single precision (the square root and the
+/// cosine's division are then done in double). None when a sum overflows FLOAT32: Cloud Spanner
+/// then gives the double-precision answer (`ARRAY<FLOAT32>[3e38, 3e38]` against
+/// `[3e38, -3e38]`).
+fn sums_f32(kind: Distance, a: &[Value], b: &[Value]) -> Option<(f64, f64, f64)> {
+    let (mut acc, mut na, mut nb) = (0.0f32, 0.0f32, 0.0f32);
+    for (p, q) in a.iter().zip(b) {
+        let (Value::Float32(x), Value::Float32(y)) = (p, q) else {
+            return None;
+        };
+        match kind {
+            Distance::Dot => acc += x * y,
+            Distance::Euclidean => {
+                let d = x - y;
+                acc += d * d;
+            }
+            Distance::Cosine => {
+                acc += x * y;
+                na += x * x;
+                nb += y * y;
+            }
+        }
+    }
+    [acc, na, nb]
+        .iter()
+        .all(|v| v.is_finite())
+        .then_some((acc as f64, na as f64, nb as f64))
+}
+
+/// COSINE_DISTANCE, EUCLIDEAN_DISTANCE and DOT_PRODUCT as Cloud Spanner computes them: a NULL
+/// element anywhere is refused before the lengths are compared, a cosine distance checks for a
+/// zero vector before summing, and argument errors are INVALID_ARGUMENT.
+fn distance_prod(kind: Distance, a: &[Value], b: &[Value]) -> Result<Value> {
+    let name = kind.name();
+    if a.iter().chain(b).any(Value::is_null) {
+        return Err(spanbolt_storage::Error::invalid_argument(format!(
+            "{name}: Unable to read Array value. Null array elements are not supported."
+        )));
+    }
+    if a.len() != b.len() {
+        return Err(spanbolt_storage::Error::invalid_argument(format!(
+            "{name}: Array length mismatch: {} and {}.",
+            a.len(),
+            b.len()
+        )));
+    }
+    let zero = |xs: &[Value]| xs.iter().all(|x| as_f64(x) == Some(0.0));
+    if let Distance::Cosine = kind
+        && (zero(a) || zero(b))
+    {
+        return Err(zero_vector());
+    }
+    let (acc, na, nb) = match sums_f32(kind, a, b) {
+        Some(sums) => sums,
+        None => {
+            let overflow = |_| out_of_range(format!("{name}: floating point overflow."));
+            let (mut acc, mut na, mut nb) = (0.0f64, 0.0f64, 0.0f64);
+            for (p, q) in a.iter().zip(b) {
+                let (x, y) = (as_f64(p).unwrap_or(0.0), as_f64(q).unwrap_or(0.0));
+                match kind {
+                    Distance::Dot => {
+                        let xy = checked(x, y, '*').map_err(overflow)?;
+                        acc = checked(acc, xy, '+').map_err(overflow)?
+                    }
+                    Distance::Euclidean => {
+                        let d = checked(x, y, '-').map_err(overflow)?;
+                        acc = checked(acc, checked(d, d, '*').map_err(overflow)?, '+')
+                            .map_err(overflow)?;
+                    }
+                    Distance::Cosine => {
+                        let xy = checked(x, y, '*').map_err(overflow)?;
+                        let xx = checked(x, x, '*').map_err(overflow)?;
+                        let yy = checked(y, y, '*').map_err(overflow)?;
+                        acc = checked(acc, xy, '+').map_err(overflow)?;
+                        na = checked(na, xx, '+').map_err(overflow)?;
+                        nb = checked(nb, yy, '+').map_err(overflow)?;
+                    }
+                }
+            }
+            (acc, na, nb)
+        }
+    };
+    // Squares can still underflow to zero.
+    finish(kind, acc, na, nb)
+        .map(Value::Float64)
+        .ok_or_else(zero_vector)
+}
+
+/// COSINE_DISTANCE, EUCLIDEAN_DISTANCE and DOT_PRODUCT over two non-NULL arrays as the emulator
+/// computes them, in double precision (FLOAT32 and INT64 elements are widened first).
 fn distance(kind: Distance, a: &[Value], b: &[Value]) -> Result<Value> {
     if a.len() != b.len() {
         return Err(out_of_range(match kind {
@@ -359,18 +532,9 @@ fn distance(kind: Distance, a: &[Value], b: &[Value]) -> Result<Value> {
             }
         }
     }
-    Ok(Value::Float64(match kind {
-        Distance::Dot => acc,
-        Distance::Euclidean => acc.sqrt(),
-        Distance::Cosine => {
-            if na == 0.0 || nb == 0.0 {
-                return Err(out_of_range(
-                    "Cannot compute cosine distance against zero vector",
-                ));
-            }
-            1.0 - acc / (na.sqrt() * nb.sqrt())
-        }
-    }))
+    finish(kind, acc, na, nb)
+        .map(Value::Float64)
+        .ok_or_else(|| out_of_range("Cannot compute cosine distance against zero vector"))
 }
 
 fn vector(sig: &Sig) -> Option<ScalarFn> {
@@ -382,7 +546,11 @@ fn vector(sig: &Sig) -> Option<ScalarFn> {
     if sig.args.len() != 2 {
         return None;
     }
-    Some(strict(move |a| distance(kind, arr(&a[0]), arr(&a[1]))))
+    Some(if sig.emulator_compat {
+        strict(move |a| distance(kind, arr(&a[0]), arr(&a[1])))
+    } else {
+        strict(move |a| distance_prod(kind, arr(&a[0]), arr(&a[1])))
+    })
 }
 
 /// A compiled inline lambda, called with an element and its offset.
@@ -493,10 +661,22 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
             Ok(Value::Bool(true))
         }),
         "generate_array" => match sig.args.first()? {
-            Type::Int64 | Type::Float64 | Type::Numeric => strict(generate_array),
+            Type::Int64 | Type::Float64 | Type::Numeric => {
+                let g = Gen {
+                    name: "GENERATE_ARRAY",
+                    emulator: sig.emulator_compat,
+                };
+                strict(move |a| generate_array(g, a))
+            }
             _ => return None,
         },
-        "generate_date_array" => strict(generate_date_array),
+        "generate_date_array" => {
+            let g = Gen {
+                name: "GENERATE_DATE_ARRAY",
+                emulator: sig.emulator_compat,
+            };
+            strict(move |a| generate_date_array(g, a))
+        }
         _ => return None,
     })
 }
@@ -505,13 +685,25 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
 mod tests {
     use super::*;
 
+    const EMU: Gen = Gen {
+        name: "GENERATE_ARRAY",
+        emulator: true,
+    };
+    const PROD: Gen = Gen {
+        name: "GENERATE_ARRAY",
+        emulator: false,
+    };
+
     #[test]
     fn float_steps_multiply() {
-        let v = generate_array(&[
-            Value::Float64(0.0),
-            Value::Float64(1.0),
-            Value::Float64(0.1),
-        ]);
+        let v = generate_array(
+            EMU,
+            &[
+                Value::Float64(0.0),
+                Value::Float64(1.0),
+                Value::Float64(0.1),
+            ],
+        );
         let Ok(Value::Array(xs)) = v else {
             panic!("expected an array");
         };
@@ -522,16 +714,44 @@ mod tests {
 
     #[test]
     fn int_edges() {
-        let v = generate_array(&[
-            Value::Int64(i64::MIN),
-            Value::Int64(i64::MAX),
-            Value::Int64(i64::MAX),
-        ]);
+        let v = generate_array(
+            EMU,
+            &[
+                Value::Int64(i64::MIN),
+                Value::Int64(i64::MAX),
+                Value::Int64(i64::MAX),
+            ],
+        );
         let Ok(Value::Array(xs)) = v else {
             panic!("expected an array");
         };
         assert_eq!(xs.len(), 3);
-        assert!(generate_array(&[Value::Int64(1), Value::Int64(16001)]).is_err());
+        assert!(generate_array(EMU, &[Value::Int64(1), Value::Int64(16001)]).is_err());
+        let Ok(Value::Array(xs)) = generate_array(PROD, &[Value::Int64(1), Value::Int64(16001)])
+        else {
+            panic!("expected an array");
+        };
+        assert_eq!(xs.len(), 16001);
+        let e = generate_array(PROD, &[Value::Int64(1), Value::Int64(100_000_000)]).unwrap_err();
+        assert_eq!(e.code, spanbolt_storage::Code::ResourceExhausted);
+    }
+
+    #[test]
+    fn production_names_the_function() {
+        let inf = generate_array(PROD, &[Value::Float64(1.0), Value::Float64(f64::INFINITY)]);
+        assert_eq!(
+            err(inf),
+            "GENERATE_ARRAY(1, inf, 1) would produce too many elements."
+        );
+        let zero = [Value::Int64(1), Value::Int64(5), Value::Int64(0)];
+        assert_eq!(
+            err(generate_array(PROD, &zero)),
+            "GENERATE_ARRAY step cannot be 0."
+        );
+        assert_eq!(
+            err(generate_array(EMU, &zero)),
+            "Sequence step cannot be 0."
+        );
     }
 
     fn f64s(xs: &[Option<f64>]) -> Vec<Value> {
@@ -568,6 +788,51 @@ mod tests {
         assert_eq!(format_g(0.0001), "0.0001");
         assert_eq!(format_g(0.00001234), "1.234e-05");
         assert_eq!(format_g(2.5), "2.5");
+    }
+
+    #[test]
+    fn production_refuses_nulls_before_comparing_lengths() {
+        let a = f64s(&[None]);
+        let b = f64s(&[Some(1.0), Some(2.0)]);
+        let e = distance_prod(Distance::Dot, &a, &b).unwrap_err();
+        assert_eq!(e.code, spanbolt_storage::Code::InvalidArgument);
+        assert_eq!(
+            e.message,
+            "DOT_PRODUCT: Unable to read Array value. Null array elements are not supported."
+        );
+    }
+
+    #[test]
+    fn production_checks_for_a_zero_vector_before_summing() {
+        let a = f64s(&[Some(1.3e154), Some(1.3e154)]);
+        let b = f64s(&[Some(0.0), Some(0.0)]);
+        assert_eq!(
+            err(distance_prod(Distance::Cosine, &a, &b)),
+            "Cannot compute cosine distance against zero vector."
+        );
+        assert_eq!(
+            err(distance_prod(Distance::Euclidean, &a, &b)),
+            "EUCLIDEAN_DISTANCE: floating point overflow."
+        );
+    }
+
+    #[test]
+    fn production_sums_float32_in_single_precision() {
+        let f32s = |xs: &[f32]| xs.iter().map(|x| Value::Float32(*x)).collect::<Vec<_>>();
+        let (a, b) = (f32s(&[0.1, 0.2]), f32s(&[0.3, 0.7]));
+        let got = |k| match distance_prod(k, &a, &b) {
+            Ok(Value::Float64(f)) => f,
+            r => panic!("{r:?}"),
+        };
+        assert_eq!(got(Distance::Euclidean), 0.5385165006363984);
+        assert_eq!(got(Distance::Dot), 0.17000000178813934);
+        assert_eq!(got(Distance::Cosine), 0.00172564658852703);
+        // An overflowing FLOAT32 sum falls back to double precision.
+        let (a, b) = (f32s(&[3e38, 3e38]), f32s(&[3e38, -3e38]));
+        assert_eq!(
+            distance_prod(Distance::Euclidean, &a, &b).unwrap(),
+            Value::Float64(6.0000000109955115e38)
+        );
     }
 
     #[test]

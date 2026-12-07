@@ -1,0 +1,190 @@
+# An Update of a row the same commit deleted (#466). The emulator tracks the key ranges a
+# transaction deleted, and an Insert, InsertOrUpdate or Replace of a key takes it out of them again.
+tags: mutations
+schema:
+  CREATE TABLE T (
+    K INT64 NOT NULL,
+    V STRING(MAX),
+  ) PRIMARY KEY (K)
+insert T cols=K,V:
+  [1, "one"]
+  [2, "two"]
+  [3, "three"]
+
+case delete_then_update
+begin txn=t
+delete T txn=t:
+  [2]
+update T cols=K,V txn=t:
+  [2, "deux"]
+commit txn=t
+expect:
+  error: INVALID_ARGUMENT
+  message: Row {Int64(2)} in T was deleted and then updated in the same transaction.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Transaction deletes a row that must exist to write to row [2] in table T.
+read T cols=K,V:
+  all
+expect:
+  columns: K INT64, V STRING
+  ["1","one"]
+  ["2","two"]
+  ["3","three"]
+expect@spanner:
+  same
+
+case delete_range_then_update
+begin txn=t
+delete T txn=t:
+  range [1] .. [2]
+update T cols=K,V txn=t:
+  [1, "un"]
+commit txn=t
+expect:
+  error: INVALID_ARGUMENT
+  message: Row {Int64(1)} in T was deleted and then updated in the same transaction.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Transaction deletes a row that must exist to write to row [1] in table T.
+
+case delete_all_then_update
+begin txn=t
+delete T txn=t:
+  all
+update T cols=K,V txn=t:
+  [3, "trois"]
+commit txn=t
+expect:
+  error: INVALID_ARGUMENT
+  message: Row {Int64(3)} in T was deleted and then updated in the same transaction.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Transaction deletes a row that must exist to write to row [3] in table T.
+
+case delete_missing_then_update
+begin txn=t
+delete T txn=t:
+  [9]
+update T cols=K,V txn=t:
+  [9, "nine"]
+commit txn=t
+expect:
+  error: INVALID_ARGUMENT
+  message: Row {Int64(9)} in T was deleted and then updated in the same transaction.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Transaction deletes a row that must exist to write to row [9] in table T.
+
+case delete_then_insert_then_update
+begin txn=t
+delete T txn=t:
+  [2]
+insert T cols=K,V txn=t:
+  [2, "again"]
+update T cols=K,V txn=t:
+  [2, "deux"]
+commit txn=t
+expect:
+  ok
+expect@spanner:
+  same
+read T cols=K,V:
+  all
+expect:
+  columns: K INT64, V STRING
+  ["1","one"]
+  ["2","deux"]
+  ["3","three"]
+expect@spanner:
+  same
+
+case delete_range_then_insert_then_update_other
+begin txn=t
+delete T txn=t:
+  range [1] .. [3]
+insert T cols=K,V txn=t:
+  [2, "again"]
+update T cols=K,V txn=t:
+  [3, "trois"]
+commit txn=t
+expect:
+  error: INVALID_ARGUMENT
+  message: Row {Int64(3)} in T was deleted and then updated in the same transaction.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Transaction deletes a row that must exist to write to row [3] in table T.
+
+case delete_then_insert_or_update
+begin txn=t
+delete T txn=t:
+  [2]
+insert_or_update T cols=K,V txn=t:
+  [2, "deux"]
+commit txn=t
+expect:
+  ok
+expect@spanner:
+  same
+read T cols=K,V:
+  all
+expect:
+  columns: K INT64, V STRING
+  ["1","one"]
+  ["2","deux"]
+  ["3","three"]
+expect@spanner:
+  same
+
+case delete_then_replace_then_update
+begin txn=t
+delete T txn=t:
+  [2]
+replace T cols=K,V txn=t:
+  [2, "again"]
+update T cols=K,V txn=t:
+  [2, "deux"]
+commit txn=t
+expect:
+  error: INVALID_ARGUMENT
+  message: Row {Int64(2)} in T was deleted and then updated in the same transaction.
+expect@spanner:
+  ok
+
+case dml_delete_then_update
+begin txn=t
+dml txn=t:
+  DELETE FROM T WHERE K = 2
+expect:
+  count: 1
+expect@spanner:
+  same
+update T cols=K,V txn=t:
+  [2, "deux"]
+commit txn=t
+expect:
+  error: INVALID_ARGUMENT
+  message: Row {Int64(2)} in T was deleted and then updated in the same transaction.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Transaction deletes a row that must exist to write to row [2] in table T.
+
+case update_then_delete
+begin txn=t
+update T cols=K,V txn=t:
+  [2, "deux"]
+delete T txn=t:
+  [2]
+commit txn=t
+expect:
+  ok
+expect@spanner:
+  same
+read T cols=K,V:
+  all
+expect:
+  columns: K INT64, V STRING
+  ["1","one"]
+  ["3","three"]
+expect@spanner:
+  same

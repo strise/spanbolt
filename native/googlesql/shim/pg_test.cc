@@ -235,12 +235,13 @@ TEST(PgAnalyze, LateralTableFunctionOnlyInProduction) {
 }
 
 // Cloud Spanner declares spanner.token(text[]) and
-// spanner.tokenize_number(double precision, ...) but maps neither; the
-// emulator has neither proc (SpanboltCloudSpannerOnlyProc in the patch).
-TEST(PgAnalyze, UnmappedSearchProcsOnlyInProduction) {
+// spanner.tokenize_number(double precision, ...); the emulator has neither
+// proc (SpanboltCloudSpannerOnlyProc in the patch). Cloud Spanner maps
+// token(text[]) to TOKEN over ARRAY<STRING> and tokenize_number(double
+// precision, ...) to nothing (SpanboltUnmappedProc).
+TEST(PgAnalyze, CloudSpannerOnlySearchProcs) {
   const std::vector<std::pair<std::string, std::string>> statements = {
-      {"SELECT spanner.token(ARRAY['a']::text[]) IS NULL",
-       "Postgres function token(text[]) is not supported"},
+      {"SELECT spanner.token(ARRAY['a']::text[]) IS NULL", ""},
       {"SELECT spanner.tokenize_number(score, min=>0.0::float8) IS NULL "
        "FROM users",
        "Postgres function tokenize_number(double precision, text, text, "
@@ -256,10 +257,13 @@ TEST(PgAnalyze, UnmappedSearchProcsOnlyInProduction) {
     ASSERT_NE(catalog, nullptr);
     for (const auto& [sql, message] : statements) {
       Result r = PgAnalyze(catalog, sql);
-      EXPECT_NE(r.code, 0) << sql;
-      if (production) {
+      if (production && message.empty()) {
+        EXPECT_EQ(r.code, 0) << sql << ": " << r.error;
+      } else if (production) {
+        EXPECT_NE(r.code, 0) << sql;
         EXPECT_EQ(r.error, message) << sql;
       } else {
+        EXPECT_NE(r.code, 0) << sql;
         EXPECT_NE(r.error.find("does not exist"), std::string::npos)
             << sql << ": " << r.error;
       }

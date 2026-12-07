@@ -132,6 +132,27 @@ expect:
 expect@spanner:
   ok
 
+# A search index over a token(text[]) column, and GetDatabaseDdl after it.
+case token_on_text_array_search_index
+ddl:
+  ALTER TABLE docs ADD COLUMN extra_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.token(tags)) STORED HIDDEN;
+  CREATE SEARCH INDEX docs_tags ON docs(extra_tokens)
+expect:
+  error: INVALID_ARGUMENT
+  message: [ERROR] function spanner.token(text[]) does not exist Hint: No function matches the given name and argument types. You might need to add explicit type casts.
+expect@spanner:
+  ok
+get_ddl
+expect:
+  statements:
+  "CREATE TABLE docs (\n  id bigint NOT NULL,\n  kind character varying(16) NOT NULL,\n  rank bigint NOT NULL,\n  title character varying,\n  body character varying,\n  tags character varying[],\n  weight double precision,\n  title_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(title)) STORED HIDDEN,\n  body_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(body, language_tag => 'en-us'::text)) STORED HIDDEN,\n  tags_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(tags)) STORED HIDDEN,\n  title_substr spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_substring(title, ngram_size_max => '4'::bigint, ngram_size_min => '2'::bigint)) STORED HIDDEN,\n  PRIMARY KEY(id)\n)"
+  "CREATE INDEX docs_search ON docs (title_tokens NULLS FIRST, body_tokens NULLS FIRST, tags_tokens NULLS FIRST, title_substr NULLS FIRST) INCLUDE (weight)"
+expect@spanner:
+  statements:
+  "CREATE TABLE docs (\n  id bigint NOT NULL,\n  kind character varying(16) NOT NULL,\n  rank bigint NOT NULL,\n  title character varying,\n  body character varying,\n  tags character varying[],\n  weight double precision,\n  title_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(title)) STORED HIDDEN,\n  body_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(body, language_tag => 'en-us'::text)) STORED HIDDEN,\n  tags_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(tags)) STORED HIDDEN,\n  title_substr spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_substring(title, ngram_size_max => '4'::bigint, ngram_size_min => '2'::bigint)) STORED HIDDEN,\n  extra_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.token(tags)) STORED HIDDEN,\n  PRIMARY KEY(id)\n)"
+  "CREATE SEARCH INDEX docs_search ON docs(title_tokens, body_tokens, tags_tokens, title_substr) INCLUDE (weight)"
+  "CREATE SEARCH INDEX docs_tags ON docs(extra_tokens)"
+
 case tokenize_on_wrong_type
 ddl:
   ALTER TABLE docs ADD COLUMN extra_tokens spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(rank)) STORED HIDDEN

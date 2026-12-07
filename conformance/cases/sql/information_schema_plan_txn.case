@@ -1,0 +1,49 @@
+# QueryMode PLAN of a query that reads INFORMATION_SCHEMA, inside a read-write transaction (#464).
+# A NORMAL query there fails on Cloud Spanner (sql/information_schema.case info_schema_in_rw_txn).
+# pg/plan_info_schema_txn.case asks the same on a PostgreSQL database.
+tags: sql information_schema
+schema:
+  CREATE TABLE T (
+    K INT64 NOT NULL,
+  ) PRIMARY KEY (K)
+
+case plan_in_rw_txn
+begin txn=w
+query plan txn=w:
+  SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_NAME = @name
+expect:
+  columns: TABLE_NAME STRING
+  undeclared: name STRING
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Unsupported concurrency mode in query using INFORMATION_SCHEMA.
+query txn=w:
+  SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_NAME = @name
+params:
+  @name STRING = "T"
+expect:
+  columns: TABLE_NAME STRING
+  ["T"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Unsupported concurrency mode in query using INFORMATION_SCHEMA.
+rollback txn=w
+
+case unused_cte_in_rw_txn
+begin txn=w
+query plan txn=w:
+  WITH S AS (SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA) SELECT K FROM T WHERE K = @k
+expect:
+  columns: K INT64
+  undeclared: k INT64
+expect@spanner:
+  same
+query txn=w:
+  WITH S AS (SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA) SELECT K FROM T WHERE K = @k
+params:
+  @k INT64 = 1
+expect:
+  columns: K INT64
+expect@spanner:
+  same
+rollback txn=w

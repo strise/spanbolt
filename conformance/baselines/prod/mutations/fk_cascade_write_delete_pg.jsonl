@@ -1,0 +1,5 @@
+{"name":"mutations/fk_cascade_write_delete_pg/delete_then_insert","status":"pass"}
+{"name":"mutations/fk_cascade_write_delete_pg/insert_then_delete","status":"pass"}
+{"name":"mutations/fk_cascade_write_delete_pg/no_action_insert_then_delete","status":"pass"}
+{"name":"mutations/fk_cascade_write_delete_pg/replace_existing","status":"pass"}
+{"name":"mutations/fk_cascade_write_delete_pg/update_then_delete","status":"pass"}

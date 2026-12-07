@@ -253,6 +253,9 @@ pub struct Planner<'c> {
     with_queries: Vec<WithQuery>,
     /// References to each WITH query (lowercase name) outside expression subqueries.
     with_refs: HashMap<String, usize>,
+    /// Every WITH query reference planned so far (lowercase names), in subqueries too: which
+    /// WITH queries the statement reads.
+    with_ref_log: Vec<String>,
     /// The statement has an expression subquery (`EXISTS`, `IN`, scalar, `ARRAY`) outside its
     /// WITH queries.
     with_subqueries: bool,
@@ -544,7 +547,7 @@ const EMULATOR_NULL_STRUCT_ARRAY: &str = "Unsupported query shape: Spanner does 
     constructor syntax for a null-valued array of struct.";
 
 /// A NULL literal (`NULL`, of whatever type).
-fn is_null_literal(e: &AnyResolvedExprProto) -> bool {
+pub fn is_null_literal(e: &AnyResolvedExprProto) -> bool {
     matches!(e.node.as_ref(), Some(E::ResolvedLiteralNode(l))
         if l.value.as_ref().is_some_and(|v| v.value.as_ref().is_none_or(|x| x.value.is_none())))
 }
@@ -1178,6 +1181,7 @@ impl<'c> Planner<'c> {
             partition_subqueries: Vec::new(),
             with_queries: Vec::new(),
             with_refs: HashMap::new(),
+            with_ref_log: Vec::new(),
             with_subqueries: false,
             expr_subquery_depth: 0,
             with_entry_depth: 0,
@@ -1192,6 +1196,44 @@ impl<'c> Planner<'c> {
             queue: None,
             ann: ann::Ann::default(),
         }
+    }
+
+    /// After a WITH scan's body: the WITH queries the body reads, directly or through other WITH
+    /// queries of the scan, add their INFORMATION_SCHEMA reads and outer WITH references
+    /// (`entry_reads`, per entry); the others are dropped. `log_start` is where the scan's
+    /// references begin in `with_ref_log`; what remains there afterwards refers to outer WITH
+    /// queries.
+    fn with_entries_read(
+        &mut self,
+        w: &ResolvedWithScanProto,
+        log_start: usize,
+        entry_reads: Vec<(bool, Vec<String>)>,
+    ) {
+        let names: Vec<String> = w
+            .with_entry_list
+            .iter()
+            .map(|e| {
+                e.with_query_name
+                    .as_deref()
+                    .unwrap_or("")
+                    .to_ascii_lowercase()
+            })
+            .collect();
+        let mut pending = self.with_ref_log.split_off(log_start);
+        let mut read = vec![false; names.len()];
+        let mut outer_refs = Vec::new();
+        while let Some(name) = pending.pop() {
+            match names.iter().position(|n| *n == name) {
+                Some(i) if !read[i] => {
+                    read[i] = true;
+                    self.reads_info_schema |= entry_reads[i].0;
+                    pending.extend(entry_reads[i].1.iter().cloned());
+                }
+                Some(_) => {}
+                None => outer_refs.push(name),
+            }
+        }
+        self.with_ref_log.extend(outer_refs);
     }
 
     /// The statement is PostgreSQL, translated by spanner_pg.
@@ -1582,15 +1624,26 @@ impl<'c> Planner<'c> {
                 // A WITH query counts `with_query_size` toward the search size limit, not the
                 // scans planned for it.
                 let relation_scans = self.relation_scans;
+                // Cloud Spanner refuses INFORMATION_SCHEMA in a read-write transaction only when
+                // the statement reads it: a WITH query nothing reads doesn't count (PGAdapter's
+                // pg_catalog rewrites add such WITH queries over information_schema).
+                let reads_info_schema = std::mem::take(&mut self.reads_info_schema);
+                let log_start = self.with_ref_log.len();
+                let mut entry_reads = Vec::new();
                 for e in &w.with_entry_list {
                     let sub = e
                         .with_subquery
                         .as_ref()
                         .ok_or_else(|| Error::internal("with entry without query"))?;
+                    let mark = self.with_ref_log.len();
                     self.with_entry_depth += 1;
                     let p = self.scan(sub, outer);
                     self.with_entry_depth -= 1;
                     let p = p?;
+                    entry_reads.push((
+                        std::mem::take(&mut self.reads_info_schema),
+                        self.with_ref_log.split_off(mark),
+                    ));
                     let pos = positions(&p.layout, &scan_columns(sub))?;
                     entries.push((
                         e.with_query_name.clone().unwrap_or_default(),
@@ -1622,6 +1675,8 @@ impl<'c> Planner<'c> {
                     .as_deref()
                     .ok_or_else(|| Error::internal("with without body"))?;
                 let b = self.scan(body, outer)?;
+                self.reads_info_schema |= reads_info_schema;
+                self.with_entries_read(w, log_start, entry_reads);
                 Ok(Planned {
                     op: Box::new(With {
                         entries,
@@ -1631,10 +1686,11 @@ impl<'c> Planner<'c> {
                 })
             }
             S::ResolvedWithRefScanNode(r) => {
+                let name = r.with_query_name.as_deref().unwrap_or("");
                 if self.expr_subquery_depth == 0 {
-                    let name = r.with_query_name.as_deref().unwrap_or("");
                     *self.with_refs.entry(name.to_ascii_lowercase()).or_default() += 1;
                 }
+                self.with_ref_log.push(name.to_ascii_lowercase());
                 Ok(Planned {
                     op: Box::new(WithRef {
                         name: r.with_query_name.clone().unwrap_or_default(),
@@ -2971,7 +3027,7 @@ impl<'c> Planner<'c> {
         if ns.where_expr.is_some() || !call.group_by_list.is_empty() {
             return Err(unimplemented("This aggregate modifier"));
         }
-        crate::validate::function(full_fn_name(base))?;
+        crate::validate::function(full_fn_name(base), self.opts.emulator_compat, true)?;
         let first_arg = base.argument_list.first().and_then(|a| type_of(a).ok());
         // Production has no count over a PostgreSQL numeric or jsonb (count of numeric[] is
         // fine).
@@ -3592,7 +3648,7 @@ impl<'c> Planner<'c> {
 
     fn call(&mut self, b: &ResolvedFunctionCallBaseProto, scope: &Scope) -> Result<Eval> {
         self.hint_rules.check(Node::FunctionCall, &b.hint_list)?;
-        crate::validate::function(full_fn_name(b))?;
+        crate::validate::function(full_fn_name(b), self.opts.emulator_compat, false)?;
         let name = fn_name(b).to_string();
         self.analysis_error(&name, b)?;
         if crate::search::is_search_function(&name) {
@@ -3795,6 +3851,14 @@ impl<'c> Planner<'c> {
                     _ => Err(Error::internal("column identifier is not a STRING")),
                 })
             }
+            // Cloud Spanner's FORMAT takes no STRUCT, also not inside an ARRAY or another STRUCT;
+            // the emulator formats them.
+            "format" if !self.opts.emulator_compat && arg_types.iter().skip(1).any(has_struct) => {
+                return Err(Error::new(
+                    Code::Unimplemented,
+                    "Struct types are not supported in the FORMAT function.",
+                ));
+            }
             _ => {
                 let sig = Sig {
                     name: &name,
@@ -3805,15 +3869,26 @@ impl<'c> Planner<'c> {
                 };
                 let f = func::lookup(&sig).ok_or_else(|| match name.as_str() {
                     // The emulator's own wording for calls it filters out.
+                    // Cloud Spanner prefixes it with "Unsupported function: ".
                     "to_json_string" => Error::new(
                         Code::Unimplemented,
                         format!(
-                            "TO_JSON_STRING is not supported on values of type {}",
+                            "{}TO_JSON_STRING is not supported on values of type {}",
+                            if self.opts.emulator_compat {
+                                ""
+                            } else {
+                                "Unsupported function: "
+                            },
                             arg_types
                                 .first()
                                 .map(types::spanner_name)
                                 .unwrap_or_default()
                         ),
+                    ),
+                    // INTERVAL * FLOAT64, which only the emulator evaluates.
+                    "$multiply" if !self.opts.emulator_compat => Error::new(
+                        Code::Unimplemented,
+                        "Unsupported built-in function: $multiply.",
                     ),
                     "to_base32" | "from_base32" => Error::new(
                         Code::Unimplemented,
@@ -3963,9 +4038,12 @@ impl<'c> Planner<'c> {
                         _ => {
                             let first = it.next().transpose()?;
                             if it.next().transpose()?.is_some() {
-                                return Err(crate::value_ops::out_of_range(
-                                    "More than one element",
-                                ));
+                                return Err(match compat {
+                                    true => crate::value_ops::out_of_range("More than one element"),
+                                    false => Error::invalid_argument(
+                                        "A scalar subquery returned more than one row.",
+                                    ),
+                                });
                             }
                             Ok(first
                                 .and_then(|r| r.get(pos).cloned())
@@ -4101,4 +4179,13 @@ fn calls_search(e: &AnyResolvedExprProto) -> bool {
             "search" | "search_substring" | "score" | "snippet"
         ) || b.argument_list.iter().any(calls_search)
     })
+}
+
+/// True if `t` is a STRUCT or holds one (an ARRAY of STRUCT).
+fn has_struct(t: &Type) -> bool {
+    match t {
+        Type::Struct(_) => true,
+        Type::Array(e) => has_struct(e),
+        _ => false,
+    }
 }

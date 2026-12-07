@@ -406,6 +406,104 @@ fn from_base64(x: &str) -> Result<Value> {
     eng.decode(cleaned.as_bytes()).map(by).map_err(|_| err())
 }
 
+const BASE32: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+/// RFC 4648 base32, padded with `=`.
+fn to_base32(x: &[u8]) -> String {
+    let mut r = String::with_capacity(x.len().div_ceil(5) * 8);
+    for chunk in x.chunks(5) {
+        let mut buf = [0u8; 5];
+        buf[..chunk.len()].copy_from_slice(chunk);
+        let n = u64::from_be_bytes([0, 0, 0, buf[0], buf[1], buf[2], buf[3], buf[4]]);
+        let chars = (chunk.len() * 8).div_ceil(5);
+        for k in 0..8 {
+            if k < chars {
+                r.push(BASE32[((n >> (35 - 5 * k)) & 31) as usize] as char);
+            } else {
+                r.push('=');
+            }
+        }
+    }
+    r
+}
+
+/// Decodes RFC 4648 base32; the padding is optional and letters may be either case.
+fn from_base32(x: &str) -> Result<Value> {
+    let err = || out_of_range("Failed to decode invalid base32 string");
+    let body = x.trim_end_matches('=');
+    if !x.len().is_multiple_of(8) && body.len() != x.len() {
+        return Err(err());
+    }
+    let mut r = Vec::with_capacity(body.len() * 5 / 8);
+    let (mut acc, mut bits) = (0u64, 0u32);
+    for c in body.bytes() {
+        let v = match c.to_ascii_uppercase() {
+            c @ b'A'..=b'Z' => c - b'A',
+            c @ b'2'..=b'7' => c - b'2' + 26,
+            _ => return Err(err()),
+        };
+        acc = (acc << 5) | u64::from(v);
+        bits += 5;
+        if bits >= 8 {
+            bits -= 8;
+            r.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    // A final group of 1, 3 or 6 characters cannot come from whole bytes.
+    if matches!(body.len() % 8, 1 | 3 | 6) {
+        return Err(err());
+    }
+    Ok(by(r))
+}
+
+/// `SPLIT_SUBSTR(value, delimiter, start_split[, count])`, after GoogleSQL's
+/// `SplitSubstrWithCount` (functions/string.cc).
+fn split_substr(a: &[Value]) -> Result<Value> {
+    let text = s(&a[0]);
+    let delim = s(&a[1]);
+    let mut start = i(&a[2]);
+    let count = a.get(3).map(i).unwrap_or(i64::MAX);
+    if delim.is_empty() {
+        return Err(out_of_range(
+            "Delimiter of SPLIT_SUBSTR function must be non-empty",
+        ));
+    }
+    if count < 0 {
+        return Err(out_of_range(
+            "Count of SPLIT_SUBSTR function must be non-negative",
+        ));
+    }
+    if count == 0 || text.is_empty() {
+        return Ok(st(String::new()));
+    }
+    let splits: Vec<(usize, &str)> = text.match_indices(delim).collect();
+    let n = splits.len() as i64 + 1;
+    // Byte range of split k (0-based).
+    let begin = |k: usize| {
+        if k == 0 {
+            0
+        } else {
+            splits[k - 1].0 + delim.len()
+        }
+    };
+    let end = |k: usize| splits.get(k).map_or(text.len(), |(p, _)| *p);
+    if start >= 1 {
+        start -= 1;
+    }
+    if start < 0 && start >= -n {
+        start += n;
+    }
+    let start = start.max(0);
+    if start >= n {
+        return Ok(st(String::new()));
+    }
+    let last = start + count.min(n - start) - 1;
+    Ok(st(
+        text[begin(start as usize)..end(last as usize)].to_string()
+    ))
+}
+
 fn random_uuid() -> Result<u128> {
     let mut buf = [0u8; 16];
     getrandom::fill(&mut buf).map_err(|e| Error::internal(format!("random: {e}")))?;
@@ -1759,6 +1857,10 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
             _ => Ok(Value::Null),
         }),
         "split" => strict(split),
+        // Cloud Spanner has these; the emulator answers UNIMPLEMENTED (plan.rs).
+        "split_substr" if !sig.emulator_compat => strict(split_substr),
+        "to_base32" if !sig.emulator_compat => strict(|a| Ok(st(to_base32(b(&a[0]))))),
+        "from_base32" if !sig.emulator_compat => strict(|a| from_base32(s(&a[0]))),
         "soundex" => strict(|a| Ok(st(soundex(s(&a[0]))))),
         "to_code_points" => strict(|a| {
             let v: Vec<Value> = match &a[0] {
@@ -1847,6 +1949,56 @@ mod tests {
 
     fn sv(x: &str) -> Value {
         st(x)
+    }
+
+    #[test]
+    fn base32_round_trips() {
+        for (raw, enc) in [
+            ("", ""),
+            ("f", "MY======"),
+            ("fo", "MZXQ===="),
+            ("foo", "MZXW6==="),
+            ("foob", "MZXW6YQ="),
+            ("fooba", "MZXW6YTB"),
+            ("foobar", "MZXW6YTBOI======"),
+            ("hello", "NBSWY3DP"),
+        ] {
+            assert_eq!(to_base32(raw.as_bytes()), enc);
+            assert_eq!(from_base32(enc).unwrap(), by(raw.as_bytes().to_vec()));
+            assert_eq!(
+                from_base32(enc.trim_end_matches('=')).unwrap(),
+                by(raw.as_bytes().to_vec())
+            );
+        }
+        assert!(from_base32("MZXW6YQ").is_ok());
+        assert!(from_base32("M").is_err());
+        assert!(from_base32("MY=").is_err());
+        assert!(from_base32("MZ1W6YQ=").is_err());
+    }
+
+    #[test]
+    fn split_substr_follows_googlesql() {
+        let f = |args: &[Value]| split_substr(args).unwrap();
+        let abc = || sv("a,b,c");
+        let c = sv(",");
+        for (start, count, want) in [
+            (2, None, "b,c"),
+            (2, Some(2), "b,c"),
+            (2, Some(1), "b"),
+            (-1, None, "c"),
+            (-2, Some(1), "b"),
+            (-9, Some(1), "a"),
+            (0, None, "a,b,c"),
+            (5, None, ""),
+            (1, Some(0), ""),
+        ] {
+            let mut a = vec![abc(), c.clone(), Value::Int64(start)];
+            a.extend(count.map(Value::Int64));
+            assert_eq!(f(&a), sv(want), "start {start} count {count:?}");
+        }
+        assert_eq!(f(&[sv("a::b::c"), sv("::"), Value::Int64(2)]), sv("b::c"));
+        assert!(split_substr(&[abc(), sv(""), Value::Int64(1)]).is_err());
+        assert!(split_substr(&[abc(), c, Value::Int64(1), Value::Int64(-1)]).is_err());
     }
 
     fn fmt(p: &str, args: Vec<Value>) -> String {

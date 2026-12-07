@@ -31,9 +31,13 @@
 {"name":"sql/functions_stats/stddev_overflow_sum","status":"pass"}
 {"name":"sql/functions_stats/stddev_pop_names","status":"fail","detail":"line 303:\n  message:\n    - Unsupported aggregate function: stddev_pop\n    + Unsupported built-in function: STDDEV_POP"}
 {"name":"sql/functions_stats/stddev_random_0","status":"fail","detail":"line 353:\n  rows (unordered): expected 1, got 1\n    - [0.622462367367749,0.38745939878906244,0.622462367367749]\n    + [0.6224623673677492,0.3874593987890627,0.6224623673677492]"}
+{"name":"sql/functions_stats/stddev_random_0_sequential","status":"pass"}
 {"name":"sql/functions_stats/stddev_random_1","status":"fail","detail":"line 363:\n  rows (unordered): expected 1, got 1\n    - [3.498336489986297,12.238358197169644,3.498336489986297]\n    + [3.4983364899761327,12.238358197098528,3.4983364899761327]"}
+{"name":"sql/functions_stats/stddev_random_1_sequential","status":"pass"}
 {"name":"sql/functions_stats/stddev_random_2","status":"fail","detail":"line 373:\n  rows (unordered): expected 1, got 1\n    - [5.051728107837888e+24,2.551995687551937e+49,5.051728107837888e+24]\n    + [5.051728107837891e+24,2.5519956875519397e+49,5.051728107837891e+24]"}
+{"name":"sql/functions_stats/stddev_random_2_sequential","status":"pass"}
 {"name":"sql/functions_stats/stddev_random_3","status":"fail","detail":"line 383:\n  rows (unordered): expected 1, got 1\n    - [529529350473797.7,2.8040133301320208e+29,529529350473797.7]\n    + [529529350473797.6,2.80401333013202e+29,529529350473797.6]"}
+{"name":"sql/functions_stats/stddev_random_3_sequential","status":"fail","detail":"line 528:\n  rows (unordered): expected 1, got 1\n    - [529529350473797.7,2.8040133301320208e+29]\n    + [529529350473797.6,2.80401333013202e+29]"}
 {"name":"sql/functions_stats/stddev_single_infinity","status":"pass"}
 {"name":"sql/functions_stats/stddev_single_row","status":"pass"}
 {"name":"sql/functions_stats/stddev_string_arg","status":"pass"}

@@ -31,9 +31,13 @@
 {"name":"sql/functions_stats/stddev_overflow_sum","status":"pass"}
 {"name":"sql/functions_stats/stddev_pop_names","status":"pass"}
 {"name":"sql/functions_stats/stddev_random_0","status":"pass"}
+{"name":"sql/functions_stats/stddev_random_0_sequential","status":"pass"}
 {"name":"sql/functions_stats/stddev_random_1","status":"pass"}
+{"name":"sql/functions_stats/stddev_random_1_sequential","status":"pass"}
 {"name":"sql/functions_stats/stddev_random_2","status":"pass"}
+{"name":"sql/functions_stats/stddev_random_2_sequential","status":"pass"}
 {"name":"sql/functions_stats/stddev_random_3","status":"pass"}
+{"name":"sql/functions_stats/stddev_random_3_sequential","status":"pass"}
 {"name":"sql/functions_stats/stddev_single_infinity","status":"pass"}
 {"name":"sql/functions_stats/stddev_single_row","status":"pass"}
 {"name":"sql/functions_stats/stddev_string_arg","status":"pass"}

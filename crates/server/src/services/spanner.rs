@@ -984,8 +984,12 @@ impl Spanner for SpannerService {
         };
         let (txn, id) = self.rw_for_commit(&session, req.transaction.as_ref())?;
         let result = self.commit_mutations(&txn, &req.mutations);
-        if let Some(id) = &id {
-            self.emu.end_txn(id);
+        // A transaction whose commit ran stays answerable for a while: a retried Commit repeats
+        // its answer, a read or rollback is refused (`mutations/commit_retry.case`, #463).
+        if let Some(id) = &id
+            && txn.is_finished()
+        {
+            self.emu.finish_txn(id);
         }
         let outcome = result?;
         Ok(Response::new(pb::CommitResponse {
@@ -1004,7 +1008,7 @@ impl Spanner for SpannerService {
         let session = self.emu.session(&req.session)?;
         let entry = self.emu.txn(&session, &req.transaction_id)?;
         match &entry.kind {
-            TxnKind::ReadWrite(t) => t.rollback(),
+            TxnKind::ReadWrite(t) => t.rollback().map_err(to_status)?,
             TxnKind::ReadOnly(_) | TxnKind::PartitionedDml(_) => {
                 return Err(not_read_write(
                     matches!(entry.kind, TxnKind::ReadOnly(_)),

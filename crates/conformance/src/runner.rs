@@ -673,6 +673,7 @@ fn code_from_name(name: &str) -> Code {
         .unwrap_or(Code::Unknown)
 }
 
+#[derive(Clone)]
 struct Txn {
     id: Vec<u8>,
     session: String,
@@ -1411,10 +1412,13 @@ impl<'a> Ctx<'a> {
             }
             Verb::Commit => {
                 let name = step.txn().unwrap_or("default");
-                let txn = self
-                    .txns
-                    .remove(name)
-                    .ok_or_else(|| format!("no open transaction `{name}`"))?;
+                // `keep` leaves the transaction open, so a later `commit` retries it as clients do.
+                let txn = if step.has_flag("keep") {
+                    self.txns.get(name).cloned()
+                } else {
+                    self.txns.remove(name)
+                }
+                .ok_or_else(|| format!("no open transaction `{name}`"))?;
                 Ok(
                     match self
                         .commit_id(&txn.session, txn.id, txn.mutations, txn.precommit_token)
@@ -2175,7 +2179,7 @@ fn mutation(step: &Step) -> Result<pb::Mutation, String> {
             for line in step.body.iter().map(|l| l.trim()).filter(|l| !l.is_empty()) {
                 let j: serde_json::Value =
                     serde_json::from_str(line).map_err(|e| format!("row `{line}`: {e}"))?;
-                values.push(value::json_row(&j)?);
+                values.push(value::json_row(&repeat(j)?)?);
             }
             let w = pb::mutation::Write {
                 table,
@@ -2193,6 +2197,26 @@ fn mutation(step: &Step) -> Result<pb::Mutation, String> {
     };
     Ok(pb::Mutation {
         operation: Some(op),
+    })
+}
+
+/// A mutation value `"$repeat(TEXT,N)"` is TEXT N times, for rows too large to write out
+/// (`"$repeat(YWFh,4000000)"` is 12 MB of `a` in BYTES).
+fn repeat(j: serde_json::Value) -> Result<serde_json::Value, String> {
+    use serde_json::Value as J;
+    Ok(match j {
+        J::String(s) => match s.strip_prefix("$repeat(").and_then(|r| r.strip_suffix(')')) {
+            Some(args) => {
+                let (text, n) = args
+                    .rsplit_once(',')
+                    .ok_or_else(|| format!("`{s}`: expected $repeat(TEXT,N)"))?;
+                let n: usize = n.trim().parse().map_err(|e| format!("`{s}`: {e}"))?;
+                J::String(text.repeat(n))
+            }
+            None => J::String(s),
+        },
+        J::Array(a) => J::Array(a.into_iter().map(repeat).collect::<Result<_, _>>()?),
+        other => other,
     })
 }
 

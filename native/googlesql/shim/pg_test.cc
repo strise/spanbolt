@@ -616,8 +616,10 @@ TEST(ChangeStream, ReadFunctionsResolveInBothDialects) {
 
 // A queue's functions, as the emulator declares them: RECEIVE_<queue> and
 // RENEWLEASE_<queue> for GoogleSQL, spanner.receive_<queue> and
-// spanner.renewlease_<queue> for PostgreSQL. With optional_args false (Cloud
-// Spanner's PostgreSQL dialect) every receive argument must be given.
+// spanner.renewlease_<queue> for PostgreSQL. With named_defaults_only (Cloud
+// Spanner's PostgreSQL dialect) a receive argument may be left out only by a
+// call that names its arguments; the emulator's NULL defaults apply to any
+// call.
 TEST(Queue, FunctionsResolveInBothDialects) {
   gsql_catalog* catalog = NewCatalog();
   ASSERT_NE(catalog, nullptr);
@@ -630,7 +632,7 @@ TEST(Queue, FunctionsResolveInBothDialects) {
             0);
   const std::string pg_json =
       R"({"receive":"receive_q","renew":"renewlease_q","pg":true,)"
-      R"("optional_args":false,"columns":[{"name":"id","type":"INT64"},)"
+      R"("named_defaults_only":true,"columns":[{"name":"id","type":"INT64"},)"
       R"({"name":"payload","type":"STRING"},)"
       R"({"name":"deliver_time","type":"TIMESTAMP"}]})";
   gsql_catalog* pg_catalog = NewCatalog();
@@ -667,11 +669,36 @@ TEST(Queue, FunctionsResolveInBothDialects) {
   ASSERT_EQ(proto.resolved_query_stmt_node().output_column_list_size(), 6);
   EXPECT_EQ(proto.resolved_query_stmt_node().output_column_list(5).name(),
             "spanner_last_batch_message");
-  Result short_pg =
-      PgAnalyze(pg_catalog, "SELECT * FROM spanner.receive_q(NULL, NULL)", "{}");
-  EXPECT_NE(short_pg.code, 0);
-  EXPECT_NE(short_pg.error.find("does not exist"), std::string::npos)
-      << short_pg.error;
+  for (const std::string sql :
+       {"SELECT * FROM spanner.receive_q(max_duration => '1s')",
+        "SELECT * FROM spanner.receive_q(NULL, max_duration => '1s')",
+        "SELECT * FROM spanner.receive_q(NULL, NULL, '1s')"}) {
+    Result ok = PgAnalyze(pg_catalog, sql, "{}");
+    EXPECT_EQ(ok.code, 0) << sql << ": " << ok.error;
+  }
+  for (const std::string sql : {"SELECT * FROM spanner.receive_q(NULL, NULL)",
+                                "SELECT * FROM spanner.receive_q('1s')",
+                                "SELECT * FROM spanner.receive_q()"}) {
+    Result short_pg = PgAnalyze(pg_catalog, sql, "{}");
+    EXPECT_NE(short_pg.code, 0) << sql;
+    EXPECT_NE(short_pg.error.find("does not exist"), std::string::npos)
+        << sql << ": " << short_pg.error;
+  }
+  // The emulator's defaults apply to a positional call too.
+  nlohmann::json emulator_doc = nlohmann::json::parse(pg_json);
+  emulator_doc.erase("named_defaults_only");
+  const std::string emulator_json = emulator_doc.dump();
+  gsql_catalog* emulator_catalog = NewCatalog();
+  ASSERT_NE(emulator_catalog, nullptr);
+  ASSERT_EQ(gsql_catalog_add_queue(emulator_catalog, emulator_json.data(),
+                                   emulator_json.size(), &error),
+            0);
+  for (const std::string sql : {"SELECT * FROM spanner.receive_q(NULL)",
+                                "SELECT * FROM spanner.receive_q()"}) {
+    Result ok = PgAnalyze(emulator_catalog, sql, "{}");
+    EXPECT_EQ(ok.code, 0) << sql << ": " << ok.error;
+  }
+  gsql_catalog_free(emulator_catalog);
   Result renew_pg = PgAnalyze(
       pg_catalog, "SELECT * FROM spanner.renewlease_q(ARRAY['x'])", "{}");
   ASSERT_EQ(renew_pg.code, 0) << renew_pg.error;

@@ -1820,13 +1820,21 @@ impl Writer {
             }
             Value::Array(items) => self.check_array(tm, cm, items),
             Value::Timestamp(ts) if cm.allow_commit_timestamp && *ts > self.max_ts => {
-                Err(Error::constraint(
-                    Code::FailedPrecondition,
+                let message = if self.state.prod_messages {
+                    format!(
+                        "Cannot write timestamps in the future {} > {} (current time) because the allow_commit_timestamp column option is set to true for column {}.{}, or for a corresponding shared key column in this table's interleaved table hierarchy.",
+                        ts.to_rfc3339(),
+                        self.max_ts.to_rfc3339(),
+                        tm.name,
+                        cm.name
+                    )
+                } else {
                     format!(
                         "Cannot write timestamps in the future, found: {}",
                         ts.format_offset()
-                    ),
-                ))
+                    )
+                };
+                Err(Error::constraint(Code::FailedPrecondition, message))
             }
             _ => Ok(()),
         }

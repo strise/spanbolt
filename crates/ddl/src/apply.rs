@@ -297,9 +297,12 @@ fn validate_column(table: &str, c: &Column, compat: bool, pg: bool) -> R<()> {
     if let ColumnType::Array(inner) = &c.ty
         && matches!(**inner, ColumnType::Array(_))
     {
-        return Err(inv(
-            "Array of arrays type is not supported by the schema.".into()
-        ));
+        // Production rejects a nested ARRAY as unimplemented, naming the column.
+        return Err(if compat {
+            inv("Array of arrays type is not supported by the schema.".into())
+        } else {
+            DdlError::Unimplemented(format!("Column {table}.{} uses nested ARRAYs.", c.name))
+        });
     }
     check_len(table, c, &c.ty)?;
     if matches!(c.generated, Some(Generated::Identity { .. })) && c.ty != ColumnType::Int64 {
@@ -1073,10 +1076,12 @@ impl Schema {
             if let (Some(ca), Some(cb)) = (ca, cb)
                 && (!same_base(&ca.ty, &cb.ty) || not_keyable(&ca.ty))
             {
-                return Err(pre(format!(
+                let msg = format!(
                     "The column types are different for column `{}` of table `{}` and column `{}` of table `{}` in foreign key `{}`.",
                     ca.name, table.name, cb.name, referenced.name, fk.name
-                )));
+                );
+                // Production reports it as an argument error.
+                return Err(if compat { pre(msg) } else { inv(msg) });
             }
         }
         if fk.enforced
@@ -1158,7 +1163,7 @@ impl Schema {
         Ok(())
     }
 
-    fn validate_interleave(&self, t: &Table) -> R<()> {
+    fn validate_interleave(&self, t: &Table, compat: bool) -> R<()> {
         let Some(il) = &t.interleave else {
             return Ok(());
         };
@@ -1188,13 +1193,25 @@ impl Schema {
                 continue;
             };
             if !same_base(&pc.ty, &cc.ty) {
-                return Err(pre(format!(
-                    "{what} {} references parent key column {} with incorrect type {} (should be {}).",
-                    t.name,
-                    pk.column,
-                    base_type(&cc.ty),
-                    base_type(&pc.ty)
-                )));
+                // Production words a table's mismatch from the child's side.
+                return Err(pre(if compat || t.is_queue() {
+                    format!(
+                        "{what} {} references parent key column {} with incorrect type {} (should be {}).",
+                        t.name,
+                        pk.column,
+                        base_type(&cc.ty),
+                        base_type(&pc.ty)
+                    )
+                } else {
+                    format!(
+                        "Table {} key column {} (type {}) is unmatched with the referenced parent key column {} (type {}).",
+                        t.name,
+                        cc.name,
+                        base_type(&cc.ty),
+                        pc.name,
+                        base_type(&pc.ty)
+                    )
+                }));
             }
             if pk.order != child_part.order {
                 let o = if pk.order.is_desc() { "DESC" } else { "ASC" };
@@ -1324,7 +1341,7 @@ impl Schema {
                 t.name
             )));
         }
-        self.validate_interleave(&t)?;
+        self.validate_interleave(&t, compat)?;
         if let Some(il) = t
             .interleave
             .as_ref()
@@ -1766,9 +1783,10 @@ impl Schema {
                     .collect();
                 users.sort();
                 let index_user = users.first().map(|i| {
-                    pre(format!(
+                    let msg = format!(
                         "Cannot drop column {cname} from table {tname} because it is used by index {i}."
-                    ))
+                    );
+                    if compat { pre(msg) } else { inv(msg) }
                 });
                 let fks: Vec<&str> = t
                     .foreign_keys
@@ -2484,11 +2502,9 @@ impl Schema {
                     base_type(&c.ty),
                     c.name
                 );
-                // Production rejects an array key of a PostgreSQL database as an argument error.
-                let pg_array = !compat
-                    && self.dialect == crate::schema::Dialect::PostgreSql
-                    && matches!(c.ty, ColumnType::Array(_));
-                return Err(if pg_array { inv(msg) } else { pre(msg) });
+                // Production rejects an array key as an argument error.
+                let array = !compat && matches!(c.ty, ColumnType::Array(_));
+                return Err(if array { inv(msg) } else { pre(msg) });
             }
             if !compat && matches!(c.ty, ColumnType::Proto(_)) {
                 return Err(pre(format!(
@@ -3941,7 +3957,7 @@ impl Schema {
                 t.primary_key.len()
             )));
         }
-        self.validate_interleave(&t)?;
+        self.validate_interleave(&t, compat)?;
         // The emulator finds the payload column ignoring case; Cloud Spanner wants one of two
         // spellings.
         let payload = if compat {

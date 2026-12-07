@@ -8,8 +8,9 @@ binaries (`docs/licenses.md`): the Docker image has them in `/opt/spanbolt/licen
 
 None of these licenses requires spanbolt to use a license other than Apache-2.0. The only copyleft
 terms are file-level MPL-2.0 (`imbl`, `imbl-sized-chunks`, the Public Suffix List). Those files
-stay under MPL-2.0 and their source is public. spanbolt uses the imbl crates unmodified; its copy of
-the Public Suffix List drops comments and converts IDN rules to punycode, and keeps the MPL header.
+stay under MPL-2.0 and their source is public. spanbolt uses the imbl crates unmodified; its two
+copies of the Public Suffix List (`scripts/gen_psl.py`) drop comments and convert IDN rules to
+punycode, and keep the MPL header.
 
 ## Native library: `libgooglesql_shim`
 
@@ -42,6 +43,7 @@ libstdc++, tzdata), under their Debian package licenses.
 |---|---|---|
 | `crates/proto/proto/google/**` | googleapis | Apache-2.0 (`crates/proto/proto/LICENSE-googleapis`) |
 | `crates/sql/src/public_suffix_list.dat` | Public Suffix List, as embedded in Cloud Spanner Emulator 1.5.59 | MPL-2.0 |
+| `crates/sql/src/public_suffix_list_prod.dat` | Public Suffix List, publicsuffix/list 38e0f384d199 (2026-11-30) | MPL-2.0 |
 | `crates/sql/src/supported_functions.txt`, `crates/sql/src/info_schema_columns.tsv` | Cloud Spanner Emulator | Apache-2.0 |
 | Ported code (see `NOTICE`) | Cloud Spanner Emulator, GoogleSQL | Apache-2.0 |
 | `crates/storage/src/json_number.rs` (ported, see `NOTICE`) | nlohmann/json 3.12.0 `to_chars` | MIT |

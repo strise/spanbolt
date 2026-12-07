@@ -1,0 +1,326 @@
+# Untyped query parameters (`@p ? = ...`) whose value doesn't fit the type the analyser infers (#481).
+# Both Cloud Spanner and the emulator decode such a value as a parameter of that type would be
+# decoded (integers in params: go as JSON strings) and answer INVALID_ARGUMENT where a typed
+# parameter's error is FAILED_PRECONDITION. The emulator infers PG.NUMERIC for FLOOR, CEIL and
+# TRUNC (#468); Cloud Spanner FLOAT32.
+tags: sql
+
+case floor_string
+query:
+  SELECT FLOOR(@p) AS a
+params:
+  @p ? = "5"
+expect:
+  columns: a PG_NUMERIC
+  ["5"]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid value for bind parameter p: Expected FLOAT32.
+
+case floor_number_frac
+query:
+  SELECT FLOOR(@p) AS a
+params:
+  @p ? = 2.5
+expect:
+  error: INVALID_ARGUMENT
+  message: Could not parse number_value: 2.5 as PG.NUMERIC
+expect@spanner:
+  columns: a FLOAT32
+  [2.0]
+
+case floor_null
+query:
+  SELECT FLOOR(@p) AS a
+params:
+  @p ? = null
+expect:
+  columns: a PG_NUMERIC
+  [null]
+expect@spanner:
+  columns: a FLOAT32
+  [null]
+
+case int_string
+query:
+  SELECT @p + 1 AS a
+params:
+  @p ? = "5"
+expect:
+  columns: a INT64
+  ["6"]
+expect@spanner:
+  same
+
+case int_string_bad
+query:
+  SELECT @p + 1 AS a
+params:
+  @p ? = "x"
+expect:
+  error: INVALID_ARGUMENT
+  message: Could not parse x as an integer
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid value for bind parameter p: Expected INT64.
+
+case int_bool
+query:
+  SELECT @p + 1 AS a
+params:
+  @p ? = true
+expect:
+  error: INVALID_ARGUMENT
+  message: Could not parse bool_value: true as INT64
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid value for bind parameter p: Expected INT64.
+
+case int_number_big
+query:
+  SELECT @p + 1 AS a
+params:
+  @p ? = 1e20
+expect:
+  error: INVALID_ARGUMENT
+  message: Could not parse number_value: 1e+20 as INT64
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid value for bind parameter p: Expected INT64.
+
+case float64_string
+query:
+  SELECT SQRT(@p) AS a
+params:
+  @p ? = "4"
+expect:
+  error: INVALID_ARGUMENT
+  message: Could not parse 4 as a FLOAT64. Only the following string values are supported for FLOAT64: 'Infinity', 'NaN', and '-Infinity'. See https://cloud.google.com/spanner/docs/data-types#floating-point-type for more details
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid value for bind parameter p: Expected FLOAT64.
+
+case float64_number
+query:
+  SELECT SQRT(@p) AS a
+params:
+  @p ? = 4
+expect:
+  error: INVALID_ARGUMENT
+  message: Could not parse 4 as a FLOAT64. Only the following string values are supported for FLOAT64: 'Infinity', 'NaN', and '-Infinity'. See https://cloud.google.com/spanner/docs/data-types#floating-point-type for more details
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid value for bind parameter p: Expected FLOAT64.
+
+case float64_string_bad
+query:
+  SELECT SQRT(@p) AS a
+params:
+  @p ? = "x"
+expect:
+  error: INVALID_ARGUMENT
+  message: Could not parse x as a FLOAT64. Only the following string values are supported for FLOAT64: 'Infinity', 'NaN', and '-Infinity'. See https://cloud.google.com/spanner/docs/data-types#floating-point-type for more details
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid value for bind parameter p: Expected FLOAT64.
+
+case float64_nan
+query:
+  SELECT SQRT(@p) AS a
+params:
+  @p ? = "NaN"
+expect:
+  columns: a FLOAT64
+  ["NaN"]
+expect@spanner:
+  same
+
+case date_bad
+query:
+  SELECT @p = DATE '2020-01-01' AS a
+params:
+  @p ? = "2020-13-01"
+expect:
+  error: INVALID_ARGUMENT
+  message: Could not parse 2020-13-01 as a DATE. Dates must be in the format YYYY-[M]M-[D]D and the year must be in the range [1, 9999]. For more details on the DATE type encoding, see https://cloud.google.com/spanner/docs/data-types#date-type
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid value for bind parameter p: Expected DATE.
+
+case date_number
+query:
+  SELECT @p = DATE '2020-01-01' AS a
+params:
+  @p ? = 5
+expect:
+  error: INVALID_ARGUMENT
+  message: Could not parse 5 as a DATE. Dates must be in the format YYYY-[M]M-[D]D and the year must be in the range [1, 9999]. For more details on the DATE type encoding, see https://cloud.google.com/spanner/docs/data-types#date-type
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid value for bind parameter p: Expected DATE.
+
+case timestamp_bad
+query:
+  SELECT @p = TIMESTAMP '2020-01-01T00:00:00Z' AS a
+params:
+  @p ? = "x"
+expect:
+  error: INVALID_ARGUMENT
+  message: Could not parse x as a TIMESTAMP. The timestamp value must end with an uppercase literal 'Z' to specify Zulu time (UTC-0). For details on the TIMESTAMP type encoding, see https://cloud.google.com/spanner/docs/data-types#timestamp-type
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid value for bind parameter p: Expected TIMESTAMP.
+
+case string_number
+query:
+  SELECT CONCAT(@p, 'a') AS a
+params:
+  @p ? = 5
+expect:
+  columns: a STRING
+  ["5a"]
+expect@spanner:
+  same
+
+case string_bool
+query:
+  SELECT CONCAT(@p, 'a') AS a
+params:
+  @p ? = true
+expect:
+  error: INVALID_ARGUMENT
+  message: Could not parse bool_value: true as STRING
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid value for bind parameter p: Expected STRING.
+
+case bytes_bad
+query:
+  SELECT @p = b'x' AS a
+params:
+  @p ? = "!!"
+expect:
+  error: INVALID_ARGUMENT
+  message: Could not parse !! as BYTES. Byte strings must be base64-encoded. For more details, see https://cloud.google.com/spanner/docs/reference/rpc/google.spanner.v1#typecode
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid value for bind parameter p: Expected BYTES.
+
+case bool_string
+query:
+  SELECT @p AND TRUE AS a
+params:
+  @p ? = "x"
+expect:
+  error: INVALID_ARGUMENT
+  message: Could not parse string_value: "x" as BOOL
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid value for bind parameter p: Expected BOOL.
+
+case bool_string_ok
+query:
+  SELECT @p AND TRUE AS a
+params:
+  @p ? = "true"
+expect:
+  error: INVALID_ARGUMENT
+  message: Could not parse string_value: "true" as BOOL
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid value for bind parameter p: Expected BOOL.
+
+case numeric_bad
+query:
+  SELECT @p = NUMERIC '1' AS a
+params:
+  @p ? = "abc"
+expect:
+  error: INVALID_ARGUMENT
+  message: Could not parse abc as a NUMERIC. The NUMERIC type supports 38 digits of precision and 9 digits of scale. See https://cloud.google.com/spanner/docs/data-types for more details
+expect@spanner:
+  error: OUT_OF_RANGE
+  message: Invalid NUMERIC value: invalidCharacter a found in abc
+
+case numeric_number
+query:
+  SELECT @p = NUMERIC '1' AS a
+params:
+  @p ? = 1.5
+expect:
+  error: INVALID_ARGUMENT
+  message: Could not parse number_value: 1.5 as NUMERIC
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid value for bind parameter p: Expected NUMERIC.
+
+case float32_cast
+query:
+  SELECT CAST(1 AS FLOAT32) = @p AS a
+params:
+  @p ? = 1
+expect:
+  error: INVALID_ARGUMENT
+  message: Could not parse 1 as a FLOAT32. Only the following string values are supported for FLOAT32: 'Infinity', 'NaN', and '-Infinity'. See https://cloud.google.com/spanner/docs/data-types#floating-point-type for more details
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid value for bind parameter p: Expected FLOAT32.
+
+case float32_cast_string
+query:
+  SELECT CAST(1 AS FLOAT32) = @p AS a
+params:
+  @p ? = "1"
+expect:
+  error: INVALID_ARGUMENT
+  message: Could not parse 1 as a FLOAT32. Only the following string values are supported for FLOAT32: 'Infinity', 'NaN', and '-Infinity'. See https://cloud.google.com/spanner/docs/data-types#floating-point-type for more details
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid value for bind parameter p: Expected FLOAT32.
+
+case trunc_number
+query:
+  SELECT TRUNC(@p, 1) AS a
+params:
+  @p ? = 2.55
+expect:
+  error: INVALID_ARGUMENT
+  message: Could not parse number_value: 2.55 as PG.NUMERIC
+expect@spanner:
+  columns: a FLOAT32
+  [2.5]
+
+case ceil_number
+query:
+  SELECT CEIL(@p) AS a
+params:
+  @p ? = 2.5
+expect:
+  error: INVALID_ARGUMENT
+  message: Could not parse number_value: 2.5 as PG.NUMERIC
+expect@spanner:
+  columns: a FLOAT32
+  [3.0]
+
+case interval_bad
+query:
+  SELECT @p + INTERVAL 1 DAY AS a
+params:
+  @p ? = "x"
+expect:
+  error: INVALID_ARGUMENT
+  message: Could not parse x as a TIMESTAMP. The timestamp value must end with an uppercase literal 'Z' to specify Zulu time (UTC-0). For details on the TIMESTAMP type encoding, see https://cloud.google.com/spanner/docs/data-types#timestamp-type
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid value for bind parameter p: Expected TIMESTAMP.
+
+case json_bad
+query:
+  SELECT JSON_VALUE(@p) AS a
+params:
+  @p ? = 5
+expect:
+  columns: a STRING
+  ["5"]
+expect@spanner:
+  same

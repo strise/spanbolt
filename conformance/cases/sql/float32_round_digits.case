@@ -1,0 +1,65 @@
+# ROUND and TRUNC of a FLOAT32 with a digits argument (#481).
+tags: sql function
+
+case float32_round_digits
+query:
+  SELECT ROUND(CAST(2.55 AS FLOAT32), 1) AS a, ROUND(CAST(-2.45 AS FLOAT32), 1) AS b, ROUND(CAST(1234.5 AS FLOAT32), -2) AS c
+expect:
+  columns: a FLOAT32, b FLOAT32, c FLOAT32
+  [2.5,-2.5,1200.0]
+expect@spanner:
+  same
+
+case float32_trunc_digits
+query:
+  SELECT TRUNC(CAST(2.55 AS FLOAT32), 1) AS a, TRUNC(CAST(-2.59 AS FLOAT32), 1) AS b, TRUNC(CAST(1299 AS FLOAT32), -2) AS c
+expect:
+  columns: a FLOAT32, b FLOAT32, c FLOAT32
+  [2.5,-2.5,1200.0]
+expect@spanner:
+  same
+
+case float32_round_big
+query:
+  SELECT ROUND(CAST(3.4e38 AS FLOAT32), 2) AS a, ROUND(CAST(3.4e38 AS FLOAT32), -38) AS b, ROUND(CAST(3.4e38 AS FLOAT32), -39) AS c
+expect:
+  columns: a FLOAT32, b FLOAT32, c FLOAT32
+  [3.3999999521443642e+38,3.0000000054977558e+38,0.0]
+expect@spanner:
+  same
+
+case float32_trunc_big
+query:
+  SELECT TRUNC(CAST(3.4e38 AS FLOAT32), 2) AS a, TRUNC(CAST(1.5 AS FLOAT32), 40) AS b, TRUNC(CAST(1.5 AS FLOAT32), -40) AS c
+expect:
+  columns: a FLOAT32, b FLOAT32, c FLOAT32
+  [3.3999999521443642e+38,1.5,0.0]
+expect@spanner:
+  same
+
+case float32_round_special
+query:
+  SELECT ROUND(CAST('nan' AS FLOAT32), 1) AS a, ROUND(CAST('inf' AS FLOAT32), 1) AS b, TRUNC(CAST(NULL AS FLOAT32), 1) AS c, ROUND(CAST(1.5 AS FLOAT32), NULL) AS d
+expect:
+  columns: a FLOAT32, b FLOAT32, c FLOAT32, d FLOAT32
+  ["NaN","Infinity",null,null]
+expect@spanner:
+  same
+
+case float32_round_precision
+query:
+  SELECT ROUND(CAST(0.1 AS FLOAT32), 7) AS a, ROUND(CAST(1.23456789 AS FLOAT32), 5) AS b, TRUNC(CAST(16777217 AS FLOAT32), -1) AS c
+expect:
+  columns: a FLOAT32, b FLOAT32, c FLOAT32
+  [0.10000000149011612,1.234570026397705,16777210.0]
+expect@spanner:
+  same
+
+case float32_round_overflow
+query:
+  SELECT ROUND(CAST(3.4e38 AS FLOAT32), -38) AS a
+expect:
+  columns: a FLOAT32
+  [3.0000000054977558e+38]
+expect@spanner:
+  same

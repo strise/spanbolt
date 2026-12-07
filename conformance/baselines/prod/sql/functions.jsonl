@@ -1770,14 +1770,14 @@
 {"name":"sql/functions/time_038","status":"pass"}
 {"name":"sql/functions/time_039","status":"pass"}
 {"name":"sql/functions/time_040","status":"pass"}
-{"name":"sql/functions/time_041","status":"fail","detail":"line 5450:\n  message:\n    - Adding 24 HOUR to timestamp 9999-12-30 16:00:00-08 causes overflow\n    + Unix picoseconds value is out of allowed range between -62135596800000000000000 to 253402300799999999999999"}
-{"name":"sql/functions/time_042","status":"fail","detail":"line 5460:\n  message:\n    - Adding 9223372036854775807 SECOND to timestamp 2019-12-31 16:00:00-08 causes overflow\n    + TIMESTAMP_ADD interval value 9223372036854775807 at SECOND exceeds allowed range"}
+{"name":"sql/functions/time_041","status":"pass"}
+{"name":"sql/functions/time_042","status":"pass"}
 {"name":"sql/functions/time_043","status":"pass"}
 {"name":"sql/functions/time_044","status":"pass"}
 {"name":"sql/functions/time_045","status":"pass"}
 {"name":"sql/functions/time_046","status":"pass"}
 {"name":"sql/functions/time_047","status":"pass"}
-{"name":"sql/functions/time_048","status":"fail","detail":"line 5515:\n  message:\n    - TIMESTAMP_DIFF at NANOSECOND precision between values of 9999-12-30T16:00:00-08:00 and 0-12-31T16:07:02-07:52 causes overflow\n    + TIMESTAMP_DIFF int64 overflow"}
+{"name":"sql/functions/time_048","status":"pass"}
 {"name":"sql/functions/time_049","status":"pass"}
 {"name":"sql/functions/time_050","status":"pass"}
 {"name":"sql/functions/time_051","status":"pass"}
@@ -1844,21 +1844,21 @@
 {"name":"sql/functions/time_112","status":"pass"}
 {"name":"sql/functions/time_113","status":"pass"}
 {"name":"sql/functions/time_114","status":"pass"}
-{"name":"sql/functions/time_115","status":"fail","detail":"line 6119:\n  status: expected INVALID_ARGUMENT, got OUT_OF_RANGE"}
+{"name":"sql/functions/time_115","status":"pass"}
 {"name":"sql/functions/time_116","status":"pass"}
 {"name":"sql/functions/time_117","status":"pass"}
-{"name":"sql/functions/time_118","status":"fail","detail":"line 6147:\n  status: expected INVALID_ARGUMENT, got OUT_OF_RANGE"}
+{"name":"sql/functions/time_118","status":"pass"}
 {"name":"sql/functions/time_119","status":"pass"}
-{"name":"sql/functions/time_120","status":"fail","detail":"line 6166:\n  message:\n    - Invalid date value [2932897]. The valid value range is [-719162, 2932896].\n    + DATE_FROM_UNIX_DATE range is -719162 to 2932896 but saw 2932897"}
+{"name":"sql/functions/time_120","status":"pass"}
 {"name":"sql/functions/time_121","status":"pass"}
 {"name":"sql/functions/time_122","status":"pass"}
 {"name":"sql/functions/time_123","status":"pass"}
 {"name":"sql/functions/time_124","status":"pass"}
 {"name":"sql/functions/time_125","status":"pass"}
-{"name":"sql/functions/time_126","status":"fail","detail":"line 6221:\n  message:\n    - Adding 2562047784 HOUR to timestamp 2019-12-31 16:00:00-08 causes overflow\n    + TIMESTAMP_ADD interval value 106751991 at DAY exceeds allowed range"}
-{"name":"sql/functions/time_127","status":"fail","detail":"line 6231:\n  message:\n    - Adding 2562047808 HOUR to timestamp 2019-12-31 16:00:00-08 causes overflow\n    + TIMESTAMP_ADD interval value 106751992 at DAY exceeds allowed range"}
+{"name":"sql/functions/time_126","status":"pass"}
+{"name":"sql/functions/time_127","status":"pass"}
 {"name":"sql/functions/time_128","status":"pass"}
-{"name":"sql/functions/time_129","status":"fail","detail":"line 6250:\n  message:\n    - Adding 9223372036854775807 MICROSECOND to timestamp 2019-12-31 16:00:00-08 causes overflow\n    + TIMESTAMP_ADD interval value 9223372036854775808 at MICROSECOND exceeds allowed range"}
+{"name":"sql/functions/time_129","status":"pass"}
 {"name":"sql/functions/time_130","status":"pass"}
 {"name":"sql/functions/time_131","status":"pass"}
 {"name":"sql/functions/time_132","status":"pass"}
@@ -1899,7 +1899,7 @@
 {"name":"sql/functions/time_167","status":"pass"}
 {"name":"sql/functions/time_168","status":"pass"}
 {"name":"sql/functions/time_169","status":"pass"}
-{"name":"sql/functions/time_170","status":"fail","detail":"line 6620:\n  rows (unordered): expected 1, got 1\n    - [\"2020-01-01\"]\n    + [\"2020-04-09\"]"}
+{"name":"sql/functions/time_170","status":"pass"}
 {"name":"sql/functions/time_171","status":"pass"}
 {"name":"sql/functions/time_172","status":"pass"}
 {"name":"sql/functions/time_173","status":"pass"}
@@ -1925,7 +1925,7 @@
 {"name":"sql/functions/time_193","status":"pass"}
 {"name":"sql/functions/time_194","status":"pass"}
 {"name":"sql/functions/time_195","status":"pass"}
-{"name":"sql/functions/time_196","status":"fail","detail":"line 6855:\n  rows (unordered): expected 1, got 1\n    - [\"2020-01-01T08:00:00Z\"]\n    + [\"2020-03-08T08:00:00Z\"]"}
+{"name":"sql/functions/time_196","status":"pass"}
 {"name":"sql/functions/time_197","status":"pass"}
 {"name":"sql/functions/time_198","status":"pass"}
 {"name":"sql/functions/time_199","status":"pass"}
@@ -1972,17 +1972,17 @@
 {"name":"sql/functions/time_240","status":"pass"}
 {"name":"sql/functions/time_241","status":"pass"}
 {"name":"sql/functions/time_242","status":"pass"}
-{"name":"sql/functions/time_243","status":"fail","detail":"line 7284:\n  status: expected OK, got OUT_OF_RANGE\n  columns:\n    - DATE\n    + (none)\n  rows (unordered): expected 1, got 0\n    - [\"2020-01-01\"]"}
+{"name":"sql/functions/time_243","status":"pass"}
 {"name":"sql/functions/time_244","status":"pass"}
 {"name":"sql/functions/time_245","status":"pass"}
-{"name":"sql/functions/time_246","status":"fail","detail":"line 7312:\n  status: expected OK, got OUT_OF_RANGE\n  columns:\n    - DATE\n    + (none)\n  rows (unordered): expected 1, got 0\n    - [\"1970-01-01\"]"}
+{"name":"sql/functions/time_246","status":"pass"}
 {"name":"sql/functions/time_247","status":"pass"}
 {"name":"sql/functions/time_248","status":"pass"}
 {"name":"sql/functions/time_249","status":"pass"}
 {"name":"sql/functions/time_250","status":"pass"}
 {"name":"sql/functions/time_251","status":"pass"}
-{"name":"sql/functions/time_252","status":"fail","detail":"line 7367:\n  status: expected OK, got OUT_OF_RANGE\n  columns:\n    - DATE\n    + (none)\n  rows (unordered): expected 1, got 0\n    - [\"1970-01-01\"]"}
-{"name":"sql/functions/time_253","status":"fail","detail":"line 7377:\n  status: expected OK, got OUT_OF_RANGE\n  columns:\n    - DATE\n    + (none)\n  rows (unordered): expected 1, got 0\n    - [\"2021-01-01\"]"}
+{"name":"sql/functions/time_252","status":"pass"}
+{"name":"sql/functions/time_253","status":"pass"}
 {"name":"sql/functions/time_254","status":"pass"}
 {"name":"sql/functions/time_255","status":"pass"}
 {"name":"sql/functions/time_256","status":"pass"}
@@ -2073,7 +2073,7 @@
 {"name":"sql/functions/time_zones_056","status":"pass"}
 {"name":"sql/functions/time_zones_057","status":"pass"}
 {"name":"sql/functions/time_zones_058","status":"pass"}
-{"name":"sql/functions/time_zones_059","status":"fail","detail":"line 18894:\n  message:\n    - Adding 9223372036854775807 DAY to date 2020-01-01 causes overflow\n    + Subtracting -9223372036854775808 DAY from date 2020-01-01 causes overflow"}
+{"name":"sql/functions/time_zones_059","status":"pass"}
 {"name":"sql/functions/time_zones_060","status":"pass"}
 {"name":"sql/functions/time_zones_061","status":"pass"}
 {"name":"sql/functions/time_zones_062","status":"pass"}
@@ -2099,7 +2099,7 @@
 {"name":"sql/functions/time_zones_082","status":"pass"}
 {"name":"sql/functions/time_zones_083","status":"pass"}
 {"name":"sql/functions/time_zones_084","status":"pass"}
-{"name":"sql/functions/time_zones_085","status":"fail","detail":"line 19129:\n  rows (unordered): expected 1, got 1\n    - [\"2020-01-01\"]\n    + [\"2020-02-29\"]"}
+{"name":"sql/functions/time_zones_085","status":"pass"}
 {"name":"sql/functions/time_zones_086","status":"pass"}
 {"name":"sql/functions/time_zones_087","status":"pass"}
 {"name":"sql/functions/time_zones_088","status":"pass"}
@@ -2117,11 +2117,11 @@
 {"name":"sql/functions/time_zones_100","status":"pass"}
 {"name":"sql/functions/time_zones_101","status":"pass"}
 {"name":"sql/functions/time_zones_102","status":"pass"}
-{"name":"sql/functions/time_zones_103","status":"fail","detail":"line 19292:\n  status: expected INVALID_ARGUMENT, got OUT_OF_RANGE"}
+{"name":"sql/functions/time_zones_103","status":"pass"}
 {"name":"sql/functions/time_zones_104","status":"pass"}
-{"name":"sql/functions/time_zones_105","status":"fail","detail":"line 19311:\n  status: expected INVALID_ARGUMENT, got OUT_OF_RANGE"}
+{"name":"sql/functions/time_zones_105","status":"pass"}
 {"name":"sql/functions/time_zones_106","status":"pass"}
-{"name":"sql/functions/time_zones_107","status":"fail","detail":"line 19330:\n  message:\n    - Invalid date value [-719163]. The valid value range is [-719162, 2932896].\n    + DATE_FROM_UNIX_DATE range is -719162 to 2932896 but saw -719163"}
+{"name":"sql/functions/time_zones_107","status":"pass"}
 {"name":"sql/functions/time_zones_108","status":"pass"}
 {"name":"sql/functions/time_zones_109","status":"pass"}
 {"name":"sql/functions/time_zones_110","status":"pass"}

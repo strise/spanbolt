@@ -1,7 +1,7 @@
 {"name":"values/date/leap_day","status":"pass"}
 {"name":"values/date/max","status":"pass"}
 {"name":"values/date/min","status":"pass"}
-{"name":"values/date/no_padding","status":"fail","detail":"line 94:\n  status: expected FAILED_PRECONDITION, got OK\nline 99:\n  rows (ordered): expected 0, got 1\n    + [\"1\",\"2024-01-02\"]"}
+{"name":"values/date/no_padding","status":"pass"}
 {"name":"values/date/not_leap","status":"pass"}
 {"name":"values/date/timestamp_into_date","status":"pass"}
 {"name":"values/date/year_10000","status":"pass"}

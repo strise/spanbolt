@@ -11,20 +11,20 @@
 {"name":"sql/functions_json_mutators/edge_insert_no_dollar","status":"pass"}
 {"name":"sql/functions_json_mutators/edge_insert_null_empty","status":"pass"}
 {"name":"sql/functions_json_mutators/edge_insert_null_pad_empty","status":"pass"}
-{"name":"sql/functions_json_mutators/edge_path_bracket_quoted","status":"fail","detail":"line 1734:\n  message:\n    - Invalid token in JSONPath at: [\"a\"]\n    + Invalid input to JSON_SET: Invalid token in JSONPath at: [\"a\"]"}
-{"name":"sql/functions_json_mutators/edge_path_chars","status":"fail","detail":"line 1704:\n  message:\n    - Invalid token in JSONPath at: $\n    + Invalid input to JSON_SET: Invalid token in JSONPath at: $"}
-{"name":"sql/functions_json_mutators/edge_path_quote_in_key","status":"fail","detail":"line 1724:\n  message:\n    - Invalid token in JSONPath at: \"b\n    + Invalid input to JSON_SET: Invalid token in JSONPath at: \"b"}
-{"name":"sql/functions_json_mutators/edge_path_star_mid","status":"fail","detail":"line 1714:\n  message:\n    - Invalid token in JSONPath at: *\n    + Invalid input to JSON_SET: Invalid token in JSONPath at: *"}
-{"name":"sql/functions_json_mutators/edge_path_trailing_dot","status":"fail","detail":"line 1744:\n  message:\n    - Invalid token in JSONPath at: .\n    + Invalid input to JSON_SET: Invalid token in JSONPath at: ."}
-{"name":"sql/functions_json_mutators/edge_remove_bad_token","status":"fail","detail":"line 1666:\n  message:\n    - Invalid token in JSONPath at: [-1]\n    + Invalid input to JSON_REMOVE: Invalid token in JSONPath at: [-1]"}
-{"name":"sql/functions_json_mutators/edge_remove_dotdot","status":"fail","detail":"line 1754:\n  message:\n    - Invalid token in JSONPath at: ..a\n    + Invalid input to JSON_REMOVE: Invalid token in JSONPath at: ..a"}
+{"name":"sql/functions_json_mutators/edge_path_bracket_quoted","status":"pass"}
+{"name":"sql/functions_json_mutators/edge_path_chars","status":"pass"}
+{"name":"sql/functions_json_mutators/edge_path_quote_in_key","status":"pass"}
+{"name":"sql/functions_json_mutators/edge_path_star_mid","status":"pass"}
+{"name":"sql/functions_json_mutators/edge_path_trailing_dot","status":"pass"}
+{"name":"sql/functions_json_mutators/edge_remove_bad_token","status":"pass"}
+{"name":"sql/functions_json_mutators/edge_remove_dotdot","status":"pass"}
 {"name":"sql/functions_json_mutators/edge_remove_key_on_array","status":"pass"}
 {"name":"sql/functions_json_mutators/edge_set_empty_quoted","status":"pass"}
 {"name":"sql/functions_json_mutators/edge_set_leading_zero","status":"pass"}
 {"name":"sql/functions_json_mutators/edge_set_nan","status":"pass"}
 {"name":"sql/functions_json_mutators/edge_set_space_index","status":"pass"}
 {"name":"sql/functions_json_mutators/edge_set_where_param_path","status":"pass"}
-{"name":"sql/functions_json_mutators/edge_set_wildcard","status":"fail","detail":"line 1629:\n  message:\n    - Invalid token in JSONPath at: .*\n    + Invalid input to JSON_SET: Invalid token in JSONPath at: .*"}
+{"name":"sql/functions_json_mutators/edge_set_wildcard","status":"pass"}
 {"name":"sql/functions_json_mutators/insert_column","status":"pass"}
 {"name":"sql/functions_json_mutators/jm_001","status":"pass"}
 {"name":"sql/functions_json_mutators/jm_002","status":"pass"}
@@ -46,7 +46,7 @@
 {"name":"sql/functions_json_mutators/jm_018","status":"pass"}
 {"name":"sql/functions_json_mutators/jm_019","status":"pass"}
 {"name":"sql/functions_json_mutators/jm_020","status":"pass"}
-{"name":"sql/functions_json_mutators/jm_021","status":"fail","detail":"line 191:\n  message:\n    - JSONPath must start with '$'\n    + Invalid input to JSON_SET: JSONPath must start with '$'"}
+{"name":"sql/functions_json_mutators/jm_021","status":"pass"}
 {"name":"sql/functions_json_mutators/jm_022","status":"pass"}
 {"name":"sql/functions_json_mutators/jm_023","status":"pass"}
 {"name":"sql/functions_json_mutators/jm_024","status":"pass"}
@@ -63,11 +63,11 @@
 {"name":"sql/functions_json_mutators/jm_035","status":"pass"}
 {"name":"sql/functions_json_mutators/jm_036","status":"pass"}
 {"name":"sql/functions_json_mutators/jm_037","status":"pass"}
-{"name":"sql/functions_json_mutators/jm_038","status":"fail","detail":"line 347:\n  message:\n    - Invalid token in JSONPath at: [-1]\n    + Invalid input to JSON_SET: Invalid token in JSONPath at: [-1]"}
-{"name":"sql/functions_json_mutators/jm_039","status":"fail","detail":"line 357:\n  message:\n    - Invalid token in JSONPath at: [-1]\n    + Invalid input to JSON_SET: Invalid token in JSONPath at: [-1]"}
+{"name":"sql/functions_json_mutators/jm_038","status":"pass"}
+{"name":"sql/functions_json_mutators/jm_039","status":"pass"}
 {"name":"sql/functions_json_mutators/jm_040","status":"pass"}
 {"name":"sql/functions_json_mutators/jm_041","status":"pass"}
-{"name":"sql/functions_json_mutators/jm_042","status":"fail","detail":"line 385:\n  message:\n    - Invalid token in JSONPath at: ..a\n    + Invalid input to JSON_SET: Invalid token in JSONPath at: ..a"}
+{"name":"sql/functions_json_mutators/jm_042","status":"pass"}
 {"name":"sql/functions_json_mutators/jm_043","status":"pass"}
 {"name":"sql/functions_json_mutators/jm_044","status":"pass"}
 {"name":"sql/functions_json_mutators/jm_045","status":"pass"}
@@ -162,7 +162,7 @@
 {"name":"sql/functions_json_mutators/jm_134","status":"pass"}
 {"name":"sql/functions_json_mutators/jm_135","status":"pass"}
 {"name":"sql/functions_json_mutators/jm_136","status":"pass"}
-{"name":"sql/functions_json_mutators/jm_137","status":"fail","detail":"line 1241:\n  message:\n    - Invalid `wide_number_mode` specified for PARSE_JSON: foo. Valid modes are 'exact' and 'round'.\n    + Invalid `wide_number_mode` specified: foo"}
+{"name":"sql/functions_json_mutators/jm_137","status":"pass"}
 {"name":"sql/functions_json_mutators/jm_138","status":"pass"}
 {"name":"sql/functions_json_mutators/jm_139","status":"pass"}
 {"name":"sql/functions_json_mutators/jm_140","status":"pass"}

@@ -112,3 +112,60 @@ pub const RESOURCE_INFO_TRAILER: &str = "google.rpc.resourceinfo-bin";
 pub fn unimplemented(what: &str) -> Status {
     Status::unimplemented(format!("{what} is not supported by spanbolt yet."))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn trailer(s: &Status) -> Option<spanbolt_proto::google::rpc::ResourceInfo> {
+        let v = s.metadata().get_bin(RESOURCE_INFO_TRAILER)?;
+        spanbolt_proto::google::rpc::ResourceInfo::decode(&*v.to_bytes().ok()?).ok()
+    }
+
+    #[test]
+    fn resource_not_found_sends_the_trailer() {
+        let s = resource_not_found("Database", "google.spanner.admin.database.v1.Database", "x");
+        let info = trailer(&s).expect("trailer");
+        assert_eq!(info.resource_name, "x");
+        assert_eq!(info.description, "Database does not exist.");
+        assert!(!s.details().is_empty());
+    }
+
+    #[test]
+    fn schema_objects() {
+        let cases = [
+            (
+                "Table not found: T",
+                "spanner.googleapis.com/Table",
+                "T",
+                "Table not found",
+            ),
+            (
+                "Column not found in table T: C",
+                "spanner.googleapis.com/Column",
+                "C",
+                "",
+            ),
+            (
+                "Index not found on table T: I",
+                "spanner.googleapis.com/Index",
+                "I",
+                "Index not found on table T",
+            ),
+        ];
+        for (message, ty, name, description) in cases {
+            let s = schema_object_not_found(Status::not_found(message));
+            let info = trailer(&s).expect("trailer");
+            assert_eq!(
+                (info.resource_type.as_str(), info.resource_name.as_str()),
+                (ty, name)
+            );
+            assert_eq!(info.description, description);
+            assert_eq!(s.message(), message);
+        }
+        let other = schema_object_not_found(Status::not_found("Transaction not found"));
+        assert!(trailer(&other).is_none());
+        let invalid = schema_object_not_found(Status::invalid_argument("Table not found: T"));
+        assert!(trailer(&invalid).is_none());
+    }
+}

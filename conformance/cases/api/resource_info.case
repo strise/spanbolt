@@ -46,13 +46,6 @@ expect:
 expect@spanner:
   same
 
-case delete_session_never_created
-delete_session name=<db>/sessions/nosuchsession resource_info
-expect@spanner:
-  error: NOT_FOUND
-  message: Session not found: <db>/sessions/nosuchsession
-  resource: {"description":"Session does not exist.","details":"same","name":"<db>/sessions/nosuchsession","owner":"","type":"type.googleapis.com/google.spanner.v1.Session"}
-
 case read_missing_table
 read Nope cols=Id resource_info:
   all

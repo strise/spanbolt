@@ -833,7 +833,7 @@ impl DatabaseAdmin for DatabaseAdminService {
         &self,
         req: Request<da::GetDatabaseRequest>,
     ) -> Result<Response<da::Database>, Status> {
-        let entry = self.emu.database(&req.get_ref().name)?;
+        let entry = self.emu.database_checking_instance(&req.get_ref().name)?;
         Ok(Response::new(to_proto(&entry, self.emu.emulator_compat)))
     }
 

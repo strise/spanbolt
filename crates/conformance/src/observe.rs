@@ -604,6 +604,25 @@ fn rows_diff(expected: &[Json], actual: &[Json], ordered: bool) -> Option<String
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn resource_compares_but_instance() {
+        let line = |i: &str| {
+            Some(format!(
+                r#"{{"description":"Database does not exist.","name":"projects/p/instances/{i}/databases/nodb"}}"#
+            ))
+        };
+        let e = Observation {
+            error: Some("NOT_FOUND".into()),
+            resource: line("a"),
+            ..Default::default()
+        };
+        let mut a = e.clone();
+        a.resource = line("b");
+        assert!(compare(&e, &a, false).is_ok());
+        a.resource = Some("none".into());
+        assert!(compare(&e, &a, false).is_err());
+    }
+
     use super::*;
 
     fn j(s: &str) -> Json {

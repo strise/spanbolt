@@ -191,9 +191,9 @@ Steps take `key=value` options in the header. `txn=NAME` runs the step in a tran
 | `commit [txn=NAME] [save=TS]` | – | Commits buffered mutations. |
 | `rollback [txn=NAME]` | – | |
 | `ddl [op=NAME] [protos\|protos=NAME]:` | DDL statements | `UpdateDatabaseDdl`, waits for the operation (`op=` saves its name; `protos` sends a `proto:` block as its `proto_descriptors`). `<dbid>` stands for the case database's id, in the statements and in the error message (`ALTER DATABASE \`<dbid>\` SET OPTIONS (...)`). |
-| `get_ddl` | – | `GetDatabaseDdl`; expects `statements:`. |
+| `get_ddl [name=TEXT]` | – | `GetDatabaseDdl`; expects `statements:`. |
 | `get_operation op=NAME [meta]` | – | `GetOperation` on the operation saved by `ddl op=NAME`; expects `counts: [1]` (done). With `meta`: `counts: [done, failed, statements, commit_timestamps]` from its `UpdateDatabaseDdlMetadata`, or `[-1]` when the `UpdateDatabaseDdl` request itself failed. |
-| `get_database` | – | `GetDatabase`; expects the database's `version_retention_period` as a one-row result. |
+| `get_database [name=TEXT]` | – | `GetDatabase`; expects the database's `version_retention_period` as a one-row result. |
 | `update_database drop_protection=true\|false` | – | `UpdateDatabase` setting `enable_drop_protection` (the update mask names only it), then waits for the operation. The harness turns protection off again to drop the case database. |
 | `list_database_roles` | – | Pages through `ListDatabaseRoles`; expects one row per role, its name without the `<database>/databaseRoles/` prefix. |
 | `list_sessions [create=K] [page_size=N]` | – | Creates K sessions, then pages through `ListSessions`; expects `counts:` (sessions per page). |
@@ -212,6 +212,17 @@ read-write `begin` sends the transaction with `exclude_txn_from_change_streams` 
 `begin txn=w exclude_txn`).
 
 The flag `data_boost` on `query` and `read` sets `data_boost_enabled`.
+
+`name=TEXT` on `get_database`, `get_ddl` and `drop_database` names another database than the
+case's: in TEXT `<db>` is the case database, `<instance>` its instance (`projects/P/instances/I`)
+and `<project>` its project (`projects/P`), e.g. `get_database name=<instance>/databases/nodb`.
+
+The flag `resource_info` on any step observes, when the step fails, the `ResourceInfo` in the
+error's `google.rpc.resourceinfo-bin` trailer as a `resource:` line (`resource: none` without one).
+The Java client raises `DatabaseNotFoundException` and the like from that trailer. The line is
+JSON, with `"details"` telling whether `grpc-status-details-bin` carries the same `ResourceInfo`
+(`same`), a different one (`differs`) or none (`none`). A saved session's name reads `<session>`
+there and in the message, the case database `<db>`.
 
 `save=TS` stores the commit timestamp under `TS`; on a read-only `begin` or a single-use `read`/`query` it
 asks for `return_read_timestamp` and stores the read timestamp. `wait=D` on `begin`, `read` and `query`
@@ -252,6 +263,7 @@ expect:
   undeclared: p1 INT64, p2 STRING     # `plan`/`undeclared` steps: ResultSetMetadata.undeclared_parameters
   plan: relational; scans: T TableScan; root rows: 2   # `explain`/`profile` steps: the plan's summary
   stats: cpu_time=msecs ... rows_returned=2           # `profile` steps: the query stats' summary
+  resource: {"description":...}       # steps flagged resource_info: the NOT_FOUND's ResourceInfo trailer
   statements:                         # get_ddl; one JSON string per following line
   "CREATE TABLE ..."
 ```

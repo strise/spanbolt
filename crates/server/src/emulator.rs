@@ -391,6 +391,17 @@ impl Emulator {
         Ok(db)
     }
 
+    /// The database `name` for GetDatabase, which looks up its instance first: a missing instance
+    /// answers `Instance not found`, as on the emulator and Cloud Spanner.
+    pub fn database_checking_instance(&self, name: &str) -> Result<Arc<DatabaseEntry>, Status> {
+        if let Ok(dn) = names::database_name(name)
+            && !self.instances.read().contains_key(dn.instance)
+        {
+            return Err(instance_not_found(dn.instance));
+        }
+        self.database(name)
+    }
+
     /// Registers a database. `make` runs only when the name is free.
     pub fn add_database(
         &self,

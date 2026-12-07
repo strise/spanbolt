@@ -234,6 +234,7 @@ and the PostgreSQL types that are a type code plus a `type_annotation`: `PG_NUME
 `PG_OID` (they print the same way in `columns:`, so a `PG_NUMERIC` column never matches `NUMERIC`).
 The type `?` sends the value with no type, as an untyped parameter (`@p ? = 5`): integers and
 strings go as JSON strings, other numbers as numbers, arrays as lists.
+A typed param without ` = value` (`@v PG_OID`) sends only its `param_types` entry, no value.
 
 In a `dialect: postgresql` case, the placeholders `$1`, `$2`, ... are the parameters named `p1`,
 `p2`, ...: write them as `@p1 INT64 = 1`.

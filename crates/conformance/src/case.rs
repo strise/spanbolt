@@ -56,7 +56,8 @@ pub enum WriteKind {
 pub struct Param {
     pub name: String,
     pub type_text: String,
-    pub value: Json,
+    /// `None` (`@name TYPE` without ` = value`): only a `param_types` entry is sent.
+    pub value: Option<Json>,
 }
 
 #[derive(Debug, Clone)]
@@ -751,9 +752,10 @@ fn parse_param(line: &str) -> Result<Param, String> {
     let rest = line
         .strip_prefix('@')
         .ok_or_else(|| format!("param line must start with @: `{line}`"))?;
-    let (decl, value) = rest
-        .split_once(" = ")
-        .ok_or_else(|| format!("param needs ` = `: `{line}`"))?;
+    let (decl, value) = match rest.split_once(" = ") {
+        Some((decl, value)) => (decl, Some(value)),
+        None => (rest, None),
+    };
     let (name, type_text) = decl
         .trim()
         .split_once(char::is_whitespace)
@@ -761,8 +763,12 @@ fn parse_param(line: &str) -> Result<Param, String> {
     // `?`: an untyped parameter, sent without a `param_types` entry.
     if type_text.trim() != "?" {
         crate::value::parse_type(type_text.trim())?;
+    } else if value.is_none() {
+        return Err(format!("an untyped param needs ` = `: `{line}`"));
     }
-    let value = deep_json(value.trim()).map_err(|e| format!("param value `{value}`: {e}"))?;
+    let value = value
+        .map(|v| deep_json(v.trim()).map_err(|e| format!("param value `{v}`: {e}")))
+        .transpose()?;
     Ok(Param {
         name: name.to_string(),
         type_text: type_text.trim().to_string(),
@@ -1082,6 +1088,28 @@ between:
         assert_eq!(cases[0].steps[0].between, ["insert T cols=k", "[2]"]);
         let unresumed = text.replace(" resume:", ":");
         assert!(parse(&unresumed, "sql/cs", 0).is_err());
+    }
+
+    #[test]
+    fn param_without_value_is_a_type_only() {
+        let text = "\
+case a
+query:
+  SELECT @a
+params:
+  @a INT64 = 1
+  @b STRING
+";
+        let cases = parse(text, "sql/p", 0).unwrap_or_else(|e| panic!("{e}"));
+        let params = &cases[0].steps[0].params;
+        assert_eq!(params[0].value, Some(serde_json::json!(1)));
+        assert_eq!(
+            (params[1].type_text.as_str(), &params[1].value),
+            ("STRING", &None)
+        );
+        // An untyped parameter needs a value: without one there is nothing to send.
+        assert!(parse_param("@c ?").is_err());
+        assert!(parse_param("@c").is_err());
     }
 
     #[test]

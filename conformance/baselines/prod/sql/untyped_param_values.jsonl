@@ -17,7 +17,7 @@
 {"name":"sql/untyped_param_values/int_number_big","status":"pass"}
 {"name":"sql/untyped_param_values/int_string","status":"pass"}
 {"name":"sql/untyped_param_values/int_string_bad","status":"pass"}
-{"name":"sql/untyped_param_values/interval_bad","status":"unimplemented","detail":"line 306: UNIMPLEMENTED: Function ADD is not supported by spanbolt yet."}
+{"name":"sql/untyped_param_values/interval_bad","status":"pass"}
 {"name":"sql/untyped_param_values/json_bad","status":"pass"}
 {"name":"sql/untyped_param_values/numeric_bad","status":"pass"}
 {"name":"sql/untyped_param_values/numeric_number","status":"pass"}

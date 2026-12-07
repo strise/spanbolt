@@ -735,8 +735,9 @@ pub fn build(
         gsql.add_change_stream(&format!("{prefix}{}", cs.name), pg)
             .map_err(|e| Error::internal(format!("change stream {}: {}", cs.name, e.message)))?;
     }
-    // Queues' functions. Cloud Spanner's PostgreSQL dialect wants every receive argument; the
-    // emulator gives each a NULL default.
+    // Queues' functions. The emulator gives each receive argument a NULL default. Cloud Spanner's
+    // PostgreSQL dialect applies the defaults only to a call that names its arguments:
+    // `receive_q(max_duration => '1s')` runs, `receive_q('1s')` does not exist.
     for tm in storage.tables.iter().filter(|t| t.queue) {
         let (receive, renew) = crate::queue::function_names(&tm.name, pg);
         let columns: Vec<serde_json::Value> = tm
@@ -748,7 +749,7 @@ pub fn build(
             "receive": receive,
             "renew": renew,
             "pg": pg,
-            "optional_args": emulator_compat || !pg,
+            "named_defaults_only": pg && !emulator_compat,
             "columns": columns,
         });
         gsql.add_queue(&json.to_string())

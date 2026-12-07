@@ -151,3 +151,33 @@ expect:
 expect@spanner:
   columns: a STRING, b STRING
   ["angstrom(boundary, end_boundary)","ångström(boundary, end_boundary)"]
+
+# Recorded on Cloud Spanner (stage) on 2026-12-04: besides combining marks, remove_diacritics
+# folds ø to o, æ to ae and ß to ss.
+case fulltext_remove_diacritics_letters
+query:
+  SELECT DEBUG_TOKENLIST(TOKENIZE_FULLTEXT('Søndre Blåbær Æra Ørsted Ärlig Öl Müller Café Straße Hansen & Sønn A&B', remove_diacritics => true)) AS d
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:8]
+expect@spanner:
+  columns: d STRING
+  ["sondre(boundary), blabaer, aera, orsted, arlig, ol, muller, cafe, strasse, hansen, &, sonn, a&b(end_boundary)"]
+
+# Applied on Cloud Spanner (stage) on 2026-12-04.
+case fulltext_remove_diacritics_regexp_array_transform
+schema:
+  CREATE TABLE T (
+    Id INT64 NOT NULL,
+    name STRING(MAX),
+    aliases ARRAY<STRING(MAX)>,
+  ) PRIMARY KEY (Id)
+ddl:
+  ALTER TABLE T ADD COLUMN name_folded_tokens TOKENLIST AS (TOKENIZE_FULLTEXT(REGEXP_REPLACE(name, r'(^|\s)&(\s+&)*(\s|$)', ' '), remove_diacritics => true)) HIDDEN;
+  ALTER TABLE T ADD COLUMN aliases_folded_tokens TOKENLIST AS (TOKENIZE_FULLTEXT(ARRAY_TRANSFORM(aliases, a -> REGEXP_REPLACE(a, r'(^|\s)&(\s+&)*(\s|$)', ' ')), remove_diacritics => true)) HIDDEN;
+  CREATE SEARCH INDEX TFolded ON T(name_folded_tokens, aliases_folded_tokens)
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing the definition of generated column `T`.`name_folded_tokens`: No matching signature for function SPANNER:TOKENIZE_FULLTEXT Argument types: STRING, remove_diacritics => BOOL Signature: TOKENIZE_FULLTEXT([value=>]STRING, [language_tag => STRING], [content_type => STRING], [token_category => STRING]) Named argument `remove_diacritics` does not exist in signature Signature: TOKENIZE_FULLTEXT([value=>]ARRAY<STRING>, [language_tag => STRING], [content_type => STRING], [token_category => STRING]) Named argument `remove_diacritics` does not exist in signature [at 1:2]
+expect@spanner:
+  ok

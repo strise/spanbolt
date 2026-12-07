@@ -707,7 +707,7 @@
 {"name":"sql/functions/json_065","status":"pass"}
 {"name":"sql/functions/json_066","status":"pass"}
 {"name":"sql/functions/json_067","status":"pass"}
-{"name":"sql/functions/json_068","status":"fail","detail":"line 8967:\n  message:\n    - Invalid `wide_number_mode` specified for PARSE_JSON: bad. Valid modes are 'exact' and 'round'.\n    + Invalid `wide_number_mode` specified for PARSE_JSON: bad"}
+{"name":"sql/functions/json_068","status":"pass"}
 {"name":"sql/functions/json_069","status":"pass"}
 {"name":"sql/functions/json_070","status":"pass"}
 {"name":"sql/functions/json_071","status":"pass"}
@@ -841,7 +841,7 @@
 {"name":"sql/functions/json_199","status":"pass"}
 {"name":"sql/functions/json_200","status":"pass"}
 {"name":"sql/functions/json_201","status":"pass"}
-{"name":"sql/functions/json_202","status":"fail","detail":"line 10206:\n  status: expected INVALID_ARGUMENT, got OUT_OF_RANGE"}
+{"name":"sql/functions/json_202","status":"pass"}
 {"name":"sql/functions/json_203","status":"pass"}
 {"name":"sql/functions/json_204","status":"pass"}
 {"name":"sql/functions/json_205","status":"pass"}
@@ -897,8 +897,8 @@
 {"name":"sql/functions/json_255","status":"pass"}
 {"name":"sql/functions/json_256","status":"pass"}
 {"name":"sql/functions/json_257","status":"pass"}
-{"name":"sql/functions/json_258","status":"fail","detail":"line 10715:\n  message:\n    - max_depth must be positive. provided value: 0\n    + max_depth must be positive."}
-{"name":"sql/functions/json_259","status":"fail","detail":"line 10725:\n  message:\n    - max_depth must be positive. provided value: -1\n    + max_depth must be positive."}
+{"name":"sql/functions/json_258","status":"pass"}
+{"name":"sql/functions/json_259","status":"pass"}
 {"name":"sql/functions/json_260","status":"pass"}
 {"name":"sql/functions/json_261","status":"pass"}
 {"name":"sql/functions/json_262","status":"pass"}
@@ -923,7 +923,7 @@
 {"name":"sql/functions/json_281","status":"pass"}
 {"name":"sql/functions/json_282","status":"pass"}
 {"name":"sql/functions/json_283","status":"pass"}
-{"name":"sql/functions/json_284","status":"fail","detail":"line 10951:\n  message:\n    - Invalid `wide_number_mode` specified for PARSE_JSON: bad. Valid modes are 'exact' and 'round'.\n    + Invalid `wide_number_mode` specified: bad"}
+{"name":"sql/functions/json_284","status":"pass"}
 {"name":"sql/functions/json_285","status":"pass"}
 {"name":"sql/functions/json_286","status":"pass"}
 {"name":"sql/functions/json_287","status":"pass"}
@@ -944,11 +944,11 @@
 {"name":"sql/functions/json_302","status":"pass"}
 {"name":"sql/functions/json_303","status":"pass"}
 {"name":"sql/functions/json_304","status":"pass"}
-{"name":"sql/functions/json_305","status":"fail","detail":"line 11141:\n  status: expected INVALID_ARGUMENT, got OUT_OF_RANGE"}
-{"name":"sql/functions/json_306","status":"fail","detail":"line 11151:\n  status: expected INVALID_ARGUMENT, got OUT_OF_RANGE"}
+{"name":"sql/functions/json_305","status":"pass"}
+{"name":"sql/functions/json_306","status":"pass"}
 {"name":"sql/functions/json_307","status":"pass"}
 {"name":"sql/functions/json_308","status":"pass"}
-{"name":"sql/functions/json_309","status":"fail","detail":"line 11179:\n  message:\n    - Failed to convert type NUMERIC to JSON\n    + Invalid input to JSON_ARRAY: Failed to convert type NUMERIC to JSON"}
+{"name":"sql/functions/json_309","status":"pass"}
 {"name":"sql/functions/json_310","status":"pass"}
 {"name":"sql/functions/json_311","status":"pass"}
 {"name":"sql/functions/json_312","status":"pass"}
@@ -1188,7 +1188,7 @@
 {"name":"sql/functions/misc_032","status":"pass"}
 {"name":"sql/functions/misc_033","status":"pass"}
 {"name":"sql/functions/misc_034","status":"pass"}
-{"name":"sql/functions/misc_035","status":"fail","detail":"line 16172:\n  message:\n    - JSONPath must start with '$'\n    + Invalid input to JSON_REMOVE: JSONPath must start with '$'"}
+{"name":"sql/functions/misc_035","status":"pass"}
 {"name":"sql/functions/misc_036","status":"pass"}
 {"name":"sql/functions/misc_037","status":"pass"}
 {"name":"sql/functions/misc_038","status":"pass"}

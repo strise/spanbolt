@@ -1,0 +1,10 @@
+{"name":"pg/plan_info_schema_txn/plan_cte_in_rw_txn","status":"pass"}
+{"name":"pg/plan_info_schema_txn/plan_in_rw_txn","status":"pass"}
+{"name":"pg/plan_info_schema_txn/plan_in_rw_txn_after_dml","status":"pass"}
+{"name":"pg/plan_info_schema_txn/unbound_param_no_params_cte","status":"pass"}
+{"name":"pg/plan_info_schema_txn/unbound_param_no_params_info_schema","status":"pass"}
+{"name":"pg/plan_info_schema_txn/unbound_param_no_params_info_schema_unary","status":"pass"}
+{"name":"pg/plan_info_schema_txn/unbound_param_no_params_select","status":"pass"}
+{"name":"pg/plan_info_schema_txn/unbound_param_no_params_table","status":"pass"}
+{"name":"pg/plan_info_schema_txn/unused_cte_plan_in_rw_txn","status":"pass"}
+{"name":"pg/plan_info_schema_txn/used_cte_in_scalar_subquery_rw_txn","status":"pass"}

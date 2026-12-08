@@ -128,8 +128,9 @@ int32_t gsql_catalog_add_change_stream(gsql_catalog* catalog,
 //   renew: the lease renewal function's name, RENEWLEASE_<queue> or
 //     renewlease_<queue>; empty or absent for none.
 //   pg: true for the PostgreSQL dialect's column names.
-//   optional_args: false makes the receive arguments required (production's
-//     PostgreSQL dialect); true (the default) gives each a NULL default.
+//   named_defaults_only: true (production's PostgreSQL dialect) applies the
+//     receive arguments' NULL defaults only to a call that names its
+//     arguments; false (the default) to any call, as the emulator does.
 //   columns: [{name, type}], the queue's columns (key, payload, DeliverTime)
 //     in order, with column type strings as in table JSON.
 // RECEIVE returns those columns then SpannerLeaseExpirationTimestamp

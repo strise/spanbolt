@@ -1,0 +1,176 @@
+# GoogleSQL builtins that carry spanner_pg's PG.NUMERIC signatures on the emulator (its
+# FunctionCatalog::AddSpannerPGFunctions), shown by their No matching signature errors. Cloud
+# Spanner lists no PG.NUMERIC signature. CEILING, an alias, keeps GoogleSQL's own.
+tags: sql function
+
+case int_plus_date
+query:
+  SELECT 1 + DATE '2020-01-01'
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for operator + Argument types: INT64, DATE Signature: (PG.NUMERIC) + (PG.NUMERIC) Argument 1: Unable to coerce type INT64 to expected type PG.NUMERIC Signature: INT64 + INT64 Argument 2: Unable to coerce type DATE to expected type INT64 Signature: FLOAT64 + FLOAT64 Argument 2: Unable to coerce type DATE to expected type FLOAT64 Signature: NUMERIC + NUMERIC Argument 2: Unable to coerce type DATE to expected type NUMERIC Signature: TIMESTAMP + INTERVAL Argument 1: Unable to coerce type INT64 to expected type TIMESTAMP Signature: INTERVAL + TIMESTAMP Argument 1: Unable to coerce type INT64 to expected type INTERVAL Signature: INTERVAL + INTERVAL Argument 1: Unable to coerce type INT64 to expected type INTERVAL [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No matching signature for operator +\n Argument types: INT64, DATE\n Signature: INT64 + INT64\n Argument 2: Unable to coerce type DATE to expected type INT64\n Signature: FLOAT64 + FLOAT64\n Argument 2: Unable to coerce type DATE to expected type FLOAT64\n Signature: NUMERIC + NUMERIC\n Argument 2: Unable to coerce type DATE to expected type NUMERIC\n Signature: TIMESTAMP + INTERVAL\n Argument 1: Unable to coerce type INT64 to expected type TIMESTAMP\n Signature: INTERVAL + TIMESTAMP\n Argument 1: Unable to coerce type INT64 to expected type INTERVAL\n Signature: INTERVAL + INTERVAL\n Argument 1: Unable to coerce type INT64 to expected type INTERVAL [at 1:8]
+
+case date_minus_int
+query:
+  SELECT DATE '2020-01-01' - 1
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for operator - Argument types: DATE, INT64 Signature: (PG.NUMERIC) - (PG.NUMERIC) Argument 1: Unable to coerce type DATE to expected type PG.NUMERIC Signature: INT64 - INT64 Argument 1: Unable to coerce type DATE to expected type INT64 Signature: NUMERIC - NUMERIC Argument 1: Unable to coerce type DATE to expected type NUMERIC Signature: FLOAT64 - FLOAT64 Argument 1: Unable to coerce type DATE to expected type FLOAT64 Signature: DATE - DATE Argument 2: Unable to coerce type INT64 to expected type DATE Signature: TIMESTAMP - TIMESTAMP Argument 1: Unable to coerce type DATE to expected type TIMESTAMP Signature: TIMESTAMP - INTERVAL Argument 1: Unable to coerce type DATE to expected type TIMESTAMP Signature: INTERVAL - INTERVAL Argument 1: Unable to coerce type DATE to expected type INTERVAL [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No matching signature for operator -\n Argument types: DATE, INT64\n Signature: INT64 - INT64\n Argument 1: Unable to coerce type DATE to expected type INT64\n Signature: NUMERIC - NUMERIC\n Argument 1: Unable to coerce type DATE to expected type NUMERIC\n Signature: FLOAT64 - FLOAT64\n Argument 1: Unable to coerce type DATE to expected type FLOAT64\n Signature: DATE - DATE\n Argument 2: Unable to coerce type INT64 to expected type DATE\n Signature: TIMESTAMP - TIMESTAMP\n Argument 1: Unable to coerce type DATE to expected type TIMESTAMP\n Signature: TIMESTAMP - INTERVAL\n Argument 1: Unable to coerce type DATE to expected type TIMESTAMP\n Signature: INTERVAL - INTERVAL\n Argument 1: Unable to coerce type DATE to expected type INTERVAL [at 1:8]
+
+case string_times_int
+query:
+  SELECT 'a' * 2
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for operator * Argument types: STRING, INT64 Signature: (PG.NUMERIC) * (PG.NUMERIC) Argument 1: Unable to coerce type STRING to expected type PG.NUMERIC Signature: INT64 * INT64 Argument 1: Unable to coerce type STRING to expected type INT64 Signature: FLOAT64 * FLOAT64 Argument 1: Unable to coerce type STRING to expected type FLOAT64 Signature: NUMERIC * NUMERIC Argument 1: Unable to coerce type STRING to expected type NUMERIC Signature: INTERVAL * INT64 Argument 1: Unable to coerce type STRING to expected type INTERVAL Signature: INT64 * INTERVAL Argument 1: Unable to coerce type STRING to expected type INT64 Signature: INTERVAL * FLOAT64 Argument 1: Unable to coerce type STRING to expected type INTERVAL Signature: FLOAT64 * INTERVAL Argument 1: Unable to coerce type STRING to expected type FLOAT64 [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No matching signature for operator *\n Argument types: STRING, INT64\n Signature: INT64 * INT64\n Argument 1: Unable to coerce type STRING to expected type INT64\n Signature: FLOAT64 * FLOAT64\n Argument 1: Unable to coerce type STRING to expected type FLOAT64\n Signature: NUMERIC * NUMERIC\n Argument 1: Unable to coerce type STRING to expected type NUMERIC\n Signature: INTERVAL * INT64\n Argument 1: Unable to coerce type STRING to expected type INTERVAL\n Signature: INT64 * INTERVAL\n Argument 1: Unable to coerce type STRING to expected type INT64\n Signature: INTERVAL * FLOAT64\n Argument 1: Unable to coerce type STRING to expected type INTERVAL\n Signature: FLOAT64 * INTERVAL\n Argument 1: Unable to coerce type STRING to expected type FLOAT64 [at 1:8]
+
+case bool_divide_int
+query:
+  SELECT TRUE / 2
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for operator / Argument types: BOOL, INT64 Signature: (PG.NUMERIC) / (PG.NUMERIC) Argument 1: Unable to coerce type BOOL to expected type PG.NUMERIC Signature: FLOAT64 / FLOAT64 Argument 1: Unable to coerce type BOOL to expected type FLOAT64 Signature: NUMERIC / NUMERIC Argument 1: Unable to coerce type BOOL to expected type NUMERIC Signature: INTERVAL / INT64 Argument 1: Unable to coerce type BOOL to expected type INTERVAL [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No matching signature for operator /\n Argument types: BOOL, INT64\n Signature: FLOAT64 / FLOAT64\n Argument 1: Unable to coerce type BOOL to expected type FLOAT64\n Signature: NUMERIC / NUMERIC\n Argument 1: Unable to coerce type BOOL to expected type NUMERIC\n Signature: INTERVAL / INT64\n Argument 1: Unable to coerce type BOOL to expected type INTERVAL [at 1:8]
+
+case negate_date
+query:
+  SELECT -DATE '2020-01-01'
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for operator - Argument types: DATE Signature: -(PG.NUMERIC) Argument 1: Unable to coerce type DATE to expected type PG.NUMERIC Signature: -(INT64) Argument 1: Unable to coerce type DATE to expected type INT64 Signature: -(FLOAT32) Argument 1: Unable to coerce type DATE to expected type FLOAT32 Signature: -(FLOAT64) Argument 1: Unable to coerce type DATE to expected type FLOAT64 Signature: -(NUMERIC) Argument 1: Unable to coerce type DATE to expected type NUMERIC Signature: -(INTERVAL) Argument 1: Unable to coerce type DATE to expected type INTERVAL [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No matching signature for operator -\n Argument types: DATE\n Signature: -(INT64)\n Argument 1: Unable to coerce type DATE to expected type INT64\n Signature: -(FLOAT32)\n Argument 1: Unable to coerce type DATE to expected type FLOAT32\n Signature: -(FLOAT64)\n Argument 1: Unable to coerce type DATE to expected type FLOAT64\n Signature: -(NUMERIC)\n Argument 1: Unable to coerce type DATE to expected type NUMERIC\n Signature: -(INTERVAL)\n Argument 1: Unable to coerce type DATE to expected type INTERVAL [at 1:8]
+
+case date_less_than_int
+query:
+  SELECT DATE '2020-01-01' < 1
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for operator < for argument types: DATE, INT64 Signature: T1 < T1 Unable to find common supertype for templated argument <T1> Input types for <T1>: {INT64, DATE} Signature: JSON < JSON Argument 1: Unable to coerce type DATE to expected type JSON Signature: JSON < JSON Argument 2: Unable to coerce type INT64 to expected type JSON [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No matching signature for operator < for argument types: DATE, INT64\n Signature: T1 < T1\n Unable to find common supertype for templated argument <T1>\n Input types for <T1>: {INT64, DATE}\n Signature: JSON < JSON\n Argument 1: Unable to coerce type DATE to expected type JSON\n Signature: JSON < JSON\n Argument 2: Unable to coerce type INT64 to expected type JSON [at 1:8]
+
+case abs_string
+query:
+  SELECT ABS('a')
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function ABS Argument types: STRING Signature: ABS(PG.NUMERIC) Argument 1: Unable to coerce type STRING to expected type PG.NUMERIC Signature: ABS(INT64) Argument 1: Unable to coerce type STRING to expected type INT64 Signature: ABS(FLOAT32) Argument 1: Unable to coerce type STRING to expected type FLOAT32 Signature: ABS(FLOAT64) Argument 1: Unable to coerce type STRING to expected type FLOAT64 Signature: ABS(NUMERIC) Argument 1: Unable to coerce type STRING to expected type NUMERIC [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function ABS\n Argument types: STRING\n Signature: ABS(INT64)\n Argument 1: Unable to coerce type STRING to expected type INT64\n Signature: ABS(FLOAT32)\n Argument 1: Unable to coerce type STRING to expected type FLOAT32\n Signature: ABS(FLOAT64)\n Argument 1: Unable to coerce type STRING to expected type FLOAT64\n Signature: ABS(NUMERIC)\n Argument 1: Unable to coerce type STRING to expected type NUMERIC [at 1:8]
+
+case mod_string
+query:
+  SELECT MOD('a', 2)
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function MOD Argument types: STRING, INT64 Signature: MOD(PG.NUMERIC, PG.NUMERIC) Argument 1: Unable to coerce type STRING to expected type PG.NUMERIC Signature: MOD(INT64, INT64) Argument 1: Unable to coerce type STRING to expected type INT64 Signature: MOD(NUMERIC, NUMERIC) Argument 1: Unable to coerce type STRING to expected type NUMERIC [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function MOD\n Argument types: STRING, INT64\n Signature: MOD(INT64, INT64)\n Argument 1: Unable to coerce type STRING to expected type INT64\n Signature: MOD(NUMERIC, NUMERIC)\n Argument 1: Unable to coerce type STRING to expected type NUMERIC [at 1:8]
+
+case ceil_string
+query:
+  SELECT CEIL('a')
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function CEIL Argument types: STRING Signature: CEIL(PG.NUMERIC) Argument 1: Unable to coerce type STRING to expected type PG.NUMERIC Signature: CEIL(FLOAT32) Argument 1: Unable to coerce type STRING to expected type FLOAT32 Signature: CEIL(FLOAT64) Argument 1: Unable to coerce type STRING to expected type FLOAT64 Signature: CEIL(NUMERIC) Argument 1: Unable to coerce type STRING to expected type NUMERIC [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function CEIL\n Argument types: STRING\n Signature: CEIL(FLOAT32)\n Argument 1: Unable to coerce type STRING to expected type FLOAT32\n Signature: CEIL(FLOAT64)\n Argument 1: Unable to coerce type STRING to expected type FLOAT64\n Signature: CEIL(NUMERIC)\n Argument 1: Unable to coerce type STRING to expected type NUMERIC [at 1:8]
+
+case div_string
+query:
+  SELECT DIV('a', 2)
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function DIV Argument types: STRING, INT64 Signature: DIV(PG.NUMERIC, PG.NUMERIC) Argument 1: Unable to coerce type STRING to expected type PG.NUMERIC Signature: DIV(INT64, INT64) Argument 1: Unable to coerce type STRING to expected type INT64 Signature: DIV(NUMERIC, NUMERIC) Argument 1: Unable to coerce type STRING to expected type NUMERIC [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function DIV\n Argument types: STRING, INT64\n Signature: DIV(INT64, INT64)\n Argument 1: Unable to coerce type STRING to expected type INT64\n Signature: DIV(NUMERIC, NUMERIC)\n Argument 1: Unable to coerce type STRING to expected type NUMERIC [at 1:8]
+
+case round_string
+query:
+  SELECT ROUND('a')
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function ROUND Argument types: STRING Signature: ROUND(FLOAT32) Argument 1: Unable to coerce type STRING to expected type FLOAT32 Signature: ROUND(FLOAT64) Argument 1: Unable to coerce type STRING to expected type FLOAT64 Signature: ROUND(NUMERIC) Argument 1: Unable to coerce type STRING to expected type NUMERIC Signature: ROUND(FLOAT32, INT64) Signature requires at least 2 arguments, found 1 argument Signature: ROUND(FLOAT64, INT64) Signature requires at least 2 arguments, found 1 argument Signature: ROUND(NUMERIC, INT64) Signature requires at least 2 arguments, found 1 argument [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function ROUND\n Argument types: STRING\n Signature: ROUND(FLOAT32)\n Argument 1: Unable to coerce type STRING to expected type FLOAT32\n Signature: ROUND(FLOAT64)\n Argument 1: Unable to coerce type STRING to expected type FLOAT64\n Signature: ROUND(NUMERIC)\n Argument 1: Unable to coerce type STRING to expected type NUMERIC\n Signature: ROUND(FLOAT32, INT64)\n Signature requires at least 2 arguments, found 1 argument\n Signature: ROUND(FLOAT64, INT64)\n Signature requires at least 2 arguments, found 1 argument\n Signature: ROUND(NUMERIC, INT64)\n Signature requires at least 2 arguments, found 1 argument [at 1:8]
+
+case sum_string
+query:
+  SELECT SUM('a')
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for aggregate function SUM Argument types: STRING Signature: SUM(INT64) Argument 1: Unable to coerce type STRING to expected type INT64 Signature: SUM(FLOAT64) Argument 1: Unable to coerce type STRING to expected type FLOAT64 Signature: SUM(NUMERIC) Argument 1: Unable to coerce type STRING to expected type NUMERIC Signature: SUM(INTERVAL) Argument 1: Unable to coerce type STRING to expected type INTERVAL [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No matching signature for aggregate function SUM\n Argument types: STRING\n Signature: SUM(INT64)\n Argument 1: Unable to coerce type STRING to expected type INT64\n Signature: SUM(FLOAT64)\n Argument 1: Unable to coerce type STRING to expected type FLOAT64\n Signature: SUM(NUMERIC)\n Argument 1: Unable to coerce type STRING to expected type NUMERIC\n Signature: SUM(INTERVAL)\n Argument 1: Unable to coerce type STRING to expected type INTERVAL [at 1:8]
+
+case untyped_param_plus_date
+query:
+  SELECT @p + DATE '2020-01-01'
+params:
+  @p ? = 5
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for operator + Argument types: INT64, DATE Signature: (PG.NUMERIC) + (PG.NUMERIC) Argument 2: Unable to coerce type DATE to expected type PG.NUMERIC Signature: INT64 + INT64 Argument 2: Unable to coerce type DATE to expected type INT64 Signature: FLOAT64 + FLOAT64 Argument 2: Unable to coerce type DATE to expected type FLOAT64 Signature: NUMERIC + NUMERIC Argument 2: Unable to coerce type DATE to expected type NUMERIC Signature: TIMESTAMP + INTERVAL Argument 2: Unable to coerce type DATE to expected type INTERVAL Signature: INTERVAL + TIMESTAMP Argument 2: Unable to coerce type DATE to expected type TIMESTAMP Signature: INTERVAL + INTERVAL Argument 2: Unable to coerce type DATE to expected type INTERVAL [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No matching signature for operator +\n Argument types: INT64, DATE\n Signature: INT64 + INT64\n Argument 2: Unable to coerce type DATE to expected type INT64\n Signature: FLOAT64 + FLOAT64\n Argument 2: Unable to coerce type DATE to expected type FLOAT64\n Signature: NUMERIC + NUMERIC\n Argument 2: Unable to coerce type DATE to expected type NUMERIC\n Signature: TIMESTAMP + INTERVAL\n Argument 2: Unable to coerce type DATE to expected type INTERVAL\n Signature: INTERVAL + TIMESTAMP\n Argument 2: Unable to coerce type DATE to expected type TIMESTAMP\n Signature: INTERVAL + INTERVAL\n Argument 2: Unable to coerce type DATE to expected type INTERVAL [at 1:8]
+
+case floor_bytes
+query:
+  SELECT FLOOR(b"x")
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function FLOOR Argument types: BYTES Signature: FLOOR(PG.NUMERIC) Argument 1: Unable to coerce type BYTES to expected type PG.NUMERIC Signature: FLOOR(FLOAT32) Argument 1: Unable to coerce type BYTES to expected type FLOAT32 Signature: FLOOR(FLOAT64) Argument 1: Unable to coerce type BYTES to expected type FLOAT64 Signature: FLOOR(NUMERIC) Argument 1: Unable to coerce type BYTES to expected type NUMERIC [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function FLOOR\n Argument types: BYTES\n Signature: FLOOR(FLOAT32)\n Argument 1: Unable to coerce type BYTES to expected type FLOAT32\n Signature: FLOOR(FLOAT64)\n Argument 1: Unable to coerce type BYTES to expected type FLOAT64\n Signature: FLOOR(NUMERIC)\n Argument 1: Unable to coerce type BYTES to expected type NUMERIC [at 1:8]
+
+case trunc_bytes
+query:
+  SELECT TRUNC(b"x")
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function TRUNC Argument types: BYTES Signature: TRUNC(PG.NUMERIC, INT64) Signature requires at least 2 arguments, found 1 argument Signature: TRUNC(FLOAT32) Argument 1: Unable to coerce type BYTES to expected type FLOAT32 Signature: TRUNC(FLOAT64) Argument 1: Unable to coerce type BYTES to expected type FLOAT64 Signature: TRUNC(NUMERIC) Argument 1: Unable to coerce type BYTES to expected type NUMERIC Signature: TRUNC(FLOAT32, INT64) Signature requires at least 2 arguments, found 1 argument Signature: TRUNC(FLOAT64, INT64) Signature requires at least 2 arguments, found 1 argument Signature: TRUNC(NUMERIC, INT64) Signature requires at least 2 arguments, found 1 argument [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function TRUNC\n Argument types: BYTES\n Signature: TRUNC(FLOAT32)\n Argument 1: Unable to coerce type BYTES to expected type FLOAT32\n Signature: TRUNC(FLOAT64)\n Argument 1: Unable to coerce type BYTES to expected type FLOAT64\n Signature: TRUNC(NUMERIC)\n Argument 1: Unable to coerce type BYTES to expected type NUMERIC\n Signature: TRUNC(FLOAT32, INT64)\n Signature requires at least 2 arguments, found 1 argument\n Signature: TRUNC(FLOAT64, INT64)\n Signature requires at least 2 arguments, found 1 argument\n Signature: TRUNC(NUMERIC, INT64)\n Signature requires at least 2 arguments, found 1 argument [at 1:8]
+
+case ceiling_bytes
+query:
+  SELECT CEILING(b"x")
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function CEIL Argument types: BYTES Signature: CEIL(FLOAT32) Argument 1: Unable to coerce type BYTES to expected type FLOAT32 Signature: CEIL(FLOAT64) Argument 1: Unable to coerce type BYTES to expected type FLOAT64 Signature: CEIL(NUMERIC) Argument 1: Unable to coerce type BYTES to expected type NUMERIC [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function CEIL\n Argument types: BYTES\n Signature: CEIL(FLOAT32)\n Argument 1: Unable to coerce type BYTES to expected type FLOAT32\n Signature: CEIL(FLOAT64)\n Argument 1: Unable to coerce type BYTES to expected type FLOAT64\n Signature: CEIL(NUMERIC)\n Argument 1: Unable to coerce type BYTES to expected type NUMERIC [at 1:8]
+
+case sign_bytes
+query:
+  SELECT SIGN(b"x")
+expect:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function SIGN Argument types: BYTES Signature: SIGN(INT64) Argument 1: Unable to coerce type BYTES to expected type INT64 Signature: SIGN(FLOAT32) Argument 1: Unable to coerce type BYTES to expected type FLOAT32 Signature: SIGN(FLOAT64) Argument 1: Unable to coerce type BYTES to expected type FLOAT64 Signature: SIGN(NUMERIC) Argument 1: Unable to coerce type BYTES to expected type NUMERIC [at 1:8]
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No matching signature for function SIGN\n Argument types: BYTES\n Signature: SIGN(INT64)\n Argument 1: Unable to coerce type BYTES to expected type INT64\n Signature: SIGN(FLOAT32)\n Argument 1: Unable to coerce type BYTES to expected type FLOAT32\n Signature: SIGN(FLOAT64)\n Argument 1: Unable to coerce type BYTES to expected type FLOAT64\n Signature: SIGN(NUMERIC)\n Argument 1: Unable to coerce type BYTES to expected type NUMERIC [at 1:8]

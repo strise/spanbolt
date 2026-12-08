@@ -566,21 +566,9 @@ fn reject_ttl_over_no_action(schema: &Schema, stmt: &Statement) -> Result<(), St
     Ok(())
 }
 
-/// Cloud Spanner's code for dropping an indexed column of a PostgreSQL database, and its wording
-/// for a DROP of a sequence or view that doesn't exist and for schemas.
+/// Cloud Spanner's wording for a DROP of a sequence or view that doesn't exist in a PostgreSQL
+/// database, and for schemas.
 fn production_pg_error(stmt: &Statement, e: Status) -> Status {
-    if e.code() == tonic::Code::FailedPrecondition
-        && matches!(
-            stmt,
-            Statement::AlterTable {
-                action: AlterTable::DropColumn { .. },
-                ..
-            }
-        )
-        && e.message().contains("because it is used by index")
-    {
-        return Status::invalid_argument(e.message());
-    }
     if let Statement::DropSchema { name, .. } = stmt
         && e.code() == tonic::Code::FailedPrecondition
         && e.message().starts_with("Cannot drop schema")
@@ -833,7 +821,7 @@ impl DatabaseAdmin for DatabaseAdminService {
         &self,
         req: Request<da::GetDatabaseRequest>,
     ) -> Result<Response<da::Database>, Status> {
-        let entry = self.emu.database(&req.get_ref().name)?;
+        let entry = self.emu.database_checking_instance(&req.get_ref().name)?;
         Ok(Response::new(to_proto(&entry, self.emu.emulator_compat)))
     }
 
@@ -1140,11 +1128,35 @@ impl DatabaseAdmin for DatabaseAdminService {
 
     async fn list_database_operations(
         &self,
-        _: Request<da::ListDatabaseOperationsRequest>,
+        req: Request<da::ListDatabaseOperationsRequest>,
     ) -> Result<Response<da::ListDatabaseOperationsResponse>, Status> {
-        // Like the emulator, which leaves the method unimplemented (an empty message); the
-        // longrunning ListOperations on `<database>/operations` lists a database's operations.
-        Err(Status::unimplemented(""))
+        // The emulator leaves the method unimplemented (an empty message); its longrunning
+        // ListOperations on `<database>/operations` lists a database's operations.
+        if self.emu.emulator_compat {
+            return Err(Status::unimplemented(""));
+        }
+        let req = req.get_ref();
+        names::instance_from_name(&req.parent)?;
+        self.emu.instance(&req.parent)?;
+        let keep = crate::services::operations::operation_filter(&req.filter)?;
+        // Every database's operations, dropped databases' included (production keeps listing
+        // them, `Emulator::drop_database`); backups' are ListBackupOperations'.
+        let ops = self
+            .emu
+            .operations_under(&format!("{}/databases/", req.parent))
+            .into_iter()
+            .filter(|o| {
+                o.name
+                    .split_once("/databases/")
+                    .is_some_and(|(_, rest)| rest.split('/').nth(1) == Some("operations"))
+            })
+            .filter(|o| keep(o));
+        let (operations, next_page_token) =
+            page(ops, |o: &Operation| &o.name, req.page_size, &req.page_token);
+        Ok(Response::new(da::ListDatabaseOperationsResponse {
+            operations,
+            next_page_token,
+        }))
     }
 
     async fn list_backup_operations(

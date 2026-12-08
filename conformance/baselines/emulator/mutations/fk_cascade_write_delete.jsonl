@@ -1,0 +1,17 @@
+{"name":"mutations/fk_cascade_write_delete/batch_write_group","status":"pass"}
+{"name":"mutations/fk_cascade_write_delete/delete_range_then_insert","status":"pass"}
+{"name":"mutations/fk_cascade_write_delete/delete_then_insert","status":"pass"}
+{"name":"mutations/fk_cascade_write_delete/dml_insert_then_mutation_delete","status":"pass"}
+{"name":"mutations/fk_cascade_write_delete/insert_or_update_then_delete","status":"pass"}
+{"name":"mutations/fk_cascade_write_delete/insert_then_delete","status":"pass"}
+{"name":"mutations/fk_cascade_write_delete/insert_then_delete_all","status":"pass"}
+{"name":"mutations/fk_cascade_write_delete/insert_then_delete_open_range","status":"pass"}
+{"name":"mutations/fk_cascade_write_delete/insert_then_delete_other_key","status":"pass"}
+{"name":"mutations/fk_cascade_write_delete/insert_then_delete_range","status":"pass"}
+{"name":"mutations/fk_cascade_write_delete/mutation_delete_then_dml_insert","status":"pass"}
+{"name":"mutations/fk_cascade_write_delete/no_action_insert_then_delete","status":"pass"}
+{"name":"mutations/fk_cascade_write_delete/referencing_insert_then_delete","status":"pass"}
+{"name":"mutations/fk_cascade_write_delete/replace_existing","status":"pass"}
+{"name":"mutations/fk_cascade_write_delete/replace_twice","status":"pass"}
+{"name":"mutations/fk_cascade_write_delete/separate_commits","status":"pass"}
+{"name":"mutations/fk_cascade_write_delete/update_then_delete","status":"pass"}

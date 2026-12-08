@@ -335,6 +335,36 @@ impl SpannerService {
         }
     }
 
+    /// A multiplexed session's read-write BeginTransaction decodes its `mutation_key` against the
+    /// schema (#458). A value that doesn't decode fails it with INVALID_ARGUMENT, where the same
+    /// mutation in a Commit is FAILED_PRECONDITION or OUT_OF_RANGE: Cloud Spanner says only that
+    /// the key is invalid, the emulator keeps the value's message. A table or column that doesn't
+    /// exist is NOT_FOUND on both (`conformance/cases/mutations/mutation_key*.case`).
+    fn check_mutation_key(&self, txn: &ReadWriteTxn, m: &pb::Mutation) -> Result<(), Status> {
+        use tonic::Code;
+        let catalog = txn.catalog();
+        let pg = txn.database().latest().state.schema.dialect == spanbolt_ddl::Dialect::PostgreSql;
+        let now = self.emu.clock.statement_ts();
+        let compat = self.emu.emulator_compat;
+        match mutation(&catalog, m, now, !compat, pg) {
+            Err(e) if compat && e.code() == Code::FailedPrecondition => {
+                Err(Status::invalid_argument(e.message().to_string()))
+            }
+            Err(e)
+                if !compat
+                    && matches!(
+                        e.code(),
+                        Code::FailedPrecondition | Code::OutOfRange | Code::InvalidArgument
+                    ) =>
+            {
+                Err(Status::invalid_argument(
+                    "Failed to initialize transaction due to invalid mutation key.",
+                ))
+            }
+            r => r.map(|_| ()),
+        }
+    }
+
     fn commit_mutations(
         &self,
         txn: &ReadWriteTxn,
@@ -729,6 +759,16 @@ fn mutations_label(ms: &[pb::Mutation]) -> String {
 }
 
 impl SpannerService {
+    /// In production mode, `s` with the `ResourceInfo` Cloud Spanner attaches when a read or
+    /// mutation names a missing table, column or index.
+    fn prod_not_found(&self, s: Status) -> Status {
+        if self.emu.emulator_compat {
+            s
+        } else {
+            crate::status::schema_object_not_found(s)
+        }
+    }
+
     /// The session `name`, for a query, read or write.
     fn data_session(&self, name: &str) -> Result<Arc<Session>, Status> {
         self.emu.session(name)
@@ -786,7 +826,7 @@ impl SpannerService {
         )?;
         // Errors in the table, index, columns or key set fail the RPC before it streams.
         let compat = self.emu.emulator_compat;
-        let view = read_view(&resolved.reader, &req, compat)?;
+        let view = read_view(&resolved.reader, &req, compat).map_err(|s| self.prod_not_found(s))?;
         let precommit_token = read_precommit(&self.emu, &session, &resolved, &req);
         stream::spawn(move |emit, _| {
             let mut w = PartialWriter::new(emit)
@@ -939,7 +979,10 @@ impl Spanner for SpannerService {
 
     async fn read(&self, req: Request<pb::ReadRequest>) -> Result<Response<pb::ResultSet>, Status> {
         timing::note(req.extensions(), || read_label(req.get_ref()), None);
-        Ok(Response::new(self.execute_read(req.get_ref())?))
+        Ok(Response::new(
+            self.execute_read(req.get_ref())
+                .map_err(|s| self.prod_not_found(s))?,
+        ))
     }
 
     type StreamingReadStream = ResultStream<pb::PartialResultSet>;
@@ -962,9 +1005,21 @@ impl Spanner for SpannerService {
         let opts = req
             .options
             .ok_or_else(|| Status::invalid_argument("Missing transaction options."))?;
-        Ok(Response::new(
-            self.begin(&session, &opts, "BeginTransaction")?.1,
-        ))
+        if req.mutation_key.is_some() && !session.multiplexed && !self.emu.emulator_compat {
+            return Err(Status::invalid_argument(
+                "The field mutation_key is not supported in the request for a non multiplexed \
+                 session.",
+            ));
+        }
+        let (reader, txn) = self.begin(&session, &opts, "BeginTransaction")?;
+        if let (Reader::ReadWrite(rw), true, Some(m)) =
+            (&reader, session.multiplexed, &req.mutation_key)
+            && let Err(e) = self.check_mutation_key(rw, m)
+        {
+            self.emu.end_txn(&txn.id);
+            return Err(e);
+        }
+        Ok(Response::new(txn))
     }
 
     async fn commit(
@@ -984,10 +1039,14 @@ impl Spanner for SpannerService {
         };
         let (txn, id) = self.rw_for_commit(&session, req.transaction.as_ref())?;
         let result = self.commit_mutations(&txn, &req.mutations);
-        if let Some(id) = &id {
-            self.emu.end_txn(id);
+        // A transaction whose commit ran stays answerable for a while: a retried Commit repeats
+        // its answer, a read or rollback is refused (`mutations/commit_retry.case`, #463).
+        if let Some(id) = &id
+            && txn.is_finished()
+        {
+            self.emu.finish_txn(id);
         }
-        let outcome = result?;
+        let outcome = result.map_err(|s| self.prod_not_found(s))?;
         Ok(Response::new(pb::CommitResponse {
             commit_timestamp: Some(outcome.ts.to_proto()),
             commit_stats: req
@@ -1004,7 +1063,7 @@ impl Spanner for SpannerService {
         let session = self.emu.session(&req.session)?;
         let entry = self.emu.txn(&session, &req.transaction_id)?;
         match &entry.kind {
-            TxnKind::ReadWrite(t) => t.rollback(),
+            TxnKind::ReadWrite(t) => t.rollback().map_err(to_status)?,
             TxnKind::ReadOnly(_) | TxnKind::PartitionedDml(_) => {
                 return Err(not_read_write(
                     matches!(entry.kind, TxnKind::ReadOnly(_)),

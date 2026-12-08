@@ -3,3 +3,4 @@
 {"name":"pg/arrays/length_and_upper","status":"pass"}
 {"name":"pg/arrays/overlap_contains_contained","status":"pass"}
 {"name":"pg/arrays/slice","status":"pass"}
+{"name":"pg/arrays/slice_explicit_upper","status":"pass"}

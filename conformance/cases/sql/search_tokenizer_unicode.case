@@ -152,7 +152,7 @@ expect:
   message: Function not found: DEBUG_TOKENLIST [at 1:8]
 expect@spanner:
   columns: s STRING, n STRING, s2 STRING
-  ["[a, b, e, f, fi, fil, i, il, ile, l, le, x], file, <gap(1)>, ix, <gap(1)>, ab","[İ, ﬁ, ﬁİ, Ａ], İＡ","[a, aß, aße, e, r, ra, raß, s, st, str, t, tr, tra, ß, ße, α, ι], stra, traß, raße, <gap(1)>, Ꭰ, <gap(1)>, αι"]
+  ["[a, b, e, f, fi, fil, i, il, ile, l, le, x], <gap(25)>, file, <gap(1)>, ix, <gap(1)>, ab","[İ, ﬁ, ﬁİ, Ａ], İＡ","[a, aß, aße, e, r, ra, raß, s, st, str, t, tr, tra, ß, ße, α, ι], <gap(25)>, stra, traß, raße, <gap(1)>, Ꭰ, <gap(1)>, αι"]
 
 case joined_letters_inside_words
 query:

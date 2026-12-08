@@ -1,5 +1,5 @@
 {"name":"ddl/queues_receive/apis_and_transactions","status":"pass"}
-{"name":"ddl/queues_receive/arguments","status":"pass"}
+{"name":"ddl/queues_receive/arguments","status":"fail","detail":"line 158:\n  message:\n    - No matching signature for RECEIVE_Q\\n Argument types: STRING, INT64, STRING, INT64\\n Signature: RECEIVE_Q([max_batch_size => INT64], [priority => INT64], [max_duration => STRING], [max_batches => INT64])\\n Argument 1: Unable to coerce type STRING to expected type INT64 [at 1:16]\n    + No matching signature for RECEIVE_Q\\n Argument types: STRING\\n Signature: RECEIVE_Q([max_batch_size => INT64], [priority => INT64], [max_duration => STRING])\\n Argument 1: Unable to coerce type STRING to expected type INT64 [at 1:16]"}
 {"name":"ddl/queues_receive/batch_size","status":"pass"}
 {"name":"ddl/queues_receive/combined","status":"pass"}
 {"name":"ddl/queues_receive/deliver_order","status":"pass"}

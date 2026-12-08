@@ -4,6 +4,10 @@
 # in crates/sql/tests/change_stream.rs. Here: a user's delete of an expired row, cascading to its
 # interleaved children, is an ordinary delete. exclude_ttl_deletes keeps it and exclude_delete
 # leaves it out.
+# Reads of a transaction over two tables are any_record_order: the emulator buffers a transaction's
+# writes in a hash map keyed by table pointer, so its table order changes from run to run (four
+# recordings from 1.5.59 put the parent and its children either way round, in both dialects).
+# Cloud Spanner's order is compared exactly.
 tags: change_streams, ttl
 schema:
   CREATE TABLE Events (
@@ -39,7 +43,7 @@ insert EventChildren cols=Id,C,V:
   [1, 2, "y"]
 delete Events save=C3:
   [1]
-change_stream:
+change_stream any_record_order:
   SELECT ChangeRecord FROM READ_AllCs(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
 params:
   @s TIMESTAMP = "$C1"
@@ -60,7 +64,7 @@ expect@spanner:
   ["data","t2","x2","00000000",true,"EventChildren","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["Id",{"code":"INT64"},true,1],["C",{"code":"INT64"},true,2],["V",{"code":"STRING"},false,3]],[[{"C":"1","Id":"1"},{"V":"x"},{}],[{"C":"2","Id":"1"},{"V":"y"},{}]]]
   ["data","t3","x3","00000000",false,"EventChildren","DELETE","OLD_AND_NEW_VALUES",2,1,"",false,[["Id",{"code":"INT64"},true,1],["C",{"code":"INT64"},true,2],["V",{"code":"STRING"},false,3]],[[{"C":"2","Id":"1"},{},{"V":"y"}],[{"C":"1","Id":"1"},{},{"V":"x"}]]]
   ["data","t3","x3","00000001",true,"Events","DELETE","OLD_AND_NEW_VALUES",2,1,"",false,[["Id",{"code":"INT64"},true,1],["Ts",{"code":"TIMESTAMP"},false,2],["Note",{"code":"STRING"},false,3]],[[{"Id":"1"},{},{"Note":"a","Ts":"2020-01-01T00:00:00Z"}]]]
-change_stream:
+change_stream any_record_order:
   SELECT ChangeRecord FROM READ_NoTtl(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
 params:
   @s TIMESTAMP = "$C1"
@@ -121,7 +125,7 @@ insert event_children cols=id,c,v:
   [1, 2, "y"]
 delete events save=C3:
   [1]
-change_stream token=p3:
+change_stream token=p3 any_record_order:
   SELECT * FROM spanner.read_json_all_cs($1, $2, $3, 1000, NULL)
 params:
   @p1 TIMESTAMP = "$C1"
@@ -142,7 +146,7 @@ expect@spanner:
   ["data","t2","x2","00000000",true,"event_children","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["id",{"code":"INT64"},true,1],["c",{"code":"INT64"},true,2],["v",{"code":"STRING"},false,3]],[[{"c":"1","id":"1"},{"v":"x"},{}],[{"c":"2","id":"1"},{"v":"y"},{}]]]
   ["data","t3","x3","00000000",false,"event_children","DELETE","OLD_AND_NEW_VALUES",2,1,"",false,[["id",{"code":"INT64"},true,1],["c",{"code":"INT64"},true,2],["v",{"code":"STRING"},false,3]],[[{"c":"2","id":"1"},{},{"v":"y"}],[{"c":"1","id":"1"},{},{"v":"x"}]]]
   ["data","t3","x3","00000001",true,"events","DELETE","OLD_AND_NEW_VALUES",2,1,"",false,[["id",{"code":"INT64"},true,1],["ts",{"code":"TIMESTAMP"},false,2],["note",{"code":"STRING"},false,3]],[[{"id":"1"},{},{"note":"a","ts":"2020-01-01T00:00:00Z"}]]]
-change_stream token=p3:
+change_stream token=p3 any_record_order:
   SELECT * FROM spanner.read_json_no_ttl($1, $2, $3, 1000, NULL)
 params:
   @p1 TIMESTAMP = "$C1"
@@ -220,16 +224,31 @@ delete C:
   [2, 2]
 dml:
   DELETE FROM P WHERE k = 1
+expect:
+  count: 1
 expect@spanner:
   count: 1
 delete P save=C9:
   [3]
   [4]
-change_stream:
+change_stream any_record_order:
   SELECT ChangeRecord FROM READ_cs(start_timestamp => @s, end_timestamp => @e, partition_token => @t, heartbeat_milliseconds => 1000)
 params:
   @s TIMESTAMP = "$C0"
   @e TIMESTAMP = "$C9+1s"
+expect:
+  columns: change_records
+  ["child_partitions","00000000",1,[0]]
+  ["child_partitions","00000001",1,[0]]
+  ["data","t1","x1","00000000",true,"P","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1]],[[{"k":"1"},{},{}],[{"k":"2"},{},{}],[{"k":"3"},{},{}],[{"k":"4"},{},{}]]]
+  ["data","t2","x2","00000000",true,"C","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["c",{"code":"INT64"},true,2]],[[{"c":"1","k":"1"},{},{}],[{"c":"2","k":"1"},{},{}],[{"c":"3","k":"1"},{},{}],[{"c":"1","k":"2"},{},{}],[{"c":"2","k":"2"},{},{}],[{"c":"1","k":"3"},{},{}],[{"c":"2","k":"3"},{},{}],[{"c":"1","k":"4"},{},{}],[{"c":"2","k":"4"},{},{}]]]
+  ["data","t3","x3","00000000",true,"G","INSERT","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["c",{"code":"INT64"},true,2],["g",{"code":"INT64"},true,3]],[[{"c":"1","g":"1","k":"1"},{},{}],[{"c":"1","g":"2","k":"1"},{},{}],[{"c":"2","g":"1","k":"1"},{},{}]]]
+  ["data","t4","x4","00000000",true,"C","DELETE","OLD_AND_NEW_VALUES",1,1,"",false,[["k",{"code":"INT64"},true,1],["c",{"code":"INT64"},true,2]],[[{"c":"1","k":"2"},{},{}],[{"c":"2","k":"2"},{},{}]]]
+  ["data","t5","x5","00000000",false,"C","DELETE","OLD_AND_NEW_VALUES",3,1,"",false,[["k",{"code":"INT64"},true,1],["c",{"code":"INT64"},true,2]],[[{"c":"1","k":"1"},{},{}],[{"c":"2","k":"1"},{},{}],[{"c":"3","k":"1"},{},{}]]]
+  ["data","t5","x5","00000001",false,"P","DELETE","OLD_AND_NEW_VALUES",3,1,"",false,[["k",{"code":"INT64"},true,1]],[[{"k":"1"},{},{}]]]
+  ["data","t5","x5","00000002",true,"G","DELETE","OLD_AND_NEW_VALUES",3,1,"",false,[["k",{"code":"INT64"},true,1],["c",{"code":"INT64"},true,2],["g",{"code":"INT64"},true,3]],[[{"c":"1","g":"1","k":"1"},{},{}],[{"c":"1","g":"2","k":"1"},{},{}],[{"c":"2","g":"1","k":"1"},{},{}]]]
+  ["data","t6","x6","00000000",false,"C","DELETE","OLD_AND_NEW_VALUES",2,1,"",false,[["k",{"code":"INT64"},true,1],["c",{"code":"INT64"},true,2]],[[{"c":"1","k":"3"},{},{}],[{"c":"2","k":"3"},{},{}],[{"c":"1","k":"4"},{},{}],[{"c":"2","k":"4"},{},{}]]]
+  ["data","t6","x6","00000001",true,"P","DELETE","OLD_AND_NEW_VALUES",2,1,"",false,[["k",{"code":"INT64"},true,1]],[[{"k":"3"},{},{}],[{"k":"4"},{},{}]]]
 expect@spanner:
   columns: change_records
   ["child_partitions","00000001",1,[0]]

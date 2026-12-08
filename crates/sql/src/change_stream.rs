@@ -20,7 +20,9 @@
 //! `value_capture_type`, `exclude_insert` / `exclude_update` / `exclude_delete`, and
 //! `allow_txn_exclusion` for transactions sent with `exclude_txn_from_change_streams`), so an
 //! ALTER applies to later commits only. Row deletion policies' deletes (TTL) come as a system
-//! transaction tagged `RowDeletionPolicy`, which `exclude_ttl_deletes` leaves out (#344).
+//! transaction tagged `RowDeletionPolicy`, which `exclude_ttl_deletes` and `exclude_delete` leave
+//! out, each expired row after the interleaved rows its delete cascaded to, as Cloud Spanner
+//! records them (#344, [`ttl_order`]).
 //!
 //! A partition query's resume tokens name its position, the commit and how many of its records
 //! were sent, or the timestamp of the last heartbeat ([`Position`]), not a row count: a resumed
@@ -31,7 +33,7 @@
 //! Both dialects build the same [`Record`]s; GoogleSQL returns each as a `ChangeRecord` STRUCT
 //! array, PostgreSQL as a jsonb object with the same fields ([`Format`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -1313,9 +1315,14 @@ fn flag(cs: &ChangeStream, name: &str) -> bool {
 /// The mods of `c` that `cs` tracks: tables by name, rows by key.
 fn mods(c: &CommitChanges, cs: &ChangeStream, capture: Capture, compat: bool) -> Vec<Mod> {
     let tables = &c.catalog.tables;
-    let mut rows: Vec<&RowChange> = c.rows.iter().collect();
-    // Rows come by table id, then key; production orders a transaction's tables by name.
-    rows.sort_by(|a, b| tables[a.table].name.cmp(&tables[b.table].name));
+    let rows: Vec<&RowChange> = if c.marks.ttl {
+        ttl_order(c)
+    } else {
+        // Rows come by table id, then key; production orders a transaction's tables by name.
+        let mut rows: Vec<&RowChange> = c.rows.iter().collect();
+        rows.sort_by(|a, b| tables[a.table].name.cmp(&tables[b.table].name));
+        rows
+    };
     let mut out = Vec::new();
     let mut tracked: Option<(TableId, Option<Vec<usize>>)> = None;
     for r in rows {
@@ -1341,6 +1348,55 @@ fn mods(c: &CommitChanges, cs: &ChangeStream, capture: Capture, compat: bool) ->
         };
         row_mods(c, r, cols, capture, compat, &mut out);
     }
+    out
+}
+
+/// The rows of a row deletion policy's transaction in the order Cloud Spanner records them: each
+/// expired row (by table name, then key) after the interleaved rows its delete cascaded to, those
+/// in descending key order. Production's capture (#344): children (1,2), (1,1), then rows 1 and
+/// 2; child (3,1), row 3; child (6,1), rows 6 and 7.
+fn ttl_order(c: &CommitChanges) -> Vec<&RowChange> {
+    let tables = &c.catalog.tables;
+    let present: HashSet<TableId> = c.rows.iter().map(|r| r.table).collect();
+    // The table a row's delete cascaded from: its outermost ancestor with rows in the commit.
+    let root = |t: TableId| {
+        let (mut root, mut at) = (t, tables[t].parent);
+        while let Some(p) = at {
+            if present.contains(&p) {
+                root = p;
+            }
+            at = tables[p].parent;
+        }
+        root
+    };
+    let (mut expired, mut cascaded): (Vec<&RowChange>, Vec<&RowChange>) =
+        c.rows.iter().partition(|r| root(r.table) == r.table);
+    expired.sort_by(|a, b| (&tables[a.table].name, &a.key).cmp(&(&tables[b.table].name, &b.key)));
+    // Expired rows by table, sorted by key: an interleaved row's key extends its ancestors'.
+    let mut by_table: HashMap<TableId, Vec<(&[u8], usize)>> = HashMap::new();
+    for (i, r) in expired.iter().enumerate() {
+        by_table.entry(r.table).or_default().push((&r.key, i));
+    }
+    let mut under: Vec<Vec<&RowChange>> = vec![Vec::new(); expired.len()];
+    let mut orphans = Vec::new();
+    cascaded.sort_by(|a, b| (&b.key, &tables[b.table].name).cmp(&(&a.key, &tables[a.table].name)));
+    for r in cascaded {
+        let owner = by_table.get(&root(r.table)).and_then(|keys| {
+            let i = keys.partition_point(|(k, _)| *k <= &r.key[..]);
+            let (k, at) = keys.get(i.checked_sub(1)?)?;
+            r.key.starts_with(k).then_some(*at)
+        });
+        match owner {
+            Some(i) => under[i].push(r),
+            None => orphans.push(r),
+        }
+    }
+    let mut out = Vec::with_capacity(c.rows.len());
+    for (r, children) in expired.into_iter().zip(under) {
+        out.extend(children);
+        out.push(r);
+    }
+    out.extend(orphans);
     out
 }
 

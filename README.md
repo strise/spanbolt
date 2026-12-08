@@ -91,7 +91,8 @@ suite and the conformance cases exercise.
   gone calls `Control.RunRowDeletionPolicies`. A row expires once its policy column is more than
   the policy's days before now, on the commit clock; NULL never expires. Interleaved children and
   index entries go with it. Change streams record the deletes as a system transaction tagged
-  `RowDeletionPolicy`, which `exclude_ttl_deletes` leaves out. `--emulator-compat` turns the
+  `RowDeletionPolicy`, cascaded children before each expired row, as Cloud Spanner does;
+  `exclude_ttl_deletes` and `exclude_delete` leave them out. `--emulator-compat` turns the
   schedule off by default, as the emulator never deletes expired rows.
 - Expression index keys (`CREATE INDEX I ON T (LOWER(S))`, PostgreSQL `(lower(s))`) are kept in a
   hidden generated column per key, as in Cloud Spanner. `FORCE_INDEX` uses the index, but

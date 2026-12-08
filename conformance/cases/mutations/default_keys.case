@@ -30,6 +30,8 @@ query:
 expect:
   columns: n INT64, ids INT64, len INT64
   ["4","4","36"]
+expect@spanner:
+  same
 
 case insert_or_update_mutations_one_commit
 begin txn=t
@@ -50,6 +52,8 @@ expect:
   ["b"]
   ["c"]
   ["d"]
+expect@spanner:
+  same
 
 case insert_mutations_one_commit
 begin txn=t
@@ -64,6 +68,8 @@ query:
 expect:
   columns: ids INT64
   ["3"]
+expect@spanner:
+  same
 
 case key_lookup_by_generated_id
 insert_or_update U cols=Source:
@@ -74,11 +80,15 @@ query:
 expect:
   columns: Source STRING
   ["b"]
+expect@spanner:
+  same
 query:
   SELECT Source FROM U WHERE Id = (SELECT Id FROM U WHERE Source = "a")
 expect:
   columns: Source STRING
   ["a"]
+expect@spanner:
+  same
 
 case interleaved_child_default_key
 begin txn=t
@@ -95,3 +105,5 @@ expect:
   ["x"]
   ["y"]
   ["z"]
+expect@spanner:
+  same

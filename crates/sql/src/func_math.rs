@@ -6,6 +6,7 @@ use std::sync::Arc;
 use spanbolt_storage::{Error, Numeric, Result, Value};
 
 use crate::cast::numeric_string;
+use crate::fdlibm;
 use crate::func::{NUMERIC_MAX, ScalarFn, Sig, numeric_checked, numeric_div, numeric_mul, strict};
 use crate::func_trig;
 use crate::types::Type;
@@ -210,7 +211,9 @@ fn decimal_round(x: f64, digits: i64, mode: RMode) -> f64 {
     if x.is_sign_negative() { -v } else { v }
 }
 
-fn float_round(name: &'static str, x: f64, digits: i64, mode: RMode) -> Result<f64> {
+/// On overflow the emulator names the digits argument with its sign flipped
+/// (`ROUND(1.5e+308, 308)` for `ROUND(1.5e308, -308)`); production names it as written.
+fn float_round(name: &'static str, x: f64, digits: i64, mode: RMode, compat: bool) -> Result<f64> {
     if !x.is_finite() {
         return Ok(x);
     }
@@ -221,20 +224,39 @@ fn float_round(name: &'static str, x: f64, digits: i64, mode: RMode) -> Result<f
     if !r.is_finite() {
         return Err(fp_overflow(
             name,
-            &[Value::Float64(x), Value::Int64(-digits)],
+            &[
+                Value::Float64(x),
+                Value::Int64(if compat { -digits } else { digits }),
+            ],
         ));
     }
     Ok(r)
 }
 
 fn rounding(name: &'static str, sig: &Sig, mode: RMode) -> Option<ScalarFn> {
+    let compat = sig.emulator_compat;
     match (sig.args.first()?, sig.args.len()) {
         (Type::Float64, 1 | 2) => Some(strict(move |a| {
             let d = a.get(1).map(int).unwrap_or(0);
-            Ok(Value::Float64(float_round(name, fl(&a[0]), d, mode)?))
+            Ok(Value::Float64(float_round(
+                name,
+                fl(&a[0]),
+                d,
+                mode,
+                compat,
+            )?))
         })),
         (Type::Float32, 1) => Some(strict(move |a| match &a[0] {
             Value::Float32(x) => Ok(Value::Float32(fround(*x as f64, mode) as f32)),
+            _ => Ok(Value::Null),
+        })),
+        // With digits, as FLOAT64 and back: an f32 times a power of ten stays finite in f64, so
+        // `ROUND(3.4e38, 2)` is the value itself, as GoogleSQL answers.
+        (Type::Float32, 2) => Some(strict(move |a| match &a[0] {
+            Value::Float32(x) => {
+                let r = float_round(name, *x as f64, int(&a[1]), mode, compat)?;
+                Ok(Value::Float32(r as f32))
+            }
             _ => Ok(Value::Null),
         })),
         (Type::Numeric, n @ (1 | 2)) => Some(strict(move |a| {
@@ -340,7 +362,7 @@ fn safe_arith(op: &'static str, sig: &Sig) -> Option<ScalarFn> {
     }))
 }
 
-fn bytes_bitwise(op: &'static str) -> ScalarFn {
+fn bytes_bitwise(op: &'static str, compat: bool) -> ScalarFn {
     strict(move |a| match (&a[0], &a[1]) {
         (Value::Int64(x), Value::Int64(y)) => Ok(Value::Int64(match op {
             "&" => x & y,
@@ -348,6 +370,16 @@ fn bytes_bitwise(op: &'static str) -> ScalarFn {
             _ => x ^ y,
         })),
         (Value::Bytes(x), Value::Bytes(y)) => {
+            if x.len() != y.len() && !compat {
+                let name = match op {
+                    "&" => "And",
+                    "|" => "Or",
+                    _ => "Xor",
+                };
+                return Err(out_of_range(format!(
+                    "Mismatched length of BYTES values in Bitwise {name}."
+                )));
+            }
             if x.len() != y.len() {
                 return Err(out_of_range(format!(
                     "Bitwise binary operator for BYTES requires equal length of the inputs. Got {} bytes on the left hand side and {} bytes on the right hand side.",
@@ -580,13 +612,11 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
         "tanh" if all_float(sig) => float_fn("tanh", false, |x| x[0].tanh()),
         "acosh" if all_float(sig) => float_fn("acosh", false, |x| x[0].acosh()),
         "asinh" if all_float(sig) => float_fn("asinh", false, |x| x[0].asinh()),
-        "atanh" if all_float(sig) => float_fn("atanh", false, |x| {
-            if x[0].abs() >= 1.0 {
-                f64::NAN
-            } else {
-                atanh(x[0])
-            }
-        }),
+        // glibc's digits: its baseline build in production, its FMA build in the emulator (#369).
+        "atanh" if all_float(sig) && sig.emulator_compat => {
+            float_fn("atanh", false, |x| atanh(x[0], fdlibm::atanh_fma))
+        }
+        "atanh" if all_float(sig) => float_fn("atanh", false, |x| atanh(x[0], fdlibm::atanh)),
         "greatest" => greatest(Ordering::Greater),
         "least" => greatest(Ordering::Less),
         "ieee_divide" if all_float(sig) => strict(|a| Ok(Value::Float64(fl(&a[0]) / fl(&a[1])))),
@@ -640,9 +670,9 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
             }
             _ => Err(Error::internal("bad BIT_REVERSE operands")),
         }),
-        "$bitwise_and" => bytes_bitwise("&"),
-        "$bitwise_or" => bytes_bitwise("|"),
-        "$bitwise_xor" => bytes_bitwise("^"),
+        "$bitwise_and" => bytes_bitwise("&", sig.emulator_compat),
+        "$bitwise_or" => bytes_bitwise("|", sig.emulator_compat),
+        "$bitwise_xor" => bytes_bitwise("^", sig.emulator_compat),
         "$bitwise_not" => strict(|a| match &a[0] {
             Value::Int64(x) => Ok(Value::Int64(!x)),
             Value::Bytes(b) => Ok(Value::Bytes(b.iter().map(|x| !x).collect())),
@@ -658,23 +688,11 @@ fn ln(x: f64) -> f64 {
     if x <= 0.0 { f64::NAN } else { x.ln() }
 }
 
-/// ATANH as glibc's libm computes it, as both the emulator and Cloud Spanner answer
-/// (`sql/functions/math_134`). `f64::atanh` is Rust's own formula over the platform's log1p, an
-/// ulp off glibc on many inputs. A glibc build calls glibc's atanh; others use the fdlibm port glibc's
-/// descends from.
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
-fn atanh(x: f64) -> f64 {
-    unsafe extern "C" {
-        #[link_name = "atanh"]
-        fn libm_atanh(x: f64) -> f64;
-    }
-    // SAFETY: a pure function of a double, from the libm every glibc build links.
-    unsafe { libm_atanh(x) }
-}
-
-#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
-fn atanh(x: f64) -> f64 {
-    crate::fdlibm::atanh(x)
+/// ATANH, NaN (an error) for |x| >= 1, else `g`: glibc's digits as Cloud Spanner
+/// (`fdlibm::atanh`) or the emulator (`fdlibm::atanh_fma`) give them. `f64::atanh` is Rust's own
+/// formula over the platform's log1p, an ulp off glibc on many inputs.
+fn atanh(x: f64, g: fn(f64) -> f64) -> f64 {
+    if x.abs() >= 1.0 { f64::NAN } else { g(x) }
 }
 
 /// BIT_REVERSE: the 64 bits in reverse order, or with `keep_sign` the sign bit kept and the other
@@ -692,8 +710,11 @@ mod tests {
     #[test]
     fn atanh_follows_glibc() {
         // Both oracles (sql/functions/math_134); the correctly rounded value ends in 9.
-        assert_eq!(super::atanh(0.5), 0.5493061443340548);
-        assert_eq!(super::atanh(-0.9), -1.4722194895832204);
+        for g in [super::fdlibm::atanh, super::fdlibm::atanh_fma] {
+            assert_eq!(super::atanh(0.5, g), 0.5493061443340548);
+            assert_eq!(super::atanh(-0.9, g), -1.4722194895832204);
+            assert!(super::atanh(-1.0, g).is_nan());
+        }
     }
 
     #[test]

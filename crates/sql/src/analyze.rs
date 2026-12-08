@@ -26,7 +26,13 @@ pub(crate) fn map_error(e: googlesql_sys::AnalyzeError) -> Error {
         return Error::invalid_argument(format!("Incomplete query parameters {name}"));
     }
     // Spanner and the emulator suggest no table or function for one that isn't found.
-    if (e.message.starts_with("Table not found: ") || e.message.starts_with("Function not found: "))
+    if [
+        "Table not found: ",
+        "Function not found: ",
+        "Table-valued function not found: ",
+    ]
+    .iter()
+    .any(|p| e.message.starts_with(p))
         && let Some(at) = e.message.find("; Did you mean ")
         && let Some(q) = e.message[at..].find('?')
     {
@@ -81,7 +87,10 @@ pub fn statement(
             return Err(if cat.emulator_compat {
                 e
             } else {
-                prod_analyzer_error(prod_proto_names(e))
+                prod_analyzer_error(prod_analyzer_wording(
+                    sql,
+                    prod_proto_names(crate::queue::given_argument_types(sql, e)),
+                ))
             });
         }
     };
@@ -112,12 +121,76 @@ fn prod_proto_names(mut e: Error) -> Error {
     e
 }
 
+/// Production's GoogleSQL is another version than the shim's and words some errors its own way:
+/// it has no `%u` FORMAT specifier, names an ARRAY argument of FORMAT by its element type
+/// (`FORMAT('%s', [1, 2])`: `Got INT64`), and wants a constant expression where the shim asks
+/// for a literal or query parameter (`JSON_VALUE(json, path)`).
+fn prod_analyzer_wording(sql: &str, mut e: Error) -> Error {
+    if e.message.starts_with("Invalid type for argument ") && e.message.contains(" to FORMAT; ") {
+        if e.message.contains("; Expected UINT;") {
+            if let Some(m) = format_specifier_error(sql, &e.message) {
+                e.message = m;
+            }
+            return e;
+        }
+        if let Some(i) = e.message.find("; Got ARRAY<")
+            && let Some(at) = e.message.rfind(" [at ")
+            && at > i
+            && e.message[..at].ends_with('>')
+        {
+            let elem = &e.message[i + "; Got ARRAY<".len()..at - 1];
+            e.message = format!("{}; Got {elem}{}", &e.message[..i], &e.message[at..]);
+        }
+        return e;
+    }
+    if let Some(rest) = e.message.strip_prefix("Argument ")
+        && rest.starts_with(|c: char| c.is_ascii_digit())
+        && rest.contains(" must be a literal or query parameter")
+    {
+        e.message = e.message.replacen(
+            " must be a literal or query parameter",
+            " must be a constant expression",
+            1,
+        );
+    }
+    e
+}
+
+/// Production's error for `%u` in FORMAT's pattern, which names the whole pattern: the string
+/// literal of the call the error's location points at. `None` when the pattern isn't a plain
+/// literal.
+fn format_specifier_error(sql: &str, message: &str) -> Option<String> {
+    let at = message.rfind(" [at ")?;
+    let start = crate::seq_calls::error_offset(sql, message)?;
+    let rest = sql.get(start..)?;
+    if !rest.get(..6)?.eq_ignore_ascii_case("format") {
+        return None;
+    }
+    let rest = rest[6..].trim_start().strip_prefix('(')?.trim_start();
+    let q = rest.chars().next().filter(|c| *c == '\'' || *c == '"')?;
+    let body = &rest[1..];
+    let end = body.find(q)?;
+    let pat = &body[..end];
+    if pat.is_empty() || pat.contains('\\') {
+        return None;
+    }
+    Some(format!(
+        "Invalid format specifier character \"u\" in FORMAT string: \"{pat}\"{}",
+        &message[at..]
+    ))
+}
+
 /// Production Spanner passes the analyser's located errors (`... [at 1:8]`) through absl's
 /// `CEscape`: quotes and backslashes escaped, newlines as `\n`, bytes outside printable ASCII as
 /// octal (`Unexpected identifier \"SELEC\"`, `No matching signature for function LENGTH\n
 /// Argument types: ...`). A syntax error also accepts a `;` where a statement may end.
 fn prod_analyzer_error(mut e: Error) -> Error {
     if e.code == Code::Unimplemented {
+        return e;
+    }
+    // A missing parameter binding, as production words it at execution too.
+    if let Some(name) = e.message.strip_prefix("Incomplete query parameters ") {
+        e.message = format!("No parameter found for binding: {name}");
         return e;
     }
     // Spanner names FORMAT's integer type: `Expected INT64` where GoogleSQL says `integer`.
@@ -132,7 +205,10 @@ fn prod_analyzer_error(mut e: Error) -> Error {
     } else if !has_location(&e.message) {
         return e;
     }
-    e.message = spanbolt_storage::wire::c_escape_bytes(e.message.as_bytes());
+    // Cut after escaping (`approx_distance.case`: long signature mismatch lists).
+    e.message = crate::func_pg::spanner_message(spanbolt_storage::wire::c_escape_bytes(
+        e.message.as_bytes(),
+    ));
     e
 }
 
@@ -234,6 +310,34 @@ mod tests {
             e.message,
             "Syntax error: Expected \\\";\\\" or end of input but got \\\"\\\\\\\" [at 1:10]"
         );
+    }
+
+    #[test]
+    fn production_wording_of_format_and_constant_arguments() {
+        let w = |sql: &str, m: &str| prod_analyzer_wording(sql, Error::invalid_argument(m)).message;
+        assert_eq!(
+            w(
+                "SELECT FORMAT('%u', 5)",
+                "Invalid type for argument 2 to FORMAT; Expected UINT; Got INT64 [at 1:8]"
+            ),
+            "Invalid format specifier character \"u\" in FORMAT string: \"%u\" [at 1:8]"
+        );
+        assert_eq!(
+            w(
+                "SELECT FORMAT('%s', [1,2])",
+                "Invalid type for argument 2 to FORMAT; Expected STRING; Got ARRAY<INT64> [at 1:8]"
+            ),
+            "Invalid type for argument 2 to FORMAT; Expected STRING; Got INT64 [at 1:8]"
+        );
+        assert_eq!(
+            w(
+                "",
+                "Argument 2 to JSON_VALUE must be a literal or query parameter [at 1:61]"
+            ),
+            "Argument 2 to JSON_VALUE must be a constant expression [at 1:61]"
+        );
+        let m = "Argument 'min' to SPANNER:TOKENIZE_NUMBER must be a literal or query parameter [at 1:29]";
+        assert_eq!(w("", m), m);
     }
 
     #[test]

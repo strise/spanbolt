@@ -36,6 +36,8 @@ expect:
   ["a","2"]
   ["b","1"]
   ["æ","5"]
+expect@spanner:
+  same
 
 case desc_key_order
 insert Descending cols=A,B:
@@ -51,6 +53,8 @@ expect:
   ["3","b"]
   ["1","x"]
   ["-5","z"]
+expect@spanner:
+  same
 
 case null_key
 insert Nullable cols=K,V:
@@ -62,6 +66,8 @@ expect:
   columns: K INT64, V INT64
   [null,"1"]
   ["1","2"]
+expect@spanner:
+  same
 
 case null_key_duplicate
 insert Nullable cols=K,V:
@@ -83,6 +89,8 @@ read Nullable cols=K,V:
 expect:
   columns: K INT64, V INT64
   [null,"1"]
+expect@spanner:
+  same
 
 case bytes_key_order
 insert ByteKey cols=K:
@@ -98,6 +106,8 @@ expect:
   ["AA=="]
   ["AAA="]
   ["/w=="]
+expect@spanner:
+  same
 
 case commit_timestamp_key
 insert TsKey cols=K,V:
@@ -107,6 +117,8 @@ read TsKey cols=V:
 expect:
   columns: V INT64
   ["1"]
+expect@spanner:
+  same
 
 case commit_timestamp_in_future_rejected
 insert TsKey cols=K,V:
@@ -114,6 +126,9 @@ insert TsKey cols=K,V:
 expect:
   error: FAILED_PRECONDITION
   message: Cannot write timestamps in the future, found: 9999-01-01T00:00:00+00:00
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message~: ^Cannot write timestamps in the future 9999-01-01T00:00:00Z > \S+ \(current time\) because the allow_commit_timestamp column option is set to true for column TsKey\.K, or for a corresponding shared key column in this table's interleaved table hierarchy\.$
 
 case key_wrong_type
 insert S cols=K,V:
@@ -123,6 +138,8 @@ read S cols=K,V:
 expect:
   columns: K STRING, V INT64
   ["1","1"]
+expect@spanner:
+  same
 
 case delete_wrong_key_arity
 delete Descending:

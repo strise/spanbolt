@@ -80,6 +80,8 @@ ddl:
   CREATE TABLE Taaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (K INT64) PRIMARY KEY (K)
 expect:
   ok
+expect@spanner:
+  same
 
 case table_name_129_chars
 ddl:

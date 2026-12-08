@@ -12,9 +12,17 @@
 //! passed, or when the client goes away.
 //!
 //! Partition tokens are opaque to clients: base64url of the token version, the database's
-//! incarnation (when its change log started), the partition's index and start, and the stream's
-//! name. Data goes to one partition (the second in production, the first in the emulator); the
-//! other only heartbeats.
+//! incarnation (when its change log started), the partition's index and start, its epoch, and the
+//! stream's name. Without churning (production mode by default) a stream has two partitions that
+//! never end, and data goes to one of them (the second in production, the first in the emulator);
+//! the other only heartbeats.
+//!
+//! With churning (`--emulator-compat` by default, as the emulator's
+//! `--enable_change_stream_churning`), partitions end every churn interval and hand over to
+//! children, as the emulator's churner does ([`Churn`]): one lineage moves (one partition to one),
+//! the other alternately splits (one to two) and merges (two to one). A read of an ended
+//! partition sends its data, then one child partitions record naming its children, and ends.
+//! Partitions are a function of the stream's start and the interval, so nothing is stored.
 //!
 //! Records follow the stream's definition at each commit (its tables and columns, its
 //! `value_capture_type`, `exclude_insert` / `exclude_update` / `exclude_delete`, and
@@ -69,7 +77,8 @@ const MAX_HEARTBEAT_MS: i64 = 300_000;
 const WINDOW: Duration = Duration::from_millis(100);
 /// Partitions an initial query returns.
 const PARTITIONS: u8 = 2;
-const TOKEN_VERSION: u8 = 1;
+/// Version 2 added the epoch; version 1 tokens read as epoch 0.
+const TOKEN_VERSION: u8 = 2;
 const ARGS: usize = 5;
 
 /// A planned change stream read.
@@ -430,17 +439,34 @@ fn check_values(
             ),
         ));
     }
-    let (earliest, pruned) = {
+    let horizon = sub(now, stream.retention());
+    let (floor, pruned) = {
         let log = call.db.changes().read();
-        let mut earliest = sub(now, stream.retention())
-            .max(log.stream_created(&stream.name))
-            .max(log.since());
+        let mut floor = log.stream_created(&stream.name).max(log.since());
         let pruned = log.pruned_until();
         if let Some(p) = pruned {
-            earliest = earliest.max(Timestamp::from_nanos(p.as_nanos() + 1));
+            floor = floor.max(Timestamp::from_nanos(p.as_nanos() + 1));
         }
-        (earliest, pruned)
+        (floor, pruned)
     };
+    let earliest = horizon.max(floor);
+    // A start the stream covered but whose records are past its retention (an old partition
+    // token's start, a day later): production answers in the first message's words, with the
+    // retention horizon as the earliest read timestamp. A start before the stream existed gets
+    // the message below.
+    if !compat && start >= floor && start < horizon && pruned.is_none_or(|p| start > p) {
+        return Err(Error::new(
+            Code::OutOfRange,
+            format!(
+                "Specified start_timestamp is too far in the past. Please specify a \
+                 start_timestamp within the earliest read timestamp: {}, and the current maximum \
+                 start timestamp: {}. Received start_timestamp: {}.",
+                ts(horizon),
+                ts(latest),
+                ts(start)
+            ),
+        ));
+    }
     if start < earliest || pruned.is_some_and(|p| start <= p) {
         return Err(Error::new(
             Code::OutOfRange,
@@ -522,6 +548,8 @@ pub struct Token {
     pub index: u8,
     /// When the partition starts.
     pub start: Timestamp,
+    /// How many times the stream's partitions churned before this one started ([`Churn`]).
+    pub epoch: u32,
 }
 
 impl Token {
@@ -533,6 +561,7 @@ impl Token {
         b.push(self.index);
         b.extend_from_slice(&self.start.secs.to_be_bytes());
         b.extend_from_slice(&self.start.nanos.to_be_bytes());
+        b.extend_from_slice(&self.epoch.to_be_bytes());
         b.extend_from_slice(self.stream.as_bytes());
         base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b)
     }
@@ -542,7 +571,7 @@ impl Token {
             .decode(s)
             .ok()?;
         let (&version, rest) = b.split_first()?;
-        if version != TOKEN_VERSION {
+        if !(1..=TOKEN_VERSION).contains(&version) {
             return None;
         }
         let ts = |r: &[u8]| -> Option<(Timestamp, usize)> {
@@ -554,12 +583,19 @@ impl Token {
         let rest = &rest[n..];
         let (&index, rest) = rest.split_first()?;
         let (start, n) = ts(rest)?;
-        let stream = std::str::from_utf8(&rest[n..]).ok()?.to_string();
+        let mut rest = &rest[n..];
+        let mut epoch = 0;
+        if version >= 2 {
+            epoch = u32::from_be_bytes(rest.get(..4)?.try_into().ok()?);
+            rest = &rest[4..];
+        }
+        let stream = std::str::from_utf8(rest).ok()?.to_string();
         Some(Token {
             since,
             stream,
             index,
             start,
+            epoch,
         })
     }
 }
@@ -639,9 +675,17 @@ pub fn run(
     if compat && let Some(e) = txn_error(call.txn, compat) {
         return Err(e);
     }
-    let (since, partition_start) = {
+    let (since, partition_start, churn) = {
         let log = call.db.changes().read();
-        (log.since(), log.stream_created(&stream.name))
+        let created = log.stream_created(&stream.name);
+        (
+            log.since(),
+            created,
+            log.churn().map(|every| Churn {
+                base: created,
+                every,
+            }),
+        )
     };
     let token = match &args.token {
         None => None,
@@ -649,19 +693,55 @@ pub fn run(
             Some(tok)
                 if tok.since == since
                     && tok.stream.eq_ignore_ascii_case(&stream.name)
-                    && tok.index < PARTITIONS =>
+                    && match &churn {
+                        None => tok.epoch == 0 && tok.index < PARTITIONS,
+                        Some(c) => {
+                            tok.index < Churn::slots(tok.epoch) && tok.start == c.start(tok.epoch)
+                        }
+                    } =>
             {
                 Some(tok)
             }
             _ => return Err(token_error(t, compat)),
         },
     };
+    // A partition that churned covers its start to its end, both included.
+    if let (Some(c), Some(tok)) = (&churn, &token) {
+        let (from, to) = (c.start(tok.epoch), c.start(tok.epoch + 1));
+        if start < from || start > to {
+            let ts = |t: Timestamp| rfc3339(t, None);
+            return Err(Error::new(
+                Code::OutOfRange,
+                format!(
+                    "Specified start_timestamp is invalid for the partition. Please specify a \
+                     start_timestamp within {} and {}. Received start_timestamp: {}.",
+                    ts(from),
+                    ts(to),
+                    ts(start)
+                ),
+            ));
+        }
+    }
     sink.metadata(crate::engine::metadata(call.fields))?;
     if call.plan {
         return Ok(Some(crate::engine::stats(None)));
     }
     let format = Format::of(call.schema, compat);
     let Some(token) = token else {
+        if let Some(c) = &churn {
+            // The partitions live at the start, each in its own record.
+            let epoch = c.epoch_at(start);
+            for i in 0..Churn::slots(epoch) {
+                let tok = c.token(since, &stream.name, epoch, i);
+                let record = Record::ChildPartitions {
+                    start,
+                    seq: u32::from(i) + u32::from(!compat),
+                    children: vec![(tok, vec![])],
+                };
+                sink.row(vec![record.render(format)])?;
+            }
+            return Ok(None);
+        }
         // The initial query: the stream's partitions, each in its own record.
         for i in 0..PARTITIONS {
             let tok = Token {
@@ -669,19 +749,41 @@ pub fn run(
                 stream: stream.name.clone(),
                 index: i,
                 start: partition_start,
+                epoch: 0,
             };
             let record = Record::ChildPartitions {
                 start: if compat { start } else { partition_start },
                 seq: u32::from(i) + u32::from(!compat),
-                token: tok.encode(),
+                children: vec![(tok.encode(), vec![])],
             };
             sink.row(vec![record.render(format)])?;
         }
         return Ok(None);
     };
     let _live = Live::start();
-    // Production puts the data in the second partition, the emulator in the first.
-    let data = token.index == u8::from(!compat);
+    let (data, ends) = match &churn {
+        // Production puts the data in the second partition, the emulator in the first.
+        None => (token.index == u8::from(!compat), None),
+        Some(c) => {
+            let at = c.start(token.epoch + 1);
+            let children = Churn::children(token.epoch, token.index)
+                .into_iter()
+                .map(|(i, parents)| {
+                    let parents = parents
+                        .into_iter()
+                        .map(|p| c.token(since, &stream.name, token.epoch, p))
+                        .collect();
+                    (c.token(since, &stream.name, token.epoch + 1, i), parents)
+                })
+                .collect();
+            let record = Record::ChildPartitions {
+                start: at,
+                seq: 0,
+                children,
+            };
+            (token.index == Churn::DATA, Some((at, record)))
+        }
+    };
     let from = start.max(token.start);
     let read = Partition {
         stream: &stream.name,
@@ -690,9 +792,68 @@ pub fn run(
         heartbeat,
         data,
         format,
+        ends,
     };
     stream_partition(call, &read, now, sink)?;
     Ok(None)
+}
+
+/// Partitions that churn every `every` from `base` (the stream's start), as the emulator's
+/// churner does. Epoch `k` runs from `base + k * every` (included) to the next (excluded). Slot 0
+/// moves each epoch to one new partition; the other lineage splits in even epochs (slot 1 to slots
+/// 1 and 2) and merges in odd ones (slots 1 and 2 to slot 1), so even epochs have two partitions
+/// and odd ones three. The emulator sends each transaction's data to the partition with the
+/// smallest (random) token; here it always goes to slot 1, so data passes through the splits and
+/// merges.
+#[derive(Debug, Clone, Copy)]
+struct Churn {
+    base: Timestamp,
+    every: Duration,
+}
+
+impl Churn {
+    /// The slot the data goes to.
+    const DATA: u8 = 1;
+
+    fn slots(epoch: u32) -> u8 {
+        if epoch.is_multiple_of(2) { 2 } else { 3 }
+    }
+
+    fn start(&self, epoch: u32) -> Timestamp {
+        Timestamp::from_nanos(
+            self.base.as_nanos() + self.every.as_nanos() as i128 * i128::from(epoch),
+        )
+    }
+
+    /// The epoch live at `t` (0 before the base).
+    fn epoch_at(&self, t: Timestamp) -> u32 {
+        let since = t.as_nanos() - self.base.as_nanos();
+        if since <= 0 {
+            return 0;
+        }
+        u32::try_from(since / self.every.as_nanos() as i128).unwrap_or(u32::MAX - 1)
+    }
+
+    fn token(&self, since: Timestamp, stream: &str, epoch: u32, index: u8) -> String {
+        Token {
+            since,
+            stream: stream.to_string(),
+            index,
+            start: self.start(epoch),
+            epoch,
+        }
+        .encode()
+    }
+
+    /// The children of partition `index` of `epoch`: their slots in the next epoch, each with its
+    /// parents' slots in this one.
+    fn children(epoch: u32, index: u8) -> Vec<(u8, Vec<u8>)> {
+        match (index, epoch.is_multiple_of(2)) {
+            (0, _) => vec![(0, vec![0])],
+            (_, true) => vec![(1, vec![1]), (2, vec![1])],
+            (_, false) => vec![(1, vec![1, 2])],
+        }
+    }
 }
 
 /// Where a partition query stands: every record of commits before `ts` was sent, and the first
@@ -744,6 +905,8 @@ struct Partition<'a> {
     /// Whether the partition carries the stream's data, not only heartbeats.
     data: bool,
     format: Format,
+    /// When the partition churns, and the child partitions record that ends its reads.
+    ends: Option<(Timestamp, Record)>,
 }
 
 /// Streams one partition's records from `from` to `end` (forever without one), in real time.
@@ -760,7 +923,10 @@ fn stream_partition(
         heartbeat,
         data,
         format,
+        ..
     } = *p;
+    // Data until the partition ends (excluded), then its children.
+    let ends = p.ends.as_ref().map(|(at, _)| *at);
     // A resumed read starts after the position its token names; the emulator runs it again from
     // the start.
     let resumed = match sink.resumed_at() {
@@ -794,11 +960,15 @@ fn stream_partition(
         }
         let horizon = call.db.change_horizon();
         let upper = end.map_or(horizon, |e| e.min(horizon));
+        let upper = ends.map_or(upper, |at| upper.min(at));
         if upper >= cur {
             let mut rows = 0;
             if data {
                 let commits = call.db.changes().read().between(cur, upper);
                 for c in commits {
+                    if ends.is_some_and(|at| c.ts >= at) {
+                        break;
+                    }
                     let sent = match skip.take() {
                         Some(p) if p.ts == c.ts => p.done as usize,
                         _ => 0,
@@ -826,6 +996,14 @@ fn stream_partition(
                 sink.flush()?;
             }
             cur = Timestamp::from_nanos(upper.as_nanos() + 1);
+        }
+        if let Some((at, children)) = &p.ends
+            && upper >= *at
+        {
+            let pos = Position::through(*at).encode();
+            sink.row_at(vec![children.render(format)], pos)?;
+            sink.flush()?;
+            return Ok(());
         }
         if end.is_some_and(|e| upper >= e) {
             break;
@@ -891,10 +1069,11 @@ fn object<'a>(fields: impl IntoIterator<Item = (&'a str, Json)>) -> Json {
 enum Record {
     Data(DataRecord),
     Heartbeat(Timestamp),
+    /// Child partitions, each a token and its parents' tokens.
     ChildPartitions {
         start: Timestamp,
         seq: u32,
-        token: String,
+        children: Vec<(String, Vec<String>)>,
     },
 }
 
@@ -945,13 +1124,19 @@ impl Record {
             Record::ChildPartitions {
                 start,
                 seq: n,
-                token,
+                children,
             } => {
-                let child = Value::Struct(vec![s(token), array(vec![])].into());
+                let children = children
+                    .iter()
+                    .map(|(token, parents)| {
+                        let parents = parents.iter().map(|p| s(p)).collect();
+                        Value::Struct(vec![s(token), array(parents)].into())
+                    })
+                    .collect();
                 let record = vec![
                     Value::Timestamp(*start),
                     s(&seq(*n as usize)),
-                    array(vec![child]),
+                    array(children),
                 ];
                 (vec![], vec![], one(Value::Struct(record.into())))
             }
@@ -969,7 +1154,7 @@ impl Record {
             Record::ChildPartitions {
                 start,
                 seq: n,
-                token,
+                children,
             } => (
                 "child_partitions_record",
                 object([
@@ -977,10 +1162,25 @@ impl Record {
                     ("record_sequence", Json::String(seq(*n as usize))),
                     (
                         "child_partitions",
-                        Json::Array(vec![object([
-                            ("token", Json::String(token.clone())),
-                            ("parent_partition_tokens", Json::Array(vec![])),
-                        ])]),
+                        Json::Array(
+                            children
+                                .iter()
+                                .map(|(token, parents)| {
+                                    object([
+                                        ("token", Json::String(token.clone())),
+                                        (
+                                            "parent_partition_tokens",
+                                            Json::Array(
+                                                parents
+                                                    .iter()
+                                                    .map(|p| Json::String(p.clone()))
+                                                    .collect(),
+                                            ),
+                                        ),
+                                    ])
+                                })
+                                .collect(),
+                        ),
                     ),
                 ]),
             ),
@@ -1509,6 +1709,7 @@ mod tests {
             stream: "cs".into(),
             index: 1,
             start: Timestamp::from_micros(1_700_000_001_000_000),
+            epoch: 7,
         };
         let enc = t.encode();
         assert!(

@@ -14,6 +14,13 @@ pub enum Body {
     Dml(DmlPlan),
     /// A change stream read: `SELECT ChangeRecord FROM READ_<stream>(...)`.
     ChangeStream(crate::change_stream::ChangeStreamRead),
+    /// A query that calls a queue function (`RECEIVE_<queue>`, `RENEWLEASE_<queue>`): `op` reads
+    /// the function's rows from `crate::queue::ROWS`.
+    Queue {
+        op: BoxOp,
+        positions: Vec<usize>,
+        call: crate::queue::QueueCall,
+    },
 }
 
 pub struct Prepared {
@@ -30,12 +37,16 @@ pub struct Prepared {
     pub reads_info_schema: bool,
     /// Raised unless the request names an optimizer version (`Planner::optimizer_version_needed`).
     pub needs_optimizer_version: Option<spanbolt_storage::Error>,
+    /// A search function no search index can serve, raised after `needs_optimizer_version`.
+    pub search_error: Option<spanbolt_storage::Error>,
     /// `SELECT ... FOR UPDATE`.
     pub for_update: bool,
     /// Calls `GET_NEXT_SEQUENCE_VALUE`.
     pub draws_sequence: bool,
     /// A PostgreSQL statement (parameter names follow `engine::param_name`).
     pub pg: bool,
+    /// Why PartitionQuery refuses the query (`crate::partition`); `None` when it partitions it.
+    pub partition: Option<spanbolt_storage::Error>,
 }
 
 /// GET_NEXT_SEQUENCE_VALUE outside a read-write transaction.

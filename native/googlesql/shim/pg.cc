@@ -599,6 +599,35 @@ googlesql::Catalog* Functions() {
   return functions;
 }
 
+void AddEmulatorSignatures(googlesql::SimpleCatalog* builtins) {
+  for (auto& pg : postgres_translator::GetSpannerPGFunctions("spanner")) {
+    const googlesql::Function* builtin = nullptr;
+    if (!builtins->GetFunction(absl::AsciiStrToLower(pg->Name()), &builtin).ok() ||
+        builtin == nullptr) {
+      continue;
+    }
+    // The emulator makes its alias copies (CEILING for CEIL) before it adds
+    // these signatures, so an alias keeps GoogleSQL's own.
+    googlesql::FunctionOptions options = builtin->function_options().Copy();
+    std::string alias = options.alias_name;
+    options.set_alias_name("");
+    std::unique_ptr<googlesql::Function> aliased;
+    if (!alias.empty()) {
+      aliased = std::make_unique<googlesql::Function>(
+          builtin->Name(), builtin->GetGroup(), builtin->mode(),
+          builtin->signatures(), options.Copy());
+    }
+    auto merged = std::make_unique<googlesql::Function>(
+        builtin->Name(), builtin->GetGroup(), builtin->mode(), pg->signatures(),
+        std::move(options));
+    for (const auto& sig : builtin->signatures()) merged->AddSignature(sig);
+    builtins->RemoveFunctions(
+        [builtin](const googlesql::Function* f) { return f == builtin; });
+    builtins->AddOwnedFunction(std::move(merged));
+    if (aliased != nullptr) builtins->AddOwnedFunction(alias, std::move(aliased));
+  }
+}
+
 namespace {
 
 // The engine catalog a query is translated over: the database's tables, and

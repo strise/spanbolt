@@ -25,7 +25,7 @@ cargo run --release -p spanbolt-conformance -- check --target 127.0.0.1:19220 \
 # check only
 #   --unimplemented fail    count UNIMPLEMENTED as a failure (default: skip; always reported separately)
 #   -v                      print every diff and every UNIMPLEMENTED case, not just the first 40 failures
-#   --baseline <dir>        compare with a baseline (below); the exit status then reports regressions only
+#   --baseline <dir>        compare with a baseline (below); the exit status then reports regressions and cases the baseline lacks
 #   --update-baseline       write the run's statuses into --baseline after comparing
 ```
 
@@ -40,10 +40,15 @@ cargo run --release -p spanbolt-conformance -- diff-oracles     # offline: where
 ```
 
 `record --oracle spanner` connects to `spanner.googleapis.com` with the application-default
-credentials (`gcloud auth application-default print-access-token`, refreshed every 20 minutes).
-`SPANBOLT_ORACLE_CREDENTIALS=gcloud` uses the gcloud CLI login instead (`gcloud auth
-print-access-token`), so with `CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT` set a run acts as a service
-account on the engineer's everyday login rather than needing an application-default login of its own. It
+credentials (`gcloud auth application-default print-access-token`).
+`SPANBOLT_ORACLE_CREDENTIALS=gcloud` uses the gcloud CLI login instead (`gcloud config
+config-helper --force-auth-refresh`, which also prints the token's expiry), so with `CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT` set a run acts as a service
+account on the engineer's everyday login rather than needing an application-default login of its own.
+The token is replaced 15 minutes before it expires, judged by the wall clock so that a machine
+that slept mid-run still refreshes on waking (an application-default token is taken to last an
+hour), and a case whose setup or steps come back UNAUTHENTICATED runs again, once, with a new
+token. A case with a step that came back `CANCELLED: operation was canceled` (the client's
+connection went away, no answer from Spanner) also runs again, once. It
 never creates instances: each case gets a database `spanbolt-oracle-<mmdd><run>-<n>` in the given
 instance, dropped when the case ends (also when its schema or prelude fails). `<run>` is four
 base-36 characters from the clock and the process id, so recorders running at the same time in other
@@ -56,6 +61,9 @@ instance.
 Results go into `expect@spanner:` blocks right after the step's `expect:` block. The body is `same`
 when Spanner matched the emulator expectation, otherwise Spanner's own expectation in the usual
 format. `record` (emulator) and `record --oracle spanner` each rewrite only their own blocks.
+A block the new answer still satisfies is kept as written, so its `<any>` values,
+`message~:` rules and the instance named in a message (`check` ignores the instance) don't churn
+from run to run: write those where Spanner's answer varies.
 `check --oracle spanner` uses `expect@spanner:` where present and `expect:` elsewhere; the default
 `check` ignores the Spanner blocks.
 
@@ -87,8 +95,10 @@ one file per case file: the cases of `conformance/cases/sql/json.case` are in
 
 `check --baseline <dir>` fails when a case that passes in the baseline no longer passes, or one
 that is UNIMPLEMENTED there now fails, errors, is skipped or is gone: spanbolt may only implement it
-(pass) or keep refusing it. Newly passing and new cases are reported, not judged. With `--filter` or
-`--tag` only the selected cases are compared. Totals per tag are computed from the run and printed
+(pass) or keep refusing it. Newly passing cases are reported, not judged. A case the baseline
+doesn't list fails the run (`MISSING FROM BASELINE`), unless `--update-baseline` is writing it:
+add cases together with a baseline refresh, so that one failing from the start can't land
+unnoticed. With `--filter` or `--tag` only the selected cases are compared. Totals per tag are computed from the run and printed
 (and written by `--json`); nothing derived is committed.
 
 `--update-baseline` writes the run back: it rewrites the files of the case files it ran, keeps the
@@ -175,15 +185,15 @@ Steps take `key=value` options in the header. `txn=NAME` runs the step in a tran
 | `send QUEUE [deliver_time=RFC3339\|now±D] [txn=] [save=TS]:` | one `[[key parts], payload]` per line | Queue `Send` mutations (payload as JSON, BYTES in base64). `now+2s` is the harness clock when the step runs, plus 2 s. |
 | `ack QUEUE [ignore_not_found] [txn=] [save=TS]:` | one key per line | Queue `Ack` mutations. |
 | `read TABLE cols=A,B [index=I] [limit=N] [stream] [txn=] [bound=]:` | key set lines | Read API. Rows always compared in order. `stream` sends `StreamingRead` instead of `Read`. |
-| `change_stream [token=P] [any_record_order]:` | SQL reading a change stream | Runs the SQL (`ExecuteStreamingSql`, single-use strong) with the parameter `P` (default `t`; `p3` for PostgreSQL's `$3`) NULL, then once per child partition token it returns, following children up to 64 partitions. Expects `columns: change_records` and one row per record, by shape: the initial query's child partitions records (`["child_partitions", record_sequence, children, [parents per child]]`), then every data change record by commit (`["data", "tN", "xN", record_sequence, is_last, table, mod_type, value_capture_type, records, partitions, tag, is_system, column_types, mods]`, commits and transactions numbered in order). Heartbeats and the child partitions records partitions end with are left out: the emulator splits partitions on a timer. `any_record_order` compares a transaction's data change records without regard to order against the emulator's expectations (by table, mod type and keys, with `record_sequence` and `is_last` masked): the emulator orders tables by hash. With `resume`, the child partitions are read at the same time, each cut at its first heartbeat and resumed with the resume token of its last partial result set; the step's `between:` mutations commit (once) while the partition that carried a data change record is cut. |
+| `change_stream [token=P] [any_record_order] [resume\|ends]:` | SQL reading a change stream | Runs the SQL (`ExecuteStreamingSql`, single-use strong) with the parameter `P` (default `t`; `p3` for PostgreSQL's `$3`) NULL, then once per child partition token it returns, following children up to 64 partitions. Expects `columns: change_records` and one row per record, by shape: the initial query's child partitions records (`["child_partitions", record_sequence, children, [parents per child]]`), then every data change record by commit (`["data", "tN", "xN", record_sequence, is_last, table, mod_type, value_capture_type, records, partitions, tag, is_system, column_types, mods]`, commits and transactions numbered in order). Heartbeats and the child partitions records partitions end with are left out: the emulator splits partitions on a timer. `any_record_order` compares a transaction's data change records without regard to order against the emulator's expectations (by table, mod type and keys, with `record_sequence` and `is_last` masked): the emulator orders tables by hash. With `resume`, the child partitions are read at the same time, each cut at its first heartbeat and resumed with the resume token of its last partial result set; the step's `between:` mutations commit (once) while the partition that carried a data change record is cut. With `ends`, only the initial query's partitions are read, and after the other rows come the child partitions records each ended with (a move, split or merge): `["partition_end", children, [parents per child]]`, sorted: the emulator's partition tokens are random, so which partition moves and which splits varies (#331). |
 | `partition_query [txn=] [bound=]:` | SQL | `PartitionQuery` in the read-only transaction `txn=` or one begun inline (`bound=`, strong by default); expects `counts: [1]` when it returns partitions (`[0]` for none), or the error. |
-| `begin [txn=NAME] [ro] [bound=]` | – | `BeginTransaction` (read-write unless `ro`). |
-| `commit [txn=NAME] [save=TS]` | – | Commits buffered mutations. |
+| `begin [txn=NAME] [ro] [bound=] [session=S]` | optional: one mutation, as in `batch_write` | `BeginTransaction` (read-write unless `ro`), in a session of its own or in `S`, saved by `create_session`. A body is sent as the `mutation_key`; a multiplexed session's precommit token goes back with the `commit`. |
+| `commit [txn=NAME] [save=TS] [keep]` | – | Commits buffered mutations. `keep` leaves the transaction open, so a later `commit` sends the same Commit again. |
 | `rollback [txn=NAME]` | – | |
 | `ddl [op=NAME] [protos\|protos=NAME]:` | DDL statements | `UpdateDatabaseDdl`, waits for the operation (`op=` saves its name; `protos` sends a `proto:` block as its `proto_descriptors`). `<dbid>` stands for the case database's id, in the statements and in the error message (`ALTER DATABASE \`<dbid>\` SET OPTIONS (...)`). |
-| `get_ddl` | – | `GetDatabaseDdl`; expects `statements:`. |
+| `get_ddl [name=TEXT]` | – | `GetDatabaseDdl`; expects `statements:`. |
 | `get_operation op=NAME [meta]` | – | `GetOperation` on the operation saved by `ddl op=NAME`; expects `counts: [1]` (done). With `meta`: `counts: [done, failed, statements, commit_timestamps]` from its `UpdateDatabaseDdlMetadata`, or `[-1]` when the `UpdateDatabaseDdl` request itself failed. |
-| `get_database` | – | `GetDatabase`; expects the database's `version_retention_period` as a one-row result. |
+| `get_database [name=TEXT]` | – | `GetDatabase`; expects the database's `version_retention_period` as a one-row result. |
 | `update_database drop_protection=true\|false` | – | `UpdateDatabase` setting `enable_drop_protection` (the update mask names only it), then waits for the operation. The harness turns protection off again to drop the case database. |
 | `list_database_roles` | – | Pages through `ListDatabaseRoles`; expects one row per role, its name without the `<database>/databaseRoles/` prefix. |
 | `list_sessions [create=K] [page_size=N]` | – | Creates K sessions, then pages through `ListSessions`; expects `counts:` (sessions per page). |
@@ -203,11 +213,24 @@ read-write `begin` sends the transaction with `exclude_txn_from_change_streams` 
 
 The flag `data_boost` on `query` and `read` sets `data_boost_enabled`.
 
+`name=TEXT` on `get_database`, `get_ddl` and `drop_database` names another database than the
+case's: in TEXT `<db>` is the case database, `<instance>` its instance (`projects/P/instances/I`)
+and `<project>` its project (`projects/P`), e.g. `get_database name=<instance>/databases/nodb`.
+
+The flag `resource_info` on any step observes, when the step fails, the `ResourceInfo` in the
+error's `google.rpc.resourceinfo-bin` trailer as a `resource:` line (`resource: none` without one).
+The Java client raises `DatabaseNotFoundException` and the like from that trailer. The line is
+JSON, with `"details"` telling whether `grpc-status-details-bin` carries the same `ResourceInfo`
+(`same`), a different one (`differs`) or none (`none`). A saved session's name reads `<session>`
+there and in the message, the case database `<db>`.
+
 `save=TS` stores the commit timestamp under `TS`; on a read-only `begin` or a single-use `read`/`query` it
 asks for `return_read_timestamp` and stores the read timestamp. `wait=D` on `begin`, `read` and `query`
 sleeps before the request; `bound=` accepts `strong`,
 `read_timestamp:TS`, `min_read_timestamp:TS`, `exact_staleness:10s`, `max_staleness:10s`
 (durations: `ms`, `s`, `m`, `h`).
+A mutation value `"$repeat(TEXT,N)"` is TEXT repeated N times, for large rows (`"$repeat(YWFh,1000000)"`
+is 3 MB of `a` in BYTES).
 A `TIMESTAMP` parameter may name a saved timestamp, `"$TS"`, optionally offset, `"$TS+1s"`, or
 the time the step runs, `"$now-1h"`.
 
@@ -224,6 +247,7 @@ and the PostgreSQL types that are a type code plus a `type_annotation`: `PG_NUME
 `PG_OID` (they print the same way in `columns:`, so a `PG_NUMERIC` column never matches `NUMERIC`).
 The type `?` sends the value with no type, as an untyped parameter (`@p ? = 5`): integers and
 strings go as JSON strings, other numbers as numbers, arrays as lists.
+A typed param without ` = value` (`@v PG_OID`) sends only its `param_types` entry, no value.
 
 In a `dialect: postgresql` case, the placeholders `$1`, `$2`, ... are the parameters named `p1`,
 `p2`, ...: write them as `@p1 INT64 = 1`.
@@ -242,6 +266,7 @@ expect:
   undeclared: p1 INT64, p2 STRING     # `plan`/`undeclared` steps: ResultSetMetadata.undeclared_parameters
   plan: relational; scans: T TableScan; root rows: 2   # `explain`/`profile` steps: the plan's summary
   stats: cpu_time=msecs ... rows_returned=2           # `profile` steps: the query stats' summary
+  resource: {"description":...}       # steps flagged resource_info: the NOT_FOUND's ResourceInfo trailer
   statements:                         # get_ddl; one JSON string per following line
   "CREATE TABLE ..."
 ```

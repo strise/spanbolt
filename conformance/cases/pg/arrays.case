@@ -47,7 +47,29 @@ expect:
   ["3",null,null,null]
   ["4",[null],["2"],[null]]
 expect@spanner:
-  same
+  columns: id INT64, xs ARRAY<INT64>, xs ARRAY<INT64>, xs ARRAY<INT64>
+  ["1",["2","3"],["1"],["2","3"]]
+  ["2",[],[],[]]
+  ["3",null,null,null]
+  ["4",[null],["2"],[null]]
+
+case slice_explicit_upper
+# An upper bound written out as array_upper(xs, 1), next to the open bound xs[2:] (#434): a NULL
+# bound makes the slice NULL in PostgreSQL.
+query:
+  SELECT id, xs[2:array_upper(xs, 1)], xs[1:array_length(xs, 1)], xs[2:] FROM lists ORDER BY id
+expect:
+  columns: id INT64, xs ARRAY<INT64>, xs ARRAY<INT64>, xs ARRAY<INT64>
+  ["1",["2","3"],["1","2","3"],["2","3"]]
+  ["2",null,null,null]
+  ["3",null,null,null]
+  ["4",[null],["2",null],[null]]
+expect@spanner:
+  columns: id INT64, xs ARRAY<INT64>, xs ARRAY<INT64>, xs ARRAY<INT64>
+  ["1",["2","3"],["1","2","3"],["2","3"]]
+  ["2",null,null,[]]
+  ["3",null,null,null]
+  ["4",[null],["2",null],[null]]
 
 case least_greatest
 query:

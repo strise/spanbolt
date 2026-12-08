@@ -291,12 +291,16 @@ ddl:
   ALTER TABLE Account ADD CONSTRAINT NameSet CHECK (name IS NOT NULL)
 expect:
   ok
+expect@spanner:
+  same
 
 case generated_expression_ignores_case
 ddl:
   ALTER TABLE Account ADD COLUMN Upper STRING(MAX) AS (UPPER(name)) STORED
 expect:
   ok
+expect@spanner:
+  same
 
 case create_search_index_wrong_case
 ddl:

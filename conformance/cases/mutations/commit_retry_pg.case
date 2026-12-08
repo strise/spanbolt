@@ -1,0 +1,26 @@
+# commit_retry.case in a PostgreSQL database (#463).
+tags: mutations pg
+dialect: postgresql
+schema:
+  CREATE TABLE t (
+    k bigint NOT NULL PRIMARY KEY,
+    b1 bytea,
+    b2 bytea,
+    b3 bytea,
+    b4 bytea,
+    s varchar
+  )
+
+case row_too_large_then_commit_again
+begin txn=t
+insert t cols=k,b1,b2,b3,b4 txn=t:
+  [2, "$repeat(YWFh,1000000)", "$repeat(YWFh,1000000)", "$repeat(YWFh,1000000)", "$repeat(YWFh,1000000)"]
+commit txn=t keep
+commit txn=t
+read t cols=k:
+  all
+expect:
+  columns: k INT64
+  ["2"]
+expect@spanner:
+  same

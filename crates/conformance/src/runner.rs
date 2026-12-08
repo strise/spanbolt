@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use prost::Message as _;
 use prost_types::{ListValue, Timestamp};
 use serde_json::Value as Json;
 use spanbolt_proto::control::{self as ctl, control_client::ControlClient};
@@ -23,6 +24,7 @@ use tonic::{Code, Request, Status};
 
 use crate::case::{Case, Dialect, Step, Verb, WriteKind, split_statements};
 use crate::observe::{DB_ID, Observation};
+use crate::token::Tokens;
 use crate::{change_stream, value};
 
 const PROJECT: &str = "projects/conformance";
@@ -35,12 +37,18 @@ pub(crate) type Chan = InterceptedService<Channel, Auth>;
 
 /// Adds `authorization: Bearer <token>` when talking to real Spanner.
 #[derive(Clone, Default)]
-pub struct Auth(Option<Arc<std::sync::RwLock<String>>>);
+pub struct Auth(Option<Arc<Tokens>>);
+
+impl Auth {
+    /// The token calls send now, for [`Target::reauthenticate`] after one is refused.
+    fn token(&self) -> Option<String> {
+        self.0.as_ref().map(|t| t.value())
+    }
+}
 
 impl tonic::service::Interceptor for Auth {
     fn call(&mut self, mut req: Request<()>) -> Result<Request<()>, Status> {
-        if let Some(token) = &self.0 {
-            let token = token.read().map(|t| t.clone()).unwrap_or_default();
+        if let Some(token) = self.token() {
             let value = MetadataValue::try_from(format!("Bearer {token}"))
                 .map_err(|_| Status::unauthenticated("bad access token"))?;
             req.metadata_mut().insert("authorization", value);
@@ -57,35 +65,6 @@ pub struct SpannerOracle {
     pub instance: String,
     /// Append-only log of every database created and dropped.
     pub db_log: std::path::PathBuf,
-}
-
-/// The gcloud arguments that print an access token: the application-default credentials, or with
-/// `SPANBOLT_ORACLE_CREDENTIALS=gcloud` the gcloud CLI login (which also honours
-/// `CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT`).
-fn token_args(credentials: Option<&str>) -> Result<&'static [&'static str], String> {
-    match credentials {
-        None | Some("") | Some("adc") => Ok(&["auth", "application-default", "print-access-token"]),
-        Some("gcloud") => Ok(&["auth", "print-access-token"]),
-        Some(other) => Err(format!(
-            "SPANBOLT_ORACLE_CREDENTIALS={other}: expected `adc` or `gcloud`"
-        )),
-    }
-}
-
-fn access_token() -> Result<String, String> {
-    let args = token_args(std::env::var("SPANBOLT_ORACLE_CREDENTIALS").ok().as_deref())?;
-    let out = std::process::Command::new("gcloud")
-        .args(args)
-        .output()
-        .map_err(|e| format!("gcloud: {e}"))?;
-    if !out.status.success() {
-        return Err(format!(
-            "gcloud {}: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
 /// `YYYYMMDD` (UTC) for a unix time.
@@ -193,25 +172,10 @@ impl Target {
         Ok(t)
     }
 
-    /// Connects to real Cloud Spanner with local gcloud credentials (`access_token`). Never
+    /// Connects to real Cloud Spanner with local gcloud credentials ([`Tokens`]). Never
     /// creates instances and never touches databases outside `spanbolt-oracle-<mmdd><run>-<n>`.
     pub async fn connect_spanner(oracle: SpannerOracle) -> Result<Self, String> {
-        let token = Arc::new(std::sync::RwLock::new(access_token()?));
-        let refresh = token.clone();
-        tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(Duration::from_secs(20 * 60)).await;
-                match tokio::task::spawn_blocking(access_token).await {
-                    Ok(Ok(t)) => {
-                        if let Ok(mut w) = refresh.write() {
-                            *w = t;
-                        }
-                    }
-                    Ok(Err(e)) => eprintln!("token refresh failed: {e}"),
-                    Err(e) => eprintln!("token refresh failed: {e}"),
-                }
-            }
-        });
+        let tokens = Tokens::start()?;
         let channel = Channel::from_static(SPANNER_ENDPOINT)
             .tls_config(ClientTlsConfig::new().with_native_roots())
             .map_err(|e| e.to_string())?
@@ -226,7 +190,7 @@ impl Target {
         let instance = format!("projects/{}/instances/{}", oracle.project, oracle.instance);
         Ok(Self {
             channel,
-            auth: Auth(Some(token)),
+            auth: Auth(Some(tokens)),
             instance,
             spanner: Some(oracle),
             db_prefix,
@@ -411,7 +375,13 @@ impl Target {
                 })
                 .await
         };
+        let token = self.auth.token();
         let mut res = drop().await;
+        if matches!(&res, Err(s) if s.code() == Code::Unauthenticated)
+            && self.reauthenticate(token).await
+        {
+            res = drop().await;
+        }
         // A case that turned drop protection on (`update_database drop_protection=true`) leaves
         // a database DropDatabase refuses: turn it off and drop again.
         if matches!(&res, Err(s) if s.code() == Code::FailedPrecondition)
@@ -527,8 +497,23 @@ impl Target {
         // failures on a fresh database before counting the case as a harness problem.
         const RETRY_DELAYS: &[Duration] = &[Duration::from_secs(1), Duration::from_secs(3)];
         let mut attempt = 0;
+        let mut reauthenticated = false;
+        let mut rerun_cancelled = false;
         loop {
+            let token = self.auth.token();
             let run = self.run_case_once(case).await;
+            // A refused token (expired, say, while the machine slept) fails setup or steps
+            // alike: get a new one and run the whole case again, once.
+            if !reauthenticated && unauthenticated(&run) && self.reauthenticate(token).await {
+                reauthenticated = true;
+                continue;
+            }
+            // A step the client's connection dropped is no answer from Spanner: run it again, once.
+            if self.is_spanner() && !rerun_cancelled && cancelled_by_transport(&run) {
+                rerun_cancelled = true;
+                tokio::time::sleep(RETRY_DELAYS[0]).await;
+                continue;
+            }
             let retryable = self.is_spanner()
                 && matches!(&run.setup, Err(e) if is_transient_setup_error(e))
                 && attempt < RETRY_DELAYS.len();
@@ -538,6 +523,18 @@ impl Target {
             tokio::time::sleep(RETRY_DELAYS[attempt]).await;
             attempt += 1;
         }
+    }
+
+    /// After a call with `token` came back UNAUTHENTICATED, replaces it with a new token (unless
+    /// another call already has). False when the target takes no token.
+    async fn reauthenticate(&self, token: Option<String>) -> bool {
+        let (Some(tokens), Some(token)) = (&self.auth.0, token) else {
+            return false;
+        };
+        if let Err(e) = tokens.refresh(&token).await {
+            eprintln!("token refresh failed: {e}");
+        }
+        true
     }
 
     async fn run_case_once(&self, case: &Case) -> CaseRun {
@@ -619,10 +616,33 @@ fn create_requests(
 }
 
 fn is_transient_setup_error(e: &SetupError) -> bool {
-    matches!(
-        e.code,
-        Some(Code::Cancelled | Code::Unavailable | Code::DeadlineExceeded | Code::Aborted)
-    )
+    match e.code {
+        Some(Code::Cancelled | Code::Unavailable | Code::DeadlineExceeded | Code::Aborted) => true,
+        // A connection reset (the network going away, as when the machine sleeps) surfaces as
+        // `UNKNOWN: transport error`.
+        Some(Code::Unknown) => e.message.contains("transport error"),
+        _ => false,
+    }
+}
+
+/// Whether the target refused the token during the case's setup or any of its steps.
+fn unauthenticated(run: &CaseRun) -> bool {
+    match &run.setup {
+        Err(e) => e.code == Some(Code::Unauthenticated),
+        Ok(()) => run
+            .steps
+            .iter()
+            .any(|s| matches!(s, Ok(o) if o.error_code() == Some("UNAUTHENTICATED"))),
+    }
+}
+
+/// Whether a step came back `CANCELLED: operation was canceled`, the client transport's error for
+/// a request whose connection went away (hyper), not a status the server sent.
+fn cancelled_by_transport(run: &CaseRun) -> bool {
+    run.steps.iter().any(|s| {
+        matches!(s, Ok(o) if o.error_code() == Some("CANCELLED")
+            && matches!(&o.message, Some(crate::observe::MessageRule::Exact(m)) if m == "operation was canceled"))
+    })
 }
 
 /// One more than the highest `<n>` the log has for `prefix` (1 for an empty log).
@@ -654,11 +674,14 @@ fn code_from_name(name: &str) -> Code {
         .unwrap_or(Code::Unknown)
 }
 
+#[derive(Clone)]
 struct Txn {
     id: Vec<u8>,
     session: String,
     seqno: i64,
     mutations: Vec<pb::Mutation>,
+    /// From a multiplexed session's BeginTransaction; sent back on Commit.
+    precommit_token: Option<pb::MultiplexedSessionPrecommitToken>,
 }
 
 struct Ctx<'a> {
@@ -865,13 +888,17 @@ impl<'a> Ctx<'a> {
         let mut fields = std::collections::BTreeMap::new();
         let mut types = HashMap::new();
         for p in &step.params {
+            let Some(value) = &p.value else {
+                types.insert(p.name.clone(), value::parse_type(&p.type_text)?);
+                continue;
+            };
             if p.type_text == "?" {
-                fields.insert(p.name.clone(), value::json_untyped(&p.value));
+                fields.insert(p.name.clone(), value::json_untyped(value));
                 continue;
             }
             let t = value::parse_type(&p.type_text)?;
-            let resolved = self.saved_timestamp_param(&p.value, &t)?;
-            let v = resolved.as_ref().unwrap_or(&p.value);
+            let resolved = self.saved_timestamp_param(value, &t)?;
+            let v = resolved.as_ref().unwrap_or(value);
             fields.insert(p.name.clone(), value::json_to_typed(v, &t)?);
             types.insert(p.name.clone(), t);
         }
@@ -978,6 +1005,7 @@ impl<'a> Ctx<'a> {
         session: &str,
         id: Vec<u8>,
         mutations: Vec<pb::Mutation>,
+        precommit_token: Option<pb::MultiplexedSessionPrecommitToken>,
     ) -> Result<pb::CommitResponse, Status> {
         Ok(self
             .t
@@ -986,6 +1014,7 @@ impl<'a> Ctx<'a> {
                 session: session.to_string(),
                 transaction: Some(pb::commit_request::Transaction::TransactionId(id)),
                 mutations,
+                precommit_token,
                 ..Default::default()
             })
             .await?
@@ -1024,7 +1053,9 @@ impl<'a> Ctx<'a> {
     /// `change_stream [token=NAME]:` runs its SQL with the parameter `NAME` (`t` by default; `p3`
     /// for PostgreSQL's `$3`) NULL, then once per partition token the results name, recursively,
     /// each in a single-use strong read-only transaction over `ExecuteStreamingSql`, and observes
-    /// the records (see [`change_stream::observe`]). The first error ends the step.
+    /// the records (see [`change_stream::observe`]). The first error ends the step. With `ends` it
+    /// reads only the initial query's partitions and observes how each ends
+    /// ([`change_stream::observe_ends`]).
     async fn change_stream(&mut self, step: &Step) -> Result<Result<Observation, Status>, String> {
         let token_param = step
             .opts
@@ -1044,6 +1075,7 @@ impl<'a> Ctx<'a> {
         let mut queue: std::collections::VecDeque<Option<String>> = [None].into();
         let mut seen = std::collections::HashSet::new();
         let mut read = 0;
+        let ends = step.has_flag("ends");
         while let Some(token) = queue.pop_front() {
             if !change_stream::under_limit(read) {
                 return Err(format!("more than {read} partitions"));
@@ -1069,9 +1101,12 @@ impl<'a> Ctx<'a> {
                 Err(s) => return Ok(Err(s)),
             };
             let recs = change_stream::records(&rs);
-            for t in change_stream::child_tokens(&recs) {
-                if seen.insert(t.clone()) {
-                    queue.push_back(Some(t));
+            // `ends` reads the initial query's partitions only, and keeps how each ends.
+            if token.is_none() || !ends {
+                for t in change_stream::child_tokens(&recs) {
+                    if seen.insert(t.clone()) {
+                        queue.push_back(Some(t));
+                    }
                 }
             }
             match token {
@@ -1079,7 +1114,11 @@ impl<'a> Ctx<'a> {
                 Some(_) => partitions.extend(recs),
             }
         }
-        Ok(Ok(change_stream::observe(&initial, &partitions)))
+        let mut obs = change_stream::observe(&initial, &partitions);
+        if ends {
+            change_stream::observe_ends(&mut obs, &partitions);
+        }
+        Ok(Ok(obs))
     }
 
     /// The request of a `change_stream` step for `token` (the initial query without one).
@@ -1199,6 +1238,20 @@ impl<'a> Ctx<'a> {
     async fn run(&mut self, step: &Step) -> Result<Observation, String> {
         let obs = match self.run_inner(step).await? {
             Ok(o) => o,
+            Err(s) if step.has_flag("resource_info") => {
+                // A saved session's name changes from run to run.
+                let s = match step.opts.get("session") {
+                    Some(label) => {
+                        let name = self.named_session(label)?;
+                        self.session_status(s, Some(&name))
+                    }
+                    None => s,
+                };
+                Observation {
+                    resource: Some(Observation::resource_info(&s)),
+                    ..Observation::from_status(&s)
+                }
+            }
             Err(s) => Observation::from_status(&s),
         };
         Ok(obs.mask_db_id(self.db_id()))
@@ -1320,13 +1373,38 @@ impl<'a> Ctx<'a> {
                     rw_options(step)
                 };
                 // Each transaction gets its own session: a session runs one transaction at a time.
-                let session = match Self::create_session(self.t, &self.db).await {
-                    Ok(s) => s,
-                    Err(s) => return Ok(Err(s)),
+                // `session=S` begins it in a session saved by `create_session` (multiplexed ones
+                // run many).
+                let session = match step.opts.get("session") {
+                    Some(label) => self.named_session(label)?,
+                    None => match Self::create_session(self.t, &self.db).await {
+                        Ok(s) => {
+                            self.sessions.push(s.clone());
+                            s
+                        }
+                        Err(s) => return Ok(Err(s)),
+                    },
                 };
-                self.sessions.push(session.clone());
+                let mutation_key = match step.body.iter().any(|l| !l.trim().is_empty()) {
+                    true => {
+                        let groups = crate::case::mutation_groups(&step.body)?;
+                        Some(mutation(&groups[0][0])?)
+                    }
+                    false => None,
+                };
                 Self::wait(step).await?;
-                match self.begin_txn(&session, options).await {
+                let begun = self
+                    .t
+                    .spanner()
+                    .begin_transaction(pb::BeginTransactionRequest {
+                        session: session.clone(),
+                        options: Some(options),
+                        mutation_key,
+                        ..Default::default()
+                    })
+                    .await
+                    .map(|r| r.into_inner());
+                match begun {
                     Ok(t) => {
                         if let (Some(save), Some(ts)) = (step.opts.get("save"), t.read_timestamp) {
                             self.timestamps.insert(save.clone(), ts);
@@ -1339,6 +1417,7 @@ impl<'a> Ctx<'a> {
                                 session,
                                 seqno: 0,
                                 mutations: Vec::new(),
+                                precommit_token: t.precommit_token,
                             },
                         );
                         Ok(Ok(Observation::default()))
@@ -1348,12 +1427,18 @@ impl<'a> Ctx<'a> {
             }
             Verb::Commit => {
                 let name = step.txn().unwrap_or("default");
-                let txn = self
-                    .txns
-                    .remove(name)
-                    .ok_or_else(|| format!("no open transaction `{name}`"))?;
+                // `keep` leaves the transaction open, so a later `commit` retries it as clients do.
+                let txn = if step.has_flag("keep") {
+                    self.txns.get(name).cloned()
+                } else {
+                    self.txns.remove(name)
+                }
+                .ok_or_else(|| format!("no open transaction `{name}`"))?;
                 Ok(
-                    match self.commit_id(&txn.session, txn.id, txn.mutations).await {
+                    match self
+                        .commit_id(&txn.session, txn.id, txn.mutations, txn.precommit_token)
+                        .await
+                    {
                         Ok(r) => {
                             self.save_ts(step, &r);
                             Ok(Observation::default())
@@ -1413,7 +1498,7 @@ impl<'a> Ctx<'a> {
                     .t
                     .db_admin()
                     .get_database_ddl(da::GetDatabaseDdlRequest {
-                        database: self.db.clone(),
+                        database: self.database_name(step),
                     })
                     .await
                     .map(|r| Observation {
@@ -1425,7 +1510,7 @@ impl<'a> Ctx<'a> {
                 .t
                 .db_admin()
                 .get_database(da::GetDatabaseRequest {
-                    name: self.db.clone(),
+                    name: self.database_name(step),
                 })
                 .await
                 .map(|r| Observation {
@@ -1450,7 +1535,7 @@ impl<'a> Ctx<'a> {
                 .t
                 .db_admin()
                 .drop_database(da::DropDatabaseRequest {
-                    database: self.db.clone(),
+                    database: self.database_name(step),
                 })
                 .await
                 .map(|_| Observation::default())),
@@ -1613,7 +1698,11 @@ impl<'a> Ctx<'a> {
             };
             let (operations, next) = match resp {
                 Ok(r) => r,
-                Err(s) => return Ok(Err(s)),
+                // The database's name, like get_operation's, as `<db>`.
+                Err(s) => {
+                    let msg = s.message().replace(&self.db, "<db>");
+                    return Ok(Err(Status::new(s.code(), msg)));
+                }
             };
             found += operations
                 .iter()
@@ -1649,11 +1738,78 @@ impl<'a> Ctx<'a> {
 
     /// A saved session's name in an error message becomes `<session>`, the database's `<db>`.
     fn session_status(&self, s: Status, saved: Option<&str>) -> Status {
-        let mut msg = s.message().to_string();
-        if let Some(name) = saved {
-            msg = msg.replace(name, "<session>");
+        let mask = |text: &str| {
+            let text = match saved {
+                Some(name) => text.replace(name, "<session>"),
+                None => text.to_string(),
+            };
+            text.replace(&self.db, "<db>")
+        };
+        // The `ResourceInfo` trailer names the session too.
+        let mut metadata = tonic::metadata::MetadataMap::new();
+        if let Some(info) = s
+            .metadata()
+            .get_bin(crate::observe::RESOURCE_INFO_TRAILER)
+            .and_then(|v| v.to_bytes().ok())
+            .and_then(|b| spanbolt_proto::google::rpc::ResourceInfo::decode(&*b).ok())
+        {
+            let info = spanbolt_proto::google::rpc::ResourceInfo {
+                resource_name: mask(&info.resource_name),
+                description: mask(&info.description),
+                ..info
+            };
+            metadata.insert_bin(
+                crate::observe::RESOURCE_INFO_TRAILER,
+                tonic::metadata::MetadataValue::from_bytes(&info.encode_to_vec()),
+            );
         }
-        Status::new(s.code(), msg.replace(&self.db, "<db>"))
+        // So do the status details.
+        let details = spanbolt_proto::google::rpc::Status::decode(s.details())
+            .ok()
+            .filter(|st| !st.details.is_empty())
+            .map(|mut st| {
+                for a in &mut st.details {
+                    if let Ok(i) = spanbolt_proto::google::rpc::ResourceInfo::decode(&*a.value)
+                        && a.type_url.ends_with("/google.rpc.ResourceInfo")
+                    {
+                        let i = spanbolt_proto::google::rpc::ResourceInfo {
+                            resource_name: mask(&i.resource_name),
+                            description: mask(&i.description),
+                            ..i
+                        };
+                        a.value = i.encode_to_vec();
+                    }
+                }
+                st.message = mask(&st.message);
+                st.encode_to_vec()
+            });
+        match details {
+            Some(d) => {
+                Status::with_details_and_metadata(s.code(), mask(s.message()), d.into(), metadata)
+            }
+            None => Status::with_metadata(s.code(), mask(s.message()), metadata),
+        }
+    }
+
+    /// `name=TEXT` of a database step, else the case database. In TEXT `<db>` stands for the
+    /// case database, `<instance>` for its instance (`projects/P/instances/I`) and `<project>` for
+    /// its project (`projects/P`).
+    fn database_name(&self, step: &Step) -> String {
+        let instance = self
+            .db
+            .split_once("/databases/")
+            .map_or(self.db.as_str(), |(i, _)| i);
+        step.opts.get("name").map_or_else(
+            || self.db.clone(),
+            |n| {
+                n.replace("<db>", &self.db)
+                    .replace("<instance>", instance)
+                    .replace(
+                        "<project>",
+                        instance.split_once("/instances/").map_or("", |(p, _)| p),
+                    )
+            },
+        )
     }
 
     /// `create_session session=NAME [multiplexed]`: CreateSession, saving the name under NAME.
@@ -1823,7 +1979,7 @@ impl<'a> Ctx<'a> {
                 return Ok(Err(s));
             }
         };
-        Ok(match self.commit_id(&session, id, Vec::new()).await {
+        Ok(match self.commit_id(&session, id, Vec::new(), None).await {
             Ok(r) => {
                 self.save_ts(step, &r);
                 Ok(obs)
@@ -1970,7 +2126,7 @@ impl<'a> Ctx<'a> {
         if auto {
             if failed {
                 self.rollback_id(&session, id).await;
-            } else if let Err(s) = self.commit_id(&session, id, Vec::new()).await {
+            } else if let Err(s) = self.commit_id(&session, id, Vec::new(), None).await {
                 return Ok(Err(s));
             }
         }
@@ -2105,7 +2261,7 @@ fn mutation(step: &Step) -> Result<pb::Mutation, String> {
             for line in step.body.iter().map(|l| l.trim()).filter(|l| !l.is_empty()) {
                 let j: serde_json::Value =
                     serde_json::from_str(line).map_err(|e| format!("row `{line}`: {e}"))?;
-                values.push(value::json_row(&j)?);
+                values.push(value::json_row(&repeat(j)?)?);
             }
             let w = pb::mutation::Write {
                 table,
@@ -2123,6 +2279,26 @@ fn mutation(step: &Step) -> Result<pb::Mutation, String> {
     };
     Ok(pb::Mutation {
         operation: Some(op),
+    })
+}
+
+/// A mutation value `"$repeat(TEXT,N)"` is TEXT N times, for rows too large to write out
+/// (`"$repeat(YWFh,4000000)"` is 12 MB of `a` in BYTES).
+fn repeat(j: serde_json::Value) -> Result<serde_json::Value, String> {
+    use serde_json::Value as J;
+    Ok(match j {
+        J::String(s) => match s.strip_prefix("$repeat(").and_then(|r| r.strip_suffix(')')) {
+            Some(args) => {
+                let (text, n) = args
+                    .rsplit_once(',')
+                    .ok_or_else(|| format!("`{s}`: expected $repeat(TEXT,N)"))?;
+                let n: usize = n.trim().parse().map_err(|e| format!("`{s}`: {e}"))?;
+                J::String(text.repeat(n))
+            }
+            None => J::String(s),
+        },
+        J::Array(a) => J::Array(a.into_iter().map(repeat).collect::<Result<_, _>>()?),
+        other => other,
     })
 }
 
@@ -2249,19 +2425,6 @@ mod tests {
     }
 
     #[test]
-    fn oracle_token_source() {
-        let adc: &[&str] = &["auth", "application-default", "print-access-token"];
-        assert_eq!(token_args(None).unwrap(), adc);
-        assert_eq!(token_args(Some("")).unwrap(), adc);
-        assert_eq!(token_args(Some("adc")).unwrap(), adc);
-        assert_eq!(
-            token_args(Some("gcloud")).unwrap(),
-            &["auth", "print-access-token"]
-        );
-        assert!(token_args(Some("key.json")).is_err());
-    }
-
-    #[test]
     fn create_requests_by_dialect() {
         let schema = vec!["CREATE TABLE t (id bigint PRIMARY KEY)".to_string()];
         let (create, ddl) = create_requests(
@@ -2359,5 +2522,64 @@ mod tests {
             assert!(!is_transient_setup_error(&err), "{code:?}");
         }
         assert!(!is_transient_setup_error(&SetupError::harness("bad case")));
+        let reset = Status::new(Code::Unknown, "transport error");
+        assert!(is_transient_setup_error(&SetupError::status(
+            "CreateDatabase",
+            &reset
+        )));
+        let unknown = Status::new(Code::Unknown, "boom");
+        assert!(!is_transient_setup_error(&SetupError::status(
+            "CreateDatabase",
+            &unknown
+        )));
+    }
+
+    #[test]
+    fn unauthenticated_in_setup_or_steps() {
+        let refused = Status::new(Code::Unauthenticated, "expired");
+        let run = |setup, steps| CaseRun { setup, steps };
+        assert!(unauthenticated(&run(
+            Err(SetupError::status("CreateDatabase", &refused)),
+            vec![]
+        )));
+        assert!(unauthenticated(&run(
+            Ok(()),
+            vec![
+                Ok(Observation::default()),
+                Ok(Observation::from_status(&refused))
+            ]
+        )));
+        let denied = Status::new(Code::PermissionDenied, "no");
+        assert!(!unauthenticated(&run(
+            Ok(()),
+            vec![
+                Ok(Observation::from_status(&denied)),
+                Err("bad case".into())
+            ]
+        )));
+        assert!(!unauthenticated(&run(
+            Err(SetupError::status("CreateDatabase", &denied)),
+            vec![]
+        )));
+    }
+
+    #[test]
+    fn cancelled_by_transport_only_for_the_clients_own_cancel() {
+        let run = |s: Status| CaseRun {
+            setup: Ok(()),
+            steps: vec![Ok(Observation::default()), Ok(Observation::from_status(&s))],
+        };
+        assert!(cancelled_by_transport(&run(Status::new(
+            Code::Cancelled,
+            "operation was canceled"
+        ))));
+        assert!(!cancelled_by_transport(&run(Status::new(
+            Code::Cancelled,
+            "Query was cancelled by the client"
+        ))));
+        assert!(!cancelled_by_transport(&run(Status::new(
+            Code::NotFound,
+            "operation was canceled"
+        ))));
     }
 }

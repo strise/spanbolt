@@ -1,0 +1,74 @@
+# Filters on an expression index key narrow the forced index's key range on a PostgreSQL database
+# (#316); see sql/expression_index_range.case.
+dialect: postgresql
+tags: sql
+schema:
+  CREATE TABLE t (a bigint PRIMARY KEY, s varchar, v bigint)
+insert t cols=a,s,v:
+  [1, "Ann", 0]
+  [2, "bob", 10]
+  [3, "BOB", 20]
+  [4, "carl", 30]
+  [5, "Dora", 40]
+  [6, "eve", 50]
+  [7, null, null]
+
+case force_index_ranges
+ddl:
+  CREATE INDEX by_lower ON t ((lower(s)));
+  CREATE INDEX by_v_plus_one ON t ((v + 1), a)
+query:
+  SELECT a FROM t /*@ FORCE_INDEX = by_lower */ WHERE lower(s) = 'bob' ORDER BY a
+expect:
+  columns: a INT64
+  ["2"]
+  ["3"]
+expect@spanner:
+  same
+query:
+  SELECT a FROM t /*@ FORCE_INDEX = by_lower */ WHERE lower(s) IN ('ann', 'eve') ORDER BY a
+expect:
+  columns: a INT64
+  ["1"]
+  ["6"]
+expect@spanner:
+  same
+query:
+  SELECT a FROM t /*@ FORCE_INDEX = by_lower */ WHERE lower(s) >= 'c' AND lower(s) < 'dz' ORDER BY a
+expect:
+  columns: a INT64
+  ["4"]
+  ["5"]
+expect@spanner:
+  same
+query:
+  SELECT a FROM t /*@ FORCE_INDEX = by_lower */ WHERE lower(s) IS NULL
+expect:
+  columns: a INT64
+  ["7"]
+expect@spanner:
+  same
+query:
+  SELECT a FROM t /*@ FORCE_INDEX = by_lower */ WHERE upper(s) = 'BOB' ORDER BY a
+expect:
+  columns: a INT64
+  ["2"]
+  ["3"]
+expect@spanner:
+  same
+query:
+  SELECT a FROM t /*@ FORCE_INDEX = by_v_plus_one */ WHERE v + 1 = 21 AND a = 3
+expect:
+  columns: a INT64
+  ["3"]
+expect@spanner:
+  same
+query:
+  SELECT a FROM t /*@ FORCE_INDEX = by_v_plus_one */ WHERE v + 1 BETWEEN 10 AND 31 ORDER BY a
+expect:
+  columns: a INT64
+  ["2"]
+  ["3"]
+  ["4"]
+expect@spanner:
+  same

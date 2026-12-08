@@ -79,6 +79,8 @@ expect:
   ["e1","NO","p1",null]
   ["e4",null,null,null]
   ["e2","NO",null,"1980"]
+expect@spanner:
+  same
 
 case json_query
 query:
@@ -86,6 +88,8 @@ query:
 expect:
   columns: EntityId STRING, owner JSON, tags JSON
   ["e1","{\"id\":\"p1\",\"share\":0.5}","[\"a\",\"b\"]"]
+expect@spanner:
+  same
 
 case json_query_array
 query:
@@ -93,6 +97,8 @@ query:
 expect:
   columns: tags ARRAY<JSON>, vals ARRAY<STRING>
   [["\"a\"","\"b\""],["a","b"]]
+expect@spanner:
+  same
 
 case ifnull_json_query_array
 query:
@@ -103,6 +109,8 @@ expect:
   ["e1",["\"a\"","\"b\""]]
   ["e4",[]]
   ["e2",[]]
+expect@spanner:
+  same
 
 case json_subscripts
 query:
@@ -110,6 +118,8 @@ query:
 expect:
   columns: share JSON, dotted JSON, second JSON, missing JSON
   ["0.5","\"p1\"","\"b\"",null]
+expect@spanner:
+  same
 
 case json_value_non_scalar
 query:
@@ -117,6 +127,8 @@ query:
 expect:
   columns: obj STRING, jnull STRING
   [null,null]
+expect@spanner:
+  same
 
 case json_literal_normalisation
 query:
@@ -124,6 +136,8 @@ query:
 expect:
   columns: j JSON, n JSON, s JSON
   ["{\"a\":[1.0,200.0,0],\"b\":1}","null","\"s\""]
+expect@spanner:
+  same
 
 case json_big_numbers
 query:
@@ -141,6 +155,8 @@ query:
 expect:
   columns: p JSON, t JSON, n JSON
   ["{\"x\":1}","{\"a\":1,\"b\":\"x\",\"c\":[1.5]}","1.1"]
+expect@spanner:
+  same
 
 case to_json_row
 query:
@@ -148,6 +164,8 @@ query:
 expect:
   columns: json JSON
   ["{\"Created\":\"2024-03-01T00:00:00Z\",\"CustomerId\":null,\"Name\":\"Gamma\",\"TeamId\":\"t3\"}"]
+expect@spanner:
+  same
 
 case to_json_subquery_row
 query:
@@ -157,6 +175,8 @@ params:
 expect:
   columns: json JSON
   ["{\"Name\":\"Alpha\",\"TeamId\":\"t1\"}"]
+expect@spanner:
+  same
 
 case json_typed_accessors
 query:
@@ -164,6 +184,8 @@ query:
 expect:
   columns: size INT64, country STRING, share FLOAT64, b BOOL
   ["120","NO",0.5,true]
+expect@spanner:
+  same
 
 case json_type_and_keys
 query:
@@ -171,6 +193,8 @@ query:
 expect:
   columns: t1 STRING, t2 STRING, t3 STRING
   ["array","number",null]
+expect@spanner:
+  same
 
 case json_param
 query:
@@ -180,6 +204,8 @@ params:
 expect:
   columns: k STRING, j JSON
   ["v","{\"a\":[1],\"k\":\"v\"}"]
+expect@spanner:
+  same
 
 case json_compare_error
 query:
@@ -195,6 +221,8 @@ query:
 expect:
   error: OUT_OF_RANGE
   message: JSONPath must start with '$'
+expect@spanner:
+  same
 
 case json_set_remove
 query:
@@ -202,4 +230,6 @@ query:
 expect:
   columns: s JSON, r JSON
   ["{\"a\":1,\"b\":2}","{\"b\":2}"]
+expect@spanner:
+  same
 

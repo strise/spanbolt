@@ -670,14 +670,13 @@ impl Engine {
         let pg = cat.schema.dialect == spanbolt_ddl::Dialect::PostgreSql;
         // The emulator binds `$1` from a parameter named `1`; production refuses that name.
         let digits = pg && self.opts.emulator_compat;
+        // A `param_types` entry without a value names no parameter to check: Cloud Spanner and
+        // the emulator ignore one that matches no placeholder (`pg/param_types_unused.case`).
         if pg {
-            let mut names: Vec<&String> = st
+            let names: Vec<&String> = st
                 .params
                 .map(|p| p.fields.keys().collect())
                 .unwrap_or_default();
-            let mut typed: Vec<&String> = st.param_types.keys().collect();
-            typed.sort();
-            names.extend(typed);
             if let Some(bad) = names
                 .into_iter()
                 .find(|n| !pg_param_name(&param_name(n, digits)))
@@ -686,6 +685,11 @@ impl Engine {
                     "Invalid parameter name: {bad}. Expected one of 'p1', 'p2', ..., 'p65535'"
                 )));
             }
+        }
+        if !self.opts.emulator_compat
+            && let Some(e) = prod_json_param_error(st)
+        {
+            return Err(e);
         }
         let mut decl: BTreeMap<String, serde_json::Value> = BTreeMap::new();
         if let Some(p) = st.params {
@@ -697,6 +701,9 @@ impl Engine {
             }
         }
         for (name, t) in st.param_types {
+            if pg && !pg_param_name(&param_name(name, digits)) {
+                continue;
+            }
             decl.insert(
                 param_name(name, digits).into_owned(),
                 serde_json::Value::String(types::gsql_name(&types::from_spanner(t)?)),
@@ -714,30 +721,25 @@ impl Engine {
         {
             return Err(e.clone());
         }
+        if let Some(e) = &p.search_error {
+            return Err(e.clone());
+        }
         // Schema expressions (generated TOKENLIST columns) may produce TOKENLIST; queries may not.
-        if matches!(p.body, Body::Query { .. })
+        // The emulator refuses the query when it converts the result's metadata, naming the column
+        // and the address of its type; Cloud Spanner describes the column as TYPE_CODE_UNSPECIFIED
+        // and fails once there is a row to return (`run_query`).
+        if self.opts.emulator_compat
+            && matches!(p.body, Body::Query { .. })
             && let Some((i, (name, t))) = p
                 .fields
                 .iter()
                 .enumerate()
                 .find(|(_, (_, t))| matches!(t, Type::TokenList))
         {
-            let msg = "TOKENLIST is an internal-only type and cannot be returned to the user by SQL query.";
-            // The emulator's PostgreSQL row cursor names the column and the address of its type.
-            return Err(Error::invalid_argument(
-                if pg && self.opts.emulator_compat {
-                    format!(
-                        "{msg}; when converting column {name} of type {:p} at position {i} in row cursor",
-                        t as *const Type
-                    )
-                } else if pg {
-                    format!(
-                        "{msg} Please use DEBUG_TOKENLIST(<tokenlist_column>) to inspect the content of TOKENLIST for diagnostic purposes."
-                    )
-                } else {
-                    msg.to_string()
-                },
-            ));
+            return Err(Error::invalid_argument(format!(
+                "{TOKENLIST_OUTPUT}; when converting column {name} of type {:p} at position {i} in row cursor",
+                t as *const Type
+            )));
         }
         Ok(p)
     }
@@ -756,7 +758,10 @@ impl Engine {
         if let Some(p) = cat.cached(&key) {
             return Ok(p);
         }
-        let p = Arc::new(self.plan(cat, sql, &key.1, check_sequences)?);
+        let p = Arc::new(
+            self.plan(cat, sql, &key.1, check_sequences)
+                .map_err(|e| aggregator_position(sql, e))?,
+        );
         cat.store(key, p.clone());
         Ok(p)
     }
@@ -771,6 +776,8 @@ impl Engine {
         let sequences = check_sequences.then_some(&*cat.schema);
         let stmt = crate::analyze::statement(cat, sql, params_json, sequences)?;
         let mut planner = Planner::new(cat, self.opts);
+        planner.queue_in_dml = self.opts.emulator_compat
+            && !matches!(stmt.node, Some(StmtNode::ResolvedQueryStmtNode(_)));
         match stmt.node {
             Some(StmtNode::ResolvedQueryStmtNode(q)) => {
                 let hints = q
@@ -779,6 +786,7 @@ impl Engine {
                     .map(|p| p.hint_list.as_slice())
                     .unwrap_or(&[]);
                 planner.statement_hints(crate::validate::Node::Query, hints)?;
+                planner.ann_statement_hints(hints);
                 planner.stmt_disable_nf_check = hint_bool(
                     hints,
                     "spanner_emulator",
@@ -856,13 +864,17 @@ impl Engine {
                         reads: planner.reads,
                         reads_info_schema: planner.reads_info_schema,
                         needs_optimizer_version: None,
+                        search_error: None,
                         for_update: planner.for_update,
                         draws_sequence: planner.draws_sequence,
                         pg: false,
+                        partition: None,
                     });
                 }
                 check_no_struct_columns(&fields)?;
+                planner.queue_allowed = crate::queue::shape_ok(cat, scan);
                 let p = planner.scan(scan, &Scope::TOP)?;
+                planner.finish_ann()?;
                 planner.finish_search()?;
                 let needs_optimizer_version = planner.optimizer_version_needed();
                 if planner.for_update && has_hint(hints, "", "lock_scanned_ranges") {
@@ -880,11 +892,37 @@ impl Engine {
                     check_no_nested_struct_columns(&fields)?;
                 }
                 let positions = positions(&p.layout, &ids)?;
-                Ok(Prepared {
-                    body: Body::Query {
+                // Both partition a queue's RECEIVE_ function (ddl/queues_receive.case).
+                let partition = if planner.queue.is_some() {
+                    None
+                } else if self.opts.emulator_compat {
+                    let skip = !planner.table_scanned
+                        || hint_bool(
+                            hints,
+                            "spanner_emulator",
+                            "disable_query_partitionability_check",
+                        );
+                    (!skip)
+                        .then(|| crate::partition::emulator_reason(&q, planner.subqueries))
+                        .flatten()
+                        .map(crate::partition::emulator_error)
+                } else {
+                    (!crate::partition::production_ok(cat, &q, &planner.partition_subqueries))
+                        .then(crate::partition::production_error)
+                };
+                let body = match planner.queue.take() {
+                    Some(call) => Body::Queue {
+                        op: p.op,
+                        positions,
+                        call,
+                    },
+                    None => Body::Query {
                         op: p.op,
                         positions,
                     },
+                };
+                Ok(Prepared {
+                    body,
                     params: planner.param_types,
                     fields,
                     search: SearchUse {
@@ -895,13 +933,16 @@ impl Engine {
                     reads: planner.reads,
                     reads_info_schema: planner.reads_info_schema,
                     needs_optimizer_version,
+                    search_error: planner.search_error,
                     for_update: planner.for_update,
                     draws_sequence: planner.draws_sequence,
                     pg: cat.schema.dialect == spanbolt_ddl::Dialect::PostgreSql,
+                    partition,
                 })
             }
             Some(node) => {
                 let (dml, fields) = crate::dml::plan(&mut planner, &node)?;
+                planner.finish_ann()?;
                 planner.finish_search()?;
                 let needs_optimizer_version = planner.optimizer_version_needed();
                 check_no_struct_columns(&fields)?;
@@ -914,9 +955,11 @@ impl Engine {
                     reads: planner.reads,
                     reads_info_schema: planner.reads_info_schema,
                     needs_optimizer_version,
+                    search_error: planner.search_error,
                     for_update: planner.for_update,
                     draws_sequence: planner.draws_sequence,
                     pg: cat.schema.dialect == spanbolt_ddl::Dialect::PostgreSql,
+                    partition: None,
                 })
             }
             None => Err(Error::internal("empty statement")),
@@ -945,9 +988,10 @@ impl Engine {
                     out.push(Value::Null);
                     continue;
                 }
-                // The PostgreSQL translator types a parameter the request leaves out; the
-                // emulator's evaluator then reports it missing. Production words it as GoogleSQL.
-                let what = if p.pg && self.opts.emulator_compat {
+                // A parameter that is typed (by the request, or by the PostgreSQL translator) but
+                // has no value: the emulator's evaluator reports it missing. Production words it
+                // as GoogleSQL.
+                let what = if self.opts.emulator_compat {
                     "Incomplete query parameters"
                 } else {
                     "No parameter found for binding:"
@@ -960,8 +1004,11 @@ impl Engine {
                     .find(|(k, _)| named(k))
                     .map(|(_, t)| t)
             });
+            // An untyped value decodes as a value of the inferred type would, with its errors:
+            // both Cloud Spanner and the emulator refuse `"true"` for BOOL or `"4"` for FLOAT64.
             let val = match declared {
-                Some(_) if !self.opts.emulator_compat && pg_numeric_type(&param.ty) => {
+                None if matches!(v.kind, None | Some(Kind::NullValue(_))) => Value::Null,
+                _ if !self.opts.emulator_compat && pg_numeric_type(&param.ty) => {
                     if let Some(e) = spanbolt_storage::wire::prod_pg_numeric_error(v) {
                         return Err(e);
                     }
@@ -969,14 +1016,23 @@ impl Engine {
                         prod_param_error(v, &param.ty, &param.name, param_error(v, &param.ty, m))
                     })?
                 }
-                Some(_) => Value::from_proto(v, &param.ty).map_err(|m| {
+                _ => Value::from_proto(v, &param.ty).map_err(|m| {
                     let e = param_error(v, &param.ty, m);
-                    match self.opts.emulator_compat {
+                    let e = match self.opts.emulator_compat {
                         true => e,
                         false => prod_param_error(v, &param.ty, &param.name, e),
+                    };
+                    match declared {
+                        Some(_) => e,
+                        None => untyped_param_error(
+                            e,
+                            v,
+                            &param.ty,
+                            &param.name,
+                            self.opts.emulator_compat,
+                        ),
                     }
                 })?,
-                None => untyped(v, &param.ty)?,
             };
             let val = match self.opts.emulator_compat {
                 true => wrap_pg_oid(val, &param.ty),
@@ -1082,19 +1138,32 @@ impl Engine {
                     let call = self.change_stream_call(db, &cat, &p, &params, req, false, unary);
                     return crate::change_stream::run(read, &call, sink);
                 }
+                if let Body::Queue {
+                    op,
+                    positions,
+                    call,
+                } = &p.body
+                {
+                    let params = self.bind_values(&p, &st, plan)?;
+                    let q = self.queue_call(db, &cat, &state, &p, &params, req, false, unary);
+                    return crate::queue::run(&q, call, op, positions, sink);
+                }
                 if let Body::Dml(_) = p.body {
                     use pb::transaction_selector::Selector;
                     // Without a selector the emulator treats the request as a read-only
                     // transaction, not a single-use one, and says so.
-                    let single_use = matches!(
-                        req.transaction.as_ref().and_then(|t| t.selector.as_ref()),
-                        Some(Selector::SingleUse(_))
-                    );
-                    return Err(Error::invalid_argument(if single_use {
-                        "DML statements may not be performed in single-use transactions, to avoid replay."
-                    } else {
-                        "DML statements can only be performed in a read-write or partitioned-dml transaction. Current transaction type is ReadOnly."
-                    }));
+                    // Cloud Spanner words a read-only transaction's rejection without the
+                    // partitioned-dml clause; its answer without a selector is unrecorded.
+                    let selector = req.transaction.as_ref().and_then(|t| t.selector.as_ref());
+                    return Err(Error::invalid_argument(
+                        if matches!(selector, Some(Selector::SingleUse(_))) {
+                            "DML statements may not be performed in single-use transactions, to avoid replay."
+                        } else if selector.is_some() && !self.opts.emulator_compat {
+                            "DML statements can only be performed in a read-write transaction."
+                        } else {
+                            "DML statements can only be performed in a read-write or partitioned-dml transaction. Current transaction type is ReadOnly."
+                        },
+                    ));
                 }
                 p.check_read_only(self.opts.emulator_compat)?;
                 t.check_expired()?;
@@ -1126,6 +1195,16 @@ impl Engine {
                     let call = self.change_stream_call(db, &cat, &p, &params, req, true, unary);
                     return crate::change_stream::run(read, &call, sink);
                 }
+                if let Body::Queue {
+                    op,
+                    positions,
+                    call,
+                } = &p.body
+                {
+                    let params = self.bind_values(&p, &st, plan)?;
+                    let q = self.queue_call(db, &cat, &state, &p, &params, req, true, unary);
+                    return crate::queue::run(&q, call, op, positions, sink);
+                }
                 if matches!(p.body, Body::Dml(_)) {
                     rw.check_active()?;
                 }
@@ -1148,19 +1227,20 @@ impl Engine {
                             Some(pb::result_set_stats::RowCount::RowCountExact(0)),
                         )))
                     }
-                    Body::Query { .. } | Body::ChangeStream(_) => self.run_query(
-                        db,
-                        &cat,
-                        &state,
-                        &p,
-                        &params,
-                        Some(rw),
-                        db.clock().statement_ts(),
-                        database_id(&req.session),
-                        mode,
-                        (start, &req.sql),
-                        sink,
-                    ),
+                    Body::Query { .. } | Body::ChangeStream(_) | Body::Queue { .. } => self
+                        .run_query(
+                            db,
+                            &cat,
+                            &state,
+                            &p,
+                            &params,
+                            Some(rw),
+                            db.clock().statement_ts(),
+                            database_id(&req.session),
+                            mode,
+                            (start, &req.sql),
+                            sink,
+                        ),
                     Body::Dml(d) => {
                         let prof = profile.then(crate::query_plan::Profile::default);
                         let rs = crate::dml::execute(
@@ -1194,6 +1274,16 @@ impl Engine {
                         let params = self.bind_values(&p, &st, plan)?;
                         let call = self.change_stream_call(db, &cat, &p, &params, req, true, unary);
                         return crate::change_stream::run(read, &call, sink);
+                    }
+                    if let Body::Queue {
+                        op,
+                        positions,
+                        call,
+                    } = &p.body
+                    {
+                        let params = self.bind_values(&p, &st, plan)?;
+                        let q = self.queue_call(db, &cat, &state, &p, &params, req, true, unary);
+                        return crate::queue::run(&q, call, op, positions, sink);
                     }
                     let Body::Dml(d) = &p.body else {
                         return Err(Error::invalid_argument(
@@ -1275,6 +1365,35 @@ impl Engine {
         }
     }
 
+    /// What a queue function call runs against; `read_write`: in a read-write or partitioned
+    /// DML transaction.
+    #[allow(clippy::too_many_arguments)]
+    fn queue_call<'a>(
+        &self,
+        db: &'a Database,
+        cat: &'a SqlCatalog,
+        state: &'a Arc<DbState>,
+        p: &'a Prepared,
+        params: &'a [Value],
+        req: &'a pb::ExecuteSqlRequest,
+        read_write: bool,
+        unary: bool,
+    ) -> crate::queue::Call<'a> {
+        let compat = self.opts.emulator_compat;
+        crate::queue::Call {
+            db,
+            cat,
+            state,
+            params,
+            txn: crate::change_stream::TxnUse::of(req.transaction.as_ref(), read_write, compat),
+            unary,
+            plan: req.query_mode == pb::execute_sql_request::QueryMode::Plan as i32,
+            compat,
+            fields: &p.fields,
+            database: database_id(&req.session),
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn run_query(
         &self,
@@ -1298,6 +1417,8 @@ impl Engine {
         if mode == QueryMode::Plan {
             return Ok(Some(self.plan_stats(state, p, None, None, None)));
         }
+        // Cloud Spanner returns a TOKENLIST column's metadata and fails on the first row.
+        let tokenlist = p.fields.iter().any(|(_, t)| matches!(t, Type::TokenList));
         let planning = start.elapsed();
         let profile = (mode == QueryMode::Profile).then(crate::query_plan::Profile::default);
         let (mut rows, mut bytes) = (0u64, 0u64);
@@ -1316,6 +1437,9 @@ impl Engine {
         };
         for r in op.run(&cx, &Env::EMPTY)? {
             let r = r?;
+            if tokenlist {
+                return Err(tokenlist_output_error(p.pg));
+            }
             let row: Vec<prost_types::Value> = positions
                 .iter()
                 .map(|&i| {
@@ -1438,6 +1562,12 @@ impl Engine {
                 };
                 d.explain(&mut b, NodeStats { rows, ..root_stats })
             }
+            Body::Queue { op, .. } => {
+                let n = b.node("Serialize Result", None, &[]);
+                b.set_stats(n, root_stats);
+                b.child(n, op.as_ref(), "");
+                n
+            }
             Body::ChangeStream(read) => b.node(
                 "Change Stream Read",
                 None,
@@ -1517,9 +1647,9 @@ impl Engine {
                         false,
                         None,
                     ),
-                    Body::Query { .. } | Body::ChangeStream(_) => Err(Error::invalid_argument(
-                        "ExecuteBatchDml only supports DML statements.",
-                    )),
+                    Body::Query { .. } | Body::ChangeStream(_) | Body::Queue { .. } => Err(
+                        Error::invalid_argument("ExecuteBatchDml only supports DML statements."),
+                    ),
                 }
             };
             match run() {
@@ -1565,10 +1695,15 @@ impl Engine {
             Body::Query { op, .. } => Ok(crate::plan::explain(op.as_ref(), &p.subplans)),
             Body::Dml(_) => Ok("DML".into()),
             Body::ChangeStream(read) => Ok(format!("ChangeStream({})", read.stream)),
+            Body::Queue { op, call, .. } => Ok(format!(
+                "{call:?}\n{}",
+                crate::plan::explain(op.as_ref(), &p.subplans)
+            )),
         }
     }
 
-    /// Validates the query and returns it as a single partition.
+    /// Validates the query, refuses one that isn't root partitionable (`crate::partition`), and
+    /// returns it as a single partition.
     pub fn partition_query(
         &self,
         db: &Arc<Database>,
@@ -1600,6 +1735,9 @@ impl Engine {
                  currently considered not partitionable. Please check the conditions for a query \
                  to be root-partitionable.",
             ));
+        }
+        if let Some(e) = &p.partition {
+            return Err(e.clone());
         }
         p.search.check_partitioned()?;
         Ok(vec![pb::Partition {
@@ -1661,6 +1799,22 @@ pub fn rpc_status(e: &Error) -> spanbolt_proto::google::rpc::Status {
     }
 }
 
+const TOKENLIST_OUTPUT: &str =
+    "TOKENLIST is an internal-only type and cannot be returned to the user by SQL query.";
+
+/// Cloud Spanner's error for a query (or a PostgreSQL read) returning a TOKENLIST value.
+pub fn tokenlist_output_error(pg: bool) -> Error {
+    Error::invalid_argument(if pg {
+        format!(
+            "{TOKENLIST_OUTPUT} Please use DEBUG_TOKENLIST(<tokenlist_column>) to inspect the content of TOKENLIST for diagnostic purposes."
+        )
+    } else {
+        TOKENLIST_OUTPUT.to_string()
+    })
+}
+
+/// A result's metadata. Cloud Spanner gives a TOKENLIST column no type
+/// (the emulator refuses such a query before this).
 pub fn metadata(fields: &[(String, Type)]) -> pb::ResultSetMetadata {
     pb::ResultSetMetadata {
         row_type: Some(pb::StructType {
@@ -1668,7 +1822,11 @@ pub fn metadata(fields: &[(String, Type)]) -> pb::ResultSetMetadata {
                 .iter()
                 .map(|(n, t)| pb::struct_type::Field {
                     name: n.clone(),
-                    r#type: Some(types::spanner_type(t)),
+                    r#type: Some(if matches!(t, Type::TokenList) {
+                        pb::Type::default()
+                    } else {
+                        types::spanner_type(t)
+                    }),
                 })
                 .collect(),
         }),
@@ -1690,20 +1848,6 @@ pub fn stats(row_count: Option<pb::result_set_stats::RowCount>) -> pb::ResultSet
         query_plan: Some(pb::QueryPlan::default()),
         query_stats: Some(prost_types::Struct::default()),
         row_count,
-    }
-}
-
-/// An untyped parameter: the client sent a JSON value and no type; coerce it to the type the
-/// analyser inferred.
-fn untyped(v: &prost_types::Value, ty: &Type) -> Result<Value> {
-    match &v.kind {
-        None | Some(Kind::NullValue(_)) => Ok(Value::Null),
-        Some(Kind::StringValue(s)) => crate::cast::cast(
-            &Value::String(Arc::from(s.as_str())),
-            &Type::String(None),
-            ty,
-        ),
-        _ => Value::from_proto(v, ty).map_err(Error::invalid_argument),
     }
 }
 
@@ -1746,6 +1890,32 @@ fn param_name(name: &str, digits: bool) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// An untyped parameter's decode error is INVALID_ARGUMENT where a typed one's is
+/// FAILED_PRECONDITION, on Cloud Spanner and on the emulator alike. Cloud Spanner words a NUMERIC
+/// string its parser rejects as its mutations do (OUT_OF_RANGE), and a JSON value of the wrong kind
+/// for a STRING or NUMERIC names the type it expected, as the other scalar types' errors do.
+fn untyped_param_error(
+    e: Error,
+    v: &prost_types::Value,
+    ty: &Type,
+    name: &str,
+    compat: bool,
+) -> Error {
+    if let (false, Type::Numeric, Some(Kind::StringValue(s))) = (compat, ty, &v.kind)
+        && let Some(why) = spanbolt_storage::wire::prod_numeric_parse_error(s)
+    {
+        return Error::new(Code::OutOfRange, format!("Invalid NUMERIC value: {why}"));
+    }
+    let wrong_kind = e.message.starts_with("Could not parse ") && e.message.contains("_value: ");
+    if !compat && wrong_kind && matches!(ty, Type::String(_) | Type::Numeric) {
+        return Error::invalid_argument(format!(
+            "Invalid value for bind parameter {name}: Expected {}.",
+            spanbolt_storage::value::type_name(ty)
+        ));
+    }
+    Error::new(Code::InvalidArgument, e.message)
+}
+
 /// Parameter decode errors; INT64 is worded differently from mutations.
 fn param_error(v: &prost_types::Value, ty: &Type, msg: String) -> Error {
     match (ty, &v.kind) {
@@ -1754,6 +1924,35 @@ fn param_error(v: &prost_types::Value, ty: &Type, msg: String) -> Error {
         }
         _ => Error::failed_precondition(msg),
     }
+}
+
+/// Cloud Spanner parses every JSON value among the request's parameters, used or not, before the
+/// query, as its JSON type does: a value that doesn't parse, or holds a number the type can't hold
+/// exactly (`69.83048462`), fails. The emulator rounds such numbers, and words the rest as a decode
+/// error when it binds the parameter.
+fn prod_json_param_error(st: &Stmt) -> Option<Error> {
+    fn check(v: &prost_types::Value, ty: &Type) -> Option<String> {
+        match (ty, &v.kind) {
+            (Type::Json, Some(Kind::StringValue(s))) => crate::func_json::strict_parse_error(s),
+            (Type::Array(t), Some(Kind::ListValue(l))) => l.values.iter().find_map(|v| check(v, t)),
+            (Type::Struct(fields), Some(Kind::ListValue(l))) => fields
+                .iter()
+                .zip(&l.values)
+                .find_map(|((_, t), v)| check(v, t)),
+            _ => None,
+        }
+    }
+    let params = st.params?;
+    let mut names: Vec<&String> = params.fields.keys().collect();
+    names.sort();
+    names.into_iter().find_map(|name| {
+        let ty = types::from_spanner(st.param_types.get(name)?).ok()?;
+        let e = check(&params.fields[name], &ty)?;
+        Some(Error::new(
+            Code::OutOfRange,
+            format!("Error parsing JSON: {e}"),
+        ))
+    })
 }
 
 /// The emulator keeps a PG.OID parameter as a uint32, so it wraps modulo 2^32 (`-1` is
@@ -1788,6 +1987,21 @@ fn prod_param_error(v: &prost_types::Value, ty: &Type, name: &str, e: Error) -> 
         Type::PgOid => Error::invalid_argument(format!(
             "Invalid value for bind parameter {name}: Expected PG_OID."
         )),
+        // A scalar of these types names the type it expected, as a mutation's value does.
+        Type::Bool
+        | Type::Int64
+        | Type::Float32
+        | Type::Float64
+        | Type::Date
+        | Type::Timestamp
+        | Type::Bytes(_)
+            if elem == ty =>
+        {
+            Error::invalid_argument(format!(
+                "Invalid value for bind parameter {name}: Expected {}.",
+                spanbolt_storage::value::type_name(ty)
+            ))
+        }
         _ => e,
     }
 }
@@ -1900,4 +2114,19 @@ fn graph_reads_column(g: &crate::graph::GraphDef, table: &str, column: &str) -> 
             .flatten()
             .any(|r| over(&g.nodes[r.node]) && named(&g.nodes[r.node], &r.node_columns))
     })
+}
+
+/// Adds the `[at line:column]` of the `array_aggregator` argument to Cloud Spanner's error for a
+/// non-literal one (the planner has no positions).
+fn aggregator_position(sql: &str, mut e: Error) -> Error {
+    if e.message != crate::plan::AGGREGATOR_NOT_LITERAL {
+        return e;
+    }
+    if let Some(i) = sql.to_ascii_lowercase().find("array_aggregator") {
+        let before = &sql[..i];
+        let line = before.matches('\n').count() + 1;
+        let col = before.rsplit('\n').next().map_or(0, |l| l.chars().count()) + 1;
+        e.message = format!("{} [at {line}:{col}]", e.message);
+    }
+    e
 }

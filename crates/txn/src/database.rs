@@ -7,12 +7,14 @@ use arc_swap::ArcSwap;
 use parking_lot::{Mutex, RwLock};
 use spanbolt_ddl::Schema;
 use spanbolt_storage::sequence::{Draws, Sequences};
+use spanbolt_storage::snapshot::ChangeLogImage;
 use spanbolt_storage::{
     Catalog, DbState, Error, Key, KeySet, Mutation, Result, Span, Target, Timestamp, Value, Writer,
 };
 
 use crate::changes::{ChangeLog, DEFAULT_CHANGE_LOG_BYTES};
 use crate::clock::Clock;
+use crate::queues::QueueLeases;
 use crate::transaction::ReadOnlyTxn;
 
 /// Versions kept for stale reads; older ones are dropped even inside the retention period.
@@ -193,6 +195,8 @@ pub struct Database {
     sequences: Arc<Sequences>,
     /// Data changes for change stream reads; written under the commit lock.
     changes: RwLock<ChangeLog>,
+    /// Leases on queue messages (`RECEIVE_<queue>`).
+    queue_leases: Mutex<QueueLeases>,
     /// When row deletion policies last ran (microseconds on the commit clock): the database's
     /// creation, clone or load until they first do.
     ttl_ran: AtomicI64,
@@ -254,8 +258,8 @@ impl Database {
     /// A database whose only version is `version` (snapshot load), created empty just before it.
     pub fn at_version(clock: Arc<Clock>, version: Arc<Version>) -> Database {
         let created = empty_at(&version, version.ts);
-        // The change log isn't saved: it starts now, on the commit clock, so every later commit
-        // is after it (#330).
+        // The change log starts now, on the commit clock, so every later commit is after it
+        // (#330), unless the snapshot had one ([`Database::with_change_log`]).
         let loaded = clock.read_ts().max(version.ts);
         Database::with_created(clock, version, created, loaded)
     }
@@ -281,6 +285,7 @@ impl Database {
             dropped: AtomicBool::new(false),
             sequences: Arc::new(Sequences::new()),
             changes: RwLock::new(changes),
+            queue_leases: Mutex::new(QueueLeases::default()),
             ttl_ran: AtomicI64::new(changes_since.as_micros()),
         }
     }
@@ -289,6 +294,39 @@ impl Database {
     pub fn with_change_log_budget(self, bytes: usize) -> Database {
         self.changes.write().set_budget(bytes);
         self
+    }
+
+    /// Leases on queue messages that receive queries handed out.
+    pub fn queue_leases(&self) -> &Mutex<QueueLeases> {
+        &self.queue_leases
+    }
+
+    /// Churns change stream partitions every `every` (`None`: never), as the emulator does.
+    pub fn with_change_stream_churn(self, every: Option<Duration>) -> Database {
+        self.changes.write().set_churn(every);
+        self
+    }
+
+    /// Restores the change log from a snapshot (load), keeping its partition tokens valid; what
+    /// has passed the change streams' retention since is dropped.
+    pub fn with_change_log(self, image: ChangeLogImage) -> Database {
+        let latest = self.latest();
+        let retention = latest
+            .state
+            .catalog
+            .change_tracking
+            .as_ref()
+            .map(|t| t.retention);
+        let now = self.clock.read_ts().max(latest.ts);
+        self.changes.write().restore(image, now, retention);
+        self
+    }
+
+    /// The latest version and the change log up to it, for a snapshot.
+    pub fn image(&self) -> (Arc<Version>, ChangeLogImage) {
+        let latest = self.latest();
+        let log = self.changes.read().image(latest.ts);
+        (latest, log)
     }
 
     /// The data changes kept for change stream reads.
@@ -340,6 +378,7 @@ impl Database {
         Database::with_created(self.clock.clone(), latest, created, since)
             .with_sequences(self.sequences.copy())
             .with_change_log_budget(self.changes.read().budget())
+            .with_change_stream_churn(self.changes.read().churn())
     }
 
     pub fn mark_dropped(&self) {
@@ -540,8 +579,9 @@ impl Database {
         w.set_notes_dml(false);
         w.set_draws(Some(self.draws()));
         let before_rest = w.mutation_count();
+        let mut cascade = spanbolt_storage::fk_restrict::CascadeWrites::default();
         for (i, m) in rest.iter().enumerate() {
-            if let Err(e) = w.apply(m) {
+            if let Err(e) = cascade.check(&latest.state, m).and_then(|()| w.apply(m)) {
                 return Err(w.required_then_inserted(&rest[i + 1..]).unwrap_or(e));
             }
         }

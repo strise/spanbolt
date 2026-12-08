@@ -263,7 +263,8 @@ expect:
   columns: sequence_schema STRING, sequence_name STRING, data_type STRING, sequence_kind STRING, skip_range_min INT64, skip_range_max INT64, counter_start_value INT64, start_value INT64, minimum_value INT64, maximum_value INT64, increment INT64, cycle_option STRING
   ["public","ticket_ids","INT64","bit_reversed_positive","1","1000","50",null,null,null,null,"NO"]
 expect@spanner:
-  same
+  columns: sequence_schema STRING, sequence_name STRING, data_type STRING, sequence_kind STRING, skip_range_min INT64, skip_range_max INT64, counter_start_value INT64, start_value INT64, minimum_value INT64, maximum_value INT64, increment INT64, cycle_option STRING
+  ["public","ticket_ids","bigint","bit_reversed_positive","1","1000","50",null,null,null,null,"NO"]
 query:
   SELECT table_name, column_name, dependent_column
   FROM information_schema.column_column_usage

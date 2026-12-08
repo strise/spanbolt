@@ -44,6 +44,8 @@ expect:
   ["2"]
   ["4"]
   ["5"]
+expect@spanner:
+  same
 
 case not_exists_string
 query:
@@ -54,6 +56,8 @@ expect:
   columns: Id INT64
   ["3"]
   ["6"]
+expect@spanner:
+  same
 
 case exists_int_null_outer
 query:
@@ -66,6 +70,8 @@ expect:
   ["2"]
   ["3"]
   ["5"]
+expect@spanner:
+  same
 
 case not_exists_int_null_outer
 query:
@@ -76,6 +82,8 @@ expect:
   columns: Id INT64
   ["4"]
   ["6"]
+expect@spanner:
+  same
 
 case exists_float_zero_nan
 query:
@@ -87,6 +95,8 @@ expect:
   ["1"]
   ["2"]
   ["4"]
+expect@spanner:
+  same
 
 case not_exists_float_zero_nan
 query:
@@ -98,6 +108,8 @@ expect:
   ["3"]
   ["5"]
   ["6"]
+expect@spanner:
+  same
 
 case count_float_zero_nan
 query:
@@ -111,6 +123,8 @@ expect:
   ["4","1"]
   ["5","0"]
   ["6","0"]
+expect@spanner:
+  same
 
 case in_correlated_string
 query:
@@ -122,6 +136,8 @@ expect:
   ["1"]
   ["2"]
   ["5"]
+expect@spanner:
+  same
 
 case not_in_correlated_string_nulls
 query:
@@ -132,6 +148,8 @@ expect:
   columns: Id INT64
   ["4"]
   ["6"]
+expect@spanner:
+  same
 
 case in_select_list_nulls
 query:
@@ -145,6 +163,8 @@ expect:
   ["4",false]
   ["5",true]
   ["6",false]
+expect@spanner:
+  same
 
 case not_in_select_list_nulls
 query:
@@ -158,6 +178,8 @@ expect:
   ["4",true]
   ["5",false]
   ["6",true]
+expect@spanner:
+  same
 
 case in_float_correlated
 query:
@@ -171,6 +193,8 @@ expect:
   ["4",false]
   ["5",null]
   ["6",false]
+expect@spanner:
+  same
 
 case scalar_sum_null_correlation
 query:
@@ -184,6 +208,8 @@ expect:
   ["4","500"]
   ["5","300"]
   ["6",null]
+expect@spanner:
+  same
 
 case scalar_count_column
 query:
@@ -197,6 +223,8 @@ expect:
   ["4","1"]
   ["5","2"]
   ["6","0"]
+expect@spanner:
+  same
 
 case scalar_max_float
 query:
@@ -210,6 +238,8 @@ expect:
   ["4","400"]
   ["5",null]
   ["6",null]
+expect@spanner:
+  same
 
 case array_string
 query:
@@ -223,6 +253,8 @@ expect:
   ["4",["14"]]
   ["5",["10","11","15"]]
   ["6",[]]
+expect@spanner:
+  same
 
 case array_float
 query:
@@ -236,6 +268,8 @@ expect:
   ["4",["13"]]
   ["5",[]]
   ["6",[]]
+expect@spanner:
+  same
 
 case exists_two_equalities
 query:
@@ -247,6 +281,8 @@ expect:
   ["1"]
   ["2"]
   ["5"]
+expect@spanner:
+  same
 
 case not_exists_two_equalities
 query:
@@ -258,6 +294,8 @@ expect:
   ["3"]
   ["4"]
   ["6"]
+expect@spanner:
+  same
 
 case count_two_equalities_float
 query:
@@ -271,6 +309,8 @@ expect:
   ["4","0"]
   ["5","0"]
   ["6","0"]
+expect@spanner:
+  same
 
 case array_two_equalities
 query:
@@ -285,6 +325,8 @@ expect:
   ["4",[]]
   ["5",["200","300"]]
   ["6",[]]
+expect@spanner:
+  same
 
 case exists_with_extra_filter
 query:
@@ -297,3 +339,5 @@ expect:
   ["2"]
   ["3"]
   ["5"]
+expect@spanner:
+  same

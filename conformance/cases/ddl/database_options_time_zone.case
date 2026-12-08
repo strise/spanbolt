@@ -1,0 +1,191 @@
+# ALTER DATABASE SET OPTIONS (default_time_zone = ...): which names the database takes, and
+# whether it can change once a table exists. `<dbid>` is the case database's id. No schema: each
+# case starts from an empty database.
+tags: ddl
+
+case unknown_zone_empty_database
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (default_time_zone = 'No/Such_Zone')
+expect:
+  error: FAILED_PRECONDITION
+  message: Database has invalid default_time_zone option. Invalid time zone name: No/Such_Zone
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Database has invalid default_time_zone option: No/Such_Zone. Invalid time zone name.
+
+case empty_zone_empty_database
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (default_time_zone = '')
+expect:
+  error: INVALID_ARGUMENT
+  message: Error parsing Spanner DDL statement: ALTER DATABASE `<dbid>` SET OPTIONS (default_time_zone = '') : Invalid string literal: ''
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Database has invalid default_time_zone option. Invalid time zone name.
+
+case lowercase_zone_empty_database
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (default_time_zone = 'europe/oslo')
+expect:
+  error: FAILED_PRECONDITION
+  message: Database has invalid default_time_zone option. Invalid time zone name: europe/oslo
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Database has invalid default_time_zone option: europe/oslo. Invalid time zone name.
+
+case fixed_offset_zone_empty_database
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (default_time_zone = 'Etc/GMT+5')
+expect:
+  ok
+expect@spanner:
+  same
+
+case unknown_zone_before_table_same_batch
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (default_time_zone = 'No/Such_Zone');
+  CREATE TABLE A (K INT64 NOT NULL) PRIMARY KEY (K)
+expect:
+  error: FAILED_PRECONDITION
+  message: Database has invalid default_time_zone option. Invalid time zone name: No/Such_Zone
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Database has invalid default_time_zone option: No/Such_Zone. Invalid time zone name.
+
+case valid_zone_after_table
+ddl:
+  CREATE TABLE A (K INT64 NOT NULL) PRIMARY KEY (K)
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (default_time_zone = 'Europe/Oslo')
+expect:
+  error: FAILED_PRECONDITION
+  message: The 'default_time_zone' database option cannot be changed on a database with user defined tables.
+expect@spanner:
+  same
+
+case same_zone_after_table
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (default_time_zone = 'Europe/Oslo');
+  CREATE TABLE A (K INT64 NOT NULL) PRIMARY KEY (K)
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (default_time_zone = 'Europe/Oslo')
+expect:
+  error: FAILED_PRECONDITION
+  message: The 'default_time_zone' database option cannot be changed on a database with user defined tables.
+expect@spanner:
+  ok
+
+case null_zone_after_table
+ddl:
+  CREATE TABLE A (K INT64 NOT NULL) PRIMARY KEY (K)
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (default_time_zone = NULL)
+expect:
+  error: FAILED_PRECONDITION
+  message: The 'default_time_zone' database option cannot be changed on a database with user defined tables.
+expect@spanner:
+  ok
+
+case zone_after_sequence_only
+ddl:
+  CREATE SEQUENCE S OPTIONS (sequence_kind = 'bit_reversed_positive')
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (default_time_zone = 'Europe/Oslo')
+expect:
+  ok
+expect@spanner:
+  same
+
+case zone_after_dropped_table
+ddl:
+  CREATE TABLE A (K INT64 NOT NULL) PRIMARY KEY (K)
+ddl:
+  DROP TABLE A
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (default_time_zone = 'Europe/Oslo')
+expect:
+  ok
+expect@spanner:
+  same
+
+case null_zone_after_set_zone_and_table
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (default_time_zone = 'Europe/Oslo');
+  CREATE TABLE A (K INT64 NOT NULL) PRIMARY KEY (K)
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (default_time_zone = NULL)
+expect:
+  error: FAILED_PRECONDITION
+  message: The 'default_time_zone' database option cannot be changed on a database with user defined tables.
+expect@spanner:
+  same
+
+case default_zone_after_table
+ddl:
+  CREATE TABLE A (K INT64 NOT NULL) PRIMARY KEY (K)
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (default_time_zone = 'America/Los_Angeles')
+expect:
+  error: FAILED_PRECONDITION
+  message: The 'default_time_zone' database option cannot be changed on a database with user defined tables.
+expect@spanner:
+  same
+
+case unknown_zone_after_table
+ddl:
+  CREATE TABLE A (K INT64 NOT NULL) PRIMARY KEY (K)
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (default_time_zone = 'No/Such_Zone')
+expect:
+  error: FAILED_PRECONDITION
+  message: The 'default_time_zone' database option cannot be changed on a database with user defined tables.
+expect@spanner:
+  error: FAILED_PRECONDITION
+  message: Database has invalid default_time_zone option: No/Such_Zone. Invalid time zone name.
+
+case zone_with_other_option_after_table
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (default_time_zone = 'Europe/Oslo');
+  CREATE TABLE A (K INT64 NOT NULL) PRIMARY KEY (K)
+ddl:
+  ALTER DATABASE `<dbid>` SET OPTIONS (version_retention_period = '2h', default_time_zone = 'UTC')
+expect:
+  error: FAILED_PRECONDITION
+  message: The 'default_time_zone' database option cannot be changed on a database with user defined tables.
+expect@spanner:
+  same
+
+case pg_unknown_zone
+dialect: postgresql
+ddl:
+  ALTER DATABASE "<dbid>" SET spanner.default_time_zone = 'No/Such_Zone'
+expect:
+  error: FAILED_PRECONDITION
+  message: Invalid time zone name.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid time zone name.
+
+case pg_zone_after_table
+dialect: postgresql
+ddl:
+  CREATE TABLE a (k bigint PRIMARY KEY)
+ddl:
+  ALTER DATABASE "<dbid>" SET spanner.default_time_zone = 'Europe/Oslo'
+expect:
+  error: FAILED_PRECONDITION
+  message: The 'default_time_zone' database option cannot be changed on a database with user defined tables.
+expect@spanner:
+  same
+
+case pg_reset_zone_after_table
+dialect: postgresql
+ddl:
+  CREATE TABLE a (k bigint PRIMARY KEY)
+ddl:
+  ALTER DATABASE "<dbid>" RESET spanner.default_time_zone
+expect:
+  error: FAILED_PRECONDITION
+  message: The 'default_time_zone' database option cannot be changed on a database with user defined tables.
+expect@spanner:
+  ok

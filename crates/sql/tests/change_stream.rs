@@ -1062,3 +1062,250 @@ fn postgresql_ttl_deletes_are_a_system_transaction() {
         );
     }
 }
+
+/// The child partitions of a child partitions record: each token with its parents' tokens.
+fn children(v: &prost_types::Value) -> (String, Vec<(String, Vec<String>)>) {
+    let [_, _, c] = parts(v);
+    let r = list(&c[0]);
+    let kids = list(&r[2])
+        .iter()
+        .map(|k| {
+            let k = list(k);
+            (text(&k[0]), list(&k[1]).iter().map(text).collect())
+        })
+        .collect();
+    (text(&r[1]), kids)
+}
+
+#[test]
+fn churned_partitions_split_merge_and_move() {
+    let e = engine(true);
+    let every = std::time::Duration::from_millis(300);
+    let db = Arc::new(
+        Arc::into_inner(database(&[
+            "CREATE TABLE A (k INT64 NOT NULL) PRIMARY KEY (k)",
+            "CREATE CHANGE STREAM cs FOR ALL",
+        ]))
+        .expect("one owner")
+        .with_change_stream_churn(Some(every)),
+    );
+    let start = db.changes().read().since();
+    // A commit in each of the first four epochs.
+    for k in 1..=4 {
+        commit(&e, &db, &[&format!("INSERT INTO A (k) VALUES ({k})")]);
+        std::thread::sleep(every);
+    }
+    let end = db.latest().ts;
+
+    let initial = partitions(&e, &db, start);
+    assert_eq!(initial.len(), 2);
+    // Follow every partition to `end`, as a client does: each one's data, then its children.
+    let mut keys = Vec::new();
+    let mut ends = Vec::new();
+    let mut wave: Vec<(String, Timestamp)> = initial.into_iter().map(|t| (t, start)).collect();
+    let mut seen = std::collections::HashSet::new();
+    while let Some((tok, from)) = wave.pop() {
+        if !seen.insert(tok.clone()) {
+            continue;
+        }
+        let rows = stream(&e, &db, &request(READ, Some(from), Some(end), Some(&tok)))
+            .expect("partition read");
+        for v in &rows {
+            let [d, _, c] = parts(v);
+            if !d.is_empty() {
+                keys.push(data(v));
+            }
+            if !c.is_empty() {
+                let r = list(&c[0]);
+                let at = Timestamp::parse(&text(&r[0])).expect("timestamp");
+                let (seq, kids) = children(v);
+                assert_eq!(seq, "00000000");
+                ends.push((
+                    kids.len(),
+                    kids.iter().map(|(_, p)| p.len()).collect::<Vec<_>>(),
+                ));
+                for (k, parents) in kids {
+                    assert!(parents.contains(&tok), "{parents:?} has {tok}");
+                    wave.push((k, at));
+                }
+            }
+        }
+    }
+    // Every commit once, whichever partitions it went through.
+    keys.sort();
+    assert_eq!(keys.len(), 4, "{keys:?}");
+    // The moving lineage hands over to one child; the other splits (2 children, 1 parent each)
+    // and merges (both parents name the same child, which has 2 parents).
+    assert!(ends.contains(&(1, vec![1])), "{ends:?}");
+    assert!(ends.contains(&(2, vec![1, 1])), "{ends:?}");
+    assert!(ends.contains(&(1, vec![2])), "{ends:?}");
+
+    // The initial query in an odd epoch returns the three partitions live then.
+    let odd = Timestamp::from_nanos(start.as_nanos() + every.as_nanos() as i128 * 3 / 2);
+    assert_eq!(partitions(&e, &db, odd).len(), 3);
+    // A start outside a partition's lifetime is refused.
+    let tok = partitions(&e, &db, start).remove(0);
+    let err = error(&e, &db, &request(READ, Some(odd), Some(end), Some(&tok)));
+    assert!(
+        err.contains("Specified start_timestamp is invalid for the partition"),
+        "{err}"
+    );
+}
+
+/// Saves `db` to a snapshot image in memory and loads it back on a fresh clock, as a restart
+/// does.
+fn reload(db: &Arc<Database>) -> Arc<Database> {
+    use spanbolt_storage::snapshot::{self, DatabaseImage, InstanceImage};
+    use spanbolt_txn::Version;
+    let (v, changes) = db.image();
+    let image = InstanceImage {
+        name: "projects/p/instances/i".into(),
+        databases: vec![DatabaseImage {
+            name: "projects/p/instances/i/databases/d".into(),
+            commit_ts: v.ts,
+            state: v.state.clone(),
+            sequences: Vec::new(),
+            changes: Some(changes),
+        }],
+        ..Default::default()
+    };
+    let mut buf = Vec::new();
+    snapshot::write_to(&mut buf, &[image]).expect("save");
+    let mut loaded = snapshot::read_from(&buf[..]).expect("load");
+    let d = loaded.remove(0).databases.remove(0);
+    let version = Arc::new(Version {
+        ts: d.commit_ts,
+        state: d.state,
+    });
+    let db = Database::at_version(Arc::new(Clock::default()), version);
+    Arc::new(match d.changes {
+        Some(c) => db.with_change_log(c),
+        None => db,
+    })
+}
+
+#[test]
+fn records_and_tokens_survive_a_snapshot() {
+    let e = engine(false);
+    let db = database(&[
+        "CREATE TABLE A (k INT64 NOT NULL, v STRING(MAX)) PRIMARY KEY (k)",
+        "CREATE TABLE B (k STRING(MAX) NOT NULL, n INT64) PRIMARY KEY (k)",
+        "CREATE CHANGE STREAM cs FOR ALL",
+    ]);
+    let start = db.latest().ts;
+    commit(
+        &e,
+        &db,
+        &[
+            "INSERT INTO A (k, v) VALUES (1, 'one'), (2, 'two')",
+            "INSERT INTO B (k, n) VALUES ('x', 7)",
+        ],
+    );
+    // A schema change between commits: the log keeps the schema each commit applied to.
+    db.update_schema(|s| {
+        let mut schema = (*s.schema).clone();
+        schema.apply(&parse_statement("ALTER TABLE A ADD COLUMN w INT64").expect("parse"))?;
+        Ok(schema)
+    })
+    .expect("alter");
+    commit(
+        &e,
+        &db,
+        &[
+            "UPDATE A SET v = 'uno', w = 10 WHERE k = 1",
+            "DELETE FROM B WHERE k = 'x'",
+        ],
+    );
+    let end = later(db.latest().ts);
+    let before = records(&e, &db, start, end);
+    assert_eq!(before.len(), 4, "{before:?}");
+    let tokens = partitions(&e, &db, start);
+
+    let loaded = reload(&db);
+    assert_eq!(records(&e, &loaded, start, end), before);
+    // A partition token from before the load still reads.
+    let mut again = Vec::new();
+    for tok in &tokens {
+        let rows = stream(
+            &e,
+            &loaded,
+            &request(READ, Some(start), Some(end), Some(tok)),
+        )
+        .expect("old token reads");
+        again.extend(rows.iter().filter(|v| !parts(v)[0].is_empty()).map(data));
+    }
+    assert_eq!(again, before);
+    // Commits after the load follow on.
+    commit(&e, &loaded, &["INSERT INTO A (k, v) VALUES (3, 'three')"]);
+    let after = records(&e, &loaded, start, later(loaded.latest().ts));
+    assert_eq!(after.len(), 5, "{after:?}");
+    assert_eq!(after[..4], before[..]);
+}
+
+/// A partition token read a day later, once its records are past the stream's retention (#334).
+///
+/// Recorded on Cloud Spanner: a stream with `retention_period='1d'`, its two initial partition
+/// tokens taken with start 2026-12-05T03:31:02.366385Z and read with that start at
+/// 2026-12-06T03:47:16Z. Both answered:
+///
+/// ```text
+/// OutOfRange('Specified start_timestamp is too far in the past. Please specify a start_timestamp
+/// within the earliest read timestamp: 2026-12-04T19:47:16.899826-08:00, and the current maximum
+/// start timestamp: 2026-12-05T19:57:16.989923155-08:00. Received start_timestamp:
+/// 2026-12-04T19:31:02.366385-08:00.')
+/// ```
+///
+/// Earliest is now - 24h and the maximum now + 10m. Cloud Spanner prints the maximum start in
+/// nanoseconds (`.989923155`); spanbolt's clock has microseconds, so it prints 6 digits there. The emulator 1.5.59 answers from `ValidateTimeStamps` with
+/// `InvalidChangeStreamTvfArgumentStartTimestampTooOld(min_time, start)`, `min_time` being
+/// `max(now - retention, creation)`, printed by `absl::FormatTime` in UTC.
+#[test]
+fn a_token_past_retention_is_too_far_in_the_past() {
+    let mut schema = Schema {
+        dialect: Dialect::GoogleSql,
+        ..Schema::default()
+    };
+    for ddl in [
+        "CREATE TABLE A (k INT64 NOT NULL, v STRING(MAX)) PRIMARY KEY (k)",
+        "CREATE CHANGE STREAM cs FOR A",
+    ] {
+        schema
+            .apply(&parse_statement(ddl).expect("parse"))
+            .expect("ddl applies");
+    }
+    let clock = Arc::new(Clock::default());
+    // The stream exists before the start, as in the recording.
+    clock.set(Some(Timestamp::from_micros(1_796_441_460_000_000))); // 2026-12-05T03:31:00Z
+    let db = Arc::new(Database::new(
+        clock.clone(),
+        DbState::new(schema).expect("state"),
+    ));
+    let start = Timestamp::from_micros(1_796_441_462_366_385); // 2026-12-05T03:31:02.366385Z
+    clock.set(Some(start));
+    let tokens = partitions(&engine(false), &db, start);
+    assert_eq!(tokens.len(), 2);
+    clock.set(Some(Timestamp::from_micros(1_796_528_836_899_826))); // 2026-12-06T03:47:16.899826Z
+    for (compat, want) in [
+        (
+            false,
+            "OutOfRange: Specified start_timestamp is too far in the past. Please specify a \
+             start_timestamp within the earliest read timestamp: \
+             2026-12-04T19:47:16.899826-08:00, and the current maximum start timestamp: \
+             2026-12-05T19:57:16.899826-08:00. Received start_timestamp: \
+             2026-12-04T19:31:02.366385-08:00.",
+        ),
+        (
+            true,
+            "OutOfRange: Specified start_timestamp is too far in the past. Please specify a \
+             start_timestamp within the earliest read timestamp: \
+             2026-12-05T03:47:16.899826+00:00. Received start_timestamp: \
+             2026-12-05T03:31:02.366385+00:00.",
+        ),
+    ] {
+        let e = engine(compat);
+        for tok in &tokens {
+            let err = error(&e, &db, &request(READ, Some(start), None, Some(tok)));
+            assert_eq!(err, want, "compat={compat}");
+        }
+    }
+}

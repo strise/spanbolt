@@ -297,9 +297,12 @@ fn validate_column(table: &str, c: &Column, compat: bool, pg: bool) -> R<()> {
     if let ColumnType::Array(inner) = &c.ty
         && matches!(**inner, ColumnType::Array(_))
     {
-        return Err(inv(
-            "Array of arrays type is not supported by the schema.".into()
-        ));
+        // Production rejects a nested ARRAY as unimplemented, naming the column.
+        return Err(if compat {
+            inv("Array of arrays type is not supported by the schema.".into())
+        } else {
+            DdlError::Unimplemented(format!("Column {table}.{} uses nested ARRAYs.", c.name))
+        });
     }
     check_len(table, c, &c.ty)?;
     if matches!(c.generated, Some(Generated::Identity { .. })) && c.ty != ColumnType::Int64 {
@@ -971,6 +974,70 @@ impl Schema {
         })
     }
 
+    /// The first by name of the indexes backing a foreign key that index `column` of `t`: on its
+    /// referencing columns (keys of `t`) or on its referenced ones (keys referencing `t`).
+    fn fk_backing_index_using(&self, t: &Table, column: &str, compat: bool) -> Option<String> {
+        let has = |cols: &[String]| cols.iter().any(|c| c.eq_ignore_ascii_case(column));
+        let referencing = t
+            .foreign_keys
+            .iter()
+            .filter(|f| has(&f.columns))
+            .filter_map(|f| crate::managed_index::fk_indexes(self, t, f, compat).1);
+        let referenced = self
+            .fks_referencing(&t.name)
+            .filter(|(_, f)| has(&f.ref_columns))
+            .filter_map(|(rt, f)| crate::managed_index::fk_indexes(self, rt, f, compat).0);
+        referencing.chain(referenced).map(|i| i.name).min()
+    }
+
+    /// The values of `ALTER DATABASE SET OPTIONS` that are checked against the database: the
+    /// time zone, which must name a zone and can't change once there is a table, and the
+    /// optimizer statistics package, which must exist (spanbolt has none). The emulator checks
+    /// for tables first and refuses even a value that leaves the zone as it is.
+    fn check_database_options(&self, options: &[(String, String)], compat: bool) -> R<()> {
+        for (k, v) in options {
+            let value = (v != "NULL").then(|| unquote(v).unwrap_or_else(|| v.clone()));
+            if k.eq_ignore_ascii_case("default_time_zone") {
+                let tables = !self.tables.is_empty();
+                let unchanged = value.as_deref() == self.default_time_zone();
+                // The emulator prints a zone set back to NULL as '', which a snapshot replays.
+                let valid = value
+                    .as_deref()
+                    .is_none_or(|z| (compat && z.is_empty()) || z.parse::<chrono_tz::Tz>().is_ok());
+                let fixed = "The 'default_time_zone' database option cannot be changed on a database with user defined tables.";
+                if tables && compat {
+                    return Err(pre(fixed.to_string()));
+                }
+                if !valid {
+                    let z = value.unwrap_or_default();
+                    return Err(pre(match (compat, z.is_empty()) {
+                        (true, _) => format!(
+                            "Database has invalid default_time_zone option. Invalid time zone name: {z}"
+                        ),
+                        (false, true) => {
+                            "Database has invalid default_time_zone option. Invalid time zone name."
+                                .to_string()
+                        }
+                        (false, false) => format!(
+                            "Database has invalid default_time_zone option: {z}. Invalid time zone name."
+                        ),
+                    }));
+                }
+                if tables && !unchanged {
+                    return Err(pre(fixed.to_string()));
+                }
+            } else if k.eq_ignore_ascii_case("optimizer_statistics_package")
+                && !compat
+                && let Some(package) = value.filter(|p| !p.is_empty())
+            {
+                return Err(pre(format!(
+                    "Optimizer statistics package not found: {package}."
+                )));
+            }
+        }
+        Ok(())
+    }
+
     /// Validates a foreign key declared on `table` (which may be a table being created).
     fn validate_fk(&self, table: &Table, fk: &ForeignKey, compat: bool) -> R<()> {
         let referenced = if fk.ref_table == table.name {
@@ -1009,10 +1076,12 @@ impl Schema {
             if let (Some(ca), Some(cb)) = (ca, cb)
                 && (!same_base(&ca.ty, &cb.ty) || not_keyable(&ca.ty))
             {
-                return Err(pre(format!(
+                let msg = format!(
                     "The column types are different for column `{}` of table `{}` and column `{}` of table `{}` in foreign key `{}`.",
                     ca.name, table.name, cb.name, referenced.name, fk.name
-                )));
+                );
+                // Production reports it as an argument error.
+                return Err(if compat { pre(msg) } else { inv(msg) });
             }
         }
         if fk.enforced
@@ -1028,12 +1097,26 @@ impl Schema {
         Ok(())
     }
 
-    /// The emulator's name for an unnamed constraint: `FK_<table>_<referenced table>` (or
-    /// `CK_<table>` for a check) with a fingerprint and the first sequence number whose name is
-    /// free in the schema and in `taken` (names already given out by the same statement).
-    fn generated_name(&self, table: &Table, fk: Option<&ForeignKey>, taken: &[String]) -> String {
+    /// The name for an unnamed constraint: `FK_<table>_<referenced table>` (or `CK_<table>` for a
+    /// check) with a fingerprint and the first sequence number whose name is free in the schema
+    /// and in `taken` (names already given out by the same statement). The emulator's
+    /// (`compat`) puts a table's schema in front (`sch.FK_T_R`); Cloud Spanner's has none, keeps
+    /// the referenced table's schema in the base ([`names::spanner_base_name`]) and fits a
+    /// PostgreSQL database's names in 63 bytes. Each uses its own fingerprint.
+    fn generated_name(
+        &self,
+        table: &Table,
+        fk: Option<&ForeignKey>,
+        taken: &[String],
+        compat: bool,
+    ) -> String {
         let free =
             |n: &str| !self.name_taken(n) && !taken.iter().any(|t| t.eq_ignore_ascii_case(n));
+        let max = if self.dialect == Dialect::PostgreSql {
+            names::MAX_PG_IDENTIFIER
+        } else {
+            names::MAX_IDENTIFIER
+        };
         match fk {
             Some(fk) => {
                 let referenced = if fk.ref_table.eq_ignore_ascii_case(&table.name) {
@@ -1042,9 +1125,22 @@ impl Schema {
                     self.resolve_table(&fk.ref_table)
                         .map_or(fk.ref_table.as_str(), |r| r.name.as_str())
                 };
-                names::foreign_key_name(&table.name, referenced, |n| !free(n))
+                if compat {
+                    names::foreign_key_name(&table.name, referenced, |n| !free(n))
+                } else {
+                    names::spanner_sequenced_name(
+                        &names::spanner_base_name("FK", &table.name, Some(referenced)),
+                        max,
+                        |n| !free(n),
+                    )
+                }
             }
-            None => names::check_name(&table.name, |n| !free(n)),
+            None if compat => names::check_name(&table.name, |n| !free(n)),
+            None => names::spanner_sequenced_name(
+                &names::spanner_base_name("CK", &table.name, None),
+                max,
+                |n| !free(n),
+            ),
         }
     }
 
@@ -1067,7 +1163,7 @@ impl Schema {
         Ok(())
     }
 
-    fn validate_interleave(&self, t: &Table) -> R<()> {
+    fn validate_interleave(&self, t: &Table, compat: bool) -> R<()> {
         let Some(il) = &t.interleave else {
             return Ok(());
         };
@@ -1097,13 +1193,25 @@ impl Schema {
                 continue;
             };
             if !same_base(&pc.ty, &cc.ty) {
-                return Err(pre(format!(
-                    "{what} {} references parent key column {} with incorrect type {} (should be {}).",
-                    t.name,
-                    pk.column,
-                    base_type(&cc.ty),
-                    base_type(&pc.ty)
-                )));
+                // Production words a table's mismatch from the child's side.
+                return Err(pre(if compat || t.is_queue() {
+                    format!(
+                        "{what} {} references parent key column {} with incorrect type {} (should be {}).",
+                        t.name,
+                        pk.column,
+                        base_type(&cc.ty),
+                        base_type(&pc.ty)
+                    )
+                } else {
+                    format!(
+                        "Table {} key column {} (type {}) is unmatched with the referenced parent key column {} (type {}).",
+                        t.name,
+                        cc.name,
+                        base_type(&cc.ty),
+                        pc.name,
+                        base_type(&pc.ty)
+                    )
+                }));
             }
             if pk.order != child_part.order {
                 let o = if pk.order.is_desc() { "DESC" } else { "ASC" };
@@ -1233,7 +1341,7 @@ impl Schema {
                 t.name
             )));
         }
-        self.validate_interleave(&t)?;
+        self.validate_interleave(&t, compat)?;
         if let Some(il) = t
             .interleave
             .as_ref()
@@ -1244,7 +1352,8 @@ impl Schema {
         let mut names: Vec<String> = Vec::new();
         for i in 0..t.foreign_keys.len() {
             if t.foreign_keys[i].generated_name {
-                t.foreign_keys[i].name = self.generated_name(&t, Some(&t.foreign_keys[i]), &names);
+                t.foreign_keys[i].name =
+                    self.generated_name(&t, Some(&t.foreign_keys[i]), &names, compat);
             }
             let fk = &t.foreign_keys[i];
             if !fk.generated_name {
@@ -1261,7 +1370,7 @@ impl Schema {
         }
         for i in 0..t.checks.len() {
             if t.checks[i].generated_name {
-                t.checks[i].name = self.generated_name(&t, None, &names);
+                t.checks[i].name = self.generated_name(&t, None, &names, compat);
             }
             let c = &t.checks[i];
             check_name_in_default_schema(&c.name)?;
@@ -1624,6 +1733,13 @@ impl Schema {
                         count_streams(&streams)
                     )));
                 }
+                // Cloud Spanner names the index backing a foreign key on the column before any
+                // index of the user's (an informational key's referencing columns have none).
+                if !compat && let Some(i) = self.fk_backing_index_using(t, name, compat) {
+                    return Err(inv(format!(
+                        "Cannot drop column {cname} from table {tname} because it is used by index {i}."
+                    )));
+                }
                 // A column an expression key reads, even (under the emulator) once its index is
                 // gone.
                 if let Some(i) = t
@@ -1666,11 +1782,12 @@ impl Schema {
                     )
                     .collect();
                 users.sort();
-                if let Some(i) = users.first() {
-                    return Err(pre(format!(
+                let index_user = users.first().map(|i| {
+                    let msg = format!(
                         "Cannot drop column {cname} from table {tname} because it is used by index {i}."
-                    )));
-                }
+                    );
+                    if compat { pre(msg) } else { inv(msg) }
+                });
                 let fks: Vec<&str> = t
                     .foreign_keys
                     .iter()
@@ -1684,11 +1801,20 @@ impl Schema {
                             .map(|(_, f)| f.name.as_str()),
                     )
                     .collect();
-                if !fks.is_empty() {
-                    return Err(pre(format!(
+                let fk_user = (!fks.is_empty()).then(|| {
+                    pre(format!(
                         "Cannot drop column `{cname}` from table `{tname}`. It is used by one or more foreign keys: {}. You must drop the foreign keys before dropping the column.",
                         backquoted(&fks)
-                    )));
+                    ))
+                });
+                // The emulator names the foreign keys before an index of the user's.
+                let first = if compat {
+                    fk_user.or(index_user)
+                } else {
+                    index_user.or(fk_user)
+                };
+                if let Some(e) = first {
+                    return Err(e);
                 }
                 // Cloud Spanner names the reader first by name in a PostgreSQL database (recorded
                 // there); the emulator the first in column order.
@@ -1997,7 +2123,7 @@ impl Schema {
             AlterTable::AddForeignKey(fk) => {
                 let mut fk = fk.clone();
                 if fk.generated_name {
-                    fk.name = self.generated_name(t, Some(&fk), &[]);
+                    fk.name = self.generated_name(t, Some(&fk), &[], compat);
                 } else if self.name_taken(&fk.name) {
                     return Err(self.dup(&fk.name, compat));
                 } else {
@@ -2009,7 +2135,7 @@ impl Schema {
             AlterTable::AddCheck(c) => {
                 let mut c = c.clone();
                 if c.generated_name {
-                    c.name = self.generated_name(t, None, &[]);
+                    c.name = self.generated_name(t, None, &[], compat);
                 } else if self.name_taken(&c.name) {
                     return Err(self.dup(&c.name, compat));
                 }
@@ -2376,11 +2502,9 @@ impl Schema {
                     base_type(&c.ty),
                     c.name
                 );
-                // Production rejects an array key of a PostgreSQL database as an argument error.
-                let pg_array = !compat
-                    && self.dialect == crate::schema::Dialect::PostgreSql
-                    && matches!(c.ty, ColumnType::Array(_));
-                return Err(if pg_array { inv(msg) } else { pre(msg) });
+                // Production rejects an array key as an argument error.
+                let array = !compat && matches!(c.ty, ColumnType::Array(_));
+                return Err(if array { inv(msg) } else { pre(msg) });
             }
             if !compat && matches!(c.ty, ColumnType::Proto(_)) {
                 return Err(pre(format!(
@@ -3579,6 +3703,7 @@ impl Schema {
                     .retain(|g| g.object != GrantObject::View(view.name.clone()));
             }
             Statement::AlterDatabase { options, name } => {
+                self.check_database_options(options, compat)?;
                 for (k, v) in options {
                     if !k.eq_ignore_ascii_case("default_sequence_kind") {
                         continue;
@@ -3832,7 +3957,7 @@ impl Schema {
                 t.primary_key.len()
             )));
         }
-        self.validate_interleave(&t)?;
+        self.validate_interleave(&t, compat)?;
         // The emulator finds the payload column ignoring case; Cloud Spanner wants one of two
         // spellings.
         let payload = if compat {

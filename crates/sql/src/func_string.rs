@@ -406,6 +406,104 @@ fn from_base64(x: &str) -> Result<Value> {
     eng.decode(cleaned.as_bytes()).map(by).map_err(|_| err())
 }
 
+const BASE32: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+/// RFC 4648 base32, padded with `=`.
+fn to_base32(x: &[u8]) -> String {
+    let mut r = String::with_capacity(x.len().div_ceil(5) * 8);
+    for chunk in x.chunks(5) {
+        let mut buf = [0u8; 5];
+        buf[..chunk.len()].copy_from_slice(chunk);
+        let n = u64::from_be_bytes([0, 0, 0, buf[0], buf[1], buf[2], buf[3], buf[4]]);
+        let chars = (chunk.len() * 8).div_ceil(5);
+        for k in 0..8 {
+            if k < chars {
+                r.push(BASE32[((n >> (35 - 5 * k)) & 31) as usize] as char);
+            } else {
+                r.push('=');
+            }
+        }
+    }
+    r
+}
+
+/// Decodes RFC 4648 base32; the padding is optional and letters may be either case.
+fn from_base32(x: &str) -> Result<Value> {
+    let err = || out_of_range("Failed to decode invalid base32 string");
+    let body = x.trim_end_matches('=');
+    if !x.len().is_multiple_of(8) && body.len() != x.len() {
+        return Err(err());
+    }
+    let mut r = Vec::with_capacity(body.len() * 5 / 8);
+    let (mut acc, mut bits) = (0u64, 0u32);
+    for c in body.bytes() {
+        let v = match c.to_ascii_uppercase() {
+            c @ b'A'..=b'Z' => c - b'A',
+            c @ b'2'..=b'7' => c - b'2' + 26,
+            _ => return Err(err()),
+        };
+        acc = (acc << 5) | u64::from(v);
+        bits += 5;
+        if bits >= 8 {
+            bits -= 8;
+            r.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    // A final group of 1, 3 or 6 characters cannot come from whole bytes.
+    if matches!(body.len() % 8, 1 | 3 | 6) {
+        return Err(err());
+    }
+    Ok(by(r))
+}
+
+/// `SPLIT_SUBSTR(value, delimiter, start_split[, count])`, after GoogleSQL's
+/// `SplitSubstrWithCount` (functions/string.cc).
+fn split_substr(a: &[Value]) -> Result<Value> {
+    let text = s(&a[0]);
+    let delim = s(&a[1]);
+    let mut start = i(&a[2]);
+    let count = a.get(3).map(i).unwrap_or(i64::MAX);
+    if delim.is_empty() {
+        return Err(out_of_range(
+            "Delimiter of SPLIT_SUBSTR function must be non-empty",
+        ));
+    }
+    if count < 0 {
+        return Err(out_of_range(
+            "Count of SPLIT_SUBSTR function must be non-negative",
+        ));
+    }
+    if count == 0 || text.is_empty() {
+        return Ok(st(String::new()));
+    }
+    let splits: Vec<(usize, &str)> = text.match_indices(delim).collect();
+    let n = splits.len() as i64 + 1;
+    // Byte range of split k (0-based).
+    let begin = |k: usize| {
+        if k == 0 {
+            0
+        } else {
+            splits[k - 1].0 + delim.len()
+        }
+    };
+    let end = |k: usize| splits.get(k).map_or(text.len(), |(p, _)| *p);
+    if start >= 1 {
+        start -= 1;
+    }
+    if start < 0 && start >= -n {
+        start += n;
+    }
+    let start = start.max(0);
+    if start >= n {
+        return Ok(st(String::new()));
+    }
+    let last = start + count.min(n - start) - 1;
+    Ok(st(
+        text[begin(start as usize)..end(last as usize)].to_string()
+    ))
+}
+
 fn random_uuid() -> Result<u128> {
     let mut buf = [0u8; 16];
     getrandom::fill(&mut buf).map_err(|e| Error::internal(format!("random: {e}")))?;
@@ -420,7 +518,17 @@ fn uuid_string(u: u128) -> String {
     r
 }
 
-fn code_points_to_string(a: &[Value]) -> Result<Value> {
+/// The error for a code point CODE_POINTS_TO_STRING or CODE_POINTS_TO_BYTES can't take: the
+/// emulator's wording, or production's naming the function.
+fn invalid_code_point(compat: bool, name: &str, c: i64) -> Error {
+    out_of_range(match (compat, name) {
+        (true, "CODE_POINTS_TO_STRING") => format!("Invalid codepoint {c}"),
+        (true, _) => format!("Invalid ASCII value {c}"),
+        _ => format!("Argument to {name} contains an invalid codepoint ({c})"),
+    })
+}
+
+fn code_points_to_string(a: &[Value], compat: bool) -> Result<Value> {
     let Value::Array(xs) = &a[0] else {
         return Ok(Value::Null);
     };
@@ -432,13 +540,13 @@ fn code_points_to_string(a: &[Value]) -> Result<Value> {
         let ch = u32::try_from(*c)
             .ok()
             .and_then(char::from_u32)
-            .ok_or_else(|| out_of_range(format!("Invalid codepoint {c}")))?;
+            .ok_or_else(|| invalid_code_point(compat, "CODE_POINTS_TO_STRING", *c))?;
         r.push(ch);
     }
     Ok(st(r))
 }
 
-fn code_points_to_bytes(a: &[Value]) -> Result<Value> {
+fn code_points_to_bytes(a: &[Value], compat: bool) -> Result<Value> {
     let Value::Array(xs) = &a[0] else {
         return Ok(Value::Null);
     };
@@ -447,7 +555,9 @@ fn code_points_to_bytes(a: &[Value]) -> Result<Value> {
         let Value::Int64(c) = x else {
             return Ok(Value::Null);
         };
-        r.push(u8::try_from(*c).map_err(|_| out_of_range(format!("Invalid ASCII value {c}")))?);
+        r.push(
+            u8::try_from(*c).map_err(|_| invalid_code_point(compat, "CODE_POINTS_TO_BYTES", *c))?,
+        );
     }
     Ok(by(r))
 }
@@ -503,8 +613,22 @@ fn casefold(x: &str) -> Option<String> {
 
 // ---- regular expressions
 
+const RE_ERR: &str = "Cannot parse regular expression: ";
+
 fn re_err(m: impl std::fmt::Display) -> Error {
-    out_of_range(format!("Cannot parse regular expression: {m}"))
+    out_of_range(format!("{RE_ERR}{m}"))
+}
+
+/// Production C-escapes RE2's error detail (`invalid escape sequence: \\1`); the emulator
+/// doesn't.
+fn prod_re_err(mut e: Error) -> Error {
+    if let Some(m) = e.message.strip_prefix(RE_ERR) {
+        e.message = format!(
+            "{RE_ERR}{}",
+            spanbolt_storage::wire::c_escape_bytes(m.as_bytes())
+        );
+    }
+    e
 }
 
 /// RE2's error text for a pattern the parser rejects.
@@ -764,10 +888,12 @@ fn extraction_group(re: &Regex) -> Result<usize> {
     }
 }
 
-fn regexp_fn(name: &'static str) -> ScalarFn {
+fn regexp_fn(name: &'static str, compat: bool) -> ScalarFn {
     let cache = ReCache::new();
     strict(move |a| {
-        let re = cache.get(&a[1])?;
+        let re = cache
+            .get(&a[1])
+            .map_err(|e| if compat { e } else { prod_re_err(e) })?;
         let bytes_kind = matches!(a[0], Value::Bytes(_));
         let h = b(&a[0]);
         match name {
@@ -986,8 +1112,9 @@ pub(crate) fn interval_text(iv: &spanbolt_storage::Interval) -> String {
     r
 }
 
-/// FORMAT's `%t` (`literal == false`) and `%T` text of a value.
-fn value_text(v: &Value, literal: bool) -> Result<String> {
+/// FORMAT's `%t` (`literal == false`) and `%T` text of a value. `compat`: the emulator's text
+/// where it differs from Cloud Spanner's.
+fn value_text(v: &Value, literal: bool, compat: bool) -> Result<String> {
     Ok(match v {
         Value::Null => "NULL".into(),
         Value::Bool(x) => x.to_string(),
@@ -1034,7 +1161,15 @@ fn value_text(v: &Value, literal: bool) -> Result<String> {
         }
         Value::Date(d) => {
             let t = crate::time::format_date(*d);
-            if literal { format!("DATE \"{t}\"") } else { t }
+            if literal {
+                format!("DATE \"{t}\"")
+            } else if compat {
+                t
+            } else {
+                // Cloud Spanner's `%t` drops the zero padding of a year before 1000
+                // (`1-01-01`).
+                unpadded_year(&t)
+            }
         }
         Value::Timestamp(t) => {
             let t = crate::time::format_ts(*t, chrono_tz::Tz::UTC);
@@ -1065,14 +1200,14 @@ fn value_text(v: &Value, literal: bool) -> Result<String> {
         Value::Array(xs) => {
             let mut parts = Vec::with_capacity(xs.len());
             for x in xs.iter() {
-                parts.push(value_text(x, literal)?);
+                parts.push(value_text(x, literal, compat)?);
             }
             format!("[{}]", parts.join(", "))
         }
         Value::Struct(xs) => {
             let mut parts = Vec::with_capacity(xs.len());
             for x in xs.iter() {
-                parts.push(value_text(x, literal)?);
+                parts.push(value_text(x, literal, compat)?);
             }
             let body = parts.join(", ");
             if literal && xs.len() < 2 {
@@ -1085,6 +1220,17 @@ fn value_text(v: &Value, literal: bool) -> Result<String> {
             return Err(crate::types::unimplemented("FORMAT of this type"));
         }
     })
+}
+
+/// `t` (`YYYY-MM-DD`) without the year's leading zeros.
+fn unpadded_year(t: &str) -> String {
+    match t.find('-') {
+        Some(4) if t.starts_with('0') => {
+            let y = t[..4].trim_start_matches('0');
+            format!("{}{}", if y.is_empty() { "0" } else { y }, &t[4..])
+        }
+        _ => t.to_string(),
+    }
 }
 
 #[derive(Default, Clone, Copy)]
@@ -1243,7 +1389,9 @@ fn numeric_fixed(n: i128, prec: usize) -> String {
     }
 }
 
-fn format_float(sp: &Spec, conv: char, v: &Value) -> Result<String> {
+/// Production keeps a negative zero's sign as printf does (`%+.3e` of `-0.0`: `-0.000e+00`); the
+/// emulator drops it.
+fn format_float(sp: &Spec, conv: char, v: &Value, emulator_compat: bool) -> Result<String> {
     let prec = sp.prec.unwrap_or(6);
     let (x, numeric) = match v {
         Value::Float64(x) => (*x, None),
@@ -1266,7 +1414,9 @@ fn format_float(sp: &Spec, conv: char, v: &Value) -> Result<String> {
         let sp2 = Spec { zero: false, ..*sp };
         return Ok(finish_number(&sp2, x < 0.0, t, "", true));
     }
-    let neg = numeric.map_or(x < 0.0, |n| n < 0);
+    let neg = numeric.map_or(x < 0.0 || (!emulator_compat && x.is_sign_negative()), |n| {
+        n < 0
+    });
     let a = x.abs();
     let body = match conv {
         'f' | 'F' => match numeric {
@@ -1634,12 +1784,12 @@ fn format_fn(a: &[Value], types: &[Type], emulator_compat: bool) -> Result<Value
                 Value::Int64(x) => format_int(&sp, conv, *x),
                 _ => return Err(out_of_range("Invalid type for FORMAT integer specifier")),
             },
-            'f' | 'F' | 'e' | 'E' | 'g' | 'G' => format_float(&sp, conv, v)?,
+            'f' | 'F' | 'e' | 'E' | 'g' | 'G' => format_float(&sp, conv, v, emulator_compat)?,
             's' => match v {
                 Value::String(x) => pad_text(&sp, x.to_string()),
                 _ => return Err(out_of_range("Invalid type for FORMAT %s specifier")),
             },
-            _ => pad_text(&sp, value_text(v, conv == 'T')?),
+            _ => pad_text(&sp, value_text(v, conv == 'T', emulator_compat)?),
         };
         r.push_str(&piece);
     }
@@ -1707,6 +1857,10 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
             _ => Ok(Value::Null),
         }),
         "split" => strict(split),
+        // Cloud Spanner has these; the emulator answers UNIMPLEMENTED (plan.rs).
+        "split_substr" if !sig.emulator_compat => strict(split_substr),
+        "to_base32" if !sig.emulator_compat => strict(|a| Ok(st(to_base32(b(&a[0]))))),
+        "from_base32" if !sig.emulator_compat => strict(|a| from_base32(s(&a[0]))),
         "soundex" => strict(|a| Ok(st(soundex(s(&a[0]))))),
         "to_code_points" => strict(|a| {
             let v: Vec<Value> = match &a[0] {
@@ -1715,8 +1869,14 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
             };
             Ok(Value::Array(Arc::from(v)))
         }),
-        "code_points_to_string" => strict(code_points_to_string),
-        "code_points_to_bytes" => strict(code_points_to_bytes),
+        "code_points_to_string" => {
+            let compat = sig.emulator_compat;
+            strict(move |a| code_points_to_string(a, compat))
+        }
+        "code_points_to_bytes" => {
+            let compat = sig.emulator_compat;
+            strict(move |a| code_points_to_bytes(a, compat))
+        }
         "safe_convert_bytes_to_string" => strict(|a| Ok(st(lossy_per_byte(b(&a[0]))))),
         "to_base64" => strict(|a| {
             Ok(st(
@@ -1755,10 +1915,14 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
                 Ok(st(zone.format_ts(*t)))
             })
         }
-        "error" => f(|_, a| match a.first() {
-            Some(Value::String(m)) => Err(out_of_range(m.to_string())),
-            _ => Err(out_of_range("ERROR function called with NULL value")),
-        }),
+        "error" => {
+            let compat = sig.emulator_compat;
+            f(move |_, a| match a.first() {
+                Some(Value::String(m)) => Err(out_of_range(m.to_string())),
+                _ if compat => Err(out_of_range("ERROR function called with NULL value")),
+                _ => Err(out_of_range("ERROR function called with NULL value.")),
+            })
+        }
         "generate_uuid" => f(|_, _| Ok(st(uuid_string(random_uuid()?)))),
         "new_uuid" => f(|_, _| Ok(Value::Uuid(random_uuid()?))),
         "format" => {
@@ -1771,10 +1935,10 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
                 format_fn(a, &types, compat)
             })
         }
-        "regexp_contains" if n == 2 => regexp_fn("regexp_contains"),
-        "regexp_extract" if n == 2 => regexp_fn("regexp_extract"),
-        "regexp_extract_all" if n == 2 => regexp_fn("regexp_extract_all"),
-        "regexp_replace" if n == 3 => regexp_fn("regexp_replace"),
+        "regexp_contains" if n == 2 => regexp_fn("regexp_contains", sig.emulator_compat),
+        "regexp_extract" if n == 2 => regexp_fn("regexp_extract", sig.emulator_compat),
+        "regexp_extract_all" if n == 2 => regexp_fn("regexp_extract_all", sig.emulator_compat),
+        "regexp_replace" if n == 3 => regexp_fn("regexp_replace", sig.emulator_compat),
         _ => return None,
     })
 }
@@ -1785,6 +1949,56 @@ mod tests {
 
     fn sv(x: &str) -> Value {
         st(x)
+    }
+
+    #[test]
+    fn base32_round_trips() {
+        for (raw, enc) in [
+            ("", ""),
+            ("f", "MY======"),
+            ("fo", "MZXQ===="),
+            ("foo", "MZXW6==="),
+            ("foob", "MZXW6YQ="),
+            ("fooba", "MZXW6YTB"),
+            ("foobar", "MZXW6YTBOI======"),
+            ("hello", "NBSWY3DP"),
+        ] {
+            assert_eq!(to_base32(raw.as_bytes()), enc);
+            assert_eq!(from_base32(enc).unwrap(), by(raw.as_bytes().to_vec()));
+            assert_eq!(
+                from_base32(enc.trim_end_matches('=')).unwrap(),
+                by(raw.as_bytes().to_vec())
+            );
+        }
+        assert!(from_base32("MZXW6YQ").is_ok());
+        assert!(from_base32("M").is_err());
+        assert!(from_base32("MY=").is_err());
+        assert!(from_base32("MZ1W6YQ=").is_err());
+    }
+
+    #[test]
+    fn split_substr_follows_googlesql() {
+        let f = |args: &[Value]| split_substr(args).unwrap();
+        let abc = || sv("a,b,c");
+        let c = sv(",");
+        for (start, count, want) in [
+            (2, None, "b,c"),
+            (2, Some(2), "b,c"),
+            (2, Some(1), "b"),
+            (-1, None, "c"),
+            (-2, Some(1), "b"),
+            (-9, Some(1), "a"),
+            (0, None, "a,b,c"),
+            (5, None, ""),
+            (1, Some(0), ""),
+        ] {
+            let mut a = vec![abc(), c.clone(), Value::Int64(start)];
+            a.extend(count.map(Value::Int64));
+            assert_eq!(f(&a), sv(want), "start {start} count {count:?}");
+        }
+        assert_eq!(f(&[sv("a::b::c"), sv("::"), Value::Int64(2)]), sv("b::c"));
+        assert!(split_substr(&[abc(), sv(""), Value::Int64(1)]).is_err());
+        assert!(split_substr(&[abc(), c, Value::Int64(1), Value::Int64(-1)]).is_err());
     }
 
     fn fmt(p: &str, args: Vec<Value>) -> String {
@@ -1834,6 +2048,33 @@ mod tests {
             "Invalid type for argument 2 to FORMAT; Expected integer; Got STRING."
         );
         assert_eq!(spanner("%d-%s", vec![Value::Int64(1), sv("x")]), "1-x");
+    }
+
+    #[test]
+    fn production_differences_in_format_and_code_points() {
+        let spanner = |p: &str, args| fmt_mode(p, args, false);
+        assert_eq!(spanner("%+.3e", vec![Value::Float64(-0.0)]), "-0.000e+00");
+        assert_eq!(fmt("%+.3e", vec![Value::Float64(-0.0)]), "+0.000e+00");
+        assert_eq!(unpadded_year("0001-01-01"), "1-01-01");
+        assert_eq!(unpadded_year("0000-12-31"), "0-12-31");
+        assert_eq!(unpadded_year("2024-01-01"), "2024-01-01");
+        let msg = |a: Value, compat| code_points_to_bytes(&[a], compat).unwrap_err().message;
+        let arr = |c| Value::Array(Arc::from(vec![Value::Int64(c)]));
+        assert_eq!(msg(arr(256), true), "Invalid ASCII value 256");
+        assert_eq!(
+            msg(arr(256), false),
+            "Argument to CODE_POINTS_TO_BYTES contains an invalid codepoint (256)"
+        );
+        let e = code_points_to_string(&[arr(55296)], false).unwrap_err();
+        assert_eq!(
+            e.message,
+            "Argument to CODE_POINTS_TO_STRING contains an invalid codepoint (55296)"
+        );
+        let e = prod_re_err(compile(&sv("\\1")).unwrap_err());
+        assert_eq!(
+            e.message,
+            "Cannot parse regular expression: invalid escape sequence: \\\\1"
+        );
     }
 
     #[test]

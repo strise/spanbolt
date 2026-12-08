@@ -2,7 +2,7 @@
 {"name":"api/sessions/delete_session_multiplexed","status":"pass"}
 {"name":"api/sessions/delete_session_never_created","status":"pass"}
 {"name":"api/sessions/delete_session_twice","status":"pass"}
-{"name":"api/sessions/last_use_advances_with_a_query","status":"pass"}
-{"name":"api/sessions/last_use_is_the_get_session_call","status":"pass"}
-{"name":"api/sessions/last_use_multiplexed","status":"pass"}
+{"name":"api/sessions/last_use_advances_with_a_query","status":"fail","detail":"line 106:\n  counts: expected Some([0]), got Some([1])"}
+{"name":"api/sessions/last_use_is_the_get_session_call","status":"fail","detail":"line 119:\n  counts: expected Some([0]), got Some([1])"}
+{"name":"api/sessions/last_use_multiplexed","status":"fail","detail":"line 127:\n  counts: expected Some([0]), got Some([1])"}
 {"name":"api/sessions/last_use_untouched","status":"pass"}

@@ -27,6 +27,10 @@
 //! - TOKENIZE_FULLTEXT and TOKENIZE_SUBSTRING, and SEARCH, SCORE and SEARCH_SUBSTRING queries,
 //!   normalise text (compatibility forms of letters, full case folding, NFC: `fold`) where the
 //!   emulator only lower-cases it;
+//! - TOKENIZE_FULLTEXT with `content_type => 'text/html'` reads the markup (`html`): tags, gaps
+//!   between blocks, entities, `title` and `outlink` attributes and a relative `font_size` on each
+//!   token (an approximation fitted to recordings), kept in the list for DEBUG_TOKENLIST
+//!   (`tokens::ATTRS`, `tokens::FILLER`); the emulator tokenizes the markup as plain text;
 //! - the tokenizers take `remove_diacritics`, and SEARCH and SCORE over a TOKENIZE_FULLTEXT list
 //!   made with it strip diacritics from the query too (`tokens::removes_diacritics`);
 //! - TOKENIZE_NGRAMS and SEARCH_NGRAMS over it keep case (the emulator lower-cases both), and
@@ -46,10 +50,12 @@
 mod debug;
 mod eval;
 mod fold;
+mod html;
 mod index;
 mod rquery;
 mod score;
 mod snippet_widths;
+mod token_classes;
 mod tokens;
 
 pub use index::search_keys;
@@ -135,6 +141,10 @@ pub fn analysis_error(
                 Type::Array(e) => matches!(**e, Type::Float64),
                 _ => false,
             };
+            let array = matches!(types.first(), Some(Type::Array(_)));
+            if array || types.first().is_some_and(float) {
+                return number_shape_error(&options(6)?, array);
+            }
             if types.iter().any(float) {
                 return None;
             }
@@ -166,6 +176,55 @@ pub fn analysis_error(
     }
 }
 
+/// Cloud Spanner's analysis errors for TOKENIZE_NUMBER over an array or a FLOAT64 value, whose
+/// literal options are `a` (`a[0]` stands for the value): an array indexes for range search only
+/// with `comparison_type => 'equality'`; a FLOAT64 under `auto` or `floatingpoint` is tokenized
+/// as IEEE_FP, which takes none of min, max, tree_base and granularity (checked in that order);
+/// under `logtree` or `prefixtree` it needs min and max, then a granularity
+/// (`search_functions.case`, `tokenize_number_double.case`). A comparison type other than
+/// `all` or an unknown algorithm is rejected first, when the function runs.
+fn number_shape_error(a: &[Value], array: bool) -> Option<Error> {
+    if tokens::str_arg(a, 1).is_some_and(|c| !c.eq_ignore_ascii_case("all")) {
+        return None;
+    }
+    let algorithm = tokens::str_arg(a, 2).unwrap_or("auto");
+    let is = |x: &str| algorithm.eq_ignore_ascii_case(x);
+    if !["auto", "logtree", "prefixtree", "floatingpoint"]
+        .iter()
+        .any(|x| is(x))
+    {
+        return None;
+    }
+    if array {
+        return Some(Error::invalid_argument(
+            "Range indexing is not supported for number arrays. Set comparison_type=>'equality' to index this array for equality search.",
+        ));
+    }
+    if is("auto") || is("floatingpoint") {
+        let names = [(3, "min"), (4, "max"), (6, "base"), (5, "granularity")];
+        let (_, name) = names
+            .into_iter()
+            .find(|&(i, _)| tokens::arg(a, i).is_some())?;
+        return Some(Error::invalid_argument(format!(
+            "{name} is not allowed for algorithm IEEE_FP"
+        )));
+    }
+    tokens::double_tree_options(a).err()
+}
+
+/// Cloud Spanner's tokenizers give a NULL TOKENLIST for a NULL value (after checking their
+/// options); the emulator's mark the value NULL inside the list.
+fn null_value(
+    emulator: bool,
+    a: &[Value],
+    r: spanbolt_storage::Result<Value>,
+) -> spanbolt_storage::Result<Value> {
+    match r {
+        Ok(_) if !emulator && a.first().is_some_and(Value::is_null) => Ok(Value::Null),
+        r => r,
+    }
+}
+
 pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
     let float = |t: Option<&Type>| match t {
         Some(Type::Float64) => true,
@@ -175,25 +234,29 @@ pub fn lookup(sig: &Sig) -> Option<ScalarFn> {
     let emu = sig.emulator_compat;
     Some(match sig.name {
         "debug_tokenlist" => f(|_, a| debug::debug_tokenlist(a)),
-        "token" => f(|_, a| tokens::token(a)),
-        "tokenize_fulltext" => f(move |_, a| tokens::tokenize_fulltext(a, emu)),
-        "tokenize_substring" => f(move |_, a| tokens::tokenize_substring(a, emu)),
+        "token" => f(move |_, a| null_value(emu, a, tokens::token(a))),
+        "tokenize_fulltext" => f(move |_, a| null_value(emu, a, tokens::tokenize_fulltext(a, emu))),
+        "tokenize_substring" => {
+            f(move |_, a| null_value(emu, a, tokens::tokenize_substring(a, emu)))
+        }
         "tokenize_ngrams" => f(move |_, a| {
-            tokens::tokenize_ngrams(a, emu).map_err(|e| {
+            let r = tokens::tokenize_ngrams(a, emu).map_err(|e| {
                 prod_message(emu, e, |m| format!("Invalid use of TOKENIZE_NGRAMS: {m}"))
-            })
+            });
+            null_value(emu, a, r)
         }),
-        "tokenize_bool" => f(|_, a| tokens::tokenize_bool(a)),
-        "tokenize_json" => f(|_, a| tokens::tokenize_json(a)),
+        "tokenize_bool" => f(move |_, a| null_value(emu, a, tokens::tokenize_bool(a))),
+        "tokenize_json" => f(move |_, a| null_value(emu, a, tokens::tokenize_json(a))),
         "tokenize_number" => {
             let float_value = float(sig.args.first());
             let float_bounds = sig.args.iter().skip(3).take(3).any(|t| float(Some(t)));
             f(move |_, a| {
                 if !emu {
-                    tokens::prod_number_options(a)?;
+                    tokens::prod_number_options(a, float_value)?;
                 }
-                tokens::tokenize_number(a, float_bounds, float_value)
-                    .map_err(|e| prod_message(emu, e, prod_tokenize_number))
+                let r = tokens::tokenize_number(a, float_bounds, float_value)
+                    .map_err(|e| prod_message(emu, e, prod_tokenize_number));
+                null_value(emu, a, r)
             })
         }
         "tokenlist_concat" => f(move |_, a| tokens::tokenlist_concat(a, emu)),
@@ -273,7 +336,62 @@ mod tests {
             Type::Int64,
             Type::Int64,
         ];
-        assert!(analysis_error("tokenize_number", &bounds, &floats).is_none());
+        let float = |args: &[Option<Value>]| {
+            analysis_error("tokenize_number", args, &floats[..args.len()]).map(|e| e.message)
+        };
+        assert_eq!(
+            float(&bounds).as_deref(),
+            Some("min is not allowed for algorithm IEEE_FP")
+        );
+        let tree_base = [
+            none.clone(),
+            null.clone(),
+            s("FloatingPoint"),
+            null.clone(),
+            null.clone(),
+            null.clone(),
+            int(4),
+        ];
+        let floats = vec![Type::Float64; 7];
+        assert_eq!(
+            analysis_error("tokenize_number", &tree_base, &floats)
+                .map(|e| e.message)
+                .as_deref(),
+            Some("base is not allowed for algorithm IEEE_FP")
+        );
+        assert_eq!(
+            float(&[none.clone(), null.clone(), s("logtree"), int(0), int(9)]).as_deref(),
+            Some(
+                "when indexing DOUBLE with logtree or prefixtree algorithm, you must set the 'granularity' argument to a non-null value."
+            )
+        );
+        // Equality mode and unknown algorithms are rejected when the function runs.
+        assert_eq!(
+            float(&[none.clone(), s("equality"), null.clone(), int(0)]),
+            None
+        );
+        assert_eq!(
+            float(&[none.clone(), null.clone(), s("magic"), int(0)]),
+            None
+        );
+        assert_eq!(
+            float(&[none.clone(), null.clone(), null.clone(), null.clone()]),
+            None
+        );
+        let arrays = [Type::Array(Box::new(Type::Int64))];
+        assert!(
+            analysis_error("tokenize_number", std::slice::from_ref(&none), &arrays)
+                .is_some_and(|e| e.message.starts_with("Range indexing is not supported"))
+        );
+        assert_eq!(
+            analysis_error(
+                "tokenize_number",
+                &[none.clone(), s("equality")],
+                &[arrays[0].clone(), Type::String(None)]
+            )
+            .map(|e| e.message),
+            None
+        );
 
         let ngrams = |max, min| {
             analysis_error("tokenize_ngrams", &[None, int(max), int(min)], &ints[..3])

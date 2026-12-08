@@ -1,18 +1,23 @@
 {"name":"sql/functions_stats/stddev_all_null","status":"pass"}
-{"name":"sql/functions_stats/stddev_distinct","status":"pass"}
+{"name":"sql/functions_stats/stddev_distinct","status":"fail","detail":"line 98:\n  message:\n    - double overflow: -1.79769e+308 - 1.79769e+308\n    + double overflow: 1.79769e+308 - -1.79769e+308"}
 {"name":"sql/functions_stats/stddev_empty_group_by","status":"pass"}
 {"name":"sql/functions_stats/stddev_empty_input","status":"pass"}
 {"name":"sql/functions_stats/stddev_expression_arg","status":"pass"}
 {"name":"sql/functions_stats/stddev_float32","status":"pass"}
 {"name":"sql/functions_stats/stddev_float64_by_group","status":"pass"}
 {"name":"sql/functions_stats/stddev_having_order","status":"pass"}
+{"name":"sql/functions_stats/stddev_infinities","status":"pass"}
+{"name":"sql/functions_stats/stddev_infinity_late","status":"pass"}
+{"name":"sql/functions_stats/stddev_infinity_twice","status":"pass"}
 {"name":"sql/functions_stats/stddev_int64_by_group","status":"pass"}
+{"name":"sql/functions_stats/stddev_int64_extremes","status":"pass"}
 {"name":"sql/functions_stats/stddev_int64_literals","status":"pass"}
 {"name":"sql/functions_stats/stddev_literals","status":"pass"}
 {"name":"sql/functions_stats/stddev_literals_large_spread","status":"pass"}
 {"name":"sql/functions_stats/stddev_literals_overflow_square","status":"pass"}
 {"name":"sql/functions_stats/stddev_literals_precision","status":"pass"}
 {"name":"sql/functions_stats/stddev_literals_tenths","status":"pass"}
+{"name":"sql/functions_stats/stddev_nan_after_infinity","status":"pass"}
 {"name":"sql/functions_stats/stddev_neg_infinity","status":"pass"}
 {"name":"sql/functions_stats/stddev_neg_zero","status":"pass"}
 {"name":"sql/functions_stats/stddev_numeric_by_group","status":"pass"}
@@ -20,11 +25,19 @@
 {"name":"sql/functions_stats/stddev_numeric_random_0","status":"pass"}
 {"name":"sql/functions_stats/stddev_numeric_random_1","status":"pass"}
 {"name":"sql/functions_stats/stddev_numeric_single","status":"pass"}
+{"name":"sql/functions_stats/stddev_numeric_small","status":"pass"}
+{"name":"sql/functions_stats/stddev_overflow_square_after_first","status":"pass"}
+{"name":"sql/functions_stats/stddev_overflow_square_small","status":"pass"}
+{"name":"sql/functions_stats/stddev_overflow_sum","status":"pass"}
 {"name":"sql/functions_stats/stddev_pop_names","status":"pass"}
-{"name":"sql/functions_stats/stddev_random_0","status":"pass"}
-{"name":"sql/functions_stats/stddev_random_1","status":"pass"}
-{"name":"sql/functions_stats/stddev_random_2","status":"pass"}
-{"name":"sql/functions_stats/stddev_random_3","status":"pass"}
+{"name":"sql/functions_stats/stddev_random_0","status":"fail","detail":"line 353:\n  rows (unordered): expected 1, got 1\n    - [0.622462367367749,0.38745939878906244,0.622462367367749]\n    + [0.6224623673677492,0.3874593987890627,0.6224623673677492]"}
+{"name":"sql/functions_stats/stddev_random_0_sequential","status":"pass"}
+{"name":"sql/functions_stats/stddev_random_1","status":"fail","detail":"line 363:\n  rows (unordered): expected 1, got 1\n    - [3.498336489986297,12.238358197169644,3.498336489986297]\n    + [3.4983364899761327,12.238358197098528,3.4983364899761327]"}
+{"name":"sql/functions_stats/stddev_random_1_sequential","status":"pass"}
+{"name":"sql/functions_stats/stddev_random_2","status":"fail","detail":"line 373:\n  rows (unordered): expected 1, got 1\n    - [5.051728107837888e+24,2.551995687551937e+49,5.051728107837888e+24]\n    + [5.051728107837891e+24,2.5519956875519397e+49,5.051728107837891e+24]"}
+{"name":"sql/functions_stats/stddev_random_2_sequential","status":"pass"}
+{"name":"sql/functions_stats/stddev_random_3","status":"fail","detail":"line 383:\n  rows (unordered): expected 1, got 1\n    - [529529350473797.7,2.8040133301320208e+29,529529350473797.7]\n    + [529529350473797.6,2.80401333013202e+29,529529350473797.6]"}
+{"name":"sql/functions_stats/stddev_random_3_sequential","status":"fail","detail":"line 528:\n  rows (unordered): expected 1, got 1\n    - [529529350473797.7,2.8040133301320208e+29]\n    + [529529350473797.6,2.80401333013202e+29]"}
 {"name":"sql/functions_stats/stddev_single_infinity","status":"pass"}
 {"name":"sql/functions_stats/stddev_single_row","status":"pass"}
 {"name":"sql/functions_stats/stddev_string_arg","status":"pass"}

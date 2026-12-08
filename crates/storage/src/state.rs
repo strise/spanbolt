@@ -1065,11 +1065,23 @@ pub struct RowNote {
     pub replaced: bool,
     /// Last written by DML.
     pub dml: bool,
-    deleted: bool,
+    pub(crate) deleted: bool,
 }
 
 /// [`RowNote`]s by table and key.
 pub type RowNotes = std::collections::HashMap<(TableId, Key), RowNote>;
+
+/// One row a commit changed, as a database's change log keeps it for change stream reads.
+#[derive(Debug, Clone)]
+pub struct RowChange {
+    pub table: TableId,
+    pub key: Key,
+    /// The row as last committed before this commit; `None` if it didn't exist.
+    pub old: Option<Row>,
+    /// The row this commit left; `None` if it deleted it.
+    pub new: Option<Row>,
+    pub note: RowNote,
+}
 
 /// Applies mutations to a private copy of a state, enforcing Spanner's constraints and keeping
 /// indexes in sync. Records every key it writes.
@@ -1097,6 +1109,14 @@ pub struct Writer {
     notes: Option<RowNotes>,
     /// Whether the writes being applied come from DML, for `notes`.
     notes_dml: bool,
+    /// A DML write passed [`MAX_ROW_BYTES`] ([`Writer::take_row_too_large`]).
+    row_too_large: bool,
+    /// The spans this writer's deletes covered, per table: an Update of a key in one fails
+    /// ([`Writer::deleted_then_updated`]).
+    deleted: Vec<(TableId, Span)>,
+    /// Keys in `deleted` written again since: by an Insert or InsertOrUpdate, and in production by
+    /// a Replace too.
+    reinserted: std::collections::HashSet<(TableId, Key)>,
 }
 
 impl Writer {
@@ -1116,6 +1136,9 @@ impl Writer {
             draws: None,
             notes: None,
             notes_dml: false,
+            row_too_large: false,
+            deleted: Vec::new(),
+            reinserted: std::collections::HashSet::new(),
         }
     }
 
@@ -1240,6 +1263,12 @@ impl Writer {
     }
 
     /// The writes come from DML rather than mutations.
+    /// Cloud Spanner's error for a DML statement that wrote a row over its size limit, which
+    /// [`Writer::apply`] left in place: taken once the statement has run.
+    pub fn take_row_too_large(&mut self) -> Option<Error> {
+        std::mem::take(&mut self.row_too_large).then(row_too_large)
+    }
+
     pub fn with_dml(mut self) -> Writer {
         self.dml = true;
         self
@@ -1459,6 +1488,7 @@ impl Writer {
                 for k in doomed {
                     self.delete_row(*table, &k)?;
                 }
+                self.note_deleted(*table, spans);
                 Ok(())
             }
             Mutation::Ack {
@@ -1470,6 +1500,7 @@ impl Writer {
                 let tm = catalog.table(*table);
                 let k: Key = Arc::from(crate::key::encode_key(key, &tm.pk_order)?);
                 self.mutations += 1;
+                self.note_deleted(*table, vec![Span::Point(k.clone())]);
                 if self.state.tables[*table].get(&*k).is_some() {
                     return self.delete_row(*table, &k);
                 }
@@ -1545,6 +1576,12 @@ impl Writer {
         for (v, &c) in values.iter().zip(columns) {
             self.check_value(tm, c, v)?;
         }
+        // The limit is on DML: a DML statement keeps its writes, the row included, and fails
+        // once it has run, and Cloud Spanner commits them with the transaction (`row_size.case`).
+        // Cloud Spanner commits a mutation's larger row (`commit_retry.case`, #463).
+        if self.state.prod_messages && self.dml && row_bytes(values) > MAX_ROW_BYTES {
+            self.row_too_large = true;
+        }
         self.mutations += columns.len();
         let mut computed_row = None;
         if tm.computed && key_pos.iter().any(Option::is_none) {
@@ -1594,6 +1631,20 @@ impl Writer {
             return Err(key_too_large(&tm.name, None, size, prod));
         }
         let key: Key = Arc::from(&self.buf[..]);
+        if !self.deleted.is_empty() {
+            match kind {
+                WriteKind::Update => {
+                    if self.deleted_unwritten(t, &key) {
+                        return Err(self.deleted_then_updated(tm, key_pos, values));
+                    }
+                }
+                // The emulator keeps a replaced key in the deleted ranges; Cloud Spanner doesn't.
+                WriteKind::Replace if !prod => {}
+                _ => {
+                    self.reinserted.insert((t, key.clone()));
+                }
+            }
+        }
         let existing = self.state.tables[t].get(&key).cloned();
         let kind = match (kind, &existing) {
             (WriteKind::InsertOrUpdate, Some(_)) => WriteKind::Update,
@@ -1719,6 +1770,48 @@ impl Writer {
         }
     }
 
+    /// Records the spans a Delete or Ack covered: a key in them is no longer written again.
+    fn note_deleted(&mut self, t: TableId, spans: Vec<Span>) {
+        if !self.reinserted.is_empty() {
+            self.reinserted
+                .retain(|(rt, k)| *rt != t || !spans.iter().any(|s| s.contains(k)));
+        }
+        self.deleted.extend(spans.into_iter().map(|s| (t, s)));
+    }
+
+    /// Whether this writer deleted `key` of `t` and hasn't written it again since.
+    fn deleted_unwritten(&self, t: TableId, key: &Key) -> bool {
+        self.deleted
+            .iter()
+            .any(|(dt, s)| *dt == t && s.contains(key))
+            && !self.reinserted.contains(&(t, key.clone()))
+    }
+
+    /// An Update of a row the same commit deleted (`conformance/cases/mutations/delete_then_update.case`).
+    fn deleted_then_updated(
+        &self,
+        tm: &TableMeta,
+        key_pos: &[Option<usize>],
+        values: &[Value],
+    ) -> Error {
+        if self.state.prod_messages {
+            let key: Vec<Value> = key_pos
+                .iter()
+                .map(|p| p.map_or(Value::Null, |p| values[p].clone()))
+                .collect();
+            return Error::invalid_argument(format!(
+                "Transaction deletes a row that must exist to write to row {} in table {}.",
+                prod_key(&key),
+                tm.name
+            ));
+        }
+        Error::invalid_argument(format!(
+            "Row {} in {} was deleted and then updated in the same transaction.",
+            row_key_debug(tm, key_pos, values),
+            tm.name
+        ))
+    }
+
     /// An update of a row that doesn't exist. Cloud Spanner words it by what the write would
     /// change: an index entry when a written non-key column is in one of the table's indexes
     /// (key or STORING), else the row.
@@ -1791,13 +1884,21 @@ impl Writer {
             }
             Value::Array(items) => self.check_array(tm, cm, items),
             Value::Timestamp(ts) if cm.allow_commit_timestamp && *ts > self.max_ts => {
-                Err(Error::constraint(
-                    Code::FailedPrecondition,
+                let message = if self.state.prod_messages {
+                    format!(
+                        "Cannot write timestamps in the future {} > {} (current time) because the allow_commit_timestamp column option is set to true for column {}.{}, or for a corresponding shared key column in this table's interleaved table hierarchy.",
+                        ts.to_rfc3339(),
+                        self.max_ts.to_rfc3339(),
+                        tm.name,
+                        cm.name
+                    )
+                } else {
                     format!(
                         "Cannot write timestamps in the future, found: {}",
                         ts.format_offset()
-                    ),
-                ))
+                    )
+                };
+                Err(Error::constraint(Code::FailedPrecondition, message))
             }
             _ => Ok(()),
         }
@@ -2076,6 +2177,148 @@ const MAX_STRING_CHARS: u64 = 2_621_440;
 /// an ARRAY cell.
 const MAX_CELL_BYTES: usize = 10 << 20;
 
+/// Cloud Spanner's limit on one written row: the key and the columns a write names, as
+/// [`row_bytes`] counts them.
+const MAX_ROW_BYTES: usize = 10 << 20;
+
+fn row_too_large() -> Error {
+    Error::new(Code::ResourceExhausted, "Row is too large.")
+}
+
+/// The size Cloud Spanner counts for a written row (`Row is too large.` above
+/// [`MAX_ROW_BYTES`]): the key and the columns the write names, not the stored row, so an update
+/// of one column of a full row fits. A non-NULL column takes a tag byte and its value, mostly as
+/// protobuf encodes it (varints, length-prefixed text, a Timestamp message), as measured type by
+/// type at the limit on Cloud Spanner (`conformance/cases/mutations/row_size*.case`). INTERVAL
+/// and TOKENLIST columns can't be written, so their sizes are never counted.
+fn row_bytes(values: &[Value]) -> usize {
+    values
+        .iter()
+        .filter(|v| !v.is_null())
+        .map(|v| 1 + value_bytes(v))
+        .sum()
+}
+
+fn varint_len(mut n: u64) -> usize {
+    let mut len = 1;
+    while n >= 0x80 {
+        n >>= 7;
+        len += 1;
+    }
+    len
+}
+
+fn delimited(len: usize) -> usize {
+    varint_len(len as u64) + len
+}
+
+/// A google.protobuf.Timestamp message: seconds and nanos, each left out when zero.
+fn timestamp_bytes(ts: &crate::value::Timestamp) -> usize {
+    let secs = if ts.secs == 0 {
+        0
+    } else {
+        1 + varint_len(ts.secs as u64)
+    };
+    let nanos = if ts.nanos == 0 {
+        0
+    } else {
+        1 + varint_len(u64::from(ts.nanos))
+    };
+    secs + nanos
+}
+
+/// A NUMERIC: its digits in base-10^9 limbs (the fraction is the lowest), from the lowest
+/// non-zero limb to the highest, 4 bytes each after 3 bytes of header; zero takes 2. `1` and
+/// `0.1` take 7, `1.5` and `1000000001` 11, `1000000000.5` 15 and the largest value 23.
+fn numeric_bytes(n: &crate::value::Numeric) -> usize {
+    const LIMB: u128 = 1_000_000_000;
+    let mut m = n.0.unsigned_abs();
+    if m == 0 {
+        return 2;
+    }
+    while m.is_multiple_of(LIMB) {
+        m /= LIMB;
+    }
+    let mut limbs = 0;
+    while m > 0 {
+        m /= LIMB;
+        limbs += 1;
+    }
+    3 + 4 * limbs
+}
+
+/// A PostgreSQL numeric (`numeric_out`'s text): the same limbs as a NUMERIC after 2 bytes of
+/// header; zero and NaN take 2. `1` takes 6, `1.5` 10, `12345678901234567890` 14.
+fn pg_numeric_bytes(text: &str) -> usize {
+    let digits = text.trim_start_matches('-');
+    let (whole, frac) = digits.split_once('.').unwrap_or((digits, ""));
+    if !whole
+        .bytes()
+        .chain(frac.bytes())
+        .all(|c| c.is_ascii_digit())
+    {
+        return 2;
+    }
+    // Pad both parts to whole limbs around the decimal point.
+    let lead = (9 - whole.len() % 9) % 9;
+    let trail = (9 - frac.len() % 9) % 9;
+    let padded: Vec<u8> = std::iter::repeat_n(b'0', lead)
+        .chain(whole.bytes())
+        .chain(frac.bytes())
+        .chain(std::iter::repeat_n(b'0', trail))
+        .collect();
+    let nonzero: Vec<usize> = padded
+        .chunks(9)
+        .enumerate()
+        .filter(|(_, l)| l.iter().any(|&c| c != b'0'))
+        .map(|(i, _)| i)
+        .collect();
+    match (nonzero.first(), nonzero.last()) {
+        (Some(first), Some(last)) => 2 + 4 * (last - first + 1),
+        _ => 2,
+    }
+}
+
+/// A column value's size after its tag byte.
+fn value_bytes(v: &Value) -> usize {
+    match v {
+        Value::Null => 0,
+        Value::Bool(_) => 1,
+        Value::Int64(i) => varint_len(*i as u64),
+        Value::Date(d) => varint_len(i64::from(d.0) as u64),
+        Value::Float32(_) | Value::Float64(_) => 8,
+        Value::String(s) | Value::Json(s) | Value::PgJsonb(s) => delimited(s.len()),
+        Value::Bytes(b) | Value::TokenList(b) => delimited(b.len()),
+        Value::PgNumeric(n) => pg_numeric_bytes(n.as_str()),
+        Value::Timestamp(ts) => delimited(timestamp_bytes(ts)),
+        Value::Numeric(n) => numeric_bytes(n),
+        Value::Uuid(_) => delimited(16),
+        Value::Interval(_) => delimited(16),
+        Value::Array(items) | Value::Struct(items) => {
+            delimited(items.iter().map(element_bytes).sum())
+        }
+    }
+}
+
+/// An ARRAY element's size: 1 for NULL or BOOL, 9 for a FLOAT64 and 5 for a FLOAT32 (a FLOAT32
+/// column stores 8 bytes); INT64 and DATE take 1 byte from 0 to 246, 5 up to `u32::MAX` and 9
+/// otherwise (negative values too). Other elements take what the column value takes.
+fn element_bytes(v: &Value) -> usize {
+    let int = |i: i64| match i {
+        0..=246 => 1,
+        247..=0xffff_ffff => 5,
+        _ => 9,
+    };
+    match v {
+        Value::Null | Value::Bool(_) => 1,
+        Value::Int64(i) => int(*i),
+        Value::Date(d) => int(i64::from(d.0)),
+        Value::Float64(_) => 9,
+        Value::Float32(_) => 5,
+        v => value_bytes(v),
+    }
+}
+
 /// `(size, limit)` when a STRING or BYTES value `v` is longer than a column (or array element) of
 /// type `ty` allows; STRING lengths count characters.
 fn cell_too_long(ty: &ColumnType, v: &Value) -> Option<(usize, u64)> {
@@ -2226,4 +2469,61 @@ fn check_not_null_named(tm: &TableMeta, columns: &[usize]) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod row_size_tests {
+    use super::*;
+    use crate::value::{Date, Numeric, Timestamp};
+
+    /// Value sizes (after the tag byte) measured at the row limit on Cloud Spanner.
+    #[test]
+    fn value_sizes_match_cloud_spanner() {
+        let num = |s: &str| value_bytes(&Value::Numeric(Numeric::parse(s).unwrap()));
+        for (s, n) in [
+            ("0", 2),
+            ("1", 7),
+            ("0.000000001", 7),
+            ("123456789", 7),
+            ("1e27", 7),
+            ("1234567890", 11),
+            ("-1.5", 11),
+            ("1000000000.5", 15),
+            ("12345678901234567890", 15),
+            ("99999999999999999999999999999.999999999", 23),
+        ] {
+            assert_eq!(num(s), n, "NUMERIC {s}");
+        }
+        for (s, n) in [
+            ("0", 2),
+            ("NaN", 2),
+            ("1", 6),
+            ("1.5", 10),
+            ("12345678901234567890", 14),
+            ("1.123456789012345678", 14),
+        ] {
+            assert_eq!(pg_numeric_bytes(s), n, "PG numeric {s}");
+        }
+        let ints =
+            |v: &[i64]| value_bytes(&Value::Array(v.iter().map(|&i| Value::Int64(i)).collect()));
+        for (v, n) in [
+            (&[1, 2][..], 3),
+            (&[246], 2),
+            (&[247], 6),
+            (&[4294967295], 6),
+            (&[4294967296], 10),
+            (&[-1], 10),
+            (&[300, 1], 7),
+        ] {
+            assert_eq!(ints(v), n, "ARRAY<INT64> {v:?}");
+        }
+        assert_eq!(value_bytes(&Value::Int64(-1)), 10);
+        assert_eq!(value_bytes(&Value::Date(Date(18262))), 3);
+        let ts = |secs, nanos| Value::Timestamp(Timestamp { secs, nanos });
+        assert_eq!(value_bytes(&ts(1577836800, 0)), 7);
+        assert_eq!(value_bytes(&ts(0, 0)), 1);
+        assert_eq!(value_bytes(&ts(1577836800, 123456789)), 12);
+        assert_eq!(value_bytes(&Value::Array([Value::Float32(1.5)].into())), 6);
+        assert_eq!(value_bytes(&Value::Uuid(0)), 17);
+    }
 }

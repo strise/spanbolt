@@ -857,7 +857,7 @@ fn jsonb(s: &str) -> Result<String> {
 }
 
 /// Spanner cuts an error message longer than 1024 bytes to its first 1021 and `...`.
-fn spanner_message(mut m: String) -> String {
+pub(crate) fn spanner_message(mut m: String) -> String {
     if m.len() > 1024 {
         let mut end = 1021;
         while !m.is_char_boundary(end) {

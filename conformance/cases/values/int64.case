@@ -33,6 +33,8 @@ read V cols=K,I:
 expect:
   columns: K INT64, I INT64
   ["1","0"]
+expect@spanner:
+  same
 
 case max
 insert V cols=K,I:
@@ -42,6 +44,8 @@ read V cols=K,I:
 expect:
   columns: K INT64, I INT64
   ["1","9223372036854775807"]
+expect@spanner:
+  same
 
 case min
 insert V cols=K,I:
@@ -51,6 +55,8 @@ read V cols=K,I:
 expect:
   columns: K INT64, I INT64
   ["1","-9223372036854775808"]
+expect@spanner:
+  same
 
 case overflow
 insert V cols=K,I:
@@ -92,6 +98,8 @@ read V cols=K,I:
 expect:
   columns: K INT64, I INT64
   ["1",null]
+expect@spanner:
+  same
 
 case float_into_int
 insert V cols=K,I:

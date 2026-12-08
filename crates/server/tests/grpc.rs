@@ -78,7 +78,14 @@ impl Env {
 }
 
 async fn setup() -> Env {
-    let server = spanbolt_server::spawn("127.0.0.1:0", Arc::new(Emulator::default()))
+    setup_mode(false).await
+}
+
+/// [`setup`] on a server in production (`false`) or `--emulator-compat` (`true`) mode.
+async fn setup_mode(emulator_compat: bool) -> Env {
+    let mut emu = Emulator::default();
+    emu.emulator_compat = emulator_compat;
+    let server = spanbolt_server::spawn("127.0.0.1:0", Arc::new(emu))
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     let channel = Channel::from_shared(format!("http://{}", server.addr))
@@ -578,9 +585,18 @@ async fn test_hook_installs_schema() {
         .unwrap_or_else(|e| panic!("{e}"));
 }
 
+/// The emulator drops a dropped database's operations; production keeps listing them in
+/// ListDatabaseOperations, while GetOperation and ListOperations on them answer 'Database not
+/// found' (`conformance/cases/api/operations.case`).
 #[tokio::test]
-async fn drop_database_drops_its_operations() {
-    let env = setup().await;
+async fn drop_database_and_its_operations() {
+    for compat in [false, true] {
+        drop_database_and_its_operations_in(compat).await;
+    }
+}
+
+async fn drop_database_and_its_operations_in(compat: bool) {
+    let env = setup_mode(compat).await;
     let db = "projects/p/instances/inst/databases/opsdb";
     let mut admin = env.admin();
     let created = admin
@@ -619,17 +635,55 @@ async fn drop_database_drops_its_operations() {
             .await
             .expect_err("operation of a dropped database");
         assert_eq!(err.code(), tonic::Code::NotFound);
-        assert_eq!(err.message(), format!("Operation not found: {name}"));
+        let want = if compat {
+            format!("Operation not found: {name}")
+        } else {
+            format!("Database not found: {db}")
+        };
+        assert_eq!(err.message(), want);
     }
     let listed = ops
         .list_operations(lro::ListOperationsRequest {
             name: format!("{db}/operations"),
             ..Default::default()
         })
-        .await
-        .unwrap_or_else(|e| panic!("{e}"))
-        .into_inner();
-    assert!(listed.operations.is_empty());
+        .await;
+    let all = admin
+        .list_database_operations(da::ListDatabaseOperationsRequest {
+            parent: "projects/p/instances/inst".into(),
+            ..Default::default()
+        })
+        .await;
+    if compat {
+        let listed = listed.unwrap_or_else(|e| panic!("{e}")).into_inner();
+        assert!(listed.operations.is_empty());
+        assert_eq!(all.expect_err("unimplemented").code(), Code::Unimplemented);
+    } else {
+        let err = listed.expect_err("operations of a dropped database");
+        assert_eq!(err.code(), Code::NotFound);
+        assert_eq!(err.message(), format!("Database not found: {db}"));
+        let names: Vec<String> = all
+            .unwrap_or_else(|e| panic!("{e}"))
+            .into_inner()
+            .operations
+            .into_iter()
+            .map(|o| o.name)
+            .collect();
+        for name in [&created.name, &ddl.name] {
+            assert!(names.contains(name), "{name} in {names:?}");
+        }
+        let ddl_only = admin
+            .list_database_operations(da::ListDatabaseOperationsRequest {
+                parent: "projects/p/instances/inst".into(),
+                filter: format!("name:\"{db}/\" AND metadata.@type:UpdateDatabaseDdlMetadata"),
+                ..Default::default()
+            })
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .into_inner();
+        let names: Vec<_> = ddl_only.operations.iter().map(|o| &o.name).collect();
+        assert_eq!(names, [&ddl.name]);
+    }
 }
 
 /// Two transactions run `INSERT ... SELECT MAX(...) + 1` over the same empty range and insert the
@@ -1085,6 +1139,31 @@ async fn sessions_go_with_their_database_and_instance() {
     assert_session_not_found(get_session(&env, &in_instance).await, &in_instance);
 }
 
+/// CreateDatabase applies `extra_statements` under the server's rules (#350): production takes
+/// `optimizer_version`, which the emulator doesn't know.
+#[tokio::test]
+async fn create_database_extra_statements_follow_the_server_mode() {
+    for compat in [false, true] {
+        let env = json_env(compat).await;
+        let res = env
+            .admin()
+            .create_database(da::CreateDatabaseRequest {
+                parent: "projects/p/instances/inst".into(),
+                create_statement: "CREATE DATABASE opts".into(),
+                extra_statements: vec![
+                    "ALTER DATABASE opts SET OPTIONS (optimizer_version = 6)".into(),
+                ],
+                ..Default::default()
+            })
+            .await;
+        match (compat, res) {
+            (false, Ok(_)) => {}
+            (true, Err(e)) => assert_eq!(e.code(), Code::InvalidArgument, "{e}"),
+            (compat, res) => panic!("emulator_compat={compat}: {res:?}"),
+        }
+    }
+}
+
 /// A database with `enable_drop_protection` on blocks DropDatabase and DeleteInstance on its
 /// instance with FAILED_PRECONDITION, as Cloud Spanner does, until UpdateDatabase turns it off.
 #[tokio::test]
@@ -1159,12 +1238,19 @@ async fn create_multiplexed(env: &Env, db: &str) -> String {
         .name
 }
 
-/// DeleteSession as on emulator 1.5.59 (`conformance/cases/api/sessions.case`): a session that
-/// does not exist deletes fine, a multiplexed one cannot be deleted, a malformed name is
-/// INVALID_ARGUMENT.
+/// DeleteSession (`conformance/cases/api/sessions.case`). Both modes: deleting a session twice is
+/// OK and a multiplexed one cannot be deleted. The emulator (1.5.59) answers OK for a session that
+/// never existed and parses names leniently; production answers NOT_FOUND for it and one message
+/// for every malformed name.
 #[tokio::test]
-async fn delete_session_matches_the_emulator() {
-    let env = setup().await;
+async fn delete_session_follows_the_server_mode() {
+    for compat in [false, true] {
+        delete_session_in(compat).await;
+    }
+}
+
+async fn delete_session_in(compat: bool) {
+    let env = setup_mode(compat).await;
     let mut sp = env.spanner();
     let mut delete = async |name: &str| {
         sp.delete_session(pb::DeleteSessionRequest { name: name.into() })
@@ -1175,15 +1261,24 @@ async fn delete_session_matches_the_emulator() {
     let s = env.session(DB).await;
     delete(&s).await.unwrap_or_else(|e| panic!("{e}"));
     delete(&s).await.unwrap_or_else(|e| panic!("{e}"));
-    delete(&format!("{DB}/sessions/nosuchsession"))
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
+    let never = format!("{DB}/sessions/nosuchsession");
+    let res = delete(&never).await;
+    if compat {
+        res.unwrap_or_else(|e| panic!("{e}"));
+    } else {
+        assert_session_not_found(res, &never);
+    }
     assert_session_not_found(get_session(&env, &s).await, &s);
 
     let mux = create_multiplexed(&env, DB).await;
     let err = delete(&mux).await.expect_err("multiplexed delete");
     assert_eq!(err.code(), Code::InvalidArgument);
-    assert_eq!(err.message(), "Multiplexed sessions may not be deleted.");
+    let want = if compat {
+        "Multiplexed sessions may not be deleted."
+    } else {
+        "Multiplexed sessions may not be deleted"
+    };
+    assert_eq!(err.message(), want);
     get_session(&env, &mux)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
@@ -1192,7 +1287,18 @@ async fn delete_session_matches_the_emulator() {
         .await
         .expect_err("bad name");
     assert_eq!(err.code(), Code::InvalidArgument);
-    assert_eq!(err.message(), "Invalid session uri: sessions");
+    let want = if compat {
+        "Invalid session uri: sessions"
+    } else {
+        "Invalid DeleteSession request."
+    };
+    assert_eq!(err.message(), want);
+    let res = delete(&format!("{DB}/sessions/a/b")).await;
+    if compat {
+        res.unwrap_or_else(|e| panic!("{e}"));
+    } else {
+        assert_eq!(res.expect_err("bad name").code(), Code::InvalidArgument);
+    }
     let err = get_session(&env, "projects/p/instances/inst/sessions/a")
         .await
         .expect_err("bad name");

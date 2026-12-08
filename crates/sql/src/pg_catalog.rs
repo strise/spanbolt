@@ -119,7 +119,7 @@ impl Ix<'_> {
 }
 
 /// The indexes on `t` that take an oid: user indexes, then the managed ones.
-fn indexes<'t>(schema: &'t Schema, t: &'t Table) -> Vec<Ix<'t>> {
+fn indexes<'t>(schema: &'t Schema, t: &'t Table, emulator: bool) -> Vec<Ix<'t>> {
     let mut out: Vec<Ix<'t>> = schema
         .indexes
         .values()
@@ -143,7 +143,7 @@ fn indexes<'t>(schema: &'t Schema, t: &'t Table) -> Vec<Ix<'t>> {
             }
         })
         .collect();
-    for m in info_schema::managed_indexes(schema) {
+    for m in info_schema::managed_indexes(schema, emulator) {
         if !m.table.eq_ignore_ascii_case(&t.name) {
             continue;
         }
@@ -342,7 +342,7 @@ fn attribute(cat: &SqlCatalog, o: &Oids, out: &mut Vec<Named>) {
         for (i, k) in t.primary_key.iter().enumerate() {
             out.extend(pk_row(&k.column, i as i64 + 1));
         }
-        for ix in indexes(schema, t) {
+        for ix in indexes(schema, t, o.emulator) {
             let Some(relid) = o.get(&oids::index_key(&ix.name)) else {
                 continue;
             };
@@ -427,7 +427,7 @@ fn class(cat: &SqlCatalog, o: &Oids, out: &mut Vec<Named>) {
             continue;
         };
         let name = split(&t.name).1;
-        let ixs = indexes(schema, t);
+        let ixs = indexes(schema, t, o.emulator);
         let searched = schema
             .search_indexes
             .values()
@@ -585,7 +585,7 @@ fn index(o: &Oids, out: &mut Vec<Named>) {
                 ("indkey", key),
             ])
         };
-        for ix in indexes(schema, t) {
+        for ix in indexes(schema, t, o.emulator) {
             if let Some(oid) = o.get(&oids::index_key(&ix.name)) {
                 let cols = ix.key.iter().chain(&ix.stored).copied();
                 out.push(ind(

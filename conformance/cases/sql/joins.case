@@ -79,6 +79,8 @@ expect:
   ["2","u2","bob@example.com"]
   ["1","u1","ann@example.com"]
   ["1","u1","ann@example.com"]
+expect@spanner:
+  same
 
 case inner_join_multi_column
 query:
@@ -90,6 +92,8 @@ expect:
   ["e3","1"]
   ["e5","1"]
   ["e1","1"]
+expect@spanner:
+  same
 
 case join_using
 query:
@@ -98,6 +102,8 @@ expect:
   columns: TeamId STRING, Name STRING, EntityId STRING
   ["t1","Alpha","e2"]
   ["t2","Beta","e5"]
+expect@spanner:
+  same
 
 case join_param_in_on
 query:
@@ -111,6 +117,8 @@ expect:
   ["e1","sanction","Acme AS"]
   ["e1","news","Acme AS"]
   ["e1","news","Acme AS"]
+expect@spanner:
+  same
 
 case four_way_join
 query:
@@ -126,6 +134,8 @@ expect:
   ["Alpha","Acme AS","2",null]
   ["Alpha","Beta Holding","1","Ann"]
   ["Beta","Ola Nordmann","1",null]
+expect@spanner:
+  same
 
 case cross_join_unnest_column
 query:
@@ -135,6 +145,8 @@ expect:
   ["e1","Acme Group"]
   ["e3","BH"]
   ["e1","ACME"]
+expect@spanner:
+  same
 
 case cross_join
 query:
@@ -144,6 +156,8 @@ expect:
   ["t3","u1"]
   ["t3","u2"]
   ["t3","u4"]
+expect@spanner:
+  same
 
 case full_outer_join
 query:
@@ -154,6 +168,8 @@ expect:
   [null,"u4"]
   ["u2","u2"]
   ["u3",null]
+expect@spanner:
+  same
 
 case join_hint_apply
 query:
@@ -168,6 +184,8 @@ expect:
   ["e2"]
   ["e1"]
   ["e5"]
+expect@spanner:
+  same
 
 case join_hint_hash
 query:
@@ -179,6 +197,8 @@ expect:
   ["e3","u1"]
   ["e1","u2"]
   ["e1","u1"]
+expect@spanner:
+  same
 
 case join_to_cte
 query:
@@ -190,6 +210,8 @@ expect:
   ["1","e3","ann@example.com"]
   ["2","e1",null]
   ["1","e1","ann@example.com"]
+expect@spanner:
+  same
 
 case ambiguous_column
 query:
@@ -197,4 +219,6 @@ query:
 expect:
   error: INVALID_ARGUMENT
   message: Column name TeamId is ambiguous [at 1:8]
+expect@spanner:
+  same
 

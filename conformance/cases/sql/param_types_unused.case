@@ -1,0 +1,29 @@
+# A `param_types` entry with no value in `params` (#462); pg/param_types_unused.case asks the same
+# on a PostgreSQL database.
+tags: sql params
+schema:
+  CREATE TABLE T (K INT64 NOT NULL) PRIMARY KEY (K)
+
+case type_without_value_unused
+query:
+  SELECT @a AS a
+params:
+  @a INT64 = 1
+  @b STRING
+expect:
+  columns: a INT64
+  ["1"]
+expect@spanner:
+  same
+
+case type_without_value_used
+query:
+  SELECT @a AS a
+params:
+  @a INT64
+expect:
+  error: INVALID_ARGUMENT
+  message: Incomplete query parameters a
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: No parameter found for binding: a

@@ -1,0 +1,121 @@
+# Filters on an expression index key narrow the forced index's key range (#316): `LOWER(S) = x`,
+# IN lists, ranges and IS NULL on an index over `LOWER(S)`, and `V + 1` with the primary key on an
+# index over `(V + 1, A)`. The rows are those of a full scan; a different expression (`UPPER(S)`,
+# `1 + V`) doesn't match the key and filters the scanned rows. The indexes are created by a DDL
+# step, so the key holds the expression as in production.
+tags: sql
+schema:
+  CREATE TABLE T (
+    A INT64 NOT NULL,
+    S STRING(MAX),
+    V INT64,
+  ) PRIMARY KEY (A)
+insert T cols=A,S,V:
+  [1, "Ann", 0]
+  [2, "bob", 10]
+  [3, "BOB", 20]
+  [4, "carl", 30]
+  [5, "Dora", 40]
+  [6, "eve", 50]
+  [7, null, null]
+
+case force_index_ranges
+ddl:
+  CREATE INDEX ByLower ON T (LOWER(S));
+  CREATE INDEX ByVPlusOne ON T ((V + 1), A)
+query:
+  SELECT A FROM T@{FORCE_INDEX=ByLower} WHERE LOWER(S) = 'bob' ORDER BY A
+expect:
+  columns: A INT64
+  ["2"]
+  ["3"]
+expect@spanner:
+  same
+query:
+  SELECT A FROM T@{FORCE_INDEX=ByLower} WHERE LOWER(S) = @k ORDER BY A
+params:
+  @k STRING = "bob"
+expect:
+  columns: A INT64
+  ["2"]
+  ["3"]
+expect@spanner:
+  same
+query:
+  SELECT A FROM T@{FORCE_INDEX=ByLower} WHERE LOWER(S) IN ('ann', 'eve') ORDER BY A
+expect:
+  columns: A INT64
+  ["1"]
+  ["6"]
+expect@spanner:
+  same
+query:
+  SELECT A FROM T@{FORCE_INDEX=ByLower} WHERE LOWER(S) >= 'c' AND 'dz' > LOWER(S) ORDER BY A
+expect:
+  columns: A INT64
+  ["4"]
+  ["5"]
+expect@spanner:
+  same
+query:
+  SELECT A FROM T@{FORCE_INDEX=ByLower} WHERE LOWER(S) BETWEEN 'bob' AND 'carl' ORDER BY A
+expect:
+  columns: A INT64
+  ["2"]
+  ["3"]
+  ["4"]
+expect@spanner:
+  same
+query:
+  SELECT A FROM T@{FORCE_INDEX=ByLower} WHERE LOWER(S) IS NULL
+expect:
+  columns: A INT64
+  ["7"]
+expect@spanner:
+  same
+query:
+  SELECT A FROM T@{FORCE_INDEX=ByLower} WHERE LOWER(S) = 'bob' AND S = 'BOB'
+expect:
+  columns: A INT64
+  ["3"]
+expect@spanner:
+  same
+query:
+  SELECT A FROM T@{FORCE_INDEX=ByLower} WHERE UPPER(S) = 'BOB' ORDER BY A
+expect:
+  columns: A INT64
+  ["2"]
+  ["3"]
+expect@spanner:
+  same
+query:
+  SELECT A FROM T@{FORCE_INDEX=ByVPlusOne} WHERE V + 1 = 21 AND A = 3
+expect:
+  columns: A INT64
+  ["3"]
+expect@spanner:
+  same
+query:
+  SELECT A FROM T@{FORCE_INDEX=ByVPlusOne} WHERE V + 1 BETWEEN 10 AND 31 ORDER BY A
+expect:
+  columns: A INT64
+  ["2"]
+  ["3"]
+  ["4"]
+expect@spanner:
+  same
+query:
+  SELECT A FROM T@{FORCE_INDEX=ByVPlusOne} WHERE V + 1 > 40 ORDER BY A
+expect:
+  columns: A INT64
+  ["5"]
+  ["6"]
+expect@spanner:
+  same
+query:
+  SELECT A FROM T@{FORCE_INDEX=ByVPlusOne} WHERE 1 + V = 21
+expect:
+  columns: A INT64
+  ["3"]
+expect@spanner:
+  same

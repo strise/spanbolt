@@ -20,7 +20,12 @@ enum Status {
     Aborted,
     /// A DML statement failed with a constraint error; every later use returns that error.
     Invalid,
+    /// The commit failed (other than ABORTED): a retried commit returns the same error.
+    CommitFailed,
 }
+
+/// Cloud Spanner's answer to a read, query or DML in a transaction after its Commit.
+const PROD_AFTER_COMMIT: &str = "Cannot start a read or query within a transaction after Commit() or Rollback() has been called.";
 
 struct Inner {
     status: Status,
@@ -38,8 +43,11 @@ struct Inner {
     /// `(table, column)`s DML wrote with the commit timestamp: unreadable until commit.
     pending: Vec<(TableId, usize)>,
     commit: Option<CommitOutcome>,
-    /// The constraint error that invalidated the transaction (`Status::Invalid`).
+    /// The constraint error that invalidated the transaction (`Status::Invalid`), or the error
+    /// its commit failed with (`Status::CommitFailed`).
     invalid: Option<Error>,
+    /// Production's messages (else the emulator's) for a transaction used after its commit.
+    prod: bool,
 }
 
 /// A read-write transaction: optimistic, first committer wins.
@@ -61,6 +69,7 @@ pub struct ReadView {
 
 impl ReadWriteTxn {
     pub fn new(db: Arc<Database>) -> ReadWriteTxn {
+        let prod = db.latest().state.prod_messages;
         ReadWriteTxn {
             db,
             inner: Mutex::new(Inner {
@@ -74,6 +83,7 @@ impl ReadWriteTxn {
                 pending: Vec::new(),
                 commit: None,
                 invalid: None,
+                prod,
             }),
             marks: crate::TxnMarks::default(),
         }
@@ -99,14 +109,18 @@ impl ReadWriteTxn {
     fn active(inner: &Inner) -> Result<()> {
         match inner.status {
             Status::Active => Ok(()),
+            Status::Committed | Status::CommitFailed if inner.prod => {
+                Err(Error::failed_precondition(PROD_AFTER_COMMIT))
+            }
             Status::Committed => Err(Error::failed_precondition(
-                "Cannot use a transaction after it has been committed.",
+                "Cannot read or query using a transaction after it has been committed or \
+                 rolledback.",
             )),
             Status::RolledBack => Err(Error::failed_precondition(
                 "Cannot use a transaction after it has been rolled back.",
             )),
             Status::Aborted => Err(crate::database::aborted()),
-            Status::Invalid => Err(inner
+            Status::Invalid | Status::CommitFailed => Err(inner
                 .invalid
                 .clone()
                 .unwrap_or_else(|| Error::internal("transaction invalidated"))),
@@ -226,6 +240,7 @@ impl ReadWriteTxn {
         for m in &ops {
             w.apply(m)?;
         }
+        let too_large = w.take_row_too_large();
         if limit_mutations {
             w.check_mutation_limit(0)?;
         }
@@ -248,7 +263,8 @@ impl ReadWriteTxn {
         inner
             .drawn
             .extend(drawn.lock().unwrap_or_else(|e| e.into_inner()).iter());
-        Ok(())
+        // A row over the size limit fails the statement but leaves its writes in place.
+        too_large.map_or(Ok(()), Err)
     }
 
     /// The `(table, column)`s this transaction's DML wrote with `PENDING_COMMIT_TIMESTAMP()`.
@@ -260,10 +276,17 @@ impl ReadWriteTxn {
     /// Commits DML effects plus `mutations`, which are resolved against `catalog`.
     pub fn commit(&self, catalog: &Arc<Catalog>, mutations: &[Mutation]) -> Result<CommitOutcome> {
         let mut inner = self.inner.lock();
+        // A commit sent again (clients retry one that failed with RESOURCE_EXHAUSTED or
+        // UNAVAILABLE) answers as the first did (`conformance/cases/mutations/commit_retry.case`).
         if inner.status == Status::Committed
             && let Some(c) = inner.commit
         {
             return Ok(c);
+        }
+        if inner.status == Status::CommitFailed
+            && let Some(e) = &inner.invalid
+        {
+            return Err(e.clone());
         }
         Self::active(&inner)?;
         let dml_ops = inner.dml.len();
@@ -290,8 +313,19 @@ impl ReadWriteTxn {
                 inner.commit = Some(*c);
             }
             Err(e) if e.code == spanbolt_storage::Code::Aborted => inner.status = Status::Aborted,
-            Err(_) => {}
+            Err(e) => {
+                inner.status = Status::CommitFailed;
+                inner.invalid = Some(e.clone());
+            }
         }
+        // The transaction stays answerable after its commit; it no longer needs its view.
+        inner.snapshot = None;
+        inner.local = None;
+        inner.reads = ReadSet::default();
+        inner.dml = Vec::new();
+        inner.dml_now = Vec::new();
+        inner.drawn = Vec::new();
+        inner.pending = Vec::new();
         result
     }
 
@@ -304,11 +338,36 @@ impl ReadWriteTxn {
         }
     }
 
-    pub fn rollback(&self) {
+    /// Rolls back. After a commit Cloud Spanner refuses; the emulator refuses after a commit
+    /// that succeeded and rolls back one that failed.
+    pub fn rollback(&self) -> Result<()> {
         let mut inner = self.inner.lock();
-        if inner.status == Status::Active {
-            inner.status = Status::RolledBack;
+        match inner.status {
+            Status::Active | Status::CommitFailed if !inner.prod => {
+                inner.status = Status::RolledBack;
+            }
+            Status::Active => inner.status = Status::RolledBack,
+            Status::Committed | Status::CommitFailed if inner.prod => {
+                return Err(Error::failed_precondition(
+                    "Cannot rollback a transaction after Commit() has been called.",
+                ));
+            }
+            Status::Committed => {
+                return Err(Error::failed_precondition(
+                    "Cannot rollback a transaction after it has been committed.",
+                ));
+            }
+            _ => {}
         }
+        Ok(())
+    }
+
+    /// Whether a commit has run: it succeeded, failed or aborted.
+    pub fn is_finished(&self) -> bool {
+        matches!(
+            self.inner.lock().status,
+            Status::Committed | Status::CommitFailed | Status::Aborted
+        )
     }
 
     pub fn is_active(&self) -> bool {

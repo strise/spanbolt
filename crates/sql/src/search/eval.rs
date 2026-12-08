@@ -243,6 +243,9 @@ fn term_positions(
         if first && t.is_empty() {
             break;
         }
+        if tokens::is_attrs(t) {
+            continue;
+        }
         if is_signature(t) {
             let mut parts = t.split(|&c| c == b'-').filter(|p| !p.is_empty());
             if parts.next() != Some(FULLTEXT.as_bytes()) {
@@ -569,7 +572,13 @@ fn match_node(n: &Node, map: &TokenMap, in_phrase: bool) -> Result<Match> {
 
 fn tokenlist(v: &Value) -> Result<Option<Vec<&[u8]>>> {
     match v {
-        Value::TokenList(b) => Ok(Some(decode(b)?)),
+        // HTML attributes take no position (`tokens::ATTRS`).
+        Value::TokenList(b) => Ok(Some(
+            decode(b)?
+                .into_iter()
+                .filter(|t| !tokens::is_attrs(t))
+                .collect(),
+        )),
         _ => Ok(None),
     }
 }
@@ -636,7 +645,8 @@ pub fn search(args: &[Value], emulator: bool) -> Result<Value> {
     let toks = tokenlist(&args[0])?;
     let (map, source_null) = match &toks {
         Some(t) => token_map(t, "SEARCH")?,
-        None => (HashMap::new(), false),
+        // Cloud Spanner's tokenizers give a NULL TOKENLIST for a NULL value.
+        None => (HashMap::new(), true),
     };
     let Value::String(q) = &args[1] else {
         return Ok(Value::Null);
@@ -703,7 +713,8 @@ pub fn score(args: &[Value], emulator: bool) -> Result<Value> {
     let toks = tokenlist(&args[0])?;
     let (map, source_null) = match &toks {
         Some(t) => token_map(t, "SCORE")?,
-        None => (HashMap::new(), false),
+        // Cloud Spanner's tokenizers give a NULL TOKENLIST for a NULL value.
+        None => (HashMap::new(), true),
     };
     let Value::String(q) = &args[1] else {
         return Ok(Value::Float64(0.0));
@@ -787,7 +798,30 @@ fn score_prod(args: &[Value]) -> Result<Value> {
     if term_positions(b, "SCORE", &sq.terms, &mut pos)? {
         return Ok(Value::Float64(0.0));
     }
-    Ok(Value::Float64(sq.score(&pos)))
+    let weights = html_term_weights(b, &sq.terms)?;
+    Ok(Value::Float64(sq.score(&pos, weights.as_deref())))
+}
+
+/// For a `text/html` list, each term's hits weighted by their attributes (`score::hit_weight`);
+/// None for other lists, where each hit counts 1.
+fn html_term_weights(bytes: &[u8], terms: &[Vec<u8>]) -> Result<Option<Vec<f64>>> {
+    let mut out = vec![0.0; terms.len()];
+    let mut attrs = None;
+    for t in tokens::iter(bytes) {
+        let t = t?;
+        if tokens::is_attrs(t) {
+            attrs = t.get(1).copied();
+            continue;
+        }
+        let Some(a) = attrs else { continue };
+        let t = t.strip_prefix(&[tokens::ALT][..]).unwrap_or(t);
+        for (i, term) in terms.iter().enumerate() {
+            if term.as_slice() == t {
+                out[i] += super::score::hit_weight(a);
+            }
+        }
+    }
+    Ok(attrs.is_some().then_some(out))
 }
 
 fn split_sig(t: &[u8]) -> Vec<&[u8]> {
@@ -1054,6 +1088,11 @@ fn ngrams_text(grams: &[&[u8]], min: usize) -> String {
 /// Cloud Spanner's SCORE_NGRAMS: the Jaccard index of character trigram sets of the whole query
 /// and the whole value. Over TOKENIZE_NGRAMS both are padded as `^^` + text + `$` and keep their
 /// case; over TOKENIZE_SUBSTRING both are lower-cased and padded as `"  "` + text + `" "`.
+///
+/// Over an array (a list whose elements end in a gap), `array_aggregator` (argument 4) picks how:
+/// 'flatten' (the default) scores the elements as one value, over TOKENIZE_NGRAMS each element
+/// after a space, over TOKENIZE_SUBSTRING the words of them all; 'max_element' scores each element
+/// alone and takes the best.
 fn score_ngrams_prod(args: &[Value]) -> Result<Value> {
     let (Some(toks), Value::String(q)) = (tokenlist(&args[0])?, &args[1]) else {
         if let Some(toks) = tokenlist(&args[0])?
@@ -1075,28 +1114,63 @@ fn score_ngrams_prod(args: &[Value]) -> Result<Value> {
     if p.len() != 4 && p.len() != 5 {
         return Err(ret_check(55, "score_ngrams_evaluator.cc)"));
     }
+    // An empty array leaves no tokens, like an empty string: only a scalar's tokens show it.
+    let array = values.is_empty() || values.contains(&GAP);
+    let max_element = match args.get(4) {
+        Some(Value::String(a)) => {
+            if !array {
+                return Err(Error::invalid_argument(
+                    "SCORE_NGRAMS: array_aggregator can only be used with a TOKENLIST generated from array columns.",
+                ));
+            }
+            if a.eq_ignore_ascii_case("max_element") {
+                true
+            } else if a.eq_ignore_ascii_case("flatten") {
+                false
+            } else {
+                return Err(Error::invalid_argument(format!(
+                    "SCORE_NGRAMS: unsupported array_aggregator value '{a}'. Supported array_aggregator values are: 'flatten', 'max_element'"
+                )));
+            }
+        }
+        _ => false,
+    };
     if p[3] != b"0" {
         return Ok(Value::Float64(0.0));
     }
     let min = sig_int(&p, 2).unwrap_or(1).max(1) as usize;
-    let mut doc = HashSet::new();
-    let mut query = HashSet::new();
-    for value in values.split(|t| *t == GAP) {
-        if substring {
-            for t in value {
-                // Prod scores the words of the value joined by single spaces.
-                let words = tokens::substring_words(tokens::unescape(t), false);
-                trigrams(
-                    "  ",
-                    &String::from_utf8_lossy(&words.join(&b' ')),
-                    " ",
-                    &mut doc,
-                );
-            }
-        } else if !value.is_empty() {
-            trigrams("^^", &ngrams_text(value, min), "$", &mut doc);
-        }
+    let mut elements: Vec<&[&[u8]]> = values.split(|t| *t == GAP).collect();
+    if array {
+        elements.pop(); // after the last element's gap
     }
+    // Each element's text: its words over TOKENIZE_SUBSTRING, its characters over TOKENIZE_NGRAMS.
+    let texts: Vec<String> = elements
+        .iter()
+        .map(|value| {
+            if substring {
+                let words: Vec<&[u8]> = value
+                    .iter()
+                    .flat_map(|t| tokens::substring_words(tokens::unescape(t), false))
+                    .collect();
+                String::from_utf8_lossy(&words.join(&b' ')).into_owned()
+            } else if let Some(t) = value
+                .iter()
+                .find_map(|t| t.strip_prefix(&[tokens::VALUE][..]))
+            {
+                String::from_utf8_lossy(t).into_owned()
+            } else {
+                ngrams_text(value, min)
+            }
+        })
+        .collect();
+    let pad = |text: &str, out: &mut HashSet<[char; 3]>| {
+        if substring {
+            trigrams("  ", text, " ", out);
+        } else if !text.is_empty() {
+            trigrams("^^", text, "$", out);
+        }
+    };
+    let mut query = HashSet::new();
     if substring {
         let lq = tokens::fold(q, false);
         let words = tokens::substring_words(lq.as_bytes(), false);
@@ -1109,9 +1183,42 @@ fn score_ngrams_prod(args: &[Value]) -> Result<Value> {
     } else {
         trigrams("^^", q, "$", &mut query);
     }
-    let m = query.intersection(&doc).count() as f64;
-    let union = query.len() as f64 + doc.len() as f64 - m;
-    Ok(Value::Float64(if union == 0.0 { 0.0 } else { m / union }))
+    let jaccard = |doc: &HashSet<[char; 3]>| {
+        let m = query.intersection(doc).count() as f64;
+        let union = query.len() as f64 + doc.len() as f64 - m;
+        if union == 0.0 { 0.0 } else { m / union }
+    };
+    let mut doc = HashSet::new();
+    let score = if max_element {
+        texts
+            .iter()
+            .map(|t| {
+                let mut doc = HashSet::new();
+                pad(t, &mut doc);
+                jaccard(&doc)
+            })
+            .fold(0.0, f64::max)
+    } else if !array {
+        for t in &texts {
+            pad(t, &mut doc);
+        }
+        jaccard(&doc)
+    } else if substring {
+        let words: Vec<&str> = texts
+            .iter()
+            .filter(|t| !t.is_empty())
+            .map(String::as_str)
+            .collect();
+        if !texts.is_empty() {
+            pad(&words.join(" "), &mut doc);
+        }
+        jaccard(&doc)
+    } else {
+        let text: String = texts.iter().map(|t| format!(" {t}")).collect();
+        pad(&text, &mut doc);
+        jaccard(&doc)
+    };
+    Ok(Value::Float64(score))
 }
 
 fn alnum(b: Option<&u8>) -> bool {
@@ -1181,7 +1288,9 @@ fn snippet_terms(query: &str) -> Vec<String> {
 /// A term highlights only a whole token (`xy` not in `xy+`, `xy&`, `a&xy` or `xy_z`; the query
 /// `xy+` highlights `xy+`), and a word stored with `'s` highlights with it (`xy's`). Recorded
 /// from Cloud Spanner (`snippet_tokens.case`).
-fn snippet_matches(chars: &[char], terms: &[String]) -> Vec<(usize, usize, usize)> {
+/// `brk[i]` marks a word that starts at `chars[i]` although the text joins it to the one before
+/// (an HTML `span` between them).
+fn snippet_matches(chars: &[char], brk: &[bool], terms: &[String]) -> Vec<(usize, usize, usize)> {
     let mut out = Vec::new();
     if terms.is_empty() {
         return out;
@@ -1209,7 +1318,7 @@ fn snippet_matches(chars: &[char], terms: &[String]) -> Vec<(usize, usize, usize
             continue;
         }
         let start = i;
-        while i < chars.len() && tokens::fulltext_chunk_char(chars[i]) {
+        while i < chars.len() && tokens::fulltext_chunk_char(chars[i]) && (i == start || !brk[i]) {
             i += 1;
         }
         let chunk = &lowered[start..i];
@@ -1261,7 +1370,8 @@ fn snippet_matches(chars: &[char], terms: &[String]) -> Vec<(usize, usize, usize
 
 /// Cloud Spanner's SNIPPET: character offsets, `{"begin","end"}` highlights (1-based, end
 /// exclusive, relative to the snippet), the snippet's `source_begin`/`source_end` in the source,
-/// trailing punctuation dropped, tags stripped for `text/html`, and no snippet for empty text.
+/// trailing punctuation dropped, HTML read for `text/html` (`html::snippet_source`), and no
+/// snippet for empty text.
 fn snippet_prod(args: &[Value], cache: &SnippetCache) -> Result<Value> {
     let html = match str_arg(args, 6) {
         None => false,
@@ -1288,19 +1398,22 @@ fn snippet_prod(args: &[Value], cache: &SnippetCache) -> Result<Value> {
     let width = int(4, 160, "max_snippet_width")? as usize;
     let max_snippets = int(5, 3, "max_snippets")? as usize;
     // The text the snippet is cut from, and each character's index in the source.
-    let mut text = String::with_capacity(target.len());
-    let mut source: Vec<usize> = Vec::with_capacity(target.len());
-    let mut in_tag = false;
-    for (i, c) in target.chars().enumerate() {
-        if html && in_tag {
-            in_tag = c != '>';
-        } else if html && c == '<' {
-            in_tag = true;
-        } else {
-            text.push(c);
-            source.push(i);
-        }
-    }
+    let (text, source, splits) = if html {
+        super::html::snippet_source(target)
+    } else {
+        (
+            target.to_string(),
+            (0..target.chars().count()).collect(),
+            Vec::new(),
+        )
+    };
+    // A soft hyphen isn't shown, and counts nothing in the source offsets (`x\u{ad}y` is `xy`).
+    let (text, source): (String, Vec<usize>) = text
+        .chars()
+        .zip(source)
+        .filter(|&(c, _)| c != '\u{ad}')
+        .map(|(c, s)| (snippet_shown_char(c), s))
+        .unzip();
     // Spanner shows runs of single letters joined, as its tokenizer reads them (`x-y z` is
     // `xy z`), trims the text and collapses each run of whitespace to one space; the source
     // offsets still point into the original value, except that a joined token's letters count
@@ -1325,11 +1438,20 @@ fn snippet_prod(args: &[Value], cache: &SnippetCache) -> Result<Value> {
         return Ok(Value::Json(Arc::from("{\"snippets\":[]}")));
     }
     let chars: Vec<char> = text.chars().collect();
+    // A word ends at an HTML tag the text joins across (`fox<span>brown</span>`).
+    let brk: Vec<bool> = (0..chars.len())
+        .map(|k| {
+            k > 0 && {
+                let (a, b) = (source[k - 1], source[k]);
+                splits.partition_point(|&p| p <= a) < splits.partition_point(|&p| p < b)
+            }
+        })
+        .collect();
     let prepared = cache.get(query, || Ok(SnippetQuery::Terms(snippet_terms(query))))?;
     let SnippetQuery::Terms(terms) = &*prepared else {
         return Err(Error::internal("snippet: emulator query in prod mode"));
     };
-    let matches = snippet_matches(&chars, terms);
+    let matches = snippet_matches(&chars, &brk, terms);
     let mut fifths = Vec::with_capacity(chars.len() + 1);
     fifths.push(0);
     for &c in &chars {
@@ -1345,7 +1467,17 @@ fn snippet_prod(args: &[Value], cache: &SnippetCache) -> Result<Value> {
         while end > begin && !snippet_keeps_last(chars[end - 1]) {
             end -= 1;
         }
-        let snip: String = chars[begin..end].iter().collect();
+        // Prod prints the curly single quotes as `'`, in the snippet only.
+        let snip: String = chars[begin..end]
+            .iter()
+            .map(|&c| {
+                if matches!(c, '\u{2018}' | '\u{2019}') {
+                    '\''
+                } else {
+                    c
+                }
+            })
+            .collect();
         let highlights: Vec<String> = matches
             .iter()
             .filter(|(s, e, _)| *s >= begin && *e <= end)
@@ -1355,7 +1487,16 @@ fn snippet_prod(args: &[Value], cache: &SnippetCache) -> Result<Value> {
         // Prod ends the snippet at the source position of the next character, so a joined token
         // at the end of the text ends where its letters, counted from its first, end.
         let source_end = if end > begin {
-            source.get(end).map_or(source[end - 1] + 2, |s| s + 1)
+            match source.get(end) {
+                // An HTML element's closing punctuation sits at its start tag, before the text.
+                Some(s) => (s + 1).max(source_begin),
+                None => snippet_end(
+                    target,
+                    &chars[begin..end],
+                    &source[begin..end],
+                    &brk[begin..end],
+                ),
+            }
         } else {
             source_begin
         };
@@ -1369,6 +1510,89 @@ fn snippet_prod(args: &[Value], cache: &SnippetCache) -> Result<Value> {
         "{{\"snippets\":[{}]}}",
         snippets.join(",")
     ))))
+}
+
+/// How prod shows a character of the text in a snippet: a control character is a space (so it
+/// separates words, and the end of the snippet trims it), except that DEL and the C1 controls are
+/// read as Windows-1252 bytes, and a noncharacter is U+FFFD. The five bytes Windows-1252 leaves
+/// undefined are spaces too (`sql/snippet_controls`).
+fn snippet_shown_char(c: char) -> char {
+    const CP1252: [char; 32] = [
+        '\u{20ac}', ' ', '\u{201a}', '\u{192}', '\u{201e}', '\u{2026}', '\u{2020}', '\u{2021}',
+        '\u{2c6}', '\u{2030}', '\u{160}', '\u{2039}', '\u{152}', ' ', '\u{17d}', ' ', ' ',
+        '\u{2018}', '\u{2019}', '\u{201c}', '\u{201d}', '\u{2022}', '\u{2013}', '\u{2014}',
+        '\u{2dc}', '\u{2122}', '\u{161}', '\u{203a}', '\u{153}', ' ', '\u{17e}', '\u{178}',
+    ];
+    match c as u32 {
+        0x09 | 0x0a | 0x0c | 0x0d => c,
+        0x00..=0x1f | 0x7f => ' ',
+        n @ 0x80..=0x9f => CP1252[(n - 0x80) as usize],
+        0xfdd0..=0xfdef => '\u{fffd}',
+        n if n & 0xfffe == 0xfffe => '\u{fffd}',
+        _ => c,
+    }
+}
+
+/// Where a snippet that runs to the end of the text ends in the source. Production
+/// counts the last word from its first character's byte in the document, by the UTF-8 length of
+/// its decoded text, and turns that byte back into a character position. So tags inside the
+/// word count nothing (`x<b>y</b>z` ends 3 after `x`), and an entity counts the bytes of the
+/// character it stands for (`x&eacute;` ends 3 after `x`), while a raw `é` counts one. A soft
+/// hyphen counts nothing.
+fn snippet_end(target: &str, chars: &[char], source: &[usize], brk: &[bool]) -> usize {
+    let word = |k: usize| {
+        let c = chars[k];
+        tokens::fulltext_word_char(c)
+            || (c == '&'
+                && k > 0
+                && k + 1 < chars.len()
+                && tokens::fulltext_word_char(chars[k - 1])
+                && tokens::fulltext_word_char(chars[k + 1]))
+    };
+    let last = chars.len() - 1;
+    let mut first = last;
+    if word(last) {
+        while first > 0 && !brk[first] && word(first - 1) {
+            first -= 1;
+        }
+    }
+    if source[first] >= target.chars().count() {
+        return source[last] + 2;
+    }
+    let original: Vec<char> = target.chars().take(source[last] + 1).collect();
+    let byte: usize = original[..source[first]]
+        .iter()
+        .map(|&c| snippet_mapped_len(c))
+        .sum();
+    // A curly single quote counts as the `'` the snippet prints (`x&rsquo;` ends a byte after `x`).
+    let len = |(&c, &s): (&char, &usize)| match c {
+        '\u{2018}' | '\u{2019}' => 1,
+        c => match original.get(s) {
+            Some(&o) if snippet_shown_char(o) != o => snippet_mapped_len(o),
+            _ => c.len_utf8(),
+        },
+    };
+    let end = byte
+        + chars[first..]
+            .iter()
+            .zip(&source[first..])
+            .map(len)
+            .sum::<usize>();
+    target.char_indices().take_while(|&(b, _)| b < end).count() + 1
+}
+
+/// How many bytes prod counts for a character of the text when it works out where a snippet ends:
+/// its UTF-8 length, but a C1 control read as Windows-1252 counts one more than the character it
+/// stands for (`\u{80}` four, as `€` and one), and a noncharacter two more than itself (U+FFFF
+/// five). Measured on Cloud Spanner (`sql/snippet_controls`); prod then reads that many bytes in
+/// the original text, so a snippet after such a character ends further on.
+fn snippet_mapped_len(c: char) -> usize {
+    match snippet_shown_char(c) {
+        ' ' => c.len_utf8(),
+        shown if shown == c => c.len_utf8(),
+        shown if ('\u{80}'..='\u{9f}').contains(&c) => shown.len_utf8() + 1,
+        _ => c.len_utf8() + 2,
+    }
 }
 
 /// `query` without its negated words (`-x`, `-"x y"`), which SNIPPET doesn't highlight.
@@ -1405,15 +1629,48 @@ const SNIPPET_STOPWORDS: [&str; 37] = [
     "was", "what", "when", "where", "which", "who", "why", "with", "www",
 ];
 
-/// Whether a snippet that ends at the end of the text keeps `c` as its last character: prod drops
-/// trailing `.`, `,`, `!`, `(` and the like, but keeps a closing `)` or `"` (`(xy).` is `(xy)`).
+/// Whether a snippet that ends at the end of the text keeps `c` as its last character. Prod drops
+/// whitespace and the characters in [`SNIPPET_TRAILING_DROPPED`], again and again (`x(.` is `x`),
+/// and keeps everything else: `x).` is `x)`, `x©` stays `x©`.
 fn snippet_keeps_last(c: char) -> bool {
-    c.is_alphanumeric()
-        || matches!(
-            c,
-            ';' | ')' | ']' | '}' | '"' | '\'' | '#' | '&' | '+' | '>' | '`'
-        )
+    let c = c as u32;
+    let i = SNIPPET_TRAILING_DROPPED.partition_point(|&(_, hi)| hi < c);
+    !char::from_u32(c).is_some_and(char::is_whitespace)
+        && SNIPPET_TRAILING_DROPPED
+            .get(i)
+            .is_none_or(|&(lo, _)| lo > c)
 }
+
+/// The characters prod drops from the end of a snippet, as inclusive code point ranges. No
+/// Unicode property gives this set: it is every character Cloud Spanner dropped when probed with
+/// `SNIPPET('fox x<c>', 'fox')` over every code point but controls, surrogates and noncharacters
+/// (`sql/snippet_trailing`). None lies outside the BMP or postdates Unicode 4.0.
+/// Mostly opening brackets and quotes, dashes and sentence punctuation, but not all of them
+/// (`⁅`, `︵`, `⸗` are kept, `$`, `/`, `′` dropped), and none added after Unicode 4.0.
+#[rustfmt::skip]
+const SNIPPET_TRAILING_DROPPED: [(u32, u32); 105] = [
+    (0x0021, 0x0021), (0x0024, 0x0025), (0x0028, 0x0028), (0x002A, 0x002A), (0x002C, 0x002F),
+    (0x003A, 0x003A), (0x003C, 0x003D), (0x003F, 0x0040), (0x005B, 0x005C), (0x005E, 0x005F),
+    (0x007B, 0x007C), (0x007E, 0x007E), (0x00A1, 0x00A1), (0x00B7, 0x00B7), (0x00BF, 0x00BF),
+    (0x037E, 0x037E), (0x0387, 0x0387), (0x055C, 0x055C), (0x055E, 0x055E), (0x0589, 0x058A),
+    (0x05BE, 0x05BE), (0x05C3, 0x05C3), (0x060C, 0x060C), (0x061B, 0x061B), (0x061F, 0x061F),
+    (0x066B, 0x066C), (0x06D4, 0x06D4), (0x0700, 0x070A), (0x070C, 0x070C), (0x0964, 0x0965),
+    (0x0E5A, 0x0E5B), (0x0F08, 0x0F08), (0x0F0D, 0x0F12), (0x104A, 0x104B), (0x1361, 0x1368),
+    (0x166D, 0x166E), (0x16EB, 0x16ED), (0x17D4, 0x17D6), (0x17DA, 0x17DA), (0x1802, 0x1806),
+    (0x1808, 0x1809), (0x1944, 0x1945), (0x2010, 0x2016), (0x201A, 0x201B), (0x201E, 0x201F),
+    (0x2026, 0x2026), (0x2032, 0x2034), (0x203C, 0x203D), (0x2040, 0x2040), (0x2047, 0x2049),
+    (0x2053, 0x2053), (0x207B, 0x207B), (0x207D, 0x207D), (0x208B, 0x208B), (0x208D, 0x208D),
+    (0x2212, 0x2212), (0x27E6, 0x27E6), (0x27E8, 0x27E8), (0x27EA, 0x27EA), (0x2983, 0x2983),
+    (0x2985, 0x2985), (0x2987, 0x2987), (0x2989, 0x2989), (0x298B, 0x298B), (0x298D, 0x298D),
+    (0x298F, 0x298F), (0x2991, 0x2991), (0x2993, 0x2993), (0x2995, 0x2995), (0x2997, 0x2997),
+    (0x29D8, 0x29D8), (0x29DA, 0x29DA), (0x29FC, 0x29FC), (0x3001, 0x3002), (0x3008, 0x3008),
+    (0x300A, 0x300A), (0x300C, 0x300C), (0x300E, 0x300E), (0x3010, 0x3010), (0x3014, 0x3014),
+    (0x3016, 0x3016), (0x3018, 0x3018), (0x301A, 0x301A), (0x301C, 0x301D), (0x3030, 0x3030),
+    (0x30FB, 0x30FB), (0xFD3E, 0xFD3E), (0xFE31, 0xFE32), (0xFE41, 0xFE41), (0xFE43, 0xFE43),
+    (0xFE50, 0xFE52), (0xFE54, 0xFE59), (0xFE5B, 0xFE5B), (0xFE61, 0xFE61), (0xFE63, 0xFE63),
+    (0xFE68, 0xFE68), (0xFF01, 0xFF01), (0xFF08, 0xFF08), (0xFF0C, 0xFF0F), (0xFF1A, 0xFF1B),
+    (0xFF1F, 0xFF1F), (0xFF3B, 0xFF3C), (0xFF5B, 0xFF5B), (0xFF61, 0xFF62), (0xFF64, 0xFF65),
+];
 
 /// The width SNIPPET's `max_snippet_width` counts for `c`, in fifths of an average character:
 /// prod measures "average proportional-width characters" in Arial's advance widths, times 12 over
@@ -1475,7 +1732,7 @@ fn wide_char_width(c: char) -> usize {
 ///
 /// A snippet is a run of words; it costs its characters' widths (`snippet_char_width`), plus a
 /// space's width when a space follows it. All snippets together cost at most the width limit.
-/// - Each query term's occurrence is picked from the fewest words that hold every term found
+/// - Each query term's occurrence is picked from the closest window that holds every term found
 ///   (`Snippets::closest`); that occurrence, with the hits right next to it, is the term's group.
 ///   Prod first tries one snippet from the first group to the last; else it takes the groups in
 ///   query order that still fit, skipping a term an earlier group already shows, up to
@@ -1637,9 +1894,12 @@ impl<'a> Snippets<'a> {
         self.grow(chosen).unwrap_or_default()
     }
 
-    /// The match prod shows for each of `n` terms: the occurrences in the fewest words that hold
-    /// every term found; among windows as small, the one with the terms in query order, then
-    /// the first. A term with no match gets `None`.
+    /// The match prod shows for each of `n` terms: the occurrences in the window that holds every
+    /// term found and costs least, the first of those that cost as much. A window costs the words
+    /// it spans after its first, plus 2 for each pair of consecutive query terms it shows in
+    /// reverse order, as a phrase's slop counts them (`red blue` over `red green blue red` shows
+    /// the first `red`; `blue red aa bb cc red dd ee blue` shows `blue red`; `snippet_cuts.case`
+    /// `repeat_out_of_order*`). A term with no match gets `None`.
     fn closest(
         &self,
         n: usize,
@@ -1655,7 +1915,7 @@ impl<'a> Snippets<'a> {
         let mut count = vec![0usize; n];
         let mut have = 0;
         let mut l = 0;
-        let mut best: Option<(usize, bool, usize, usize)> = None;
+        let mut best: Option<(usize, usize, usize)> = None;
         for r in 0..matches.len() {
             count[matches[r].2] += 1;
             if count[matches[r].2] == 1 {
@@ -1670,17 +1930,18 @@ impl<'a> Snippets<'a> {
             }
             let size = word_of(matches[r].0) - word_of(matches[l].0);
             let pick = self.window_pick(n, &matches[l..=r]);
-            let in_order = pick
+            let reversed = pick
                 .iter()
                 .flatten()
                 .zip(pick.iter().flatten().skip(1))
-                .all(|(a, b)| a.0 < b.0);
-            let key = (size, !in_order, l, r);
-            if best.is_none_or(|b| (key.0, key.1) < (b.0, b.1)) {
+                .filter(|(a, b)| a.0 > b.0)
+                .count();
+            let key = (size + 2 * reversed, l, r);
+            if best.is_none_or(|b| key.0 < b.0) {
                 best = Some(key);
             }
         }
-        let (_, _, l, r) = best.expect("a window with every term");
+        let (_, l, r) = best.expect("a window with every term");
         self.window_pick(n, &matches[l..=r])
     }
 

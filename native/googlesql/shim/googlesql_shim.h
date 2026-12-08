@@ -120,6 +120,29 @@ int32_t gsql_catalog_add_change_stream(gsql_catalog* catalog,
                                        const char* name, size_t name_len,
                                        int32_t is_pg, gsql_buf* error);
 
+// Adds a queue's functions to `catalog` (call before the catalog is shared),
+// as the Cloud Spanner emulator declares them. `json` is an object:
+//   receive: the receive function's name, RECEIVE_<queue> for GoogleSQL or
+//     receive_<queue> for PostgreSQL (spanner_pg finds it by that bare name
+//     for spanner.receive_<queue>); empty or absent for none.
+//   renew: the lease renewal function's name, RENEWLEASE_<queue> or
+//     renewlease_<queue>; empty or absent for none.
+//   pg: true for the PostgreSQL dialect's column names.
+//   named_defaults_only: true (production's PostgreSQL dialect) applies the
+//     receive arguments' NULL defaults only to a call that names its
+//     arguments; false (the default) to any call, as the emulator does.
+//   columns: [{name, type}], the queue's columns (key, payload, DeliverTime)
+//     in order, with column type strings as in table JSON.
+// RECEIVE returns those columns then SpannerLeaseExpirationTimestamp
+// TIMESTAMP, SpannerLeaseToken STRING, SpannerLastBatchMessage BOOL (snake
+// case for PostgreSQL); its arguments, positional or named, are
+// max_batch_size INT64, priority INT64, max_duration STRING. RENEWLEASE takes
+// lease_tokens ARRAY<STRING> and returns SpannerOldLeaseToken STRING,
+// SpannerNewLeaseToken STRING, SpannerLeaseExpirationTimestamp TIMESTAMP.
+// Returns an absl::StatusCode (0 = OK) and sets *error otherwise.
+int32_t gsql_catalog_add_queue(gsql_catalog* catalog, const char* json,
+                               size_t json_len, gsql_buf* error);
+
 // Analyses a CREATE [OR REPLACE] PROPERTY GRAPH statement against the
 // catalog's tables. On OK, `proto` holds an AnyResolvedStatementProto with a
 // ResolvedCreatePropertyGraphStmt.

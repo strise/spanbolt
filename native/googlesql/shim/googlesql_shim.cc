@@ -39,6 +39,7 @@
 #include "nlohmann/json.hpp"
 #include "re2/re2.h"
 #include "backend/query/queryable_table.h"
+#include "third_party/spanner_pg/bootstrap_catalog/bootstrap_catalog.h"
 #include "shim/pg.h"
 #include "shim/spanner_functions.h"
 
@@ -295,6 +296,8 @@ absl::StatusOr<SharedBase*> BaseFor(const json& features) {
   if (!status.ok()) return status;
   if (production) spanbolt::UseSpannerFormatCheck(&base->builtins);
   spanbolt::AddSpannerFunctions(&base->builtins, GlobalTypes(), production);
+  // The emulator's GoogleSQL builtins carry spanner_pg's signatures too.
+  if (!production && !postgresql) spanbolt::pg::AddEmulatorSignatures(&base->builtins);
   if (postgresql) base->pg_functions = spanbolt::pg::Functions();
   SharedBase* out = base.release();
   bases->emplace(key, out);
@@ -553,10 +556,29 @@ absl::StatusOr<std::string> Analyze(const gsql_catalog& cat,
   absl::Status params = AddParameters(cat, params_text, &call_factory, options);
   if (!params.ok()) return params;
   std::unique_ptr<const googlesql::AnalyzerOutput> output;
-  absl::Status status = googlesql::AnalyzeStatement(
-      sql, options,
-      view_catalog != nullptr ? view_catalog : cat.catalog.get(),
-      &call_factory, &output);
+  googlesql::Catalog* catalog =
+      view_catalog != nullptr ? view_catalog : cat.catalog.get();
+  absl::Status status = googlesql::AnalyzeStatement(sql, options, catalog,
+                                                    &call_factory, &output);
+  // Cloud Spanner's signature mismatch errors for the APPROX_ distance
+  // functions list their signatures over spanner.ApproxDistanceOptions, which
+  // GoogleSQL hides unless proto types are enabled. Enabling them for every
+  // statement would change other analysis, so only the error is analysed again.
+  constexpr absl::string_view kApproxMismatch =
+      "No matching signature for function APPROX_";
+  if (!status.ok() && absl::StartsWith(status.message(), kApproxMismatch) &&
+      options.language().GenericEntityTypeSupported(kProductionMarker) &&
+      !options.language().SupportsProtoTypes()) {
+    googlesql::AnalyzerOptions with_protos = options;
+    with_protos.mutable_language()->EnableLanguageFeature(
+        googlesql::FEATURE_PROTO_BASE);
+    std::unique_ptr<const googlesql::AnalyzerOutput> unused;
+    absl::Status listed = googlesql::AnalyzeStatement(
+        sql, with_protos, catalog, &call_factory, &unused);
+    if (!listed.ok() && absl::StartsWith(listed.message(), kApproxMismatch)) {
+      return listed;
+    }
+  }
   if (!status.ok()) return status;
 
   googlesql::AnyResolvedStatementProto proto;
@@ -1162,6 +1184,120 @@ int32_t gsql_catalog_add_change_stream(gsql_catalog* catalog,
     status = AddChangeStream(*catalog, std::string(name, name_len), is_pg != 0);
   } catch (const std::exception& e) {
     status = absl::InternalError(absl::StrCat("change stream: ", e.what()));
+  }
+  if (error != nullptr) {
+    *error = status.ok() ? gsql_buf{nullptr, 0}
+                         : CopyBytes(std::string(status.message()));
+  }
+  return static_cast<int32_t>(status.code());
+}
+
+namespace {
+
+// A queue's TVFs as the emulator declares them (QueryableQueueReceiveTvf and
+// QueryableQueueRenewLeaseTvf, backend/query/queue/queryable_queue_tvfs.cc):
+// RECEIVE_<queue> returns the queue's columns and the receive columns,
+// RENEWLEASE_<queue> the old and new lease tokens and their expiry. Each
+// receive argument defaults to NULL. With named_defaults_only (Cloud Spanner's
+// PostgreSQL dialect) the defaults apply only to a call that names its
+// arguments: `receive_q(max_duration => '1s')` runs, `receive_q('1s')` does
+// not exist (kSpanboltNamedDefaultsOnly in spanner_pg's bootstrap_catalog.h).
+absl::Status AddQueue(gsql_catalog& cat, const json& doc) {
+  const bool pg = doc.value("pg", false);
+  const int64_t context_id =
+      doc.value("named_defaults_only", false)
+          ? postgres_translator::kSpanboltNamedDefaultsOnly
+          : 0;
+  auto arg = [&](std::vector<googlesql::FunctionArgumentType>& args,
+                 const char* name, const googlesql::Type* type,
+                 bool can_omit) {
+    auto option = googlesql::FunctionArgumentTypeOptions().set_argument_name(
+        name, googlesql::kPositionalOrNamed);
+    if (can_omit) {
+      option.set_cardinality(googlesql::FunctionArgumentType::OPTIONAL);
+      option.set_default(googlesql::values::Null(type));
+    }
+    args.emplace_back(type, option);
+  };
+  auto add = [&](const std::string& name,
+                 std::vector<googlesql::TVFSchemaColumn> columns,
+                 std::vector<googlesql::FunctionArgumentType> args,
+                 int64_t context_id) {
+    googlesql::TVFRelation schema(std::move(columns));
+    googlesql::FunctionSignature signature(
+        googlesql::FunctionArgumentType::RelationWithSchema(
+            schema, /*extra_relation_input_columns_allowed=*/false),
+        args, context_id);
+    cat.tables->AddOwnedTableValuedFunction(
+        name, std::make_unique<googlesql::FixedOutputSchemaTVF>(
+                  std::vector<std::string>{name}, signature, schema));
+  };
+  const googlesql::Type* timestamp = googlesql::types::TimestampType();
+  const googlesql::Type* string = googlesql::types::StringType();
+
+  const std::string receive = doc.value("receive", "");
+  if (!receive.empty()) {
+    std::vector<googlesql::TVFSchemaColumn> columns;
+    if (!doc.contains("columns") || !doc["columns"].is_array()) {
+      return absl::InvalidArgumentError("queue JSON has no columns");
+    }
+    for (const json& c : doc["columns"]) {
+      auto type = ColumnType(c.at("type").get<std::string>());
+      if (!type.ok()) return type.status();
+      columns.emplace_back(c.at("name").get<std::string>(), *type);
+    }
+    columns.emplace_back(pg ? "spanner_lease_expiration_timestamp"
+                            : "SpannerLeaseExpirationTimestamp",
+                         timestamp);
+    columns.emplace_back(pg ? "spanner_lease_token" : "SpannerLeaseToken",
+                         string);
+    columns.emplace_back(
+        pg ? "spanner_last_batch_message" : "SpannerLastBatchMessage",
+        googlesql::types::BoolType());
+    std::vector<googlesql::FunctionArgumentType> args;
+    arg(args, "max_batch_size", googlesql::types::Int64Type(),
+        /*can_omit=*/true);
+    arg(args, "priority", googlesql::types::Int64Type(),
+        /*can_omit=*/true);
+    arg(args, "max_duration", string, /*can_omit=*/true);
+    add(receive, std::move(columns), std::move(args), context_id);
+  }
+
+  const std::string renew = doc.value("renew", "");
+  if (!renew.empty()) {
+    const googlesql::Type* tokens = nullptr;
+    absl::Status made = GlobalTypes()->MakeArrayType(string, &tokens);
+    if (!made.ok()) return made;
+    std::vector<googlesql::FunctionArgumentType> args;
+    arg(args, "lease_tokens", tokens, /*can_omit=*/false);
+    add(renew,
+        {googlesql::TVFSchemaColumn(
+             pg ? "spanner_old_lease_token" : "SpannerOldLeaseToken", string),
+         googlesql::TVFSchemaColumn(
+             pg ? "spanner_new_lease_token" : "SpannerNewLeaseToken", string),
+         googlesql::TVFSchemaColumn(pg ? "spanner_lease_expiration_timestamp"
+                                       : "SpannerLeaseExpirationTimestamp",
+                                    timestamp)},
+        std::move(args), /*context_id=*/0);
+  }
+  return absl::OkStatus();
+}
+
+}  // namespace
+
+int32_t gsql_catalog_add_queue(gsql_catalog* catalog, const char* json_text,
+                               size_t json_len, gsql_buf* error) {
+  absl::Status status;
+  try {
+    json doc = json::parse(std::string(json_text, json_len), nullptr,
+                           /*allow_exceptions=*/false);
+    if (doc.is_discarded() || !doc.is_object()) {
+      status = absl::InvalidArgumentError("queue JSON is not an object");
+    } else {
+      status = AddQueue(*catalog, doc);
+    }
+  } catch (const std::exception& e) {
+    status = absl::InvalidArgumentError(absl::StrCat("queue JSON: ", e.what()));
   }
   if (error != nullptr) {
     *error = status.ok() ? gsql_buf{nullptr, 0}

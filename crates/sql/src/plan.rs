@@ -30,6 +30,8 @@ use crate::types::{self, Type, unimplemented};
 use crate::validate::{HintRules, Node};
 use crate::value_ops::{Key, truthy};
 
+#[path = "ann.rs"]
+mod ann;
 #[path = "graph_plan.rs"]
 mod graph_plan;
 #[path = "proto_plan.rs"]
@@ -240,15 +242,50 @@ pub struct Planner<'c> {
     pub reads: Vec<crate::prepared::ScanRead>,
     /// The statement reads an INFORMATION_SCHEMA table.
     pub reads_info_schema: bool,
-    /// Table scans planned so far outside WITH queries, the size Cloud Spanner's search check
-    /// counts. A view counts the scans of its query, not itself.
+    /// The table scans Cloud Spanner's search check counts (`optimizer_version_needed`) outside
+    /// WITH queries. A view counts the scans of its query, not itself.
     relation_scans: usize,
+    /// The statement scans a table or view (the emulator's partitionability check).
+    pub(crate) table_scanned: bool,
+    /// Each expression subquery, for Cloud Spanner's partitionability check.
+    pub(crate) partition_subqueries: Vec<crate::partition::Subquery>,
+    /// The WITH queries, which the search check counts by `with_query_size`.
+    with_queries: Vec<WithQuery>,
+    /// References to each WITH query (lowercase name) outside expression subqueries.
+    with_refs: HashMap<String, usize>,
+    /// Every WITH query reference planned so far (lowercase names), in subqueries too: which
+    /// WITH queries the statement reads.
+    with_ref_log: Vec<String>,
+    /// The statement has an expression subquery (`EXISTS`, `IN`, scalar, `ARRAY`) outside its
+    /// WITH queries.
+    with_subqueries: bool,
+    /// How many expression subqueries (`EXISTS`, `IN`, scalar, `ARRAY`) the scan being planned
+    /// is in.
+    expr_subquery_depth: usize,
+    /// How many WITH queries the scan being planned is in.
+    with_entry_depth: usize,
+    /// A search function no search index can serve: raised after the size check.
+    pub search_error: Option<Error>,
+    /// The column ids an enclosing ORDER BY sorts on, ascending ones only, while its input is
+    /// planned: a full scan already in that order keeps the base table (#345).
+    order_columns: Vec<i64>,
+    /// While a join's inputs (or the input of a filter with a subquery, a semi-join) are planned:
+    /// Cloud Spanner scans the table there, not a covering index (#345).
+    in_join: bool,
     /// The statement sets the `optimizer_version` hint.
     optimizer_version_hint: bool,
     /// A table scan has `FOR UPDATE`.
     pub for_update: bool,
     /// The statement calls `GET_NEXT_SEQUENCE_VALUE` (read-write transactions only).
     pub draws_sequence: bool,
+    /// The query has the one shape a queue function may take (`crate::queue::shape_ok`).
+    pub queue_allowed: bool,
+    /// A DML statement in emulator mode: a queue function runs once, as the emulator's does.
+    pub queue_in_dml: bool,
+    /// The queue function the query calls.
+    pub queue: Option<crate::queue::QueueCall>,
+    /// The APPROX_ distance calls and their errors (`ann.rs`).
+    ann: ann::Ann,
 }
 
 /// What Cloud Spanner checks about where search functions appear in a statement.
@@ -510,7 +547,7 @@ const EMULATOR_NULL_STRUCT_ARRAY: &str = "Unsupported query shape: Spanner does 
     constructor syntax for a null-valued array of struct.";
 
 /// A NULL literal (`NULL`, of whatever type).
-fn is_null_literal(e: &AnyResolvedExprProto) -> bool {
+pub fn is_null_literal(e: &AnyResolvedExprProto) -> bool {
     matches!(e.node.as_ref(), Some(E::ResolvedLiteralNode(l))
         if l.value.as_ref().is_some_and(|v| v.value.as_ref().is_none_or(|x| x.value.is_none())))
 }
@@ -747,11 +784,34 @@ enum Pred<'e> {
 }
 
 fn key_preds<'e>(conj: &[&'e AnyResolvedExprProto], ids: &[i64]) -> Vec<(i64, Pred<'e>)> {
+    key_preds_with(conj, ids, &|_| None)
+}
+
+/// The column id an operand that is not a column of `ids` stands for: an expression index key's
+/// synthetic id ([`expression_key_id`]) when it computes that key.
+type OperandKey<'a> = dyn Fn(&AnyResolvedExprProto) -> Option<i64> + 'a;
+
+/// The synthetic column id of the expression index key held by table column `c`, outside the
+/// analyser's (positive) column ids.
+fn expression_key_id(c: usize) -> i64 {
+    -1_000_000 - c as i64
+}
+
+fn key_preds_with<'e>(
+    conj: &[&'e AnyResolvedExprProto],
+    ids: &[i64],
+    operand_key: &OperandKey,
+) -> Vec<(i64, Pred<'e>)> {
     let mut out = Vec::new();
     for c in conj {
         let Some(b) = call_base(c) else { continue };
         let a = &b.argument_list;
-        let col = |i: usize| a.get(i).and_then(column_ref).filter(|id| ids.contains(id));
+        let col = |i: usize| {
+            a.get(i).and_then(|x| match column_ref(x) {
+                Some(id) => ids.contains(&id).then_some(id),
+                None => operand_key(x),
+            })
+        };
         let konst = |i: usize| a.get(i).filter(|x| is_const(x, ids));
         let same_type = |ci: usize, vi: usize| match (a.get(ci), a.get(vi)) {
             (Some(x), Some(y)) => match (type_of(x), type_of(y)) {
@@ -943,6 +1003,49 @@ pub(crate) fn literal_of(e: &AnyResolvedExprProto) -> Option<Value> {
     }
 }
 
+/// Message of Cloud Spanner's error for an `array_aggregator` that isn't a literal or parameter;
+/// `engine` adds the argument's position from the SQL text.
+pub(crate) const AGGREGATOR_NOT_LITERAL: &str =
+    "Argument \\'array_aggregator\\' to SPANNER:SCORE_NGRAMS must be a literal or query parameter";
+
+/// Cloud Spanner's analysis checks of SCORE_NGRAMS (tokens, ngrams_query, algorithm,
+/// language_tag, array_aggregator): the list comes straight from a column, `algorithm` is NULL or
+/// the literal 'trigrams', and `array_aggregator` is a literal or a parameter.
+fn score_ngrams_analysis(args: &[AnyResolvedExprProto]) -> Result<()> {
+    if args
+        .first()
+        .and_then(call_base)
+        .is_some_and(|b| fn_name(b).starts_with("tokenize_"))
+    {
+        return Err(Error::invalid_argument(
+            "SCORE_NGRAMS function can only be used with TOKENLIST values generated by TOKENIZE_SUBSTRING or TOKENIZE_NGRAMS",
+        ));
+    }
+    if let Some(a) = args.get(2) {
+        let ok = match a.node.as_ref() {
+            Some(E::ResolvedLiteralNode(_)) => {
+                matches!(literal_of(a), Some(Value::Null) | None)
+                    || matches!(literal_of(a), Some(Value::String(s)) if &*s == "trigrams")
+            }
+            _ => false,
+        };
+        if !ok {
+            return Err(Error::invalid_argument(
+                "SCORE_NGRAMS function only supports 'trigrams' algorithm as a literal value",
+            ));
+        }
+    }
+    if let Some(a) = args.get(4)
+        && !matches!(
+            a.node.as_ref(),
+            Some(E::ResolvedLiteralNode(_)) | Some(E::ResolvedParameterNode(_))
+        )
+    {
+        return Err(Error::invalid_argument(AGGREGATOR_NOT_LITERAL));
+    }
+    Ok(())
+}
+
 pub fn has_hint(hints: &[ResolvedOptionProto], qualifier: &str, name: &str) -> bool {
     hint_value(hints, qualifier, name).is_some()
 }
@@ -951,6 +1054,47 @@ pub fn hint_bool(hints: &[ResolvedOptionProto], qualifier: &str, name: &str) -> 
     hint_value(hints, qualifier, name)
         .and_then(literal_of)
         .is_some_and(|v| matches!(v, Value::Bool(true)))
+}
+
+/// The table scans of a WITH query, measured with query
+/// plans on Cloud Spanner (`sql/search_with_size.case`): every table scan in its join trees and
+/// set operation branches counts 1 (`a JOIN a` is 2); expression subqueries and references to
+/// other WITH queries count nothing here (`Planner::with_query_size`).
+/// A WITH query, for the search check's size.
+struct WithQuery {
+    name: String,
+    scans: usize,
+    set_operation: bool,
+}
+
+fn with_query_cost(s: &AnyResolvedScanProto) -> usize {
+    let input = |x: Option<&AnyResolvedScanProto>| x.map_or(0, with_query_cost);
+    match s.node.as_ref() {
+        Some(S::ResolvedTableScanNode(_)) => 1,
+        Some(S::ResolvedJoinScanNode(j)) => {
+            input(j.left_scan.as_deref()) + input(j.right_scan.as_deref())
+        }
+        Some(S::ResolvedFilterScanNode(x)) => input(x.input_scan.as_deref()),
+        Some(S::ResolvedProjectScanNode(x)) => input(x.input_scan.as_deref()),
+        Some(S::ResolvedOrderByScanNode(x)) => input(x.input_scan.as_deref()),
+        Some(S::ResolvedLimitOffsetScanNode(x)) => input(x.input_scan.as_deref()),
+        Some(S::ResolvedSampleScanNode(x)) => input(x.input_scan.as_deref()),
+        Some(S::ResolvedAggregateScanBaseNode(a)) => match a.node.as_ref() {
+            Some(AggNode::ResolvedAggregateScanNode(x)) => {
+                input(x.parent.as_ref().and_then(|b| b.input_scan.as_deref()))
+            }
+            _ => 0,
+        },
+        Some(S::ResolvedSetOperationScanNode(so)) => so
+            .input_item_list
+            .iter()
+            .filter_map(|i| i.scan.as_deref())
+            .map(with_query_cost)
+            .sum(),
+        // Its own WITH queries count by themselves (`Planner::with_queries`).
+        Some(S::ResolvedWithScanNode(w)) => input(w.query.as_deref()),
+        _ => 0,
+    }
 }
 
 fn scan_base(s: &AnyResolvedScanProto) -> Option<&ResolvedScanProto> {
@@ -1033,10 +1177,63 @@ impl<'c> Planner<'c> {
             reads: Vec::new(),
             reads_info_schema: false,
             relation_scans: 0,
+            table_scanned: false,
+            partition_subqueries: Vec::new(),
+            with_queries: Vec::new(),
+            with_refs: HashMap::new(),
+            with_ref_log: Vec::new(),
+            with_subqueries: false,
+            expr_subquery_depth: 0,
+            with_entry_depth: 0,
+            search_error: None,
+            order_columns: Vec::new(),
+            in_join: false,
             optimizer_version_hint: false,
             for_update: false,
             draws_sequence: false,
+            queue_allowed: false,
+            queue_in_dml: false,
+            queue: None,
+            ann: ann::Ann::default(),
         }
+    }
+
+    /// After a WITH scan's body: the WITH queries the body reads, directly or through other WITH
+    /// queries of the scan, add their INFORMATION_SCHEMA reads and outer WITH references
+    /// (`entry_reads`, per entry); the others are dropped. `log_start` is where the scan's
+    /// references begin in `with_ref_log`; what remains there afterwards refers to outer WITH
+    /// queries.
+    fn with_entries_read(
+        &mut self,
+        w: &ResolvedWithScanProto,
+        log_start: usize,
+        entry_reads: Vec<(bool, Vec<String>)>,
+    ) {
+        let names: Vec<String> = w
+            .with_entry_list
+            .iter()
+            .map(|e| {
+                e.with_query_name
+                    .as_deref()
+                    .unwrap_or("")
+                    .to_ascii_lowercase()
+            })
+            .collect();
+        let mut pending = self.with_ref_log.split_off(log_start);
+        let mut read = vec![false; names.len()];
+        let mut outer_refs = Vec::new();
+        while let Some(name) = pending.pop() {
+            match names.iter().position(|n| *n == name) {
+                Some(i) if !read[i] => {
+                    read[i] = true;
+                    self.reads_info_schema |= entry_reads[i].0;
+                    pending.extend(entry_reads[i].1.iter().cloned());
+                }
+                Some(_) => {}
+                None => outer_refs.push(name),
+            }
+        }
+        self.with_ref_log.extend(outer_refs);
     }
 
     /// The statement is PostgreSQL, translated by spanner_pg.
@@ -1057,10 +1254,38 @@ impl<'c> Planner<'c> {
         self.hint_rules.check(node, hints)
     }
 
+    /// What a WITH query adds to the search check's size, measured with query plans on Cloud
+    /// Spanner (`sql/search_with_size.case`): its table scans (`with_query_cost`) and, unless the
+    /// statement has an expression subquery outside its WITH queries, its references in FROM
+    /// clauses outside expression subqueries (in the statement or in other WITH queries). A set
+    /// operation and its references overlap: it counts the larger of its scans and its
+    /// references plus one.
+    fn with_query_size(&self, w: &WithQuery) -> usize {
+        let refs = if self.with_subqueries {
+            0
+        } else {
+            self.with_refs.get(&w.name).copied().unwrap_or(0)
+        };
+        if w.set_operation && refs > 0 {
+            w.scans.max(refs + 1)
+        } else {
+            w.scans + refs
+        }
+    }
+
     /// Cloud Spanner refuses search functions in a statement of 7 or more table scans unless the statement or the request names an optimizer version, whatever the
     /// database default is. The error to raise when the request does not name one either.
     pub fn optimizer_version_needed(&self) -> Option<Error> {
-        if self.opts.emulator_compat || self.optimizer_version_hint || self.relation_scans < 7 {
+        if self.opts.emulator_compat
+            || self.optimizer_version_hint
+            || self.relation_scans
+                + self
+                    .with_queries
+                    .iter()
+                    .map(|w| self.with_query_size(w))
+                    .sum::<usize>()
+                < 7
+        {
             return None;
         }
         let functions = &self.search_rules.functions;
@@ -1208,7 +1433,11 @@ impl<'c> Planner<'c> {
                 let mut conj = sc.conj;
                 conjuncts(pred, &mut conj);
                 self.check_search_index(&conj)?;
-                let p = self.scan_with(input, outer, ScanCtx { conj })?;
+                let semi = self.in_join || has_subquery(pred);
+                let saved = std::mem::replace(&mut self.in_join, semi);
+                let p = self.scan_with(input, outer, ScanCtx { conj });
+                self.in_join = saved;
+                let p = p?;
                 let scope = Scope {
                     cols: &p.layout,
                     up: Some(outer),
@@ -1247,7 +1476,11 @@ impl<'c> Planner<'c> {
                         .expr
                         .as_ref()
                         .ok_or_else(|| Error::internal("computed column without expr"));
-                    match e.and_then(|e| self.expr(e, &scope)) {
+                    let e = e.and_then(|e| {
+                        let ev = self.expr(e, &scope)?;
+                        self.open_slice_end(cc, e, ev, &scope)
+                    });
+                    match e {
                         Ok(e) => exprs.push(e),
                         Err(e) => {
                             self.search_rules.select_list = select_list;
@@ -1283,7 +1516,16 @@ impl<'c> Planner<'c> {
                     .input_scan
                     .as_deref()
                     .ok_or_else(|| Error::internal("order by without input"))?;
-                let inp = self.scan(input, outer)?;
+                let ascending: Vec<i64> = o
+                    .order_by_item_list
+                    .iter()
+                    .take_while(|it| it.is_descending != Some(true))
+                    .map(|it| it.column_ref.as_ref().map(|c| nid(&c.column)).unwrap_or(-1))
+                    .collect();
+                let saved = std::mem::replace(&mut self.order_columns, ascending);
+                let inp = self.scan(input, outer);
+                self.order_columns = saved;
+                let inp = inp?;
                 let scope = Scope {
                     cols: &inp.layout,
                     up: Some(outer),
@@ -1302,6 +1544,7 @@ impl<'c> Planner<'c> {
                     .input_scan
                     .as_deref()
                     .ok_or_else(|| Error::internal("limit without input"))?;
+                self.claim_ann(l);
                 let inp = self.scan(input, outer)?;
                 let limit = l
                     .limit
@@ -1378,15 +1621,29 @@ impl<'c> Planner<'c> {
                     return Err(unimplemented("WITH RECURSIVE"));
                 }
                 let mut entries = Vec::new();
-                // How Cloud Spanner counts WITH queries toward the search size limit is unsettled,
-                // so their scans are left out: undercounting only accepts more.
+                // A WITH query counts `with_query_size` toward the search size limit, not the
+                // scans planned for it.
                 let relation_scans = self.relation_scans;
+                // Cloud Spanner refuses INFORMATION_SCHEMA in a read-write transaction only when
+                // the statement reads it: a WITH query nothing reads doesn't count (PGAdapter's
+                // pg_catalog rewrites add such WITH queries over information_schema).
+                let reads_info_schema = std::mem::take(&mut self.reads_info_schema);
+                let log_start = self.with_ref_log.len();
+                let mut entry_reads = Vec::new();
                 for e in &w.with_entry_list {
                     let sub = e
                         .with_subquery
                         .as_ref()
                         .ok_or_else(|| Error::internal("with entry without query"))?;
-                    let p = self.scan(sub, outer)?;
+                    let mark = self.with_ref_log.len();
+                    self.with_entry_depth += 1;
+                    let p = self.scan(sub, outer);
+                    self.with_entry_depth -= 1;
+                    let p = p?;
+                    entry_reads.push((
+                        std::mem::take(&mut self.reads_info_schema),
+                        self.with_ref_log.split_off(mark),
+                    ));
                     let pos = positions(&p.layout, &scan_columns(sub))?;
                     entries.push((
                         e.with_query_name.clone().unwrap_or_default(),
@@ -1397,11 +1654,29 @@ impl<'c> Planner<'c> {
                     ));
                 }
                 self.relation_scans = relation_scans;
+                for e in &w.with_entry_list {
+                    if let Some(sub) = e.with_subquery.as_ref() {
+                        self.with_queries.push(WithQuery {
+                            name: e
+                                .with_query_name
+                                .as_deref()
+                                .unwrap_or("")
+                                .to_ascii_lowercase(),
+                            scans: with_query_cost(sub),
+                            set_operation: matches!(
+                                sub.node,
+                                Some(S::ResolvedSetOperationScanNode(_))
+                            ),
+                        });
+                    }
+                }
                 let body = w
                     .query
                     .as_deref()
                     .ok_or_else(|| Error::internal("with without body"))?;
                 let b = self.scan(body, outer)?;
+                self.reads_info_schema |= reads_info_schema;
+                self.with_entries_read(w, log_start, entry_reads);
                 Ok(Planned {
                     op: Box::new(With {
                         entries,
@@ -1410,12 +1685,19 @@ impl<'c> Planner<'c> {
                     layout: b.layout,
                 })
             }
-            S::ResolvedWithRefScanNode(r) => Ok(Planned {
-                op: Box::new(WithRef {
-                    name: r.with_query_name.clone().unwrap_or_default(),
-                }),
-                layout: scan_columns(s),
-            }),
+            S::ResolvedWithRefScanNode(r) => {
+                let name = r.with_query_name.as_deref().unwrap_or("");
+                if self.expr_subquery_depth == 0 {
+                    *self.with_refs.entry(name.to_ascii_lowercase()).or_default() += 1;
+                }
+                self.with_ref_log.push(name.to_ascii_lowercase());
+                Ok(Planned {
+                    op: Box::new(WithRef {
+                        name: r.with_query_name.clone().unwrap_or_default(),
+                    }),
+                    layout: scan_columns(s),
+                })
+            }
             S::ResolvedSampleScanNode(x) => self.sample_scan(x, outer),
             S::ResolvedAnalyticScanNode(a) => Err(analytic_scan_error(a)),
             S::ResolvedGraphTableScanNode(g) => self.graph_table(g, outer),
@@ -1559,6 +1841,7 @@ impl<'c> Planner<'c> {
             .parent
             .as_ref()
             .ok_or_else(|| Error::internal("table scan without base"))?;
+        self.table_scanned = true;
         let layout: Vec<i64> = base
             .column_list
             .iter()
@@ -1765,7 +2048,33 @@ impl<'c> Planner<'c> {
             Some(Some(ix)) => {
                 self.check_null_filtered(ix, tid, t, hints, conj, &col_of)?;
                 self.reads[read_at].index = Some(ix);
-                (Some(ix), choose_key(&index_key(ix), &mut preds))
+                // A key part on an expression key's hidden column, which the scan doesn't read,
+                // is bound by filters on the key's expression (#316).
+                let cat = self.cat;
+                let keys: Vec<(i64, Arc<crate::expr_key::ExpressionKey>)> = storage
+                    .index(ix)
+                    .key
+                    .iter()
+                    .filter(|c| !idx.contains(c))
+                    .filter_map(|&c| {
+                        let k = crate::expr_key::expression_key(cat, tid, c)?;
+                        Some((expression_key_id(c), k))
+                    })
+                    .collect();
+                let mut key = index_key(ix);
+                for (k, &c) in key.iter_mut().zip(&storage.index(ix).key) {
+                    let id = expression_key_id(c);
+                    if k.is_none() && keys.iter().any(|(e, _)| *e == id) {
+                        *k = Some(id);
+                    }
+                }
+                let operand_key = |e: &AnyResolvedExprProto| {
+                    keys.iter()
+                        .find(|(_, k)| k.matches(e, &col_of))
+                        .map(|(id, _)| *id)
+                };
+                let mut preds = key_preds_with(conj, layout, &operand_key);
+                (Some(ix), choose_key(&key, &mut preds))
             }
             Some(None) => (None, choose_key(&table_key, &mut preds)),
             None => {
@@ -1780,14 +2089,22 @@ impl<'c> Planner<'c> {
                         let mut p = key_preds(conj, layout);
                         let ch = choose_key(&index_key(ix), &mut p);
                         // Every column whose NULL leaves rows out of the index must be a key
-                        // part the chosen predicates prove non-NULL.
-                        let usable = !ch.parts.is_empty()
-                            && im.null_filter.iter().all(|c| {
-                                im.key[..ch.parts.len()]
-                                    .iter()
-                                    .zip(&ch.parts)
-                                    .any(|(k, p)| k == c && !matches!(p, Pred::IsNull))
-                            });
+                        // part the chosen predicates prove non-NULL. A range on the index's
+                        // first key column is enough too, however wide, with or without
+                        // statistics: Cloud Spanner seeks the index for it
+                        // (sql/partition_query_statistics.case). The range's bounds prove that
+                        // column non-NULL.
+                        let ranged = ch.parts.is_empty()
+                            && ch.range.is_some()
+                            && im.null_filter.iter().all(|c| im.key.first() == Some(c));
+                        let usable = ranged
+                            || !ch.parts.is_empty()
+                                && im.null_filter.iter().all(|c| {
+                                    im.key[..ch.parts.len()]
+                                        .iter()
+                                        .zip(&ch.parts)
+                                        .any(|(k, p)| k == c && !matches!(p, Pred::IsNull))
+                                });
                         if usable
                             && best
                                 .as_ref()
@@ -1796,15 +2113,16 @@ impl<'c> Planner<'c> {
                             best = Some((ix, ch));
                         }
                     }
+                    let none = KeyChoice {
+                        parts: Vec::new(),
+                        range: None,
+                    };
                     match best {
                         Some((ix, ch)) => (Some(ix), ch),
-                        None => (
-                            None,
-                            KeyChoice {
-                                parts: Vec::new(),
-                                range: None,
-                            },
-                        ),
+                        None => match self.covering_index(tid, layout, idx, conj) {
+                            Some(ix) => (Some(ix), none),
+                            None => (None, none),
+                        },
                     }
                 }
             }
@@ -1897,6 +2215,66 @@ impl<'c> Planner<'c> {
             return Ok(scan);
         }
         self.decorrelate(scan, layout, outer, conj)
+    }
+
+    /// The index Cloud Spanner scans instead of the table when nothing narrows the scan (#345):
+    /// the narrowest one, by its estimated entry width, whose entries hold every column the
+    /// scan reads and every row the filters keep, when it is narrower than the table's rows.
+    /// Equal widths go to the index whose name sorts first. Recorded in
+    /// `conformance/cases/sql/covering_index.case`. A full scan already in the order of an
+    /// enclosing ORDER BY on the primary key keeps the table; the emulator always does.
+    fn covering_index(
+        &self,
+        tid: TableId,
+        layout: &[i64],
+        idx: &[usize],
+        conj: &[&AnyResolvedExprProto],
+    ) -> Option<IndexId> {
+        if self.opts.emulator_compat || self.in_join || conj.iter().any(|c| calls_search(c)) {
+            return None;
+        }
+        let storage = &self.cat.storage;
+        let tm = storage.table(tid);
+        let column_id = |c: usize| {
+            layout
+                .iter()
+                .zip(idx)
+                .find(|(_, i)| **i == c)
+                .map(|(id, _)| *id)
+        };
+        let pk_order = !self.order_columns.is_empty()
+            && self.order_columns.len() <= tm.pk.len()
+            && self
+                .order_columns
+                .iter()
+                .zip(&tm.pk)
+                .zip(&tm.pk_order)
+                .all(|((&id, &c), o)| !o.is_desc() && column_id(c) == Some(id));
+        if pk_order {
+            return None;
+        }
+        let width = |cols: &mut dyn Iterator<Item = usize>| -> u32 {
+            cols.map(|c| entry_width(&tm.columns[c].ty)).sum()
+        };
+        let table = width(&mut (0..tm.columns.len()));
+        // Columns the filters prove non-NULL: `c IS NOT NULL`, or a comparison on the column.
+        let proven = not_null_ids(conj);
+        let non_null = |c: usize| column_id(c).is_some_and(|id| proven.contains(&id));
+        let mut best: Option<(u32, &str, IndexId)> = None;
+        for &ix in &tm.indexes {
+            let im = storage.index(ix);
+            if im.managed
+                || !idx.iter().all(|c| im.entry_columns.contains(c))
+                || !im.null_filter.iter().all(|&c| non_null(c))
+            {
+                continue;
+            }
+            let w = width(&mut im.entry_columns.iter().copied());
+            if w < table && best.is_none_or(|(bw, bn, _)| (w, im.name.as_str()) < (bw, bn)) {
+                best = Some((w, im.name.as_str(), ix));
+            }
+        }
+        best.map(|(_, _, ix)| ix)
     }
 
     /// Turns a scan that a correlated equality (`inner_col = outer_col`) filters, but that does
@@ -2109,6 +2487,30 @@ impl<'c> Planner<'c> {
 
     /// `pushed`: conjuncts of filters above the join, used only to narrow key ranges below it.
     fn join(
+        &mut self,
+        j: &ResolvedJoinScanProto,
+        outer: &Scope,
+        pushed: Vec<&AnyResolvedExprProto>,
+    ) -> Result<Planned> {
+        // A join with a condition; a CROSS JOIN alone scans its inputs as a query would.
+        let joined = j.join_expr.is_some() || {
+            let (l, r) = (
+                j.left_scan.as_deref().map(scan_columns).unwrap_or_default(),
+                j.right_scan
+                    .as_deref()
+                    .map(scan_columns)
+                    .unwrap_or_default(),
+            );
+            pushed.iter().any(|c| refs_any(c, &l) && refs_any(c, &r))
+        };
+        let joined = self.in_join || joined;
+        let saved = std::mem::replace(&mut self.in_join, joined);
+        let p = self.join_inputs(j, outer, pushed);
+        self.in_join = saved;
+        p
+    }
+
+    fn join_inputs(
         &mut self,
         j: &ResolvedJoinScanProto,
         outer: &Scope,
@@ -2474,6 +2876,9 @@ impl<'c> Planner<'c> {
     fn tvf_scan(&mut self, t: &ResolvedTvfScanProto, outer: &Scope) -> Result<Planned> {
         let name = t.tvf.as_ref().and_then(|f| f.name.as_deref()).unwrap_or("");
         crate::change_stream::check_nested(self.cat, t)?;
+        if let Some(p) = self.queue_scan(t, outer)? {
+            return Ok(p);
+        }
         let arg = match t.argument_list.as_slice() {
             [arg] if name == "pg.jsonb_array_elements" => arg.expr.as_ref(),
             _ => None,
@@ -2622,7 +3027,7 @@ impl<'c> Planner<'c> {
         if ns.where_expr.is_some() || !call.group_by_list.is_empty() {
             return Err(unimplemented("This aggregate modifier"));
         }
-        crate::validate::function(full_fn_name(base))?;
+        crate::validate::function(full_fn_name(base), self.opts.emulator_compat, true)?;
         let first_arg = base.argument_list.first().and_then(|a| type_of(a).ok());
         // Production has no count over a PostgreSQL numeric or jsonb (count of numeric[] is
         // fine).
@@ -2925,7 +3330,7 @@ impl<'c> Planner<'c> {
     /// Cloud Spanner evaluates SEARCH, SEARCH_SUBSTRING and SEARCH_NGRAMS only through a search
     /// index on the column, and uses a search index only when the WHERE clause fixes every
     /// partition column and implies the index's `WHERE ... IS NOT NULL` filter.
-    fn check_search_index(&self, conj: &[&AnyResolvedExprProto]) -> Result<()> {
+    fn check_search_index(&mut self, conj: &[&AnyResolvedExprProto]) -> Result<()> {
         if self.opts.emulator_compat {
             return Ok(());
         }
@@ -2996,6 +3401,9 @@ impl<'c> Planner<'c> {
                     ));
                 }
             }
+            "score_ngrams" if self.cat.schema.dialect != spanbolt_ddl::Dialect::PostgreSql => {
+                score_ngrams_analysis(&b.argument_list)?;
+            }
             _ => {}
         }
         Ok(())
@@ -3036,7 +3444,7 @@ impl<'c> Planner<'c> {
     }
 
     fn check_search_column(
-        &self,
+        &mut self,
         name: &str,
         arg: &AnyResolvedExprProto,
         fixed: &std::collections::HashSet<(String, String)>,
@@ -3115,8 +3523,9 @@ impl<'c> Planner<'c> {
                         .iter()
                         .all(|c| not_null.contains(&key(c)) || fixed.contains(&key(c)))
             });
-            if !usable {
-                return Err(not_supported_in_query(name));
+            // Cloud Spanner checks the statement's size first (`optimizer_version_needed`).
+            if !usable && self.search_error.is_none() {
+                self.search_error = Some(not_supported_in_query(name));
             }
         }
         Ok(())
@@ -3195,9 +3604,51 @@ impl<'c> Planner<'c> {
         Ok(None)
     }
 
+    /// spanner_pg translates a PostgreSQL slice `xs[a:b]` into a subquery over
+    /// `$subquery1(array_to_slice, start_offset, end_offset)`; an open upper bound (`xs[a:]`)
+    /// becomes `end_offset = pg.array_upper(xs, 1)`, NULL for an empty array, which makes the
+    /// whole slice NULL. Cloud Spanner answers `[]` there (2026-W49), so in production mode an
+    /// empty array's open end is 0 and the slice selects nothing. The emulator keeps NULL.
+    /// A bound written out as `array_upper(xs, 1)` stays NULL in both: its literal `1` has a
+    /// parse location, the translation's does not (`pg/arrays/slice_explicit_upper`).
+    fn open_slice_end(
+        &mut self,
+        cc: &ResolvedComputedColumnProto,
+        e: &AnyResolvedExprProto,
+        ev: Eval,
+        scope: &Scope,
+    ) -> Result<Eval> {
+        if self.opts.emulator_compat {
+            return Ok(ev);
+        }
+        let named = cc.column.as_ref().is_some_and(|c| {
+            c.table_name.as_deref() == Some("$subquery1") && c.name.as_deref() == Some("end_offset")
+        });
+        let synthesized = |a: &AnyResolvedExprProto| {
+            matches!(a.node.as_ref(), Some(E::ResolvedLiteralNode(l))
+                if l.parent.as_ref().and_then(|p| p.parent.as_ref())
+                    .and_then(|n| n.parse_location_range.as_ref()).is_none())
+        };
+        let Some(b) = call_base(e).filter(|b| {
+            named
+                && full_fn_name(b) == "Spanner:pg.array_upper"
+                && b.argument_list.get(1).is_some_and(synthesized)
+        }) else {
+            return Ok(ev);
+        };
+        let Some(a) = b.argument_list.first() else {
+            return Ok(ev);
+        };
+        let arr = self.expr(a, scope)?;
+        Ok(Arc::new(move |cx: &Cx, env: &Env| match arr(cx, env)? {
+            Value::Array(xs) if xs.is_empty() => Ok(Value::Int64(0)),
+            _ => ev(cx, env),
+        }))
+    }
+
     fn call(&mut self, b: &ResolvedFunctionCallBaseProto, scope: &Scope) -> Result<Eval> {
         self.hint_rules.check(Node::FunctionCall, &b.hint_list)?;
-        crate::validate::function(full_fn_name(b))?;
+        crate::validate::function(full_fn_name(b), self.opts.emulator_compat, false)?;
         let name = fn_name(b).to_string();
         self.analysis_error(&name, b)?;
         if crate::search::is_search_function(&name) {
@@ -3227,6 +3678,9 @@ impl<'c> Planner<'c> {
                 .and_then(|p| p.r#type.as_ref())
                 .ok_or_else(|| Error::internal("call without type"))?,
         )?;
+        if ann::is_ann(&name) {
+            return self.ann_call(b, &name, &ret, scope);
+        }
         // The emulator rewrites ARRAY_SLICE with a NULL array literal, which its validator
         // rejects for ARRAY<STRUCT> (`struct_returned_twice.case`).
         if self.opts.emulator_compat
@@ -3397,6 +3851,14 @@ impl<'c> Planner<'c> {
                     _ => Err(Error::internal("column identifier is not a STRING")),
                 })
             }
+            // Cloud Spanner's FORMAT takes no STRUCT, also not inside an ARRAY or another STRUCT;
+            // the emulator formats them.
+            "format" if !self.opts.emulator_compat && arg_types.iter().skip(1).any(has_struct) => {
+                return Err(Error::new(
+                    Code::Unimplemented,
+                    "Struct types are not supported in the FORMAT function.",
+                ));
+            }
             _ => {
                 let sig = Sig {
                     name: &name,
@@ -3407,31 +3869,31 @@ impl<'c> Planner<'c> {
                 };
                 let f = func::lookup(&sig).ok_or_else(|| match name.as_str() {
                     // The emulator's own wording for calls it filters out.
+                    // Cloud Spanner prefixes it with "Unsupported function: ".
                     "to_json_string" => Error::new(
                         Code::Unimplemented,
                         format!(
-                            "TO_JSON_STRING is not supported on values of type {}",
+                            "{}TO_JSON_STRING is not supported on values of type {}",
+                            if self.opts.emulator_compat {
+                                ""
+                            } else {
+                                "Unsupported function: "
+                            },
                             arg_types
                                 .first()
                                 .map(types::spanner_name)
                                 .unwrap_or_default()
                         ),
                     ),
+                    // INTERVAL * FLOAT64, which only the emulator evaluates.
+                    "$multiply" if !self.opts.emulator_compat => Error::new(
+                        Code::Unimplemented,
+                        "Unsupported built-in function: $multiply.",
+                    ),
                     "to_base32" | "from_base32" => Error::new(
                         Code::Unimplemented,
                         format!("Unsupported built-in function: {name}"),
                     ),
-                    // The emulator's check before any vector index lookup (which spanbolt lacks).
-                    "approx_cosine_distance"
-                    | "approx_euclidean_distance"
-                    | "approx_dot_product"
-                        if arg_types.len() == 2 =>
-                    {
-                        Error::invalid_argument(format!(
-                            "Argument `options` is required for function {}.",
-                            name.to_uppercase()
-                        ))
-                    }
                     _ => unimplemented(format!(
                         "Function {}",
                         name.trim_start_matches('$').to_uppercase()
@@ -3541,7 +4003,13 @@ impl<'c> Planner<'c> {
             .as_deref()
             .ok_or_else(|| Error::internal("subquery without scan"))?;
         let correlated = !s.parameter_list.is_empty();
-        let p = self.scan(sub, scope)?;
+        self.partition_subqueries
+            .push(crate::partition::Subquery::new(self.cat, sub, correlated));
+        self.with_subqueries |= self.with_entry_depth == 0;
+        self.expr_subquery_depth += 1;
+        let p = self.scan(sub, scope);
+        self.expr_subquery_depth -= 1;
+        let p = p?;
         let out_col = scan_columns(sub).first().copied();
         let pos = match out_col {
             Some(id) => p.layout.iter().position(|&l| l == id).unwrap_or(0),
@@ -3570,9 +4038,12 @@ impl<'c> Planner<'c> {
                         _ => {
                             let first = it.next().transpose()?;
                             if it.next().transpose()?.is_some() {
-                                return Err(crate::value_ops::out_of_range(
-                                    "More than one element",
-                                ));
+                                return Err(match compat {
+                                    true => crate::value_ops::out_of_range("More than one element"),
+                                    false => Error::invalid_argument(
+                                        "A scalar subquery returned more than one row.",
+                                    ),
+                                });
                             }
                             Ok(first
                                 .and_then(|r| r.get(pos).cloned())
@@ -3674,4 +4145,47 @@ pub fn explain(op: &dyn Op, subplans: &[(String, Arc<BoxOp>)]) -> String {
         sub.describe(&mut s, 1);
     }
     s
+}
+
+/// Cloud Spanner's estimated width of a column in an index entry or a row, as its choice among
+/// covering indexes shows it (#345): BOOL < DATE < INT64 = FLOAT64 < STRING and BYTES of any
+/// length < TIMESTAMP (= INT64 + DATE) < NUMERIC < two INT64s.
+fn entry_width(ty: &spanbolt_ddl::ColumnType) -> u32 {
+    use spanbolt_ddl::ColumnType as T;
+    match ty {
+        T::Bool => 1,
+        T::Date | T::Float32 => 4,
+        T::Int64 | T::Float64 | T::Enum(_) | T::PgOid => 8,
+        T::Timestamp => 12,
+        T::Numeric | T::PgNumeric => 14,
+        T::Interval | T::Uuid => 16,
+        _ => 10,
+    }
+}
+
+/// Whether `e` holds a subquery outside other subqueries.
+fn has_subquery(e: &AnyResolvedExprProto) -> bool {
+    match e.node.as_ref() {
+        Some(E::ResolvedSubqueryExprNode(_)) => true,
+        _ => call_base(e).is_some_and(|b| b.argument_list.iter().any(has_subquery)),
+    }
+}
+
+/// Whether `e` calls a full-text search function, which reads the base table's search index.
+fn calls_search(e: &AnyResolvedExprProto) -> bool {
+    call_base(e).is_some_and(|b| {
+        matches!(
+            fn_name(b),
+            "search" | "search_substring" | "score" | "snippet"
+        ) || b.argument_list.iter().any(calls_search)
+    })
+}
+
+/// True if `t` is a STRUCT or holds one (an ARRAY of STRUCT).
+fn has_struct(t: &Type) -> bool {
+    match t {
+        Type::Struct(_) => true,
+        Type::Array(e) => has_struct(e),
+        _ => false,
+    }
 }

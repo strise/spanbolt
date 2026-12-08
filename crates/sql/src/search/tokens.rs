@@ -156,7 +156,14 @@ pub fn snippet_joined_letters(chars: &[char]) -> Vec<bool> {
 
 /// `joined_letters`, with `spaces` deciding which gaps between single letters are spaces.
 fn joined_letters_across(chars: &[char], spaces: impl Fn(&[char]) -> bool) -> Vec<bool> {
-    let delim = |c: char| c.is_ascii() && is_delimiter(c as u8);
+    // A character that splits a word or is a token of its own separates letters like ASCII
+    // punctuation (`x‘y z` is `x, yz`, `x€y z` is `x, €, yz`); `’` is an apostrophe (`x’y z`
+    // stays `x, y, z`, like `x'y z`).
+    let delim = |c: char| match c {
+        '\u{2019}' => is_delimiter(b'\''),
+        c if c.is_ascii() => is_delimiter(c as u8),
+        c => unicode_break(c) || symbol_token(c),
+    };
     let mut toks: Vec<(usize, usize)> = Vec::new();
     let mut start = None;
     for (i, &c) in chars.iter().enumerate() {
@@ -221,7 +228,7 @@ fn joined_letters_across(chars: &[char], spaces: impl Fn(&[char]) -> bool) -> Ve
         i = j + 1;
     }
     // A letter next to `'`, `_`, `&` or `+` is part of a word (`xy's z`, `xy_z q`, `y+`).
-    let inner = |c: Option<&char>| matches!(c, Some('\'' | '_' | '&' | '+'));
+    let inner = |c: Option<&char>| matches!(c, Some('\'' | '\u{2019}' | '_' | '&' | '+'));
     let in_word = |i: usize| {
         inner(toks[i].0.checked_sub(1).and_then(|k| chars.get(k))) || inner(chars.get(toks[i].1))
     };
@@ -419,31 +426,65 @@ pub const SYMBOL_TOKENS: &[&str] = &[
     "&-", "-&", "&>", "&<", "@@", "||", "::", "++", "##",
 ];
 
-/// Non-ASCII symbols Cloud Spanner keeps as tokens of their own (`foo€bar` is `foo, €, bar`):
-/// currency, letterlike, arrows, math and other symbols, and emoji.
-fn symbol_token(c: char) -> bool {
-    !c.is_alphanumeric()
-        && matches!(c,
-            '\u{20a0}'..='\u{20cf}' | '\u{2100}'..='\u{214f}' | '\u{2190}'..='\u{2bff}'
-            | '\u{1f000}'..='\u{1faff}')
+/// Whether `c` is in one of the sorted `(first, last)` ranges of `table`.
+fn in_ranges(table: &[(u32, u32)], c: char) -> bool {
+    let c = c as u32;
+    table
+        .binary_search_by(|&(first, last)| {
+            if last < c {
+                std::cmp::Ordering::Less
+            } else if first > c {
+                std::cmp::Ordering::Greater
+            } else {
+                std::cmp::Ordering::Equal
+            }
+        })
+        .is_ok()
 }
 
-/// Non-ASCII characters that split tokens in Cloud Spanner: spaces, format characters, Latin-1
-/// symbols and punctuation (`©`, `±`, `·`), general and CJK punctuation. Letters, digits and
+/// Non-ASCII characters Cloud Spanner keeps as tokens of their own
+/// (`foo€bar` is `foo, €, bar`): mostly symbols (`Sc`, `Sm`, `So`), measured over every code
+/// point (`super::token_classes`, #415).
+fn symbol_token(c: char) -> bool {
+    !c.is_ascii() && in_ranges(super::token_classes::OWN_TOKENS, c)
+}
+
+/// Non-ASCII characters that split tokens in Cloud Spanner and are dropped: C1 controls, then
+/// punctuation, separators, format characters, private use, unassigned code points and modifier
+/// symbols, measured over every code point (`super::token_classes`, #415). Letters, digits and
 /// marks stay in the token (`½`, `x́`).
 fn unicode_break(c: char) -> bool {
     c.is_whitespace()
-        || (matches!(c, '\u{80}'..='\u{bf}' | '\u{d7}' | '\u{f7}') && !c.is_alphanumeric())
-        || matches!(c,
-            '\u{2000}'..='\u{206f}' | '\u{3000}'..='\u{303f}' | '\u{fe10}'..='\u{fe1f}'
-            | '\u{fe30}'..='\u{fe4f}' | '\u{feff}' | '\u{ff01}'..='\u{ff0f}'
-            | '\u{ff1a}'..='\u{ff20}' | '\u{ff3b}'..='\u{ff40}' | '\u{ff5b}'..='\u{ff65}')
+        || matches!(c, '\u{80}'..='\u{9f}')
+        || (!c.is_ascii() && in_ranges(super::token_classes::BREAKS, c))
+}
+
+/// The text `c` folds to in a token where no Unicode decomposition gives it (`x㋿y` is `x令和y`,
+/// `＋` is `+`), measured over every code point (`super::token_classes`, #415).
+fn token_fold(c: char) -> Option<&'static str> {
+    let folds = super::token_classes::FOLDS;
+    folds
+        .binary_search_by_key(&c, |&(f, _)| f)
+        .ok()
+        .map(|i| folds[i].1)
+}
+
+/// Characters the fulltext tokenizer drops from inside a word: the soft hyphen, ZWNJ and ZWJ.
+fn dropped_in_word(c: char) -> bool {
+    matches!(c, '\u{ad}' | '\u{200c}' | '\u{200d}')
+}
+
+/// Whether `c` is part of a word for the fulltext tokenizer (letters, digits, `_`, and the
+/// non-ASCII characters that don't split or stand alone).
+pub fn fulltext_word_char(c: char) -> bool {
+    (c == '_' || c.is_ascii_alphanumeric() || (!c.is_ascii() && !unicode_break(c)))
+        && !symbol_token(c)
 }
 
 /// Whether `fulltext_tokens` keeps `c` in the run of words and ASCII symbols it is reading, so
 /// that a run of these characters is tokenized on its own (anything else ends the run).
 pub fn fulltext_chunk_char(c: char) -> bool {
-    if matches!(c, '\u{ad}' | '\u{2019}') {
+    if matches!(c, '\u{2019}') || dropped_in_word(c) {
         return true;
     }
     let word = (c == '_' || c.is_ascii_alphanumeric() || (!c.is_ascii() && !unicode_break(c)))
@@ -472,7 +513,10 @@ enum Part {
 /// - Unicode spaces, format characters and punctuation split tokens (`unicode_break`), a soft
 ///   hyphen is dropped, symbols such as `€`, `→` and emoji are tokens (`symbol_token`).
 ///
-/// Not followed: CJK word segmentation (`日本語` is `日本, 語` in prod).
+/// Not followed: CJK word segmentation (`日本語` is `日本, 語` in prod, here one token). Cloud
+/// Spanner segments with Google's own models; ICU, Sudachi, jieba and TinySegmenter each matched
+/// at most two thirds of the words recorded in `search_tokenizer_cjk.case`, so a run of CJK
+/// characters stays one token (decided in #360).
 pub fn fulltext_tokens(s: &str) -> Vec<(String, bool)> {
     fulltext_tokens_of(s, true)
 }
@@ -494,7 +538,9 @@ fn fulltext_tokens_of(s: &str, join: bool) -> Vec<(String, bool)> {
     // Prod reads tokens from the text as written and normalises their characters (`ŀ` is `l·`,
     // where `·` splits tokens), then each token to NFC.
     let fold = |c: char, out: &mut String| {
-        if c.is_ascii() {
+        if let Some(text) = token_fold(c) {
+            out.push_str(text);
+        } else if c.is_ascii() {
             out.push(c.to_ascii_lowercase());
         } else {
             super::fold::push_folded(c, out);
@@ -509,7 +555,7 @@ fn fulltext_tokens_of(s: &str, join: bool) -> Vec<(String, bool)> {
             continue;
         }
         let c = if c == '\u{2019}' { '\'' } else { c };
-        if c == '\u{ad}' {
+        if dropped_in_word(c) {
             continue;
         }
         let word = c == '_' || c.is_ascii_alphanumeric() || (!c.is_ascii() && !unicode_break(c));
@@ -552,28 +598,34 @@ fn fulltext_tokens_of(s: &str, join: bool) -> Vec<(String, bool)> {
 fn chunk_tokens(mut parts: Vec<Part>, out: &mut Vec<(String, bool)>) {
     use Part::{Sym, Word};
     let digits = |w: &str| !w.is_empty() && w.bytes().all(|b| b.is_ascii_digit());
-    // `3.14`, `1,000`, then a lone `&` joining the words around it.
+    // The leading digits of `w`.
+    let lead = |w: &str| w.bytes().take_while(u8::is_ascii_digit).count();
+    // `3.14`, `1,000`, then a lone `&` joining the words around it. The number ends with its
+    // digits: `0.5x` is `0.5, x` and `1,000km` is `1000, km` (a plain `5x` stays whole).
     let mut i = 0;
     while i + 2 < parts.len() {
         let joined = match (&parts[i], &parts[i + 1], &parts[i + 2]) {
-            (Word(a, _, ra), Sym(s), Word(b, _, rb))
-                if digits(a) && digits(b) && (s == "." || (s == "," && b.len() == 3)) =>
+            (Word(a, _, None), Sym(s), Word(b, _, None))
+                if digits(a) && lead(b) > 0 && (s == "." || (s == "," && lead(b) == 3)) =>
             {
                 let sep = if s == "." { "." } else { "" };
-                Some((a, sep, b, ra, rb))
+                let (num, unit) = b.split_at(lead(b));
+                let unit = (!unit.is_empty()).then(|| Word(unit.to_string(), None, None));
+                Some((format!("{a}{sep}{num}"), None, unit))
             }
-            (Word(a, _, ra), Sym(s), Word(b, _, rb)) if s == "&" => Some((a, "&", b, ra, rb)),
+            (Word(a, _, ra), Sym(s), Word(b, _, rb)) if s == "&" => {
+                let raw = (ra.is_some() || rb.is_some()).then(|| {
+                    let (ra, rb) = (ra.as_deref().unwrap_or(a), rb.as_deref().unwrap_or(b));
+                    format!("{ra}&{rb}")
+                });
+                Some((format!("{a}&{b}"), raw, None))
+            }
             _ => None,
         };
-        let joined = joined.map(|(a, sep, b, ra, rb)| {
-            let raw = (ra.is_some() || rb.is_some()).then(|| {
-                let (ra, rb) = (ra.as_deref().unwrap_or(a), rb.as_deref().unwrap_or(b));
-                format!("{ra}{sep}{rb}")
-            });
-            (format!("{a}{sep}{b}"), raw)
-        });
         match joined {
-            Some((w, r)) => drop(parts.splice(i..i + 3, [Word(w, None, r)])),
+            Some((w, r, unit)) => {
+                drop(parts.splice(i..i + 3, [Word(w, None, r)].into_iter().chain(unit)))
+            }
             None => i += 1,
         }
     }
@@ -720,13 +772,18 @@ fn chunk_tokens(mut parts: Vec<Part>, out: &mut Vec<(String, bool)>) {
 /// (`joined_letters`).
 pub fn tokenize_fulltext(args: &[Value], emulator: bool) -> Result<Value> {
     let text = &args[0];
-    // Cloud Spanner reads HTML (tags dropped, a font size on every token, larger in `<b>` and
-    // `<i>`); not followed yet.
-    if !emulator && str_arg(args, 2).is_some_and(|c| c.eq_ignore_ascii_case("text/html")) {
-        return Err(crate::types::unimplemented(
-            "TOKENIZE_FULLTEXT with content_type 'text/html'",
-        ));
-    }
+    let html = match str_arg(args, 2) {
+        _ if emulator => false,
+        Some(c) if c.eq_ignore_ascii_case("text/html") => true,
+        Some(c) if c.eq_ignore_ascii_case("text/plain") => false,
+        Some(c) => {
+            return Err(Error::invalid_argument(format!(
+                "Invalid use of TOKENIZE_FULLTEXT: content_type '{c}' provided, but supported \
+                 values are 'text/html' and 'text/plain'"
+            )));
+        }
+        None => false,
+    };
     // Only Cloud Spanner's TOKENIZE_FULLTEXT takes remove_diacritics (the shim declares it).
     let remove_diacritics = !emulator && matches!(arg(args, 4), Some(Value::Bool(true)));
     let toks = std::cell::RefCell::new(vec![
@@ -744,6 +801,17 @@ pub fn tokenize_fulltext(args: &[Value], emulator: bool) -> Result<Value> {
             if emulator {
                 t.extend(split(lower(s).as_bytes()).map(<[u8]>::to_vec));
             } else {
+                if html {
+                    // Production removes diacritics from the markup, before entities are decoded
+                    // (`H&iacute;` keeps its accent).
+                    let s = if remove_diacritics {
+                        super::fold::remove_diacritics(s)
+                    } else {
+                        s.into()
+                    };
+                    push_html(&mut t, &super::html::tokenize(&s));
+                    return Ok(());
+                }
                 let s = if remove_diacritics {
                     super::fold::remove_diacritics(s)
                 } else {
@@ -763,6 +831,46 @@ pub fn tokenize_fulltext(args: &[Value], emulator: bool) -> Result<Value> {
         &mut || toks.borrow_mut().push(GAP.to_vec()),
     )?;
     Ok(encode(&toks.into_inner()))
+}
+
+/// Prefix of the token before each token of a `text/html` TOKENIZE_FULLTEXT list that holds its
+/// attributes: one byte, `font_size | title << 3 | outlink << 4` (`super::html`). It takes no
+/// position: the search functions drop it (`is_attrs`). No text token starts with it: control
+/// characters split tokens.
+pub const ATTRS: u8 = 0x05;
+/// One position of a gap inside a `text/html` value (between `<p>`s); it matches no query term.
+pub const FILLER: &[u8] = b"\x06";
+
+pub const ATTR_TITLE: u8 = 1 << 3;
+pub const ATTR_OUTLINK: u8 = 1 << 4;
+
+pub fn is_attrs(t: &[u8]) -> bool {
+    t.first() == Some(&ATTRS)
+}
+
+/// Appends an HTML document's tokens: each primary token after its attributes, gaps as fillers.
+fn push_html(out: &mut Vec<Vec<u8>>, toks: &[super::html::HtmlToken]) {
+    for t in toks {
+        for _ in 0..t.gap {
+            out.push(FILLER.to_vec());
+        }
+        if !t.alt {
+            let mut a = t.font_size & 7;
+            if t.title {
+                a |= ATTR_TITLE;
+            }
+            if t.outlink {
+                a |= ATTR_OUTLINK;
+            }
+            out.push(vec![ATTRS, a]);
+        }
+        let mut b = Vec::with_capacity(t.text.len() + 1);
+        if t.alt {
+            b.push(ALT);
+        }
+        b.extend_from_slice(t.text.as_bytes());
+        out.push(b);
+    }
 }
 
 const MAX_NGRAM: i64 = 12;
@@ -822,7 +930,13 @@ pub fn tokenize_ngrams(args: &[Value], emulator: bool) -> Result<Value> {
     let min = as_int(int_arg(args, 2, 1));
     validate_ngram_size(min, max)?;
     let remove_diacritics = matches!(arg(args, 3), Some(Value::Bool(true)));
-    let text = &args[0];
+    let mut text = &args[0];
+    // Cloud Spanner leaves NULL elements out of an array (SCORE_NGRAMS doesn't see them).
+    let without_nulls;
+    if !emulator && let Value::Array(a) = text {
+        without_nulls = Value::Array(a.iter().filter(|e| !e.is_null()).cloned().collect());
+        text = &without_nulls;
+    }
     let toks = std::cell::RefCell::new(vec![
         format!("{NGRAMS}-{max}-{min}-{}", bool_digit(text.is_null())).into_bytes(),
     ]);
@@ -831,15 +945,20 @@ pub fn tokenize_ngrams(args: &[Value], emulator: bool) -> Result<Value> {
         |s| {
             if emulator {
                 ngrams_of(lower(s).as_bytes(), min, max, &mut toks.borrow_mut());
-            } else if remove_diacritics {
-                char_ngrams_of(
-                    &super::fold::remove_diacritics(s),
-                    min,
-                    max,
-                    &mut toks.borrow_mut(),
-                );
+                return Ok(());
+            }
+            let s = if remove_diacritics {
+                super::fold::remove_diacritics(s)
             } else {
-                char_ngrams_of(s, min, max, &mut toks.borrow_mut());
+                std::borrow::Cow::Borrowed(s)
+            };
+            char_ngrams_of(&s, min, max, &mut toks.borrow_mut());
+            // A value shorter than the n-grams keeps its text for SCORE_NGRAMS.
+            let chars = s.chars().count() as i64;
+            if chars > 0 && chars < min {
+                let mut t = vec![VALUE];
+                t.extend_from_slice(s.as_bytes());
+                toks.borrow_mut().push(t);
             }
             Ok(())
         },
@@ -931,7 +1050,8 @@ pub const JSON: &str = "json";
 
 /// Prefix of the token after the signature that keeps the value behind a TOKEN, TOKENIZE_BOOL,
 /// TOKENIZE_NUMBER or TOKENIZE_JSON list, for DEBUG_TOKENLIST (`super::debug`). Absent for NULL.
-/// Nothing else reads it: search functions reject these lists.
+/// Nothing else reads it: search functions reject these lists. In Cloud Spanner's TOKENIZE_NGRAMS
+/// it keeps a value too short for any n-gram, which only SCORE_NGRAMS reads.
 pub const VALUE: u8 = 0x03;
 
 /// `value` starts with VALUE.
@@ -1016,11 +1136,99 @@ fn fmt_double(v: f64) -> String {
 }
 
 /// Cloud Spanner's checks of TOKENIZE_NUMBER's options, before the emulator's: no `range`
-/// comparison type, and in `equality` mode none of the options that would not change the list.
-pub fn prod_number_options(args: &[Value]) -> Result<()> {
-    let Some(ct) = str_arg(args, 1) else {
+/// comparison type, in `equality` mode none of the options that would not change the list, and
+/// `precision` only for the floatingpoint algorithm. A DOUBLE (`float`) under logtree or
+/// prefixtree needs min, max and granularity, and bounds errors print them like `%g`.
+pub fn prod_number_options(args: &[Value], float: bool) -> Result<()> {
+    if let Some(ct) = str_arg(args, 1) {
+        comparison_options(args, ct)?;
+        if ct.eq_ignore_ascii_case("equality") {
+            return Ok(());
+        }
+    }
+    let algorithm = str_arg(args, 2).unwrap_or("auto");
+    let is = |a: &str| algorithm.eq_ignore_ascii_case(a);
+    let tree = if is("prefixtree") {
+        "PREFIXTREE"
+    } else if is("logtree") || (is("auto") && !float) {
+        "LOGTREE"
+    } else {
         return Ok(());
     };
+    if float {
+        double_tree_options(args)?;
+    }
+    if arg(args, 7).is_some() {
+        return Err(Error::invalid_argument(format!(
+            "precision is not allowed for algorithm {tree}"
+        )));
+    }
+    if float
+        && let (Some(Value::Float64(min)), Some(Value::Float64(max)), Some(Value::Float64(g))) =
+            (arg(args, 3), arg(args, 4), arg(args, 5))
+    {
+        let (min, max, g) = (*min, *max, *g);
+        validate_bounds(
+            min.is_finite(),
+            max.is_finite(),
+            min >= max,
+            g <= 0.0 || !g.is_finite(),
+            min + g > max,
+            (fmt_g(min), fmt_g(max), fmt_g(g)),
+        )
+        .map_err(|e| {
+            Error::invalid_argument(
+                e.message
+                    .trim_start_matches("TOKENIZE_NUMBER: ")
+                    .to_string(),
+            )
+        })?;
+    }
+    Ok(())
+}
+
+/// A DOUBLE indexed with logtree or prefixtree needs min and max, then a granularity.
+pub fn double_tree_options(args: &[Value]) -> Result<()> {
+    let msg = if arg(args, 3).is_none() || arg(args, 4).is_none() {
+        "when indexing DOUBLE with logtree or prefixtree algorithm, you must set the 'min' and 'max' arguments to a non-null value."
+    } else if arg(args, 5).is_none() {
+        "when indexing DOUBLE with logtree or prefixtree algorithm, you must set the 'granularity' argument to a non-null value."
+    } else {
+        return Ok(());
+    };
+    Err(Error::invalid_argument(msg))
+}
+
+/// C's `%g`: 6 significant digits, trailing zeros dropped, `e+XX` outside `[1e-4, 1e6)`.
+pub fn fmt_g(f: f64) -> String {
+    if f.is_nan() {
+        return "nan".into();
+    }
+    if f.is_infinite() {
+        return if f > 0.0 { "inf" } else { "-inf" }.into();
+    }
+    if f == 0.0 {
+        return if f.is_sign_negative() { "-0" } else { "0" }.into();
+    }
+    let e = format!("{f:.5e}");
+    let (m, x) = e.split_once('e').unwrap_or((&e, "0"));
+    let x: i32 = x.parse().unwrap_or(0);
+    let trim = |s: String| -> String {
+        if s.contains('.') {
+            s.trim_end_matches('0').trim_end_matches('.').to_string()
+        } else {
+            s
+        }
+    };
+    if (-4..6).contains(&x) {
+        trim(format!("{f:.*}", (5 - x) as usize))
+    } else {
+        let sign = if x < 0 { '-' } else { '+' };
+        format!("{}e{sign}{:02}", trim(m.to_string()), x.abs())
+    }
+}
+
+fn comparison_options(args: &[Value], ct: &str) -> Result<()> {
     if !["all", "equality"]
         .iter()
         .any(|c| c.eq_ignore_ascii_case(ct))
@@ -1101,17 +1309,49 @@ pub fn tokenize_number(args: &[Value], float_bounds: bool, float_value: bool) ->
 }
 
 /// What DEBUG_TOKENLIST needs to print a TOKENIZE_NUMBER list, after VALUE: `E` and the values
-/// (equality), `L` and base, min, max, granularity and the value (logtree over INT64), each
-/// little-endian i64, or `U` for lists it can't print yet (DOUBLE values, prefixtree, arrays
-/// without equality). None for NULL.
+/// (equality over INT64), `L` (logtree) or `P` (prefixtree) and base, min, max, granularity and
+/// the value (INT64), each little-endian i64; `Q` and the value (equality over a DOUBLE), `F`, the
+/// value and the precision (floatingpoint over a DOUBLE); `l` (logtree) or `p` (prefixtree), the
+/// base as an i64, then min, max, granularity and the value as little-endian f64 (DOUBLE); `Q` and
+/// the values (equality over DOUBLEs); or `U` for anything else. None for NULL.
 fn number_value(args: &[Value], float: bool) -> Option<Vec<u8>> {
     let v = arg(args, 0)?;
     let equality = str_arg(args, 1).is_some_and(|c| c.eq_ignore_ascii_case("equality"));
-    let logtree = str_arg(args, 2)
-        .is_none_or(|a| a.eq_ignore_ascii_case("auto") || a.eq_ignore_ascii_case("logtree"));
+    let algorithm = str_arg(args, 2).unwrap_or("auto");
+    let is = |a: &str| algorithm.eq_ignore_ascii_case(a);
     let mut out = Vec::with_capacity(42);
     out.push(VALUE);
     match (float, equality, v) {
+        (true, true, Value::Float64(f)) => {
+            out.push(b'Q');
+            out.extend_from_slice(&f.to_le_bytes());
+        }
+        (true, true, Value::Array(a)) => {
+            out.push(b'Q');
+            for e in a.iter() {
+                if let Value::Float64(f) = e {
+                    out.extend_from_slice(&f.to_le_bytes());
+                }
+            }
+        }
+        (true, false, Value::Float64(f)) if is("logtree") || is("prefixtree") => {
+            let get = |i: usize| match arg(args, i) {
+                Some(Value::Float64(v)) => *v,
+                _ => 0.0,
+            };
+            out.push(if is("prefixtree") { b'p' } else { b'l' });
+            out.extend_from_slice(&int_arg(args, 6, 2).to_le_bytes());
+            for n in [get(3), get(4), get(5), *f] {
+                out.extend_from_slice(&n.to_le_bytes());
+            }
+        }
+        (true, false, Value::Float64(f))
+            if (is("auto") || is("floatingpoint")) && (3..=6).all(|i| arg(args, i).is_none()) =>
+        {
+            out.push(b'F');
+            out.extend_from_slice(&f.to_le_bytes());
+            out.extend_from_slice(&int_arg(args, 7, 15).to_le_bytes());
+        }
         (false, true, Value::Int64(i)) => {
             out.push(b'E');
             out.extend_from_slice(&i.to_le_bytes());
@@ -1124,8 +1364,8 @@ fn number_value(args: &[Value], float: bool) -> Option<Vec<u8>> {
                 }
             }
         }
-        (false, false, Value::Int64(i)) if logtree => {
-            out.push(b'L');
+        (false, false, Value::Int64(i)) if is("auto") || is("logtree") || is("prefixtree") => {
+            out.push(if is("prefixtree") { b'P' } else { b'L' });
             for n in [
                 int_arg(args, 6, 2),
                 int_arg(args, 3, i64::MIN),
@@ -1339,6 +1579,98 @@ mod tests {
         }
     }
 
+    /// DEBUG_TOKENLIST recordings from `search_tokenizer_units.case`: a decimal or a thousands
+    /// group ends with its digits. DEBUG_TOKENLIST sorts the tokens at one position, so they are
+    /// compared sorted.
+    #[test]
+    fn splits_numbers_from_units_like_prod() {
+        let sorted = |t: &str| {
+            let mut v: Vec<&str> = t.trim_matches(['[', ']']).split(", ").collect();
+            v.sort_unstable();
+            v.join(", ")
+        };
+        for (text, want) in [
+            (".5x", "5x"),
+            ("0.5", "0.5"),
+            ("0.5%", "0.5"),
+            ("0.5-x", "0.5, x"),
+            ("0.5.x", "0.5, x"),
+            ("0.5X", "0.5, x"),
+            ("0.5_x", "0.5, [_x, x]"),
+            ("0.5x", "0.5, x"),
+            ("0.5x.", "0.5, x"),
+            ("0.5x2", "0.5, x2"),
+            ("0.5xy", "0.5, xy"),
+            ("0.5é", "0.5, é"),
+            ("0.x", "0, x"),
+            ("1.2.3x", "1.2, 3x"),
+            ("1.25€", "1.25, €"),
+            ("1.5.x", "1.5, x"),
+            ("1.5GB", "1.5, gb"),
+            ("1.5e10", "1.5, e10"),
+            ("1.5gb", "1.5, gb"),
+            ("1.5k+", "1.5, k+"),
+            ("10km", "10km"),
+            ("12.50usd", "12.50, usd"),
+            ("1e5", "1e5"),
+            ("2.0beta", "2.0, beta"),
+            ("2x2", "2x2"),
+            ("3.14abc", "3.14, abc"),
+            ("5.x", "5, x"),
+            ("5x", "5x"),
+            ("a0.5", "a0, 5"),
+            ("ab.5", "ab, 5"),
+            ("v1.2b", "v1, 2b"),
+            ("x.5", "x, 5"),
+            ("x0.5y", "x0, 5y"),
+            ("x5", "x5"),
+            ("#0.5x", "[#0.5, 0.5], x"),
+            ("$0.5x", "[$0.5, 0.5], x"),
+            ("0.5 x", "0.5, x"),
+            ("0.5c#", "0.5, c#"),
+            ("0.5x 1.5y", "0.5, x, 1.5, y"),
+            ("0.5x&y", "0.5, x&y"),
+            ("0.5x's", "0.5, [x, x's]"),
+            ("0.5x+", "0.5, x+"),
+            ("0.5x@y.z", "[0.5, 0.5x@y.z], x, yz"),
+            ("1,000.5x", "1000.5, x"),
+            ("1,000x", "1000, x"),
+            ("1,500x", "1500, x"),
+            ("1,5x", "1, 5x"),
+            ("1.5x2.5", "1.5, x2, 5"),
+            ("10,000km", "10000, km"),
+            ("1080p", "1080p"),
+            ("1st", "1st"),
+            ("3rd", "3rd"),
+            ("4k", "4k"),
+            ("64bit", "64bit"),
+            ("foo 0.5x bar", "foo, 0.5, x, bar"),
+            ("h264", "h264"),
+            ("ipv4", "ipv4"),
+            ("mp3", "mp3"),
+            ("x86", "x86"),
+            ("x86_64", "x86_64"),
+        ] {
+            let got: Vec<String> = prod_tokens(text).iter().map(|t| sorted(t)).collect();
+            let want: Vec<String> = want
+                .split(", ")
+                .fold(Vec::<String>::new(), |mut acc, t| {
+                    match acc.last_mut() {
+                        Some(last) if last.starts_with('[') && !last.ends_with(']') => {
+                            last.push_str(", ");
+                            last.push_str(t);
+                        }
+                        _ => acc.push(t.to_string()),
+                    }
+                    acc
+                })
+                .iter()
+                .map(|t| sorted(t))
+                .collect();
+            assert_eq!(got, want, "{text}");
+        }
+    }
+
     #[test]
     fn joins_single_letters_like_prod() {
         for (text, want) in [
@@ -1428,7 +1760,7 @@ mod tests {
         let n = |extra: Vec<Value>| {
             let mut a = vec![Value::Int64(42)];
             a.extend(extra);
-            prod_number_options(&a)
+            prod_number_options(&a, false)
         };
         let s = |v: &str| Value::String(v.into());
         assert!(n(vec![]).is_ok());
@@ -1443,6 +1775,40 @@ mod tests {
         assert!(
             e.message
                 .contains("not allowed in equality comparison mode")
+        );
+        let mut p = vec![Value::Null; 6];
+        p.push(Value::Int64(3));
+        assert_eq!(
+            n(p).unwrap_err().message,
+            "precision is not allowed for algorithm LOGTREE"
+        );
+        let d = |extra: &[(usize, Value)]| {
+            let mut a = vec![Value::Null; 8];
+            a[0] = Value::Float64(4.5);
+            a[2] = s("logtree");
+            for (i, v) in extra {
+                a[*i] = v.clone();
+            }
+            prod_number_options(&a, true).map_err(|e| e.message)
+        };
+        assert!(
+            d(&[(5, Value::Float64(1.0))])
+                .unwrap_err()
+                .contains("'min' and 'max'")
+        );
+        assert!(
+            d(&[(3, Value::Float64(0.0)), (4, Value::Float64(10.0))])
+                .unwrap_err()
+                .contains("'granularity'")
+        );
+        assert_eq!(
+            d(&[
+                (3, Value::Float64(10.0)),
+                (4, Value::Float64(0.0)),
+                (5, Value::Float64(1.0))
+            ])
+            .unwrap_err(),
+            "min must be less than max, got: 10 and 0"
         );
     }
 
@@ -1491,8 +1857,17 @@ mod tests {
             )
             .contains(&"He".to_string())
         );
-        let e = tokenize_fulltext(&[s("<b>a</b>"), n.clone(), s("text/html")], false).unwrap_err();
-        assert_eq!(e.code, spanbolt_storage::Code::Unimplemented);
-        assert!(tokenize_fulltext(&[s("<b>a</b>"), n, s("text/html")], true).is_ok());
+        let html =
+            |ct: &str, emulator| tokenize_fulltext(&[s("<b>a</b>"), n.clone(), s(ct)], emulator);
+        let Ok(Value::TokenList(b)) = html("TEXT/HTML", false) else {
+            panic!("html")
+        };
+        assert_eq!(decode(&b).unwrap()[1..], [&[ATTRS, 3][..], b"a"]);
+        let Ok(Value::TokenList(b)) = html("text/html", true) else {
+            panic!("emulator")
+        };
+        assert_eq!(decode(&b).unwrap()[1..], [b"b", b"a", b"b"]);
+        let e = html("text/xml", false).unwrap_err();
+        assert_eq!(e.code, spanbolt_storage::Code::InvalidArgument);
     }
 }

@@ -1,0 +1,82 @@
+# spanner.tokenize_fulltext with content_type => 'text/html' in a PostgreSQL database (#378):
+# Cloud Spanner reads the markup, emulator 1.5.59 tokenizes it as plain text.
+tags: search
+dialect: postgresql
+schema:
+  CREATE TABLE docs (
+    id bigint NOT NULL,
+    html varchar,
+    tok spanner.tokenlist GENERATED ALWAYS AS (spanner.tokenize_fulltext(html, content_type=>'text/html')) STORED HIDDEN,
+    PRIMARY KEY (id)
+  );
+  CREATE SEARCH INDEX docs_idx ON docs(tok)
+insert docs cols=id,html:
+  [1, "<title>Red fox</title><script>var hidden=1;</script><h1>Quick brown</h1><p>The <b>lazy</b> dog &amp; cat.</p>"]
+  [2, "plain red text with fox"]
+  [3, "<p>brown</p><p>fox</p>"]
+  [4, "a<b>bc</b>d e&eacute;f"]
+
+case pg_html_search_fox
+query:
+  SELECT id FROM docs WHERE spanner.search(tok, 'fox') ORDER BY id
+expect:
+  columns: id INT64
+  ["1"]
+  ["2"]
+  ["3"]
+expect@spanner:
+  same
+
+case pg_html_search_script
+query:
+  SELECT id FROM docs WHERE spanner.search(tok, 'hidden') ORDER BY id
+expect:
+  columns: id INT64
+  ["1"]
+expect@spanner:
+  columns: id INT64
+
+case pg_html_search_joined
+query:
+  SELECT id FROM docs WHERE spanner.search(tok, 'abcd') ORDER BY id
+expect:
+  columns: id INT64
+expect@spanner:
+  columns: id INT64
+  ["4"]
+
+case pg_html_search_phrase
+query:
+  SELECT id FROM docs WHERE spanner.search(tok, '"brown fox"') ORDER BY id
+expect:
+  columns: id INT64
+expect@spanner:
+  same
+
+case pg_html_score
+query:
+  SELECT id, spanner.score(tok, 'fox') AS s FROM docs WHERE spanner.search(tok, 'fox') ORDER BY id
+expect:
+  columns: id INT64, s FLOAT64
+  ["1",1.0]
+  ["2",1.0]
+  ["3",1.0]
+expect@spanner:
+  columns: id INT64, s FLOAT64
+  ["1",5.613713264465332]
+  ["2",1.6450823545455933]
+  ["3",1.6450823545455933]
+
+case pg_html_snippet
+query:
+  SELECT id, spanner.snippet(html, 'fox', content_type=>'text/html') AS s FROM docs WHERE id <= 3 ORDER BY id
+expect:
+  columns: id INT64, s PG_JSONB
+  ["1","{\"snippets\": [{\"snippet\": \"<title>Red fox</title><script>var hidden=1;</script><h1>Quick brown</h1><p>The <b>lazy</b> dog &amp; cat.</p>\", \"highlights\": [{\"end_position\": 15, \"start_position\": 12}]}]}"]
+  ["2","{\"snippets\": [{\"snippet\": \"plain red text with fox\", \"highlights\": [{\"end_position\": 24, \"start_position\": 21}]}]}"]
+  ["3","{\"snippets\": [{\"snippet\": \"<p>brown</p><p>fox</p>\", \"highlights\": [{\"end_position\": 19, \"start_position\": 16}]}]}"]
+expect@spanner:
+  columns: id INT64, s PG_JSONB
+  ["1","{\"snippets\":[{\"highlights\":[],\"snippet\":\"Quick brown. The lazy dog & cat\",\"source_begin\":57,\"source_end\":105}]}"]
+  ["2","{\"snippets\":[{\"highlights\":[{\"begin\":21,\"end\":24}],\"snippet\":\"plain red text with fox\",\"source_begin\":1,\"source_end\":24}]}"]
+  ["3","{\"snippets\":[{\"highlights\":[{\"begin\":8,\"end\":11}],\"snippet\":\"brown. fox\",\"source_begin\":4,\"source_end\":13}]}"]

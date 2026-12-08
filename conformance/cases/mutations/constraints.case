@@ -103,27 +103,37 @@ read Parent cols=P,Name,Email:
 expect:
   columns: P INT64, Name STRING, Email STRING
   ["1","renamed","one@example.com"]
+expect@spanner:
+  same
 
 case replace_clears_unlisted_columns
 replace Parent cols=P,Name:
   [1, "replaced"]
 expect:
   ok
+expect@spanner:
+  same
 read Parent cols=P,Name,Email:
   [1]
 expect:
   columns: P INT64, Name STRING, Email STRING
   ["1","replaced",null]
+expect@spanner:
+  same
 
 case replace_cascades_children
 replace Parent cols=P,Name:
   [1, "replaced"]
 expect:
   ok
+expect@spanner:
+  same
 read Child cols=P,C:
   all
 expect:
   columns: P INT64, C INT64
+expect@spanner:
+  same
 
 case update_missing_row
 update Parent cols=P,Name:
@@ -144,6 +154,8 @@ expect:
   columns: P INT64
   ["1"]
   ["2"]
+expect@spanner:
+  same
 
 case unknown_table
 insert Nope cols=K:
@@ -151,6 +163,8 @@ insert Nope cols=K:
 expect:
   error: NOT_FOUND
   message: Table not found: Nope
+expect@spanner:
+  same
 
 case unknown_column
 insert Parent cols=P,Name,Nope:
@@ -158,6 +172,8 @@ insert Parent cols=P,Name,Nope:
 expect:
   error: NOT_FOUND
   message: Column not found in table Parent: Nope
+expect@spanner:
+  same
 
 case duplicate_column_in_write
 insert Parent cols=P,Name,Name:
@@ -165,6 +181,9 @@ insert Parent cols=P,Name,Name:
 expect:
   error: INVALID_ARGUMENT
   message: Multiple values for column Name.
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Multiple values for column Name. Mutation: insert(Parent,(P,Name,Name),(3,'x','y'))
 
 case value_count_mismatch
 insert Parent cols=P,Name:
@@ -172,6 +191,9 @@ insert Parent cols=P,Name:
 expect:
   error: INVALID_ARGUMENT
   message: Mutation column and value size mismatch: Found: 2 columns and 1 values
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Mutation has mismatched number of columns and values.
 
 case missing_key_column
 insert Parent cols=Name:
@@ -212,11 +234,15 @@ insert Child cols=P,C txn=t:
 commit txn=t
 expect:
   ok
+expect@spanner:
+  same
 read Child cols=P,C:
   range [7] .. [7]
 expect:
   columns: P INT64, C INT64
   ["7","1"]
+expect@spanner:
+  same
 
 case child_before_parent_same_commit
 begin txn=t
@@ -245,10 +271,14 @@ read Child cols=P,C:
   all
 expect:
   columns: P INT64, C INT64
+expect@spanner:
+  same
 read GrandChild cols=P,C,G:
   all
 expect:
   columns: P INT64, C INT64, G INT64
+expect@spanner:
+  same
 
 case cascade_delete_range
 delete Parent:
@@ -257,10 +287,14 @@ read Parent cols=P:
   all
 expect:
   columns: P INT64
+expect@spanner:
+  same
 read Child cols=P,C:
   all
 expect:
   columns: P INT64, C INT64
+expect@spanner:
+  same
 
 case no_action_blocks_delete
 insert NoCascade cols=P,N:
@@ -286,6 +320,8 @@ read Parent cols=P:
 expect:
   columns: P INT64
   ["1"]
+expect@spanner:
+  same
 
 case delete_child_keeps_parent
 delete Child:
@@ -295,10 +331,14 @@ read Child cols=P,C:
 expect:
   columns: P INT64, C INT64
   ["1","2"]
+expect@spanner:
+  same
 read GrandChild cols=P,C,G:
   all
 expect:
   columns: P INT64, C INT64, G INT64
+expect@spanner:
+  same
 
 case unique_index_violation
 insert Parent cols=P,Name,Email:
@@ -352,6 +392,8 @@ expect:
   columns: P INT64, Email STRING
   ["2","one@example.com"]
   ["1","two@example.com"]
+expect@spanner:
+  same
 
 case foreign_key_missing_referenced
 insert Ref cols=R,P:
@@ -371,6 +413,8 @@ read Ref cols=R,P:
 expect:
   columns: R INT64, P INT64
   ["1",null]
+expect@spanner:
+  same
 
 case foreign_key_ok
 insert Ref cols=R,P:
@@ -380,6 +424,8 @@ read Ref cols=R,P:
 expect:
   columns: R INT64, P INT64
   ["1","2"]
+expect@spanner:
+  same
 
 case foreign_key_blocks_delete
 insert Ref cols=R,P:
@@ -411,6 +457,8 @@ read Checked cols=K,Qty,Doubled,Status:
 expect:
   columns: K INT64, Qty INT64, Doubled INT64, Status STRING
   ["1","21","42","new"]
+expect@spanner:
+  same
 
 case write_generated_column
 insert Checked cols=K,Qty,Doubled:
@@ -418,6 +466,8 @@ insert Checked cols=K,Qty,Doubled:
 expect:
   error: FAILED_PRECONDITION
   message: Cannot write into generated column `Checked.Doubled`.
+expect@spanner:
+  same
 
 case default_overridden
 insert Checked cols=K,Qty,Status:
@@ -427,6 +477,8 @@ read Checked cols=K,Status:
 expect:
   columns: K INT64, Status STRING
   ["1","custom"]
+expect@spanner:
+  same
 
 case default_explicit_null
 insert Checked cols=K,Qty,Status:
@@ -436,6 +488,8 @@ read Checked cols=K,Status:
 expect:
   columns: K INT64, Status STRING
   ["1",null]
+expect@spanner:
+  same
 
 case delete_all_keyset
 delete GrandChild:
@@ -444,6 +498,8 @@ read GrandChild cols=P,C,G:
   all
 expect:
   columns: P INT64, C INT64, G INT64
+expect@spanner:
+  same
 
 case mutation_order_insert_then_delete
 begin txn=t
@@ -456,6 +512,8 @@ read Parent cols=P:
   [9]
 expect:
   columns: P INT64
+expect@spanner:
+  same
 
 case mutation_order_delete_then_insert
 begin txn=t
@@ -469,6 +527,8 @@ read Parent cols=P,Name:
 expect:
   columns: P INT64, Name STRING
   ["2","again"]
+expect@spanner:
+  same
 
 case update_after_insert_same_commit
 begin txn=t
@@ -479,11 +539,15 @@ update Parent cols=P,Name txn=t:
 commit txn=t
 expect:
   ok
+expect@spanner:
+  same
 read Parent cols=P,Name:
   [9]
 expect:
   columns: P INT64, Name STRING
   ["9","NINE"]
+expect@spanner:
+  same
 
 case insert_twice_same_commit
 begin txn=t

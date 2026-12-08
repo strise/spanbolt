@@ -278,6 +278,8 @@ tags|character varying[]' "information_schema"
 fi
 
 step "conformance: --tag select (default mode, so Cloud Spanner expectations)"
-cargo run -q --release -p spanbolt-conformance -- check --target "$SMOKE_GRPC" --tag select --oracle spanner
+# Against the recorded baselines, as the gate checks: a known gap (an issue) isn't a smoke failure.
+cargo run -q --release -p spanbolt-conformance -- check --target "$SMOKE_GRPC" --tag select --oracle spanner \
+  --baseline conformance/baselines/prod
 
 printf '\nSMOKE OK\n'

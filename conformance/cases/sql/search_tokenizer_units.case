@@ -1,0 +1,171 @@
+# TOKENIZE_FULLTEXT on numbers followed or preceded by letters (#360): `0.5x` is `0.5, x` in
+# Cloud Spanner. DEBUG_TOKENLIST is Spanner only.
+tags: sql search
+
+case decimal_units
+query:
+  SELECT v, DEBUG_TOKENLIST(TOKENIZE_FULLTEXT(v)) AS t
+  FROM UNNEST(['0.5x', '5x', 'x5', '1.5gb', '1.5GB', '3.14abc', '10km', '0.5', '0.5.x', 'a0.5', 'x0.5y', '0.5_x', '0.5x2', '2x2', '1.5e10', '1e5', '0.5%', '0.5x.', '0.5-x', 'v1.2b', '1.2.3x', '.5x', '0.x', '5.x', '12.50usd', '2.0beta', '1.5.x', '0.5xy', '0.5X', '1.5k+', 'x.5', 'ab.5', '0.5é', '1.25€']) AS v
+  ORDER BY v
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:11]
+expect@spanner:
+  columns: v STRING, t STRING
+  [".5x","5x(boundary, end_boundary)"]
+  ["0.5","0.5(boundary, end_boundary)"]
+  ["0.5%","0.5(boundary, end_boundary)"]
+  ["0.5-x","0.5(boundary), x(end_boundary)"]
+  ["0.5.x","0.5(boundary), x(end_boundary)"]
+  ["0.5X","0.5(boundary), x(end_boundary)"]
+  ["0.5_x","0.5(boundary), [_x, x](end_boundary)"]
+  ["0.5x","0.5(boundary), x(end_boundary)"]
+  ["0.5x.","0.5(boundary), x(end_boundary)"]
+  ["0.5x2","0.5(boundary), x2(end_boundary)"]
+  ["0.5xy","0.5(boundary), xy(end_boundary)"]
+  ["0.5é","0.5(boundary), é(end_boundary)"]
+  ["0.x","0(boundary), x(end_boundary)"]
+  ["1.2.3x","1.2(boundary), 3x(end_boundary)"]
+  ["1.25€","1.25(boundary), €(end_boundary)"]
+  ["1.5.x","1.5(boundary), x(end_boundary)"]
+  ["1.5GB","1.5(boundary), gb(end_boundary)"]
+  ["1.5e10","1.5(boundary), e10(end_boundary)"]
+  ["1.5gb","1.5(boundary), gb(end_boundary)"]
+  ["1.5k+","1.5(boundary), k+(end_boundary)"]
+  ["10km","10km(boundary, end_boundary)"]
+  ["12.50usd","12.50(boundary), usd(end_boundary)"]
+  ["1e5","1e5(boundary, end_boundary)"]
+  ["2.0beta","2.0(boundary), beta(end_boundary)"]
+  ["2x2","2x2(boundary, end_boundary)"]
+  ["3.14abc","3.14(boundary), abc(end_boundary)"]
+  ["5.x","5(boundary), x(end_boundary)"]
+  ["5x","5x(boundary, end_boundary)"]
+  ["a0.5","a0(boundary), 5(end_boundary)"]
+  ["ab.5","ab(boundary), 5(end_boundary)"]
+  ["v1.2b","v1(boundary), 2b(end_boundary)"]
+  ["x.5","x(boundary), 5(end_boundary)"]
+  ["x0.5y","x0(boundary), 5y(end_boundary)"]
+  ["x5","x5(boundary, end_boundary)"]
+
+case thousands_units
+query:
+  SELECT v, DEBUG_TOKENLIST(TOKENIZE_FULLTEXT(v)) AS t
+  FROM UNNEST(['10,000km', '1,000x', '1,5x', '1,500x', '1,000.5x', '3rd', '1st', '4k', '1080p', '64bit', 'x86', 'x86_64', 'ipv4', 'mp3', 'h264', '0.5 x', '0.5x 1.5y', 'foo 0.5x bar', '1.5x2.5', '0.5x&y', '0.5x+', '0.5c#', '0.5x@y.z', '#0.5x', '$0.5x', '0.5x\'s']) AS v
+  ORDER BY v
+expect:
+  error: INVALID_ARGUMENT
+  message: Function not found: DEBUG_TOKENLIST [at 1:11]
+expect@spanner:
+  columns: v STRING, t STRING
+  ["#0.5x","[#0.5, 0.5](boundary), x(end_boundary)"]
+  ["$0.5x","[$0.5, 0.5](boundary), x(end_boundary)"]
+  ["0.5 x","0.5(boundary), x(end_boundary)"]
+  ["0.5c#","0.5(boundary), c#(end_boundary)"]
+  ["0.5x 1.5y","0.5(boundary), x, 1.5, y(end_boundary)"]
+  ["0.5x&y","0.5(boundary), x&y(end_boundary)"]
+  ["0.5x's","0.5(boundary), [x, x\\'s](end_boundary)"]
+  ["0.5x+","0.5(boundary), x+(end_boundary)"]
+  ["0.5x@y.z","[0.5, 0.5x@y.z](boundary), x, yz(end_boundary)"]
+  ["1,000.5x","1000.5(boundary), x(end_boundary)"]
+  ["1,000x","1000(boundary), x(end_boundary)"]
+  ["1,500x","1500(boundary), x(end_boundary)"]
+  ["1,5x","1(boundary), 5x(end_boundary)"]
+  ["1.5x2.5","1.5(boundary), x2, 5(end_boundary)"]
+  ["10,000km","10000(boundary), km(end_boundary)"]
+  ["1080p","1080p(boundary, end_boundary)"]
+  ["1st","1st(boundary, end_boundary)"]
+  ["3rd","3rd(boundary, end_boundary)"]
+  ["4k","4k(boundary, end_boundary)"]
+  ["64bit","64bit(boundary, end_boundary)"]
+  ["foo 0.5x bar","foo(boundary), 0.5, x, bar(end_boundary)"]
+  ["h264","h264(boundary, end_boundary)"]
+  ["ipv4","ipv4(boundary, end_boundary)"]
+  ["mp3","mp3(boundary, end_boundary)"]
+  ["x86","x86(boundary, end_boundary)"]
+  ["x86_64","x86_64(boundary, end_boundary)"]
+
+case search_decimal_unit
+schema:
+  CREATE TABLE T (
+    Id INT64 NOT NULL,
+    Body STRING(MAX),
+    Tok TOKENLIST AS (TOKENIZE_FULLTEXT(Body)) HIDDEN,
+  ) PRIMARY KEY (Id);
+  CREATE SEARCH INDEX TIdx ON T(Tok)
+insert T cols=Id,Body:
+  [1, "zoom 0.5x"]
+  [2, "zoom 5x"]
+  [3, "speed 1.5GB"]
+  [4, "size 10,000km"]
+query:
+  SELECT Id FROM T WHERE SEARCH(Tok, '0.5') ORDER BY Id
+expect:
+  columns: Id INT64
+expect@spanner:
+  columns: Id INT64
+  ["1"]
+query:
+  SELECT Id FROM T WHERE SEARCH(Tok, 'x') ORDER BY Id
+expect:
+  columns: Id INT64
+expect@spanner:
+  columns: Id INT64
+  ["1"]
+query:
+  SELECT Id FROM T WHERE SEARCH(Tok, '0.5x') ORDER BY Id
+expect:
+  columns: Id INT64
+  ["1"]
+expect@spanner:
+  same
+query:
+  SELECT Id FROM T WHERE SEARCH(Tok, '5x') ORDER BY Id
+expect:
+  columns: Id INT64
+  ["1"]
+  ["2"]
+expect@spanner:
+  columns: Id INT64
+  ["2"]
+query:
+  SELECT Id FROM T WHERE SEARCH(Tok, '1.5gb') ORDER BY Id
+expect:
+  columns: Id INT64
+  ["3"]
+expect@spanner:
+  same
+query:
+  SELECT Id FROM T WHERE SEARCH(Tok, 'gb') ORDER BY Id
+expect:
+  columns: Id INT64
+expect@spanner:
+  columns: Id INT64
+  ["3"]
+query:
+  SELECT Id FROM T WHERE SEARCH(Tok, '10000') ORDER BY Id
+expect:
+  columns: Id INT64
+expect@spanner:
+  columns: Id INT64
+  ["4"]
+query:
+  SELECT Id FROM T WHERE SEARCH(Tok, 'km') ORDER BY Id
+expect:
+  columns: Id INT64
+expect@spanner:
+  columns: Id INT64
+  ["4"]
+query:
+  SELECT Id FROM T WHERE SEARCH(Tok, '10,000km') ORDER BY Id
+expect:
+  columns: Id INT64
+  ["4"]
+expect@spanner:
+  same
+query:
+  SELECT Id FROM T WHERE SEARCH(Tok, '"0.5 x"') ORDER BY Id
+expect:
+  columns: Id INT64
+expect@spanner:
+  columns: Id INT64
+  ["1"]

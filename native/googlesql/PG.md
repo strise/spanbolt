@@ -64,6 +64,22 @@ evaluators included.
     planned as an ArrayScan (`jsonb_object_keys`) the scan gets an `array_offset_column` and
     `ConvertZeroBasedOffsetToOneBasedOrdinal` adds one, as for `unnest`. Without the marker the
     emulator's answers stand.
+  - Cloud Spanner declares `spanner.token(text[])` and `spanner.tokenize_number(double precision,
+    ...)`; the emulator has neither proc ("function ... does not exist"). The catalog textproto adds
+    both signatures (oids 50021 and 50027), so `gen_pg_proc.py` gives them pg_proc entries.
+    `SpanboltCloudSpannerOnlyProc` (`bootstrap_catalog.h`) names them:
+    `GetProcsBySchemaAndFuncNames` finds them only under the `SPANBOLT_PRODUCTION` marker, read
+    from the call's catalog adapter. `token(text[])` maps to TOKEN over ARRAY<STRING>, as in Cloud
+    Spanner since 2026-W49. `tokenize_number(double precision, ...)` is `SpanboltUnmappedProc`:
+    `FilterEnabledFunctionsAndSignatures` never maps it, so a call says "Postgres function ... is
+    not supported", as Cloud Spanner does.
+  - Cloud Spanner's `spanner.receive_<queue>` lets a call that names its arguments leave any of
+    them out (`max_duration => '1s'` alone), but a positional call must give all three:
+    `receive_q('1s')` does not exist. pg_proc can't say that (`pronargdefaults` counts trailing
+    defaults for both kinds of call). The shim gives a production queue's receive signature the
+    `context_id` `kSpanboltNamedDefaultsOnly` (`bootstrap_catalog.h`), and `FuncnameGetCandidates`
+    (`namespace.c`) asks `SpanboltPositionalCallTakesDefaults` (`catalog_wrappers.cc`) before it
+    fills a positional call's missing arguments from defaults.
   - Two generator changes keep PostgreSQL's server code and unused catalog data out of the shim
     (the stripped shim is about 4.4 MB smaller; "What the shim links" below):
     - `Gen_fmgrtab.pl --keep` puts only the builtins in `pg/fmgr_builtins.txt` in fmgr's table.

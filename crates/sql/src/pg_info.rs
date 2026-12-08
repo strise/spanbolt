@@ -16,7 +16,7 @@
 use std::sync::{Arc, LazyLock};
 
 use spanbolt_ddl::{ColumnType, Schema, Table};
-use spanbolt_storage::{Result, Value};
+use spanbolt_storage::{Date, Result, Value};
 
 use crate::catalog::{InfoSchema, InfoTable, SqlCatalog, pg_info_tables};
 use crate::exec::Row;
@@ -60,6 +60,7 @@ pub fn rows(cat: &SqlCatalog, key: &str) -> Result<Vec<Row>> {
     };
     let named = match it.schema {
         InfoSchema::PgCatalog => pg_catalog(cat, &it.name),
+        InfoSchema::PgSpannerSys => spanner_sys_rows(&it.name, cat.emulator_compat),
         _ => information_schema(cat, it)?,
     };
     // The emulator's pg_catalog rows set every column.
@@ -347,7 +348,9 @@ fn information_schema(cat: &SqlCatalog, it: &InfoTable) -> Result<Vec<Named>> {
                     ("sequence_catalog", db()),
                     ("sequence_schema", s(sch)),
                     ("sequence_name", s(name)),
-                    ("data_type", s("INT64")),
+                    // Cloud Spanner spells the type PostgreSQL's way since 2026-12 (the emulator
+                    // and earlier Cloud Spanner recordings: `INT64`).
+                    ("data_type", s(if compat { "INT64" } else { "bigint" })),
                     ("numeric_precision", Value::Null),
                     ("numeric_precision_radix", Value::Null),
                     ("numeric_scale", Value::Null),
@@ -364,7 +367,7 @@ fn information_schema(cat: &SqlCatalog, it: &InfoTable) -> Result<Vec<Named>> {
             }
         }
         "indexes" if !compat => {
-            let filters = info_schema::managed_index_filters(schema);
+            let filters = info_schema::managed_index_filters(schema, cat.emulator_compat);
             for mut r in from_googlesql(cat, it)? {
                 let get = |r: &Named, col: &str| match r.iter().find(|(n, _)| n == col) {
                     Some((_, Value::String(v))) => v.to_string(),
@@ -488,7 +491,143 @@ fn information_schema(cat: &SqlCatalog, it: &InfoTable) -> Result<Vec<Named>> {
         }
         _ => out = from_googlesql(cat, it)?,
     }
+    if !compat {
+        spanner_sys_constraints(&it.name, &mut out);
+    }
     Ok(out)
+}
+
+/// The rows `spanner_sys`'s view `view` shows in a database spanbolt serves: the optimizer
+/// versions, and no statistics, tasks or row deletion policies. The emulator lists one made-up
+/// version (`conformance/cases/pg/spanner_sys_constraints.case`).
+fn spanner_sys_rows(view: &str, compat: bool) -> Vec<Named> {
+    if view != "supported_optimizer_versions" {
+        return Vec::new();
+    }
+    let date = |d: &str| Value::Date(Date::parse(d).expect("a date"));
+    if compat {
+        return vec![named([
+            ("is_default", Value::Bool(true)),
+            ("release_date", date("2023-09-19")),
+            ("version", int(42)),
+        ])];
+    }
+    SUPPORTED_OPTIMIZER_VERSIONS
+        .iter()
+        .map(|&(version, release, default)| {
+            named([
+                ("version", int(version)),
+                ("release_date", date(release)),
+                ("is_default", Value::Bool(default)),
+            ])
+        })
+        .collect()
+}
+
+/// Cloud Spanner's optimizer versions (2026-12): version, release date, whether it is the default.
+const SUPPORTED_OPTIMIZER_VERSIONS: [(i64, &str, bool); 9] = [
+    (1, "2019-06-18", false),
+    (2, "2020-03-01", false),
+    (3, "2021-08-01", false),
+    (4, "2022-03-01", false),
+    (5, "2022-07-15", false),
+    (6, "2023-09-05", false),
+    (7, "2024-05-03", false),
+    (8, "2024-09-23", false),
+    (9, "2026-04-09", true),
+];
+
+/// Production's `spanner_sys` tables with a primary key, its column and their NOT NULL columns
+/// (`conformance/cases/pg/spanner_sys_constraints.case`).
+const SPANNER_SYS_KEYS: [(&str, &str, &[&str]); 3] = [
+    (
+        "row_deletion_policies",
+        "table_name",
+        &["table_name", "undeletable_rows"],
+    ),
+    (
+        "supported_optimizer_versions",
+        "version",
+        &["version", "release_date", "is_default"],
+    ),
+    ("tasks", "task_name", &["task_name", "undeletable_rows"]),
+];
+
+/// The constraints of production's `spanner_sys` tables in information_schema's view `view`: a
+/// primary key and NOT NULL checks on each of [`SPANNER_SYS_KEYS`]. `constraint_table_usage` lists
+/// the primary keys only, in capitals.
+fn spanner_sys_constraints(view: &str, out: &mut Vec<Named>) {
+    let sch = || s("spanner_sys");
+    let db = || s(DATABASE);
+    for (table, key, not_null) in SPANNER_SYS_KEYS {
+        let pk = format!("PK_{table}");
+        let checks = not_null
+            .iter()
+            .map(|c| (format!("CK_IS_NOT_NULL_{table}_{c}"), *c));
+        match view {
+            "table_constraints" => {
+                let row = |name: &str, kind: &str| {
+                    named([
+                        ("constraint_catalog", db()),
+                        ("constraint_schema", sch()),
+                        ("constraint_name", s(name)),
+                        ("table_catalog", db()),
+                        ("table_schema", sch()),
+                        ("table_name", s(table)),
+                        ("constraint_type", s(kind)),
+                        ("is_deferrable", s("NO")),
+                        ("initially_deferred", s("NO")),
+                        ("enforced", s("YES")),
+                    ])
+                };
+                out.push(row(&pk, "PRIMARY KEY"));
+                out.extend(checks.map(|(name, _)| row(&name, "CHECK")));
+            }
+            "check_constraints" => out.extend(checks.map(|(name, c)| {
+                named([
+                    ("constraint_catalog", db()),
+                    ("constraint_schema", sch()),
+                    ("constraint_name", s(&name)),
+                    ("check_clause", s(&format!("{c} IS NOT NULL"))),
+                    ("spanner_state", s("COMMITTED")),
+                ])
+            })),
+            "key_column_usage" => out.push(named([
+                ("constraint_catalog", db()),
+                ("constraint_schema", sch()),
+                ("constraint_name", s(&pk)),
+                ("table_catalog", db()),
+                ("table_schema", sch()),
+                ("table_name", s(table)),
+                ("column_name", s(key)),
+                ("ordinal_position", int(1)),
+            ])),
+            "constraint_column_usage" => {
+                let row = |name: &str, column: &str| {
+                    named([
+                        ("table_catalog", db()),
+                        ("table_schema", sch()),
+                        ("table_name", s(table)),
+                        ("column_name", s(column)),
+                        ("constraint_catalog", db()),
+                        ("constraint_schema", sch()),
+                        ("constraint_name", s(name)),
+                    ])
+                };
+                out.push(row(&pk, key));
+                out.extend(checks.map(|(name, c)| row(&name, c)));
+            }
+            "constraint_table_usage" => out.push(named([
+                ("table_catalog", db()),
+                ("table_schema", sch()),
+                ("table_name", s(table)),
+                ("constraint_catalog", db()),
+                ("constraint_schema", sch()),
+                ("constraint_name", s(&pk.to_uppercase())),
+            ])),
+            _ => return,
+        }
+    }
 }
 
 /// The names of the CHECK constraints, NOT NULL ones included.
@@ -817,7 +956,7 @@ fn pg_catalog(cat: &SqlCatalog, view: &str) -> Vec<Named> {
     let mut out = Vec::new();
     match view {
         "pg_indexes" => {
-            let managed = info_schema::managed_index_names(schema);
+            let managed = info_schema::managed_index_names(schema, cat.emulator_compat);
             for t in schema.tables.values().filter(|t| !t.is_queue()) {
                 let (sch, name) = split(&t.name);
                 let row = |index: &str| {
@@ -904,7 +1043,7 @@ fn pg_catalog(cat: &SqlCatalog, view: &str) -> Vec<Named> {
                     ("rowsecurity", Value::Null),
                 ])
             };
-            let managed = info_schema::managed_index_names(schema);
+            let managed = info_schema::managed_index_names(schema, cat.emulator_compat);
             for t in schema.tables.values().filter(|t| !t.is_queue()) {
                 let (sch, name) = split(&t.name);
                 let indexed = schema

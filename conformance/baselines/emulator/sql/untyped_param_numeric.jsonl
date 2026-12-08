@@ -1,0 +1,13 @@
+{"name":"sql/untyped_param_numeric/abs_string_value","status":"pass"}
+{"name":"sql/untyped_param_numeric/ceil_and_divide","status":"pass"}
+{"name":"sql/untyped_param_numeric/div_ceil_ceiling","status":"pass"}
+{"name":"sql/untyped_param_numeric/divide_floor_trunc","status":"pass"}
+{"name":"sql/untyped_param_numeric/float_value_as_int","status":"pass"}
+{"name":"sql/untyped_param_numeric/floor","status":"pass"}
+{"name":"sql/untyped_param_numeric/int_arithmetic","status":"pass"}
+{"name":"sql/untyped_param_numeric/mod","status":"pass"}
+{"name":"sql/untyped_param_numeric/negate","status":"pass"}
+{"name":"sql/untyped_param_numeric/null_operands","status":"pass"}
+{"name":"sql/untyped_param_numeric/null_plus_null","status":"pass"}
+{"name":"sql/untyped_param_numeric/string_value_as_int","status":"pass"}
+{"name":"sql/untyped_param_numeric/trunc","status":"pass"}

@@ -140,6 +140,27 @@ fn spanner_updates(case: &Case, run: &CaseRun, now: i64) -> Option<(Updates, Vec
             None => obs.is_ok(),
             Some(exp) => observe::compare(exp, obs, report::ordered(step)).is_ok(),
         };
+        // A Spanner block the new answer still satisfies stays as written: its `<any>` values and
+        // `message~:` rules were put there because Spanner's answer varies from run to run, and
+        // a message naming another instance of the oracle is the same message.
+        if let Some(SpannerExpect::Differs(prev)) = &step.expect_spanner
+            && observe::compare(prev, obs, report::ordered(step)).is_ok()
+        {
+            if !agrees {
+                found.push(Disagreement {
+                    case: case.name.clone(),
+                    line: step.line + 1,
+                    sql: step.body.join("\n"),
+                    emulator: step
+                        .expect
+                        .as_ref()
+                        .map(|e| e.to_lines())
+                        .unwrap_or_default(),
+                    spanner: prev.to_lines(),
+                });
+            }
+            continue;
+        }
         if agrees {
             if step.expect.is_some() || step.expect_spanner.is_some() {
                 updates.push((i, vec!["same".to_string()]));
@@ -343,6 +364,46 @@ expect:
             "{text}"
         );
         assert_eq!(rb.disagreements.len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A Spanner block whose `<any>` or `message~:` rule, or another oracle instance in its
+    /// message, still covers the new answer is kept as written, also when the answer happens to
+    /// match the emulator's; one the answer contradicts is re-recorded.
+    #[test]
+    fn spanner_block_the_answer_satisfies_is_kept() {
+        let dir = scratch("kept");
+        let file = FILE.replace(
+            "  [\"2\"]\n",
+            "  [\"2\"]\nexpect@spanner:\n  columns: INT64\n  [\"<any>\"]\n",
+        ) + "
+case three
+query:
+  SELECT 3
+expect@spanner:
+  error: NOT_FOUND
+  message: Database not found: projects/p/instances/oracle-1/databases/d
+";
+        std::fs::write(dir.join("sql/basic.case"), &file).unwrap_or_else(|e| panic!("{e}"));
+        let corpus = case::load(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let mut rec = Recorder::new(&corpus, Oracle::Spanner, 0);
+        let two = |v: &str| Observation {
+            columns: Some("INT64".into()),
+            rows: vec![serde_json::json!([v])],
+            ..Default::default()
+        };
+        rec.finish(&corpus.cases[1], &run_with(two("2")));
+        let three = Observation::error(
+            "NOT_FOUND",
+            "Database not found: projects/p/instances/oracle-2/databases/d",
+        );
+        rec.finish(&corpus.cases[2], &run_with(three));
+        assert_eq!(read(&dir), file);
+        assert_eq!(rec.disagreements.len(), 1);
+        rec.finish(&corpus.cases[2], &run_with(error("other")));
+        assert!(
+            read(&dir).ends_with("expect@spanner:\n  error: INVALID_ARGUMENT\n  message: other\n")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

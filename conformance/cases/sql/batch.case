@@ -76,6 +76,8 @@ batch:
   DELETE FROM Users WHERE UserId = 'u4'
 expect:
   counts: [1,1,1]
+expect@spanner:
+  same
 
 case batch_stops_at_first_error
 batch:
@@ -112,6 +114,8 @@ expect:
   counts: [1]
   error: INVALID_ARGUMENT
   message: Statement 1: 'UPDAT Users SET Name = 'b'' is not valid DML.
+expect@spanner:
+  same
 
 case batch_select_rejected
 batch:
@@ -120,6 +124,8 @@ expect:
   counts: []
   error: INVALID_ARGUMENT
   message: Statement 0: 'SELECT 1' is not valid DML.
+expect@spanner:
+  same
 
 case batch_sees_earlier_statements
 batch:
@@ -127,18 +133,24 @@ batch:
   UPDATE Users SET Email = CONCAT(Email, '!') WHERE UserId = 'b2'
 expect:
   counts: [1,1]
+expect@spanner:
+  same
 
 case pdml_update
 pdml:
   UPDATE Entities SET Score = 0 WHERE Score IS NULL
 expect:
   count: 1
+expect@spanner:
+  same
 
 case pdml_delete
 pdml:
   DELETE FROM Signals WHERE Confidence < 0.5
 expect:
   count: 1
+expect@spanner:
+  same
 
 case pdml_insert_rejected
 pdml:
@@ -146,6 +158,9 @@ pdml:
 expect:
   error: INVALID_ARGUMENT
   message: INSERT is not supported for Partitioned DML
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: INSERT is not supported for Partitioned DML.
 
 case pdml_then_return_rejected
 pdml:
@@ -177,6 +192,9 @@ pdml:
 expect:
   error: INVALID_ARGUMENT
   message: INSERT is not supported for Partitioned DML
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: INSERT is not supported for Partitioned DML.
 
 case pdml_subquery_then_return_rejected
 pdml:
@@ -184,6 +202,8 @@ pdml:
 expect:
   error: INVALID_ARGUMENT
   message: Partitioned DML only supports fully partitionable statements.
+expect@spanner:
+  same
 
 case pdml_not_fully_partitionable
 pdml:
@@ -191,4 +211,6 @@ pdml:
 expect:
   error: INVALID_ARGUMENT
   message: Partitioned DML only supports fully partitionable statements.
+expect@spanner:
+  same
 

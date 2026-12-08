@@ -10,6 +10,8 @@ query:
 expect:
   columns: mx NUMERIC, mn NUMERIC, trailing NUMERIC, z NUMERIC
   ["99999999999999999999999999999.999999999","-0.000000001","1.5","0"]
+expect@spanner:
+  same
 
 case numeric_literal_too_precise
 query:
@@ -27,6 +29,8 @@ query:
 expect:
   columns: nan FLOAT64, inf FLOAT64, ninf FLOAT64, mx FLOAT64, mn FLOAT64, sum FLOAT64
   ["NaN","Infinity","-Infinity",1.7976931348623157e+308,5e-324,0.30000000000000004]
+expect@spanner:
+  same
 
 case float32_values
 query:
@@ -34,6 +38,8 @@ query:
 expect:
   columns: f FLOAT32, nan FLOAT32, rounded FLOAT32
   [0.10000000149011612,"NaN",16777216.0]
+expect@spanner:
+  same
 
 case float_param_round_trip
 query:
@@ -45,6 +51,8 @@ params:
 expect:
   columns: f FLOAT64, g FLOAT64, n FLOAT64
   [0.30000000000000004,-0.0,"NaN"]
+expect@spanner:
+  same
 
 case int64_edges
 query:
@@ -52,6 +60,8 @@ query:
 expect:
   columns: mx INT64, mn INT64, hex INT64
   ["9223372036854775807","-9223372036854775808","9223372036854775807"]
+expect@spanner:
+  same
 
 case timestamp_nanos_param
 query:
@@ -61,6 +71,8 @@ params:
 expect:
   columns: t TIMESTAMP, t1 TIMESTAMP
   ["2024-01-02T03:04:05.123456789Z","2024-01-02T03:04:05.12345679Z"]
+expect@spanner:
+  same
 
 case timestamp_param_offset
 query:
@@ -70,6 +82,9 @@ params:
 expect:
   error: FAILED_PRECONDITION
   message: Could not parse 2024-01-02T03:04:05+01:00 as a TIMESTAMP. The timestamp value must end with an uppercase literal 'Z' to specify Zulu time (UTC-0). For details on the TIMESTAMP type encoding, see https://cloud.google.com/spanner/docs/data-types#timestamp-type
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid value for bind parameter t: Expected TIMESTAMP.
 
 case date_param
 query:
@@ -79,6 +94,8 @@ params:
 expect:
   columns: d DATE, next DATE
   ["2024-02-28","2024-02-29"]
+expect@spanner:
+  same
 
 case bytes_param
 query:
@@ -88,6 +105,8 @@ params:
 expect:
   columns: b BYTES, n INT64
   ["AAEC/w==","4"]
+expect@spanner:
+  same
 
 case bytes_literal_escapes
 query:
@@ -96,6 +115,8 @@ query:
 expect:
   columns: b BYTES, m BYTES
   ["AAFhYmM=","bXVsdGkKbGluZQ=="]
+expect@spanner:
+  same
 
 case string_literal_forms
 query:
@@ -103,6 +124,8 @@ query:
 expect:
   columns: a STRING, b STRING, raw STRING, esc STRING, tri STRING
   ["it's","dq","\\d","æ\n","tri'ple"]
+expect@spanner:
+  same
 
 case array_struct_literals
 query:
@@ -120,6 +143,8 @@ query:
 expect:
   columns: s ARRAY<STRUCT<x INT64, y ARRAY<INT64>>>
   [[["1",["2","3"]]]]
+expect@spanner:
+  same
 
 case null_typed_values
 query:
@@ -127,6 +152,8 @@ query:
 expect:
   columns: i INT64, a ARRAY<STRING>, j JSON, n NUMERIC
   [null,null,null,null]
+expect@spanner:
+  same
 
 case numeric_param
 query:
@@ -136,6 +163,8 @@ params:
 expect:
   columns: n NUMERIC, d NUMERIC
   ["12345678901234567890.123456789","24691357802469135780.246913578"]
+expect@spanner:
+  same
 
 case int64_param_as_string
 query:
@@ -145,6 +174,8 @@ params:
 expect:
   columns: i INT64
   ["42"]
+expect@spanner:
+  same
 
 case int64_param_invalid
 query:
@@ -154,6 +185,9 @@ params:
 expect:
   error: FAILED_PRECONDITION
   message: Could not parse x as an integer
+expect@spanner:
+  error: INVALID_ARGUMENT
+  message: Invalid value for bind parameter i: Expected INT64.
 
 case interval_values
 query:
@@ -161,6 +195,8 @@ query:
 expect:
   columns: d INTERVAL, ym INTERVAL
   ["P5D","P1Y2M"]
+expect@spanner:
+  same
 
 case uuid_values
 query:
@@ -168,4 +204,6 @@ query:
 expect:
   columns: ok BOOL, u UUID
   [true,"a8f9e3c8-0e9e-4f3a-9b0e-6b0b9d1c0a11"]
+expect@spanner:
+  same
 

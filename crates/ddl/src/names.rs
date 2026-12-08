@@ -52,13 +52,38 @@ pub fn make_fingerprint(signature: &str) -> String {
     format!("{:016X}", fingerprint64(text.as_bytes()))
 }
 
+/// Cloud Spanner's fingerprint for a generated name: the emulator's [`make_fingerprint`] with
+/// another seed and Fingerprint2011 in place of Fingerprint64. Recorded on Cloud Spanner and
+/// checked against every production name in the conformance cases (#377).
+pub fn spanner_fingerprint(signature: &str) -> String {
+    let text = format!("DA102D9B3CAD2F4A_{signature}");
+    format!(
+        "{:016X}",
+        crate::fingerprint2011::fingerprint2011(text.as_bytes())
+    )
+}
+
+/// [`make_fingerprint`] (`emulator`) or [`spanner_fingerprint`].
+pub fn fingerprint(signature: &str, emulator: bool) -> String {
+    if emulator {
+        make_fingerprint(signature)
+    } else {
+        spanner_fingerprint(signature)
+    }
+}
+
 /// The emulator's `MakeName`: `base_suffix`, with `base` cut so the whole fits in 128 bytes.
 pub fn make_name(base: &str, suffix: &str) -> String {
+    make_name_within(base, suffix, MAX_IDENTIFIER)
+}
+
+/// [`make_name`] cut to fit `max` bytes.
+fn make_name_within(base: &str, suffix: &str, max: usize) -> String {
     let len = base.len() + 1 + suffix.len();
     let mut base = base;
-    if len > MAX_IDENTIFIER {
+    if len > max {
         base = base
-            .get(..base.len().saturating_sub(len - MAX_IDENTIFIER))
+            .get(..base.len().saturating_sub(len - max))
             .unwrap_or("");
         base = base.strip_suffix('_').unwrap_or(base);
     }
@@ -82,12 +107,26 @@ pub fn make_base_name(prefix: &str, names: &[&str]) -> String {
 /// The emulator's `GenerateSequencedName`: `base_<fingerprint>_<n>` for the first `n` from 1 whose
 /// name `taken` says is free.
 pub fn sequenced_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
-    let fp = make_fingerprint(base);
+    sequenced_name_with(base, &make_fingerprint(base), MAX_IDENTIFIER, taken)
+}
+
+/// Cloud Spanner's name for an unnamed constraint: `base` (from [`spanner_base_name`]) with its
+/// [`spanner_fingerprint`], cut to fit `max` bytes (a PostgreSQL database cuts names to its
+/// 63-byte identifiers; the fingerprint is of the uncut base).
+pub fn spanner_sequenced_name(base: &str, max: usize, taken: impl Fn(&str) -> bool) -> String {
+    sequenced_name_with(base, &spanner_fingerprint(base), max, taken)
+}
+
+/// [`sequenced_name`] with fingerprint `fp`, cut to fit `max` bytes.
+fn sequenced_name_with(base: &str, fp: &str, max: usize, taken: impl Fn(&str) -> bool) -> String {
     (1u64..)
-        .map(|n| make_name(base, &format!("{fp}_{n}")))
+        .map(|n| make_name_within(base, &format!("{fp}_{n}"), max))
         .find(|name| !taken(name))
         .expect("an unused sequence number")
 }
+
+/// The longest PostgreSQL identifier, in bytes.
+pub const MAX_PG_IDENTIFIER: usize = 63;
 
 /// Name of an unnamed foreign key from `table` to `ref_table` (canonical table names).
 pub fn foreign_key_name(table: &str, ref_table: &str, taken: impl Fn(&str) -> bool) -> String {
@@ -97,6 +136,21 @@ pub fn foreign_key_name(table: &str, ref_table: &str, taken: impl Fn(&str) -> bo
 /// Name of an unnamed CHECK constraint on `table` (canonical table name).
 pub fn check_name(table: &str, taken: impl Fn(&str) -> bool) -> String {
     sequenced_name(&make_base_name("CK", &[table]), taken)
+}
+
+/// Cloud Spanner's base for an unnamed foreign key or CHECK constraint: `prefix_<table>` then, for
+/// a foreign key, `_<referenced table>`, the table without its schema and the referenced table
+/// with it (`FK_c_sch1_p`). The name carries no schema.
+pub fn spanner_base_name(prefix: &str, table: &str, ref_table: Option<&str>) -> String {
+    let mut out = format!(
+        "{prefix}_{}",
+        table.rsplit_once('.').map_or(table, |(_, t)| t)
+    );
+    if let Some(r) = ref_table {
+        out.push('_');
+        out.push_str(&r.replace('.', "_"));
+    }
+    out
 }
 
 const K0: u64 = 0xc3a5_c85c_97cb_3127;
@@ -318,6 +372,51 @@ mod tests {
         assert_eq!(
             check_name("sch.Items", free),
             "sch.CK_Items_D34EFD3F812532C3_1"
+        );
+    }
+
+    // conformance/cases/ddl/generated_names_schemas.case: Cloud Spanner's bases.
+    #[test]
+    fn spanner_bases_keep_the_referenced_schema() {
+        assert_eq!(
+            spanner_base_name("FK", "sch1.c", Some("sch1.p")),
+            "FK_c_sch1_p"
+        );
+        assert_eq!(
+            spanner_base_name("FK", "c3", Some("sch1.p")),
+            "FK_c3_sch1_p"
+        );
+        assert_eq!(spanner_base_name("FK", "sch1.c2", Some("p2")), "FK_c2_p2");
+        assert_eq!(spanner_base_name("CK", "sch1.c", None), "CK_c");
+    }
+
+    // conformance/cases/pg/generated_names_schemas.case, long_table_names: Cloud Spanner cuts the
+    // base from its end, the referenced table first.
+    // Names recorded on Cloud Spanner (conformance/cases/ddl/generated_names.case,
+    // pg/generated_names.case).
+    #[test]
+    fn spanner_fingerprints_match_production() {
+        for (signature, fp) in [
+            ("CK_Others", "F2C1E75C528B8DC9"),
+            ("FK_Others_Parents", "4D5643D1305918EF"),
+            ("FK_Items_Parents", "8C31E00338286717"),
+            ("FK_c_sch1_p", "3AC042A1EBB913DE"),
+            ("IDX_bands_band_name_U", "866E1F4567AA71A0"),
+            ("crew.IDX_roadies_band_id", "8148C81699398C20"),
+        ] {
+            assert_eq!(spanner_fingerprint(signature), fp, "{signature}");
+        }
+    }
+
+    #[test]
+    fn postgresql_names_fit_63_bytes() {
+        let t = "t".repeat(44);
+        let base = spanner_base_name("FK", &t, Some("p2"));
+        let name = spanner_sequenced_name(&base, MAX_PG_IDENTIFIER, |_| false);
+        assert_eq!(name.len(), MAX_PG_IDENTIFIER);
+        assert!(
+            name.starts_with(&format!("FK_{}_", "t".repeat(41))),
+            "{name}"
         );
     }
 

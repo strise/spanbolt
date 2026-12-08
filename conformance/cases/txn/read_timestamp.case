@@ -36,6 +36,9 @@ expect:
 expect@spanner:
   same
 
+# Cloud Spanner may pick a strong read's timestamp well before the request (the 2026-W49 re-record
+# saw it within 0.5 s of the commit, 2 s back): a `counts: [0]` from the Spanner oracle here is
+# that choice, not a change.
 case strong_query
 insert Acct cols=Id,Balance save=c:
   [1, 100]

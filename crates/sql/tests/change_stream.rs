@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use prost_types::value::Kind;
-use serde_json::json;
+use serde_json::{Value as Json, json};
 use spanbolt_ddl::{Dialect, Schema, parse_statement};
 use spanbolt_proto::spanner as pb;
 use spanbolt_sql::{Engine, Options, RowSink, Txn};
@@ -851,6 +851,215 @@ fn postgresql_checks() {
             "{err}"
         );
         assert_eq!(err.ends_with("+00:00."), compat, "{err}");
+    }
+}
+
+/// Every data record of `read` (a GoogleSQL read of some stream) between `start` and `end`, as
+/// `data` gives it, followed by its transaction tag and whether it is a system transaction.
+fn tagged_records(
+    e: &Engine,
+    db: &Arc<Database>,
+    read: &str,
+    start: Timestamp,
+    end: Timestamp,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let initial = stream(e, db, &request(read, Some(start), None, None)).expect("initial");
+    for v in &initial {
+        let child = list(&parts(v)[2][0]);
+        let tok = text(&list(&list(&child[2])[0])[0]);
+        let rows =
+            stream(e, db, &request(read, Some(start), Some(end), Some(&tok))).expect("partition");
+        for v in rows.iter().filter(|v| !parts(v)[0].is_empty()) {
+            let r = list(&parts(v)[0][0]);
+            let system = matches!(r[12].kind, Some(Kind::BoolValue(true)));
+            out.push(format!("{} {:?} {system}", data(v), text(&r[11])));
+        }
+    }
+    out
+}
+
+/// The capture's schema and rows (#344): `Events` with a one-day row deletion policy, children
+/// interleaved with ON DELETE CASCADE, and streams with every delete, without TTL deletes and
+/// without deletes.
+const TTL_SCHEMA: &[&str] = &[
+    "CREATE TABLE Events (Id INT64 NOT NULL, Ts TIMESTAMP, Note STRING(MAX)) PRIMARY KEY (Id), \
+     ROW DELETION POLICY (OLDER_THAN(Ts, INTERVAL 1 DAY))",
+    "CREATE TABLE EventChildren (Id INT64 NOT NULL, C INT64 NOT NULL, V STRING(MAX)) \
+     PRIMARY KEY (Id, C), INTERLEAVE IN PARENT Events ON DELETE CASCADE",
+    "CREATE INDEX EventsByNote ON Events(Note)",
+    "CREATE CHANGE STREAM AllCs FOR ALL",
+    "CREATE CHANGE STREAM NoTtl FOR ALL OPTIONS (exclude_ttl_deletes = true)",
+    "CREATE CHANGE STREAM NoDelete FOR Events OPTIONS (exclude_delete = true)",
+];
+
+const TTL_ROWS: &[&str] = &[
+    "INSERT INTO Events (Id, Ts, Note) VALUES \
+     (1, TIMESTAMP '2020-01-01 00:00:00+00', 'a'), (2, TIMESTAMP '2020-01-02 00:00:00+00', 'b'), \
+     (3, TIMESTAMP '2020-01-03 00:00:00+00', 'c'), (4, NULL, 'd'), \
+     (5, TIMESTAMP '2999-01-01 00:00:00+00', 'e'), (6, TIMESTAMP '2020-01-06 00:00:00+00', 'f'), \
+     (7, TIMESTAMP '2020-01-07 00:00:00+00', NULL)",
+    "INSERT INTO EventChildren (Id, C, V) VALUES (1, 1, 'x'), (1, 2, 'y'), (3, 1, 'z'), (6, 1, 'w')",
+];
+
+/// TTL deletes (#344) as Cloud Spanner recorded them on 2026-12-06 (spanbolt-oracle-333): one
+/// system transaction tagged `RowDeletionPolicy`; each expired row after the interleaved rows its
+/// delete cascaded to, those in descending key order; a record per run of one table. Streams with
+/// `exclude_ttl_deletes` or `exclude_delete` leave them out.
+#[test]
+fn ttl_deletes_are_a_system_transaction() {
+    let db = database(TTL_SCHEMA);
+    for compat in [false, true] {
+        let e = engine(compat);
+        let t0 = commit(&e, &db, TTL_ROWS);
+        assert_eq!(db.delete_expired().expect("ttl"), 5);
+        let end = later(db.latest().ts);
+        let read = READ.replace("READ_cs", "READ_AllCs");
+        let ttl: Vec<String> = tagged_records(&e, &db, &read, t0, end)
+            .into_iter()
+            .skip(2)
+            .collect();
+        assert_eq!(
+            ttl,
+            [
+                r#"00000000 false EventChildren DELETE [Id,C,V] {"C":"2","Id":"1"} {} {"V":"y"} | {"C":"1","Id":"1"} {} {"V":"x"} "RowDeletionPolicy" true"#,
+                r#"00000001 false Events DELETE [Id,Ts,Note] {"Id":"1"} {} {"Note":"a","Ts":"2020-01-01T00:00:00Z"} | {"Id":"2"} {} {"Note":"b","Ts":"2020-01-02T00:00:00Z"} "RowDeletionPolicy" true"#,
+                r#"00000002 false EventChildren DELETE [Id,C,V] {"C":"1","Id":"3"} {} {"V":"z"} "RowDeletionPolicy" true"#,
+                r#"00000003 false Events DELETE [Id,Ts,Note] {"Id":"3"} {} {"Note":"c","Ts":"2020-01-03T00:00:00Z"} "RowDeletionPolicy" true"#,
+                r#"00000004 false EventChildren DELETE [Id,C,V] {"C":"1","Id":"6"} {} {"V":"w"} "RowDeletionPolicy" true"#,
+                r#"00000005 true Events DELETE [Id,Ts,Note] {"Id":"6"} {} {"Note":"f","Ts":"2020-01-06T00:00:00Z"} | {"Id":"7"} {} {"Note":null,"Ts":"2020-01-07T00:00:00Z"} "RowDeletionPolicy" true"#,
+            ],
+            "compat {compat}"
+        );
+        for (stream, inserts) in [("READ_NoTtl", 2), ("READ_NoDelete", 1)] {
+            let got = tagged_records(&e, &db, &READ.replace("READ_cs", stream), t0, end);
+            assert_eq!(got.len(), inserts, "{stream}: {got:?}");
+            assert!(
+                got.iter().all(|r| r.contains("INSERT")),
+                "{stream}: {got:?}"
+            );
+        }
+        // The next round starts from empty tables.
+        commit(&e, &db, &["DELETE FROM Events WHERE true"]);
+    }
+}
+
+/// Every data change record of the PostgreSQL stream read `read` between `start` and `end`.
+fn pg_data(
+    e: &Engine,
+    db: &Arc<Database>,
+    read: &str,
+    start: Timestamp,
+    end: Timestamp,
+) -> Vec<Json> {
+    let initial =
+        pg_records(&stream(e, db, &pg_request(read, Some(start), None, None)).expect("initial"));
+    let mut data = Vec::new();
+    for (_, r) in &initial {
+        let tok = r["child_partitions"][0]["token"].as_str().expect("token");
+        let rows =
+            stream(e, db, &pg_request(read, Some(start), Some(end), Some(tok))).expect("partition");
+        data.extend(
+            pg_records(&rows)
+                .into_iter()
+                .filter(|(k, _)| k == "data_change_record")
+                .map(|(_, r)| r),
+        );
+    }
+    data
+}
+
+/// The PostgreSQL half of the capture (#344), recorded on 2026-12-07: the same transaction.
+#[test]
+fn postgresql_ttl_deletes_are_a_system_transaction() {
+    let db = pg_database(&[
+        "CREATE TABLE events (id bigint NOT NULL PRIMARY KEY, ts timestamptz, note varchar) \
+         TTL INTERVAL '1 day' ON ts",
+        "CREATE TABLE event_children (id bigint NOT NULL, c bigint NOT NULL, v varchar, \
+         PRIMARY KEY (id, c)) INTERLEAVE IN PARENT events ON DELETE CASCADE",
+        "CREATE CHANGE STREAM all_cs FOR ALL",
+        "CREATE CHANGE STREAM no_ttl FOR ALL WITH (exclude_ttl_deletes = true)",
+        "CREATE CHANGE STREAM no_delete FOR events WITH (exclude_delete = true)",
+    ]);
+    let e = engine(false);
+    let t0 = commit(
+        &e,
+        &db,
+        &[
+            "INSERT INTO events (id, ts, note) VALUES (1, '2020-01-01T00:00:00Z', 'a'), \
+             (2, '2020-01-02T00:00:00Z', 'b'), (3, '2020-01-03T00:00:00Z', 'c'), (4, NULL, 'd'), \
+             (5, '2999-01-01T00:00:00Z', 'e'), (6, '2020-01-06T00:00:00Z', 'f'), \
+             (7, '2020-01-07T00:00:00Z', NULL)",
+            "INSERT INTO event_children (id, c, v) VALUES (1, 1, 'x'), (1, 2, 'y'), (3, 1, 'z'), \
+             (6, 1, 'w')",
+        ],
+    );
+    assert_eq!(db.delete_expired().expect("ttl"), 5);
+    let end = later(db.latest().ts);
+    let read = |cs: &str| PG_READ.replace("read_json_cs", &format!("read_json_{cs}"));
+    let data = pg_data(&e, &db, &read("all_cs"), t0, end);
+    assert_eq!(data.len(), 8, "{data:?}");
+    let ttl: Vec<Json> = data[2..]
+        .iter()
+        .map(|r| {
+            assert_eq!(r["transaction_tag"], "RowDeletionPolicy");
+            assert_eq!(r["is_system_transaction"], true);
+            assert_eq!(r["mod_type"], "DELETE");
+            assert_eq!(r["number_of_records_in_transaction"], 6);
+            json!([
+                r["record_sequence"],
+                r["is_last_record_in_transaction_in_partition"],
+                r["table_name"],
+                r["mods"]
+            ])
+        })
+        .collect();
+    let child = |id: &str, c: &str, v: &str| json!({"keys": {"c": c, "id": id}, "new_values": {}, "old_values": {"v": v}});
+    let event = |id: &str, note: Json, ts: &str| json!({"keys": {"id": id}, "new_values": {}, "old_values": {"note": note, "ts": ts}});
+    assert_eq!(
+        ttl,
+        [
+            json!([
+                "00000000",
+                false,
+                "event_children",
+                [child("1", "2", "y"), child("1", "1", "x")]
+            ]),
+            json!([
+                "00000001",
+                false,
+                "events",
+                [
+                    event("1", json!("a"), "2020-01-01T00:00:00Z"),
+                    event("2", json!("b"), "2020-01-02T00:00:00Z")
+                ]
+            ]),
+            json!(["00000002", false, "event_children", [child("3", "1", "z")]]),
+            json!([
+                "00000003",
+                false,
+                "events",
+                [event("3", json!("c"), "2020-01-03T00:00:00Z")]
+            ]),
+            json!(["00000004", false, "event_children", [child("6", "1", "w")]]),
+            json!([
+                "00000005",
+                true,
+                "events",
+                [
+                    event("6", json!("f"), "2020-01-06T00:00:00Z"),
+                    event("7", Json::Null, "2020-01-07T00:00:00Z")
+                ]
+            ]),
+        ]
+    );
+    for (cs, inserts) in [("no_ttl", 2), ("no_delete", 1)] {
+        let got = pg_data(&e, &db, &read(cs), t0, end);
+        assert_eq!(got.len(), inserts, "{cs}: {got:?}");
+        assert!(
+            got.iter().all(|r| r["mod_type"] == "INSERT"),
+            "{cs}: {got:?}"
+        );
     }
 }
 

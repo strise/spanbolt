@@ -27,9 +27,10 @@
 //! Records follow the stream's definition at each commit (its tables and columns, its
 //! `value_capture_type`, `exclude_insert` / `exclude_update` / `exclude_delete`, and
 //! `allow_txn_exclusion` for transactions sent with `exclude_txn_from_change_streams`), so an
-//! ALTER applies to later commits only. Row deletion policies' deletes (TTL) come as ordinary
-//! deletes for now: production's marker for them and `exclude_ttl_deletes` wait on a recording
-//! of what Cloud Spanner sends (#344).
+//! ALTER applies to later commits only. Row deletion policies' deletes (TTL) come as a system
+//! transaction tagged `RowDeletionPolicy`, which `exclude_ttl_deletes` and `exclude_delete` leave
+//! out. A delete that cascades to interleaved rows comes as Cloud Spanner records it, a walk of
+//! the deleted rows in descending key order (#344, [`row_order`]).
 //!
 //! A partition query's resume tokens name its position, the commit and how many of its records
 //! were sent, or the timestamp of the last heartbeat ([`Position`]), not a row count: a resumed
@@ -40,7 +41,7 @@
 //! Both dialects build the same [`Record`]s; GoogleSQL returns each as a `ChangeRecord` STRUCT
 //! array, PostgreSQL as a jsonb object with the same fields ([`Format`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -1091,6 +1092,8 @@ struct DataRecord {
     capture: Capture,
     records: usize,
     tag: &'static str,
+    /// A system transaction: row deletion policies' deletes.
+    system: bool,
 }
 
 fn seq(n: usize) -> String {
@@ -1227,7 +1230,7 @@ impl DataRecord {
                 Value::Int64(self.records as i64),
                 Value::Int64(1),
                 s(self.tag),
-                Value::Bool(false),
+                Value::Bool(self.system),
             ]
             .into(),
         )
@@ -1276,7 +1279,7 @@ impl DataRecord {
             ("number_of_records_in_transaction", Json::from(self.records)),
             ("number_of_partitions_in_transaction", Json::from(1)),
             ("transaction_tag", Json::String(self.tag.into())),
-            ("is_system_transaction", Json::Bool(false)),
+            ("is_system_transaction", Json::Bool(self.system)),
         ])
     }
 }
@@ -1377,12 +1380,17 @@ impl Renderer {
         if c.marks.exclude_from_change_streams && flag(&cs, "allow_txn_exclusion") {
             return Vec::new();
         }
+        if c.marks.ttl && flag(&cs, "exclude_ttl_deletes") {
+            return Vec::new();
+        }
         let capture = Capture::of(&cs);
         let excluded = |mod_type: &str| flag(&cs, &format!("exclude_{}", mod_type.to_lowercase()));
         let mut mods = mods(c, &cs, capture, self.compat);
         mods.retain(|m| !excluded(m.mod_type));
         // Production tags a partitioned DML statement's records.
-        let tag = if c.marks.partitioned_dml && !self.compat {
+        let tag = if c.marks.ttl {
+            "RowDeletionPolicy"
+        } else if c.marks.partitioned_dml && !self.compat {
             "PartitionedUpdateMutationPoolOnServer"
         } else {
             ""
@@ -1441,6 +1449,7 @@ impl Renderer {
                     capture,
                     records: n,
                     tag,
+                    system: c.marks.ttl,
                 })
             })
             .collect()
@@ -1506,9 +1515,7 @@ fn flag(cs: &ChangeStream, name: &str) -> bool {
 /// The mods of `c` that `cs` tracks: tables by name, rows by key.
 fn mods(c: &CommitChanges, cs: &ChangeStream, capture: Capture, compat: bool) -> Vec<Mod> {
     let tables = &c.catalog.tables;
-    let mut rows: Vec<&RowChange> = c.rows.iter().collect();
-    // Rows come by table id, then key; production orders a transaction's tables by name.
-    rows.sort_by(|a, b| tables[a.table].name.cmp(&tables[b.table].name));
+    let rows = row_order(c, compat);
     let mut out = Vec::new();
     let mut tracked: Option<(TableId, Option<Vec<usize>>)> = None;
     for r in rows {
@@ -1533,6 +1540,72 @@ fn mods(c: &CommitChanges, cs: &ChangeStream, capture: Capture, compat: bool) ->
             continue;
         };
         row_mods(c, r, cols, capture, compat, &mut out);
+    }
+    out
+}
+
+/// A commit's rows in the order Cloud Spanner records them (#344): by table name, then key; but
+/// the interleaved rows a delete cascaded to come right before the row whose delete took them, in
+/// descending key order, which walks the deleted subtree children first. Recorded on Cloud Spanner
+/// (conformance `sql/change_stream_ttl_options`, and a row deletion policy's sweep): deleting P 1
+/// records C (1,3), G (1,2,1), C (1,2), G (1,1,2), G (1,1,1), C (1,1), then P 1.
+///
+/// A deleted row counts as cascaded when a row of an interleaving ancestor that its key extends
+/// was deleted in the same commit: a parent can only be deleted with its children gone too, by
+/// the cascade or by the same transaction. The emulator records a cascade's rows like any others,
+/// and so does `compat`, but for a row deletion policy's deletes, which the emulator never makes.
+fn row_order(c: &CommitChanges, compat: bool) -> Vec<&RowChange> {
+    let tables = &c.catalog.tables;
+    let cascades = !compat || c.marks.ttl;
+    let deleted = |r: &RowChange| cascades && r.old.is_some() && r.new.is_none();
+    // Deleted keys by table, sorted.
+    let mut gone: HashMap<TableId, Vec<&[u8]>> = HashMap::new();
+    for r in c.rows.iter().filter(|r| deleted(r)) {
+        gone.entry(r.table).or_default().push(&r.key);
+    }
+    for keys in gone.values_mut() {
+        keys.sort_unstable();
+    }
+    let prefix_in = |t: TableId, key: &[u8]| -> Option<&[u8]> {
+        let keys = gone.get(&t)?;
+        let i = keys.partition_point(|k| *k <= key);
+        let k = *keys.get(i.checked_sub(1)?)?;
+        key.starts_with(k).then_some(k)
+    };
+    // The outermost deleted ancestor row a deleted row's key extends: (its table, its key).
+    let owner = |r: &RowChange| -> Option<(TableId, &[u8])> {
+        if !deleted(r) {
+            return None;
+        }
+        let mut found = None;
+        let mut at = tables[r.table].parent;
+        while let Some(t) = at {
+            if let Some(k) = prefix_in(t, &r.key) {
+                found = Some((t, k));
+            }
+            at = tables[t].parent;
+        }
+        found
+    };
+    let mut roots: Vec<&RowChange> = Vec::with_capacity(c.rows.len());
+    let mut cascaded: HashMap<(TableId, &[u8]), Vec<&RowChange>> = HashMap::new();
+    for r in &c.rows {
+        match owner(r) {
+            Some(o) => cascaded.entry(o).or_default().push(r),
+            None => roots.push(r),
+        }
+    }
+    // Rows come by table id, then key: a stable sort by name keeps each table's keys in order.
+    roots.sort_by(|a, b| tables[a.table].name.cmp(&tables[b.table].name));
+    let mut out = Vec::with_capacity(c.rows.len());
+    for r in roots {
+        if let Some(mut under) = cascaded.remove(&(r.table, &r.key[..])) {
+            under.sort_by(|a, b| {
+                (&b.key, &tables[b.table].name).cmp(&(&a.key, &tables[a.table].name))
+            });
+            out.extend(under);
+        }
+        out.push(r);
     }
     out
 }

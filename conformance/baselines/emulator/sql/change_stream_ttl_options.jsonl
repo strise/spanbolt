@@ -1,0 +1,4 @@
+{"name":"sql/change_stream_ttl_options/cascade_order","status":"pass"}
+{"name":"sql/change_stream_ttl_options/options_in_information_schema","status":"pass"}
+{"name":"sql/change_stream_ttl_options/pg_options_and_user_deletes","status":"pass"}
+{"name":"sql/change_stream_ttl_options/user_deletes_of_expired_rows","status":"pass"}

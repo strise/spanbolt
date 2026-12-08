@@ -286,4 +286,5 @@ expect:
   error: INVALID_ARGUMENT
   message: Number of nested boolean predicates exceeds the maximum allowed limit of 75.
 expect@spanner:
-  same
+  error: RESOURCE_EXHAUSTED
+  message: Out of stack space due to deeply nested query expression during signature matching

@@ -1,7 +1,7 @@
 {"name":"sql/stack_depth/abs_chain","status":"pass"}
 {"name":"sql/stack_depth/calls","status":"pass"}
 {"name":"sql/stack_depth/lit_chain","status":"pass"}
-{"name":"sql/stack_depth/mixed","status":"pass"}
+{"name":"sql/stack_depth/mixed","status":"fail","detail":"line 283:\n  status: expected RESOURCE_EXHAUSTED, got INVALID_ARGUMENT"}
 {"name":"sql/stack_depth/nested_abs","status":"pass"}
 {"name":"sql/stack_depth/ops","status":"pass"}
 {"name":"sql/stack_depth/other_calls","status":"pass"}

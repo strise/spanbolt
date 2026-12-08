@@ -162,7 +162,7 @@ expect:
   message: No matching signature for RECEIVE_Q Argument types: STRING, INT64, STRING Signature: RECEIVE_Q([max_batch_size => INT64], [priority => INT64], [max_duration => STRING]) Argument 1: Unable to coerce type STRING to expected type INT64 [at 1:16]
 expect@spanner:
   error: INVALID_ARGUMENT
-  message: No matching signature for RECEIVE_Q\n Argument types: STRING\n Signature: RECEIVE_Q([max_batch_size => INT64], [priority => INT64], [max_duration => STRING])\n Argument 1: Unable to coerce type STRING to expected type INT64 [at 1:16]
+  message: No matching signature for RECEIVE_Q\n Argument types: STRING, INT64, STRING, INT64\n Signature: RECEIVE_Q([max_batch_size => INT64], [priority => INT64], [max_duration => STRING], [max_batches => INT64])\n Argument 1: Unable to coerce type STRING to expected type INT64 [at 1:16]
 query stream:
   SELECT Id FROM RECEIVE_Nope(max_duration=>'1s')
 expect:

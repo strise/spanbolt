@@ -2,7 +2,8 @@
 # `return_read_timestamp`: when the read is served (or the stale bound's timestamp), not the last
 # commit before it. Each case waits a couple of seconds after its commit before reading.
 # Cloud Spanner sometimes serves a strong single-use Read at the last commit's timestamp instead
-# (recorded both ways in strong_read and strong_read_then_commit); spanbolt always reads at now.
+# (recorded both ways in strong_read and strong_read_then_commit; the 2026-W50 re-record got the
+# commit's timestamp in both, and they keep the read-at-now answer); spanbolt always reads at now.
 tags: txn
 schema:
   CREATE TABLE Acct (

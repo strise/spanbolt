@@ -735,9 +735,10 @@ pub fn build(
         gsql.add_change_stream(&format!("{prefix}{}", cs.name), pg)
             .map_err(|e| Error::internal(format!("change stream {}: {}", cs.name, e.message)))?;
     }
-    // Queues' functions. The emulator gives each receive argument a NULL default. Cloud Spanner's
-    // PostgreSQL dialect applies the defaults only to a call that names its arguments:
-    // `receive_q(max_duration => '1s')` runs, `receive_q('1s')` does not exist.
+    // Queues' functions. Each receive argument has a NULL default, in the emulator and, since the
+    // 2026-W50 re-record, in Cloud Spanner's PostgreSQL dialect too, positional or named. In
+    // 2026-W49 Cloud Spanner applied them only to a call that named its arguments (#456), which
+    // the shim's `named_defaults_only` still models; spanbolt no longer sets it.
     for tm in storage.tables.iter().filter(|t| t.queue) {
         let (receive, renew) = crate::queue::function_names(&tm.name, pg);
         let columns: Vec<serde_json::Value> = tm
@@ -749,7 +750,6 @@ pub fn build(
             "receive": receive,
             "renew": renew,
             "pg": pg,
-            "named_defaults_only": pg && !emulator_compat,
             "columns": columns,
         });
         gsql.add_queue(&json.to_string())

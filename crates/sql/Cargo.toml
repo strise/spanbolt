@@ -36,7 +36,7 @@ unicode-normalization = "0.1"
 # UTS #46 ToASCII for NET.PUBLIC_SUFFIX / NET.REG_DOMAIN. idna_adapter 1.1 selects the unicode-rs
 # back end (unicode-normalization is already a dependency) over ICU4X.
 idna = "1.1"
-idna_adapter = "~1.1"
+idna_adapter = "~1.2"
 serde_json.workspace = true
 sha1 = "0.11"
 sha2 = "0.11"

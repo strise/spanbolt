@@ -48,7 +48,8 @@ The token is replaced 15 minutes before it expires, judged by the wall clock so 
 that slept mid-run still refreshes on waking (an application-default token is taken to last an
 hour), and a case whose setup or steps come back UNAUTHENTICATED runs again, once, with a new
 token. A case with a step that came back `CANCELLED: operation was canceled` (the client's
-connection went away, no answer from Spanner) also runs again, once. It
+connection went away, no answer from Spanner) or `ABORTED: Transaction was aborted.` (Spanner
+asking the client to retry the transaction) also runs again, once. It
 never creates instances: each case gets a database `spanbolt-oracle-<mmdd><run>-<n>` in the given
 instance, dropped when the case ends (also when its schema or prelude fails). `<run>` is four
 base-36 characters from the clock and the process id, so recorders running at the same time in other

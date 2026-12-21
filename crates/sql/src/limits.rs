@@ -39,6 +39,8 @@ const MAX_IN_LIST: usize = 10_000;
 /// fits about 915 times, a named function call about 825 times
 /// (`conformance/cases/sql/stack_depth.case`, 2026-W49 re-record; before it, 925 and 875, and a
 /// named call ran out once its signature was resolved, "during function resolution", at about 825).
+/// The operator figure moves between Spanner builds, from about 915 to about 925 (919 fit in W48
+/// and W52, not in W49 and W50), so the case file has no step in that band.
 /// Production only: the emulator's analyser has the stack for any query the limits allow.
 const STACK_OPERATORS: f64 = 915.0;
 const STACK_CALLS_QUERY: f64 = 825.0;

@@ -65,7 +65,11 @@ expect:
   ["3",null,null,null,null,null]
   ["4",true,true,true,true,true]
 expect@spanner:
-  same
+  columns: id INT64, a BOOL, b BOOL, c BOOL, d BOOL, e BOOL
+  ["1",false,true,true,true,true]
+  ["2",true,true,true,true,true]
+  ["3",false,null,false,null,null]
+  ["4",null,null,null,null,null]
 query:
   SELECT 'a' < ALL(array['b', 'c']) AS a, 1.5::numeric <= ALL(array[1.5::numeric, 2]) AS b, 2 = ALL(array[2, NULL]::bigint[]) AS c
 expect:

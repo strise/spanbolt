@@ -3857,13 +3857,14 @@ impl Schema {
             };
         }
         if let Some((schema, _)) = name.rsplit_once('.') {
-            // Production refuses a queue in a schema that doesn't exist as an invalid name.
+            // Production looks the schema up first (NOT_FOUND since 2026-W52; "queue name not
+            // valid" before).
             return Err(if compat {
                 DdlError::Unimplemented(format!("Queue not yet supported in named schema: {name}."))
             } else if self.schemas.contains_key(&key(schema)) {
                 DdlError::Unimplemented(format!("queue not yet supported in named schema: {name}."))
             } else {
-                name_not_valid("queue", name)
+                DdlError::NotFound(format!("Schema `{schema}` not found."))
             });
         }
         check_name(Obj::Table, name, compat)?;

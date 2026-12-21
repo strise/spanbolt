@@ -211,8 +211,8 @@ expect:
   error: UNIMPLEMENTED
   message: Queue not yet supported in named schema: s.Q2.
 expect@spanner:
-  error: INVALID_ARGUMENT
-  message: queue name not valid: s.Q2.
+  error: NOT_FOUND
+  message: Schema `s` not found.
 ddl:
   CREATE SCHEMA s
 ddl:

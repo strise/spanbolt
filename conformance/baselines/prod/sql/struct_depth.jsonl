@@ -4,7 +4,7 @@
 {"name":"sql/struct_depth/array_cast_empty","status":"pass"}
 {"name":"sql/struct_depth/array_cast_result","status":"pass"}
 {"name":"sql/struct_depth/cast_100","status":"pass"}
-{"name":"sql/struct_depth/cast_1000","status":"pass"}
+{"name":"sql/struct_depth/cast_1000","status":"fail","detail":"line 37:\n  status: expected INVALID_ARGUMENT, got OK\n  columns:\n    - (none)\n    + BOOL\n  rows (unordered): expected 0, got 1\n    + [true]"}
 {"name":"sql/struct_depth/cast_16","status":"pass"}
 {"name":"sql/struct_depth/cast_2000","status":"pass"}
 {"name":"sql/struct_depth/cast_33","status":"pass"}
@@ -12,7 +12,7 @@
 {"name":"sql/struct_depth/constructor_1000","status":"pass"}
 {"name":"sql/struct_depth/constructor_200","status":"pass"}
 {"name":"sql/struct_depth/constructor_2000","status":"pass"}
-{"name":"sql/struct_depth/constructor_300","status":"pass"}
+{"name":"sql/struct_depth/constructor_300","status":"fail","detail":"line 128:\n  status: expected INVALID_ARGUMENT, got OK\n  columns:\n    - (none)\n    + f INT64\n  rows (unordered): expected 0, got 1\n    + [\"1\"]"}
 {"name":"sql/struct_depth/constructor_33","status":"pass"}
 {"name":"sql/struct_depth/constructor_50","status":"pass"}
 {"name":"sql/struct_depth/constructor_5000","status":"pass"}
@@ -23,13 +23,13 @@
 {"name":"sql/struct_depth/parameter_33","status":"pass"}
 {"name":"sql/struct_depth/result_subquery_struct_field","status":"pass"}
 {"name":"sql/struct_depth/result_type_100","status":"pass"}
-{"name":"sql/struct_depth/result_type_1000","status":"pass"}
+{"name":"sql/struct_depth/result_type_1000","status":"unimplemented","detail":"line 271: UNIMPLEMENTED: Unsupported query shape: A struct value cannot be returned as a column value. Rewrite the query to flatten the struct fields in the result."}
 {"name":"sql/struct_depth/result_type_2","status":"pass"}
 {"name":"sql/struct_depth/result_type_30","status":"pass"}
 {"name":"sql/struct_depth/result_type_33","status":"pass"}
 {"name":"sql/struct_depth/result_type_array_field","status":"pass"}
 {"name":"sql/struct_depth/result_type_struct_in_array_field","status":"pass"}
-{"name":"sql/struct_depth/result_value_200","status":"pass"}
+{"name":"sql/struct_depth/result_value_200","status":"unimplemented","detail":"line 321: UNIMPLEMENTED: Unsupported query shape: This query returns a STRUCT value constructed by a scalar subquery or struct construction syntax. Spanner does not yet support returning STRUCT except as arrays-of-structs. Rephrase your query to produce the struct value with an array subquery: ARRAY(SELECT AS STRUCT expr ...) or flatten the structs fields into the result."}
 {"name":"sql/struct_depth/result_value_30","status":"pass"}
 {"name":"sql/struct_depth/result_value_33","status":"pass"}
 {"name":"sql/struct_depth/result_value_48","status":"pass"}

@@ -38,4 +38,4 @@
 {"name":"sql/commit_timestamp_columns/on_update_lowercase","status":"pass"}
 {"name":"sql/commit_timestamp_columns/on_update_other_expression","status":"pass"}
 {"name":"sql/commit_timestamp_columns/on_update_without_allow_commit_timestamp","status":"pass"}
-{"name":"sql/commit_timestamp_columns/on_update_without_default","status":"pass"}
+{"name":"sql/commit_timestamp_columns/on_update_without_default","status":"fail","detail":"line 408:\n  message:\n    - Error parsing Spanner DDL statement: CREATE TABLE X (K INT64, U TIMESTAMP ON UPDATE (PENDING_COMMIT_TIMESTAMP()) OPTIONS (allow_commit_timestamp = true)) PRIMARY KEY (K) : Syntax error on line 1, column 77: Expecting 'DEFAULT' but found 'OPTIONS'\n    + Error parsing Spanner DDL statement: CREATE TABLE X (K INT64, U TIMESTAMP ON UPDATE (PENDING_COMMIT_TIMESTAMP()) OPTIONS (allow_commit_timestamp = true)) PRIMARY KEY (K) : Syntax error on line 1, column 38: Encountered 'ON' while parsing: column_def"}

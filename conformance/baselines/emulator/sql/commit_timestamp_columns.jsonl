@@ -1,4 +1,4 @@
-{"name":"sql/commit_timestamp_columns/add_column_default_pending","status":"fail","detail":"line 558:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"<now>\"]"}
+{"name":"sql/commit_timestamp_columns/add_column_default_pending","status":"fail","detail":"line 559:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"<now>\"]"}
 {"name":"sql/commit_timestamp_columns/add_column_not_null_default_pending","status":"pass"}
 {"name":"sql/commit_timestamp_columns/add_column_on_update","status":"fail","detail":"line 259:\n  rows (unordered): expected 1, got 1\n    - [\"1\",\"9999-12-31T23:59:59.999999Z\"]\n    + [\"1\",\"<now>\"]"}
 {"name":"sql/commit_timestamp_columns/alter_column_drop_default_with_on_update","status":"pass"}
@@ -10,7 +10,7 @@
 {"name":"sql/commit_timestamp_columns/alter_column_set_on_update","status":"pass"}
 {"name":"sql/commit_timestamp_columns/alter_column_set_on_update_without_default","status":"pass"}
 {"name":"sql/commit_timestamp_columns/default_pending_in_expression","status":"pass"}
-{"name":"sql/commit_timestamp_columns/default_pending_key_column","status":"fail","detail":"line 536:\n  status: expected FAILED_PRECONDITION, got OK\nline 543:\n  rows (unordered): expected 0, got 1\n    + [true,\"1\"]"}
+{"name":"sql/commit_timestamp_columns/default_pending_key_column","status":"fail","detail":"line 537:\n  status: expected FAILED_PRECONDITION, got OK\nline 544:\n  rows (unordered): expected 0, got 1\n    + [true,\"1\"]"}
 {"name":"sql/commit_timestamp_columns/default_pending_without_allow_commit_timestamp","status":"pass"}
 {"name":"sql/commit_timestamp_columns/dml_insert_default","status":"pass"}
 {"name":"sql/commit_timestamp_columns/dml_insert_default_keyword","status":"pass"}

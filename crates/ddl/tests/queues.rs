@@ -225,7 +225,7 @@ fn queue_names_and_lookups() {
                 "UNIMPLEMENTED",
                 "Queue not yet supported in named schema: s.Q2.",
             )),
-            Some(("INVALID_ARGUMENT", "queue name not valid: s.Q2.")),
+            Some(("NOT_FOUND", "Schema `s` not found.")),
         ),
         ("ALTER TABLE Q ADD COLUMN X INT64", table_q, table_q),
         ("DROP TABLE Q", table_q, table_q),
@@ -249,7 +249,7 @@ fn queue_names_and_lookups() {
         ("DROP QUEUE IF EXISTS Nope", None, None),
         ("DROP QUEUE Q", None, None),
     ]);
-    // Production says "not valid" for a schema that doesn't exist, UNIMPLEMENTED otherwise.
+    // Production says NOT_FOUND for a schema that doesn't exist, UNIMPLEMENTED otherwise.
     for (compat, want) in [
         (true, "Queue not yet supported in named schema: s.Q2."),
         (false, "queue not yet supported in named schema: s.Q2."),

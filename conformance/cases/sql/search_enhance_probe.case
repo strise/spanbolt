@@ -47,13 +47,13 @@ expect:
   ["1",1.0,1.0]
 expect@spanner:
   columns: Id INT64, plain FLOAT64, enhanced FLOAT64
-  ["1",1.2588917016983032,0.4550206959247589]
-  ["2",0.0,0.26138123869895935]
-  ["3",0.0,0.18572160601615906]
-  ["4",0.0,0.14218582212924957]
-  ["5",0.0,0.17396286129951477]
-  ["26",0.0,0.18572160601615906]
-  ["27",0.0,0.18572160601615906]
+  ["1",1.2588917016983032,0.4233492314815521]
+  ["2",0.0,0.2420264333486557]
+  ["3",0.0,0.17780372500419617]
+  ["4",0.0,0.13553480803966522]
+  ["5",0.0,0.1631241738796234]
+  ["26",0.0,0.17780372500419617]
+  ["27",0.0,0.17780372500419617]
 query:
   @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, 'ships') AS plain, SCORE(Name_Tokens, 'ships', enhance_query => TRUE) AS enhanced FROM E WHERE SEARCH(Name_Tokens, 'ships', enhance_query => TRUE) ORDER BY Id
 expect:
@@ -61,10 +61,13 @@ expect:
   ["2",1.0,1.0]
 expect@spanner:
   columns: Id INT64, plain FLOAT64, enhanced FLOAT64
-  ["1",0.0,0.2315477728843689]
-  ["2",1.2588917016983032,0.5298336148262024]
-  ["4",0.0,0.1442277878522873]
-  ["5",0.0,0.17553399503231049]
+  ["1",0.0,0.21167461574077606]
+  ["2",1.2588917016983032,0.4840528666973114]
+  ["3",0.0,0.17780372500419617]
+  ["4",0.0,0.13553480803966522]
+  ["5",0.0,0.1631241738796234]
+  ["26",0.0,0.17780372500419617]
+  ["27",0.0,0.17780372500419617]
 query:
   @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, 'car') AS plain, SCORE(Name_Tokens, 'car', enhance_query => TRUE) AS enhanced FROM E WHERE SEARCH(Name_Tokens, 'car', enhance_query => TRUE) ORDER BY Id
 expect:
@@ -72,9 +75,9 @@ expect:
   ["6",1.0,1.0]
 expect@spanner:
   columns: Id INT64, plain FLOAT64, enhanced FLOAT64
-  ["6",1.2588917016983032,0.3564872145652771]
-  ["7",0.0,0.2160734236240387]
-  ["9",0.0,0.1187841147184372]
+  ["6",1.2588917016983032,0.3406514823436737]
+  ["7",0.0,0.208155557513237]
+  ["9",0.0,0.11237943917512894]
 query:
   @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, 'run') AS plain, SCORE(Name_Tokens, 'run', enhance_query => TRUE) AS enhanced FROM E WHERE SEARCH(Name_Tokens, 'run', enhance_query => TRUE) ORDER BY Id
 expect:
@@ -82,8 +85,8 @@ expect:
   ["16",1.0,1.0]
 expect@spanner:
   columns: Id INT64, plain FLOAT64, enhanced FLOAT64
-  ["15",0.0,0.2102992683649063]
-  ["16",1.2588917016983032,0.3984600007534027]
+  ["15",0.0,0.19539831578731537]
+  ["16",1.2588917016983032,0.36950957775115967]
 query:
   @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, 'bank') AS plain, SCORE(Name_Tokens, 'bank', enhance_query => TRUE) AS enhanced FROM E WHERE SEARCH(Name_Tokens, 'bank', enhance_query => TRUE) ORDER BY Id
 expect:
@@ -91,8 +94,8 @@ expect:
   ["18",1.0,1.0]
 expect@spanner:
   columns: Id INT64, plain FLOAT64, enhanced FLOAT64
-  ["18",1.2588917016983032,0.46879956126213074]
-  ["19",0.0,0.27295365929603577]
+  ["18",1.2588917016983032,0.44769641757011414]
+  ["19",0.0,0.2656487226486206]
 query:
   @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, 'apple') AS plain, SCORE(Name_Tokens, 'apple', enhance_query => TRUE) AS enhanced FROM E WHERE SEARCH(Name_Tokens, 'apple', enhance_query => TRUE) ORDER BY Id
 expect:
@@ -100,8 +103,8 @@ expect:
   ["23",1.0,1.0]
 expect@spanner:
   columns: Id INT64, plain FLOAT64, enhanced FLOAT64
-  ["23",1.2588917016983032,0.4933379292488098]
-  ["24",0.0,0.35106879472732544]
+  ["23",1.2588917016983032,0.4721439778804779]
+  ["24",0.0,0.33065977692604065]
 
 case enhance_synonyms
 query:
@@ -111,10 +114,10 @@ expect:
   ["8",1.0,1.0]
 expect@spanner:
   columns: Id INT64, plain FLOAT64, enhanced FLOAT64
-  ["6",0.0,0.09750745445489883]
-  ["7",0.0,0.11896362155675888]
-  ["8",1.2588917016983032,0.5701090693473816]
-  ["9",0.0,0.11671821027994156]
+  ["6",0.0,0.0930166244506836]
+  ["7",0.0,0.11447279900312424]
+  ["8",1.2588917016983032,0.5692180395126343]
+  ["9",0.0,0.11023145914077759]
 query:
   @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, 'vessel') AS plain, SCORE(Name_Tokens, 'vessel', enhance_query => TRUE) AS enhanced FROM E WHERE SEARCH(Name_Tokens, 'vessel', enhance_query => TRUE) ORDER BY Id
 expect:
@@ -122,10 +125,10 @@ expect:
   ["5",1.0,1.0]
 expect@spanner:
   columns: Id INT64, plain FLOAT64, enhanced FLOAT64
-  ["1",0.0,0.1296667456626892]
-  ["2",0.0,0.14835341274738312]
-  ["4",0.0,0.1442277878522873]
-  ["5",1.2588917016983032,0.6269071102142334]
+  ["1",0.0,0.12093013525009155]
+  ["2",0.0,0.13767531514167786]
+  ["4",0.0,0.13767531514167786]
+  ["5",1.2588917016983032,0.5887711048126221]
 query:
   @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, 'boat') AS plain, SCORE(Name_Tokens, 'boat', enhance_query => TRUE) AS enhanced FROM E WHERE SEARCH(Name_Tokens, 'boat', enhance_query => TRUE) ORDER BY Id
 expect:
@@ -133,7 +136,7 @@ expect:
   ["4",1.0,1.0]
 expect@spanner:
   columns: Id INT64, plain FLOAT64, enhanced FLOAT64
-  ["4",1.2588917016983032,0.5459073185920715]
+  ["4",1.2588917016983032,0.5239924788475037]
 query:
   @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, 'vehicle') AS plain, SCORE(Name_Tokens, 'vehicle', enhance_query => TRUE) AS enhanced FROM E WHERE SEARCH(Name_Tokens, 'vehicle', enhance_query => TRUE) ORDER BY Id
 expect:
@@ -141,10 +144,9 @@ expect:
   ["9",1.0,1.0]
 expect@spanner:
   columns: Id INT64, plain FLOAT64, enhanced FLOAT64
-  ["6",0.0,0.09981642663478851]
-  ["7",0.0,0.12100111693143845]
-  ["8",0.0,0.16115351021289825]
-  ["9",1.2588917016983032,0.4242289960384369]
+  ["6",0.0,0.09811785817146301]
+  ["7",0.0,0.11898867040872574]
+  ["9",1.2588917016983032,0.41022515296936035]
 
 case enhance_words
 query:
@@ -154,7 +156,7 @@ expect:
   ["20",1.0,1.0]
 expect@spanner:
   columns: Id INT64, plain FLOAT64, enhanced FLOAT64
-  ["20",1.2588917016983032,0.7607030868530273]
+  ["20",1.2588917016983032,0.7464261651039124]
 query:
   @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, 'norway') AS plain, SCORE(Name_Tokens, 'norway', enhance_query => TRUE) AS enhanced FROM E WHERE SEARCH(Name_Tokens, 'norway', enhance_query => TRUE) ORDER BY Id
 expect:
@@ -162,7 +164,7 @@ expect:
   ["21",1.0,1.0]
 expect@spanner:
   columns: Id INT64, plain FLOAT64, enhanced FLOAT64
-  ["21",1.2588917016983032,0.5321090817451477]
+  ["21",1.2588917016983032,0.5166875123977661]
 query:
   @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, 'company') AS plain, SCORE(Name_Tokens, 'company', enhance_query => TRUE) AS enhanced FROM E WHERE SEARCH(Name_Tokens, 'company', enhance_query => TRUE) ORDER BY Id
 expect:
@@ -170,7 +172,7 @@ expect:
   ["22",1.0,1.0]
 expect@spanner:
   columns: Id INT64, plain FLOAT64, enhanced FLOAT64
-  ["22",1.2588917016983032,0.32523244619369507]
+  ["22",1.2588917016983032,0.3175690770149231]
 query:
   @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, 'xylophone') AS plain, SCORE(Name_Tokens, 'xylophone', enhance_query => TRUE) AS enhanced FROM E WHERE SEARCH(Name_Tokens, 'xylophone', enhance_query => TRUE) ORDER BY Id
 expect:
@@ -178,7 +180,7 @@ expect:
   ["25",1.0,1.0]
 expect@spanner:
   columns: Id INT64, plain FLOAT64, enhanced FLOAT64
-  ["25",1.2588917016983032,0.9117221832275391]
+  ["25",1.2588917016983032,0.8968079090118408]
 query:
   @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, 'corp') AS plain, SCORE(Name_Tokens, 'corp', enhance_query => TRUE) AS enhanced FROM E WHERE SEARCH(Name_Tokens, 'corp', enhance_query => TRUE) ORDER BY Id
 expect:
@@ -186,9 +188,9 @@ expect:
   ["13",1.0,1.0]
 expect@spanner:
   columns: Id INT64, plain FLOAT64, enhanced FLOAT64
-  ["13",1.2588917016983032,0.583466112613678]
-  ["14",0.0,0.24246631562709808]
-  ["22",0.0,0.08479006588459015]
+  ["13",1.2588917016983032,0.5218826532363892]
+  ["14",0.0,0.23806749284267426]
+  ["22",0.0,0.0825730636715889]
 
 case enhance_tf
 query:
@@ -204,13 +206,13 @@ expect:
   ["27",1.0,1.0]
 expect@spanner:
   columns: Id INT64, plain FLOAT64, enhanced FLOAT64
-  ["10",1.2588917016983032,0.799025297164917]
-  ["11",1.6450823545455933,1.0034092664718628]
-  ["12",2.2095134258270264,1.3021235466003418]
-  ["13",1.2588917016983032,0.799025297164917]
-  ["14",1.2588917016983032,0.799025297164917]
-  ["26",1.2588917016983032,0.799025297164917]
-  ["27",1.2588917016983032,0.799025297164917]
+  ["10",1.2588917016983032,0.7787370681762695]
+  ["11",1.6450823545455933,0.9751001596450806]
+  ["12",2.2095134258270264,1.2620916366577148]
+  ["13",1.2588917016983032,0.7787370681762695]
+  ["14",1.2588917016983032,0.7787370681762695]
+  ["26",1.2588917016983032,0.7787370681762695]
+  ["27",1.2588917016983032,0.7787370681762695]
 
 case enhance_same_query_twice
 query:
@@ -226,13 +228,13 @@ expect:
   ["27",1.0,1.0]
 expect@spanner:
   columns: Id INT64, plain FLOAT64, enhanced FLOAT64
-  ["10",1.2588917016983032,0.799025297164917]
-  ["11",1.6450823545455933,1.0034092664718628]
-  ["12",2.2095134258270264,1.3021235466003418]
-  ["13",1.2588917016983032,0.799025297164917]
-  ["14",1.2588917016983032,0.799025297164917]
-  ["26",1.2588917016983032,0.799025297164917]
-  ["27",1.2588917016983032,0.799025297164917]
+  ["10",1.2588917016983032,0.7787370681762695]
+  ["11",1.6450823545455933,0.9751001596450806]
+  ["12",2.2095134258270264,1.2620916366577148]
+  ["13",1.2588917016983032,0.7787370681762695]
+  ["14",1.2588917016983032,0.7787370681762695]
+  ["26",1.2588917016983032,0.7787370681762695]
+  ["27",1.2588917016983032,0.7787370681762695]
 query:
   @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, 'acme') AS plain, SCORE(Name_Tokens, 'acme', enhance_query => TRUE) AS enhanced FROM E WHERE SEARCH(Name_Tokens, 'acme', enhance_query => TRUE) ORDER BY Id
 expect:
@@ -246,13 +248,13 @@ expect:
   ["27",1.0,1.0]
 expect@spanner:
   columns: Id INT64, plain FLOAT64, enhanced FLOAT64
-  ["10",1.2588917016983032,0.799025297164917]
-  ["11",1.6450823545455933,1.0034092664718628]
-  ["12",2.2095134258270264,1.3021235466003418]
-  ["13",1.2588917016983032,0.799025297164917]
-  ["14",1.2588917016983032,0.799025297164917]
-  ["26",1.2588917016983032,0.799025297164917]
-  ["27",1.2588917016983032,0.799025297164917]
+  ["10",1.2588917016983032,0.7787370681762695]
+  ["11",1.6450823545455933,0.9751001596450806]
+  ["12",2.2095134258270264,1.2620916366577148]
+  ["13",1.2588917016983032,0.7787370681762695]
+  ["14",1.2588917016983032,0.7787370681762695]
+  ["26",1.2588917016983032,0.7787370681762695]
+  ["27",1.2588917016983032,0.7787370681762695]
 
 case enhance_term_in_context
 query:
@@ -263,8 +265,8 @@ expect:
   ["27",2.0,2.0]
 expect@spanner:
   columns: Id INT64, plain FLOAT64, enhanced FLOAT64
-  ["26",3.2661805152893066,1.5663397312164307]
-  ["27",2.5408987998962402,1.1361404657363892]
+  ["26",3.2661805152893066,1.5171297788619995]
+  ["27",2.5408987998962402,1.1099374294281006]
 query:
   @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, 'shipping acme') AS plain, SCORE(Name_Tokens, 'shipping acme', enhance_query => TRUE) AS enhanced FROM E WHERE SEARCH(Name_Tokens, 'shipping acme', enhance_query => TRUE) ORDER BY Id
 expect:
@@ -273,8 +275,8 @@ expect:
   ["27",2.0,2.0]
 expect@spanner:
   columns: Id INT64, plain FLOAT64, enhanced FLOAT64
-  ["26",2.5408987998962402,1.1361404657363892]
-  ["27",3.2661805152893066,1.2868353128433228]
+  ["26",2.5408987998962402,1.0965511798858643]
+  ["27",3.2661805152893066,1.2359907627105713]
 query:
   @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, 'acme corp') AS plain, SCORE(Name_Tokens, 'acme corp', enhance_query => TRUE) AS enhanced FROM E WHERE SEARCH(Name_Tokens, 'acme corp', enhance_query => TRUE) ORDER BY Id
 expect:
@@ -282,8 +284,8 @@ expect:
   ["13",2.0,2.0]
 expect@spanner:
   columns: Id INT64, plain FLOAT64, enhanced FLOAT64
-  ["13",3.2661805152893066,1.7708563804626465]
-  ["14",1.2704493999481201,1.435241460800171]
+  ["13",3.2661805152893066,1.6651747226715088]
+  ["14",1.2704493999481201,1.3886810541152954]
 query:
   @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, 'acme OR oslo') AS plain, SCORE(Name_Tokens, 'acme OR oslo', enhance_query => TRUE) AS enhanced FROM E WHERE SEARCH(Name_Tokens, 'acme OR oslo', enhance_query => TRUE) ORDER BY Id
 expect:
@@ -298,14 +300,14 @@ expect:
   ["27",1.0,1.0]
 expect@spanner:
   columns: Id INT64, plain FLOAT64, enhanced FLOAT64
-  ["10",1.2704493999481201,0.7900531888008118]
-  ["11",1.673880696296692,1.0035614967346191]
-  ["12",2.263509511947632,1.3156111240386963]
-  ["13",1.2704493999481201,0.7900531888008118]
-  ["14",1.2704493999481201,0.7900531888008118]
-  ["20",1.2704493999481201,0.7500201463699341]
-  ["26",1.2704493999481201,0.7900531888008118]
-  ["27",1.2704493999481201,0.7900531888008118]
+  ["10",1.2704493999481201,0.7688592672348022]
+  ["11",1.673880696296692,0.9739885926246643]
+  ["12",2.263509511947632,1.2737921476364136]
+  ["13",1.2704493999481201,0.7688592672348022]
+  ["14",1.2704493999481201,0.7688592672348022]
+  ["20",1.2704493999481201,0.7351059317588806]
+  ["26",1.2704493999481201,0.7688592672348022]
+  ["27",1.2704493999481201,0.7688592672348022]
 query:
   @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, 'acme -corp') AS plain, SCORE(Name_Tokens, 'acme -corp', enhance_query => TRUE) AS enhanced FROM E WHERE SEARCH(Name_Tokens, 'acme -corp', enhance_query => TRUE) ORDER BY Id
 expect:
@@ -318,12 +320,12 @@ expect:
   ["27",1.0,1.0]
 expect@spanner:
   columns: Id INT64, plain FLOAT64, enhanced FLOAT64
-  ["10",1.2588917016983032,0.799025297164917]
-  ["11",1.6450823545455933,1.0034092664718628]
-  ["12",2.2095134258270264,1.3021235466003418]
-  ["14",1.2588917016983032,0.799025297164917]
-  ["26",1.2588917016983032,0.799025297164917]
-  ["27",1.2588917016983032,0.799025297164917]
+  ["10",1.2588917016983032,0.7787370681762695]
+  ["11",1.6450823545455933,0.9751001596450806]
+  ["12",2.2095134258270264,1.2620916366577148]
+  ["14",1.2588917016983032,0.7787370681762695]
+  ["26",1.2588917016983032,0.7787370681762695]
+  ["27",1.2588917016983032,0.7787370681762695]
 query:
   @{require_enhance_query=true, enhance_query_timeout_ms=30000} SELECT Id, SCORE(Name_Tokens, '"acme shipping"') AS plain, SCORE(Name_Tokens, '"acme shipping"', enhance_query => TRUE) AS enhanced FROM E WHERE SEARCH(Name_Tokens, '"acme shipping"', enhance_query => TRUE) ORDER BY Id
 expect:
@@ -331,7 +333,7 @@ expect:
   ["26",2.0,2.0]
 expect@spanner:
   columns: Id INT64, plain FLOAT64, enhanced FLOAT64
-  ["26",3.2661805152893066,1.6130703687667847]
+  ["26",3.2661805152893066,1.5626835823059082]
 
 case enhance_df
 insert E cols=Id,Name:
@@ -368,13 +370,13 @@ expect:
   ["27",1.0,1.0]
 expect@spanner:
   columns: Id INT64, plain FLOAT64, enhanced FLOAT64
-  ["10",1.2588917016983032,0.799025297164917]
-  ["11",1.6450823545455933,1.0034092664718628]
-  ["12",2.2095134258270264,1.3021235466003418]
-  ["13",1.2588917016983032,0.799025297164917]
-  ["14",1.2588917016983032,0.799025297164917]
-  ["26",1.2588917016983032,0.799025297164917]
-  ["27",1.2588917016983032,0.799025297164917]
+  ["10",1.2588917016983032,0.7787370681762695]
+  ["11",1.6450823545455933,0.9751001596450806]
+  ["12",2.2095134258270264,1.2620916366577148]
+  ["13",1.2588917016983032,0.7787370681762695]
+  ["14",1.2588917016983032,0.7787370681762695]
+  ["26",1.2588917016983032,0.7787370681762695]
+  ["27",1.2588917016983032,0.7787370681762695]
 
 case enhance_plain_search
 query:
@@ -384,4 +386,4 @@ expect:
   ["1",1.0]
 expect@spanner:
   columns: Id INT64, enhanced FLOAT64
-  ["1",0.4550206959247589]
+  ["1",0.4233492314815521]

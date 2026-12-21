@@ -498,7 +498,7 @@ impl Target {
         const RETRY_DELAYS: &[Duration] = &[Duration::from_secs(1), Duration::from_secs(3)];
         let mut attempt = 0;
         let mut reauthenticated = false;
-        let mut rerun_cancelled = false;
+        let mut rerun_transient = false;
         loop {
             let token = self.auth.token();
             let run = self.run_case_once(case).await;
@@ -508,9 +508,13 @@ impl Target {
                 reauthenticated = true;
                 continue;
             }
-            // A step the client's connection dropped is no answer from Spanner: run it again, once.
-            if self.is_spanner() && !rerun_cancelled && cancelled_by_transport(&run) {
-                rerun_cancelled = true;
+            // A step the client's connection dropped is no answer from Spanner, and a plain
+            // `Transaction was aborted.` is Spanner asking the client to retry: run it again, once.
+            if self.is_spanner()
+                && !rerun_transient
+                && (cancelled_by_transport(&run) || aborted_for_retry(&run))
+            {
+                rerun_transient = true;
                 tokio::time::sleep(RETRY_DELAYS[0]).await;
                 continue;
             }
@@ -642,6 +646,16 @@ fn cancelled_by_transport(run: &CaseRun) -> bool {
     run.steps.iter().any(|s| {
         matches!(s, Ok(o) if o.error_code() == Some("CANCELLED")
             && matches!(&o.message, Some(crate::observe::MessageRule::Exact(m)) if m == "operation was canceled"))
+    })
+}
+
+/// Whether a step came back `ABORTED: Transaction was aborted.`, Cloud Spanner's signal that a
+/// read-write transaction lost a lock or was idle and the client should retry it. Recorded once,
+/// it makes a case churn from week to week (the 2026-W52 re-record had it in 6 cases).
+fn aborted_for_retry(run: &CaseRun) -> bool {
+    run.steps.iter().any(|s| {
+        matches!(s, Ok(o) if o.error_code() == Some("ABORTED")
+            && matches!(&o.message, Some(crate::observe::MessageRule::Exact(m)) if m == "Transaction was aborted."))
     })
 }
 
@@ -2580,6 +2594,26 @@ mod tests {
         assert!(!cancelled_by_transport(&run(Status::new(
             Code::NotFound,
             "operation was canceled"
+        ))));
+    }
+
+    #[test]
+    fn aborted_for_retry_only_for_spanners_plain_abort() {
+        let run = |s: Status| CaseRun {
+            setup: Ok(()),
+            steps: vec![Ok(Observation::from_status(&s)), Ok(Observation::default())],
+        };
+        assert!(aborted_for_retry(&run(Status::new(
+            Code::Aborted,
+            "Transaction was aborted."
+        ))));
+        assert!(!aborted_for_retry(&run(Status::new(
+            Code::Aborted,
+            "Transaction 1 aborted due to active transaction 2. The emulator only supports one transaction at a time."
+        ))));
+        assert!(!aborted_for_retry(&run(Status::new(
+            Code::FailedPrecondition,
+            "Transaction was aborted."
         ))));
     }
 }

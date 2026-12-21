@@ -9,13 +9,13 @@
 {"name":"sql/struct_depth/cast_2000","status":"pass"}
 {"name":"sql/struct_depth/cast_33","status":"pass"}
 {"name":"sql/struct_depth/constructor_100","status":"pass"}
-{"name":"sql/struct_depth/constructor_1000","status":"fail","detail":"line 136:\n  status: expected OK, got RESOURCE_EXHAUSTED\n  columns:\n    - f INT64\n    + (none)\n  rows (unordered): expected 1, got 0\n    - [\"1\"]"}
+{"name":"sql/struct_depth/constructor_1000","status":"fail","detail":"line 138:\n  status: expected OK, got RESOURCE_EXHAUSTED\n  columns:\n    - f INT64\n    + (none)\n  rows (unordered): expected 1, got 0\n    - [\"1\"]"}
 {"name":"sql/struct_depth/constructor_200","status":"pass"}
-{"name":"sql/struct_depth/constructor_2000","status":"fail","detail":"line 146:\n  status: expected OK, got RESOURCE_EXHAUSTED\n  columns:\n    - f INT64\n    + (none)\n  rows (unordered): expected 1, got 0\n    - [\"1\"]"}
+{"name":"sql/struct_depth/constructor_2000","status":"fail","detail":"line 148:\n  status: expected OK, got RESOURCE_EXHAUSTED\n  columns:\n    - f INT64\n    + (none)\n  rows (unordered): expected 1, got 0\n    - [\"1\"]"}
 {"name":"sql/struct_depth/constructor_300","status":"pass"}
 {"name":"sql/struct_depth/constructor_33","status":"pass"}
 {"name":"sql/struct_depth/constructor_50","status":"pass"}
-{"name":"sql/struct_depth/constructor_5000","status":"fail","detail":"line 156:\n  status: expected OK, got RESOURCE_EXHAUSTED\n  columns:\n    - f INT64\n    + (none)\n  rows (unordered): expected 1, got 0\n    - [\"1\"]"}
+{"name":"sql/struct_depth/constructor_5000","status":"fail","detail":"line 158:\n  status: expected OK, got RESOURCE_EXHAUSTED\n  columns:\n    - f INT64\n    + (none)\n  rows (unordered): expected 1, got 0\n    - [\"1\"]"}
 {"name":"sql/struct_depth/parameter_100","status":"pass"}
 {"name":"sql/struct_depth/parameter_15","status":"pass"}
 {"name":"sql/struct_depth/parameter_16","status":"pass"}

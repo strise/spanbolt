@@ -514,7 +514,12 @@ impl Database {
             // a smaller timestamp is still being published.
             let _guard = self.commit.lock();
             self.clock.observe(ts);
-            return Ok(self.latest());
+            // A commit after `ts` may have been published while this read waited for the lock:
+            // the version at `ts` is then in the history.
+            let latest = self.latest();
+            if ts >= latest.ts {
+                return Ok(latest);
+            }
         }
         let guard = self.history.read();
         let history = &guard.versions;
@@ -837,4 +842,41 @@ fn check_writes(log: &CommitLog, start: usize, written: &[(Target, Key)]) -> Res
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use super::*;
+
+    /// A read at a timestamp waits for the commit in flight. A commit after the timestamp that
+    /// was published during that wait must not be what the read sees.
+    #[test]
+    fn a_read_at_a_timestamp_skips_a_later_commit_it_waited_for() {
+        let state = DbState::new(Schema::default()).unwrap_or_else(|e| panic!("{e}"));
+        let db = Database::new(Arc::new(Clock::default()), state);
+        let before = db.latest();
+        let read_ts = db.clock.read_ts();
+        let seen = std::thread::scope(|s| {
+            let mut log = db.commit.lock();
+            let refs = Arc::strong_count(&before);
+            let reader = s.spawn(|| db.snapshot(TimestampBound::ReadTimestamp(read_ts)));
+            // The reader holds the version it found latest while it waits for the commit lock.
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while Arc::strong_count(&before) == refs {
+                assert!(Instant::now() < deadline, "the read never got to the lock");
+                std::thread::yield_now();
+            }
+            let ts = db.clock.next_commit_ts();
+            assert!(ts > read_ts);
+            let state = before.state.without_rows();
+            db.publish(&mut log, ts, state, WriteLog::Keys(Arc::from([])));
+            drop(log);
+            reader.join().unwrap_or_else(|_| panic!("reader"))
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert!(db.latest().ts > read_ts);
+        assert_eq!(seen.ts, before.ts);
+    }
 }

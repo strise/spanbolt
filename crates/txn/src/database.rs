@@ -1,11 +1,12 @@
 use std::collections::{HashSet, VecDeque};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwap;
-use parking_lot::{Mutex, RwLock};
+use parking_lot::{Condvar, Mutex, RwLock};
 use spanbolt_ddl::Schema;
+use spanbolt_storage::key::{PointMode, encode_key, encode_keyset};
 use spanbolt_storage::sequence::{Draws, Sequences};
 use spanbolt_storage::snapshot::ChangeLogImage;
 use spanbolt_storage::{
@@ -173,15 +174,111 @@ pub struct CommitInput<'a> {
     pub age: u64,
 }
 
-/// How long a retried transaction keeps others off its keys, so that one its client abandoned
-/// doesn't abort them for good. Spanner lets go of an idle transaction's locks after 10 s too.
-pub(crate) const CLAIM_TIME: Duration = Duration::from_secs(10);
+/// How long commits wait for a retried transaction at most, so that one its client abandoned
+/// doesn't hold them up for good. Spanner lets go of an idle transaction's locks after 10 s too.
+const CLAIM_TIME: Duration = Duration::from_secs(10);
 
-/// The keys an open retry has priority on ([`crate::ReadWriteTxn::retrying`]).
-pub(crate) struct Claim {
+/// What an aborted transaction read and tried to write, in the catalog its ids are positions in.
+pub(crate) struct Footprint {
+    catalog: Arc<Catalog>,
+    keys: ReadSet,
+}
+
+impl Footprint {
+    pub(crate) fn new(catalog: &Arc<Catalog>, mut keys: ReadSet, writes: &[Mutation]) -> Footprint {
+        for m in writes {
+            record_writes(catalog, m, &mut keys);
+        }
+        Footprint {
+            catalog: catalog.clone(),
+            keys,
+        }
+    }
+}
+
+/// Records the rows `m` names by key. Rows whose key the write leaves to a DEFAULT are left out:
+/// another attempt gets another key.
+fn record_writes(catalog: &Catalog, m: &Mutation, keys: &mut ReadSet) {
+    let (table, spans) = match m {
+        Mutation::Write {
+            table,
+            columns,
+            rows,
+            ..
+        } => {
+            let tm = catalog.table(*table);
+            let Some(pk) = tm
+                .pk
+                .iter()
+                .map(|k| columns.iter().position(|c| c == k))
+                .collect::<Option<Vec<usize>>>()
+            else {
+                return;
+            };
+            let spans = rows
+                .iter()
+                .filter_map(|row| {
+                    let key: Vec<Value> = pk.iter().map(|&i| row[i].clone()).collect();
+                    let key = encode_key(&key, &tm.pk_order).ok()?;
+                    Some(Span::Point(Arc::from(key)))
+                })
+                .collect();
+            (table, spans)
+        }
+        Mutation::Delete { table, keys } => {
+            let tm = catalog.table(*table);
+            let spans = encode_keyset(keys, &tm.pk_order, PointMode::Exact, &tm.name);
+            (table, spans.unwrap_or_default())
+        }
+        Mutation::Ack { table, key, .. } => {
+            let key = encode_key(key, &catalog.table(*table).pk_order);
+            let spans = key.map(|k| vec![Span::Point(Arc::from(k))]);
+            (table, spans.unwrap_or_default())
+        }
+    };
+    keys.record(Target::Table(*table), &spans);
+}
+
+/// The priority of an open retry ([`crate::ReadWriteTxn::retrying`]) on its aborted attempt's keys.
+struct Claim {
     age: u64,
-    reads: ReadSet,
-    since: Instant,
+    footprint: Arc<Footprint>,
+    until: Instant,
+    ended: Mutex<bool>,
+    end: Condvar,
+}
+
+impl Claim {
+    fn end(&self) {
+        *self.ended.lock() = true;
+        self.end.notify_all();
+    }
+
+    fn is_open(&self) -> bool {
+        !*self.ended.lock() && Instant::now() < self.until
+    }
+
+    /// Waits until the retry has ended or its time is up.
+    fn wait(&self) {
+        let mut ended = self.ended.lock();
+        while !*ended && !self.end.wait_until(&mut ended, self.until).timed_out() {}
+    }
+}
+
+/// Ends the claim of the transaction that holds it when dropped.
+pub(crate) struct ClaimGuard(Arc<Claim>);
+
+impl Drop for ClaimGuard {
+    fn drop(&mut self) {
+        self.0.end();
+    }
+}
+
+/// What came of an attempt at a commit.
+enum Attempt {
+    Done(CommitOutcome),
+    /// It writes keys the retry of an older transaction has priority on.
+    Behind(Arc<Claim>),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -204,8 +301,8 @@ pub struct Database {
     abort_next: AtomicU32,
     /// Counts the read-write transactions begun.
     ages: AtomicU64,
-    /// The claims of open retries; a transaction holds the only strong reference to its own.
-    claims: Mutex<Vec<Weak<Claim>>>,
+    /// The claims of open retries.
+    claims: Mutex<Vec<Arc<Claim>>>,
     dropped: AtomicBool,
     /// Sequence counters. Outside the versions: values drawn stay used whatever happens to the
     /// transaction that drew them.
@@ -412,29 +509,44 @@ impl Database {
         self.ages.fetch_add(1, Ordering::Relaxed)
     }
 
-    /// Keeps younger transactions off `reads` until the claim is dropped or [`CLAIM_TIME`] passes.
-    pub(crate) fn claim(&self, age: u64, reads: ReadSet) -> Arc<Claim> {
+    /// Gives the retry of the transaction of `age` priority on what its aborted attempt touched,
+    /// until the guard is dropped or [`CLAIM_TIME`] passes. It replaces the claim of an earlier
+    /// retry of the same transaction, which the client may have lost track of.
+    pub(crate) fn claim(&self, age: u64, footprint: Arc<Footprint>) -> ClaimGuard {
         let claim = Arc::new(Claim {
             age,
-            reads,
-            since: Instant::now(),
+            footprint,
+            until: Instant::now() + CLAIM_TIME,
+            ended: Mutex::new(false),
+            end: Condvar::new(),
         });
-        self.claims.lock().push(Arc::downgrade(&claim));
-        claim
+        let mut claims = self.claims.lock();
+        for c in claims.iter().filter(|c| c.age == age) {
+            c.end();
+        }
+        claims.retain(|c| c.is_open());
+        claims.push(claim.clone());
+        ClaimGuard(claim)
     }
 
-    /// Aborts a commit that writes a key an older transaction's retry has a claim on.
-    fn check_claims(&self, age: u64, written: &[(Target, Key)]) -> Result<()> {
+    /// The claim of an older transaction on a key in `written`, if there is one. A schema change
+    /// aborts every transaction and moves the ids claims hold, so claims from before it don't count.
+    fn claimed(
+        &self,
+        age: u64,
+        catalog: &Arc<Catalog>,
+        written: &[(Target, Key)],
+    ) -> Option<Arc<Claim>> {
         let mut claims = self.claims.lock();
-        let mut claimed = false;
-        claims.retain(|c| {
-            let Some(c) = c.upgrade().filter(|c| c.since.elapsed() < CLAIM_TIME) else {
-                return false;
-            };
-            claimed |= c.age < age && written.iter().any(|wk| c.reads.hit(wk.0, &wk.1));
-            true
-        });
-        if claimed { Err(aborted()) } else { Ok(()) }
+        claims.retain(|c| c.is_open());
+        claims
+            .iter()
+            .find(|c| {
+                c.age < age
+                    && Arc::ptr_eq(&c.footprint.catalog, catalog)
+                    && written.iter().any(|wk| c.footprint.keys.hit(wk.0, &wk.1))
+            })
+            .cloned()
     }
 
     /// Makes the next `n` commits fail with ABORTED.
@@ -585,8 +697,18 @@ impl Database {
     }
 
     /// Validates against commits since `read_ts`, applies the mutations to the latest state and
-    /// publishes the new version.
+    /// publishes the new version. A commit that writes keys the retry of an older transaction has
+    /// priority on first waits for that one to end, as it would for its locks in Spanner.
     pub fn commit(&self, input: CommitInput<'_>) -> Result<CommitOutcome> {
+        loop {
+            match self.try_commit(&input)? {
+                Attempt::Done(outcome) => return Ok(outcome),
+                Attempt::Behind(claim) => claim.wait(),
+            }
+        }
+    }
+
+    fn try_commit(&self, input: &CommitInput<'_>) -> Result<Attempt> {
         let mut log = self.commit.lock();
         if self.is_dropped() {
             return Err(Error::not_found("Database not found"));
@@ -645,10 +767,12 @@ impl Database {
         if let Some(start) = since {
             check_writes(&log, start, &written)?;
         }
-        self.check_claims(input.age, &written)?;
+        if let Some(claim) = self.claimed(input.age, input.catalog, &written) {
+            return Ok(Attempt::Behind(claim));
+        }
         if written.is_empty() {
             // Nothing changed: no new version, but the timestamp is still consumed.
-            return Ok(CommitOutcome { ts, mutation_count });
+            return Ok(Attempt::Done(CommitOutcome { ts, mutation_count }));
         }
         match (&latest.state.catalog.change_tracking, notes) {
             (Some(tracking), Some(notes)) => {
@@ -669,7 +793,7 @@ impl Database {
             }
         }
         self.publish(&mut log, ts, state, WriteLog::Keys(Arc::from(written)));
-        Ok(CommitOutcome { ts, mutation_count })
+        Ok(Attempt::Done(CommitOutcome { ts, mutation_count }))
     }
 
     /// Whether row deletion policies are due at `now`: `interval` has passed since they last ran,

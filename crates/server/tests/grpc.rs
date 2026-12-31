@@ -441,10 +441,11 @@ async fn a_retry_that_names_its_aborted_attempt_wins() {
             .map(|t| t.id)
             .unwrap_or_default()
     };
-    let write_row = async |id: Vec<u8>| {
-        env.spanner()
-            .commit(pb::CommitRequest {
-                session: session.clone(),
+    let write_row = |id: Vec<u8>| {
+        let (mut sp, session) = (env.spanner(), session.clone());
+        async move {
+            sp.commit(pb::CommitRequest {
+                session,
                 transaction: Some(pb::commit_request::Transaction::TransactionId(id)),
                 mutations: vec![upsert(
                     "Accounts",
@@ -456,6 +457,7 @@ async fn a_retry_that_names_its_aborted_attempt_wins() {
             .await
             .map(|_| ())
             .map_err(|e| e.code())
+        }
     };
     let first = read_row(&[]).await;
     let winner = read_row(&[]).await;
@@ -464,8 +466,12 @@ async fn a_retry_that_names_its_aborted_attempt_wins() {
 
     let retry = read_row(&first).await;
     let younger = read_row(&[]).await;
-    assert_eq!(write_row(younger).await, Err(Code::Aborted));
+    let younger = tokio::spawn(write_row(younger));
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(!younger.is_finished(), "the younger commit did not wait");
     assert_eq!(write_row(retry).await, Ok(()));
+    let younger = younger.await.unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(younger, Err(Code::Aborted));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

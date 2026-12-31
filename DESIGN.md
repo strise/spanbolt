@@ -59,8 +59,9 @@ clients ──gRPC──▶ spanbolt-server (tonic)
   return `ABORTED` (clients retry); otherwise apply and assign a strictly increasing commit timestamp.
 - A retry keeps the priority of its first attempt, as in Spanner. Clients name the aborted attempt when
   they begin the retry on a multiplexed session (`multiplexed_session_previous_transaction_id`). While the
-  retry is open, for at most 10 s, commits of younger transactions that write a key the aborted attempt
-  read return `ABORTED`, so a client with a bounded number of retries gets through under contention.
+  retry is open, for at most 10 s, commits of younger transactions wait if they write a key the aborted
+  attempt read or tried to write, so a client with a bounded number of retries gets through under
+  contention. Only older transactions are waited for, so no two wait for each other.
 - Read-only / snapshot transactions read a pinned version without locks. A read-only transaction
   kept between requests pins its version only while it is read: the session sweeper unpins idle
   ones, and their next read finds the version in the history by timestamp. Every read checks

@@ -8,7 +8,7 @@ use spanbolt_storage::{
 };
 
 use crate::database::{
-    Claim, CommitInput, CommitOutcome, Database, ReadSet, TimestampBound, Version,
+    ClaimGuard, CommitInput, CommitOutcome, Database, Footprint, ReadSet, TimestampBound, Version,
 };
 
 /// Checks the `(table, column)`s pending a commit timestamp after a DML statement.
@@ -48,10 +48,10 @@ struct Inner {
     /// The constraint error that invalidated the transaction (`Status::Invalid`), or the error
     /// its commit failed with (`Status::CommitFailed`).
     invalid: Option<Error>,
-    /// Once aborted: what the transaction read, for the priority of its retry.
-    lost: Option<ReadSet>,
-    /// Of a retry: the keys its aborted attempt read, which younger commits may not write.
-    claim: Option<Arc<Claim>>,
+    /// Once aborted: what the transaction touched, for the priority of its retry.
+    lost: Option<Arc<Footprint>>,
+    /// Of a retry: its priority on what its aborted attempt touched.
+    claim: Option<ClaimGuard>,
     /// Production's messages (else the emulator's) for a transaction used after its commit.
     prod: bool,
 }
@@ -103,16 +103,16 @@ impl ReadWriteTxn {
 
     /// Makes this transaction the retry of `previous`, if that one aborted. Spanner gives a retry
     /// the lock priority of its first attempt, so it gets through under contention. Here commits
-    /// of younger transactions abort when they write what the aborted attempt read, until this
-    /// one ends or [`crate::database::CLAIM_TIME`] passes.
+    /// of younger transactions wait while they write what the aborted attempt read or tried to
+    /// write, until this one ends or 10 s have passed.
     pub fn retrying(mut self, previous: &ReadWriteTxn) -> ReadWriteTxn {
         if !Arc::ptr_eq(&self.db, &previous.db) {
             return self;
         }
         let lost = previous.inner.lock().lost.clone();
-        if let Some(reads) = lost {
+        if let Some(footprint) = lost {
             self.age = previous.age;
-            self.inner.get_mut().claim = Some(self.db.claim(self.age, reads));
+            self.inner.get_mut().claim = Some(self.db.claim(self.age, footprint));
         }
         self
     }
@@ -344,7 +344,8 @@ impl ReadWriteTxn {
             }
             Err(e) if e.code == spanbolt_storage::Code::Aborted => {
                 inner.status = Status::Aborted;
-                inner.lost = Some(std::mem::take(&mut inner.reads));
+                let reads = std::mem::take(&mut inner.reads);
+                inner.lost = Some(Arc::new(Footprint::new(catalog, reads, muts)));
             }
             Err(e) => {
                 inner.status = Status::CommitFailed;

@@ -125,11 +125,18 @@ impl SpannerService {
     ) -> Result<(Reader, pb::Transaction), Status> {
         use pb::transaction_options::Mode;
         match &opts.mode {
-            Some(Mode::ReadWrite(_)) => {
-                let txn = Arc::new(
-                    ReadWriteTxn::new(session.db.clone())
-                        .excluding_change_streams(opts.exclude_txn_from_change_streams),
-                );
+            Some(Mode::ReadWrite(rw)) => {
+                let mut txn = ReadWriteTxn::new(session.db.clone())
+                    .excluding_change_streams(opts.exclude_txn_from_change_streams);
+                // The attempt this one retries. An id that names none only costs the priority.
+                if let Ok(previous) = self
+                    .emu
+                    .txn(session, &rw.multiplexed_session_previous_transaction_id)
+                    && let TxnKind::ReadWrite(previous) = &previous.kind
+                {
+                    txn = txn.retrying(previous);
+                }
+                let txn = Arc::new(txn);
                 let id = self
                     .emu
                     .add_txn(session, TxnKind::ReadWrite(txn.clone()))

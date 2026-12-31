@@ -834,3 +834,190 @@ fn compat_stale_read_fails_after_resolving_what_it_reads() {
     assert!(prod.read_only(stale).is_err());
     assert!(OpenReadOnlyTxn::begin(prod.clone(), stale).is_err());
 }
+
+/// Reads key `k` in `txn`.
+fn touch(txn: &ReadWriteTxn, k: i64) {
+    txn.read(|c| Ok((table_target(c)?, key(k))))
+        .unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// A transaction that read key 1 and lost it to another commit.
+fn aborted_on_key_1(db: &Arc<Database>) -> ReadWriteTxn {
+    let txn = ReadWriteTxn::new(db.clone());
+    touch(&txn, 1);
+    commit(&ReadWriteTxn::new(db.clone()), &[put(db, 1, "winner")])
+        .unwrap_or_else(|e| panic!("{e}"));
+    let lost = commit(&txn, &[put(db, 1, "lost")]).err().map(|e| e.code);
+    assert_eq!(lost, Some(Code::Aborted));
+    txn
+}
+
+/// Commits `muts` in `txn` on another thread, and checks that it waits.
+fn commit_waits(
+    txn: ReadWriteTxn,
+    muts: Vec<Mutation>,
+) -> std::thread::JoinHandle<spanbolt_storage::Result<Timestamp>> {
+    let t = std::thread::spawn(move || commit(&txn, &muts));
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(!t.is_finished(), "the commit did not wait");
+    t
+}
+
+fn joined<T>(t: std::thread::JoinHandle<T>) -> T {
+    t.join().unwrap_or_else(|_| panic!("the commit panicked"))
+}
+
+fn commit_ok(txn: &ReadWriteTxn, muts: &[Mutation]) {
+    commit(txn, muts).unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// Commits a write without reads that must not have to wait.
+fn commit_at_once(db: &Arc<Database>, m: Mutation) {
+    let start = std::time::Instant::now();
+    commit_ok(&ReadWriteTxn::new(db.clone()), &[m]);
+    assert!(
+        start.elapsed() < Duration::from_secs(5),
+        "the commit waited"
+    );
+}
+
+#[test]
+fn a_retried_transaction_wins_over_a_younger_one() {
+    let db = db();
+    let retry = ReadWriteTxn::new(db.clone()).retrying(&aborted_on_key_1(&db));
+    touch(&retry, 1);
+    let younger = ReadWriteTxn::new(db.clone());
+    touch(&younger, 1);
+    let younger = commit_waits(younger, vec![put(&db, 1, "younger")]);
+    let blind = commit_waits(ReadWriteTxn::new(db.clone()), vec![put(&db, 1, "blind")]);
+    commit_at_once(&db, put(&db, 2, "elsewhere"));
+    commit_ok(&retry, &[put(&db, 1, "retry")]);
+    // What the younger one read is stale now; the write without reads just comes after.
+    assert_eq!(joined(younger).err().map(|e| e.code), Some(Code::Aborted));
+    assert!(joined(blind).is_ok());
+}
+
+#[test]
+fn the_older_of_two_retried_transactions_wins() {
+    let db = db();
+    let older = aborted_on_key_1(&db);
+    let newer = aborted_on_key_1(&db);
+    let newer = ReadWriteTxn::new(db.clone()).retrying(&newer);
+    let older = ReadWriteTxn::new(db.clone()).retrying(&older);
+    touch(&newer, 1);
+    touch(&older, 1);
+    let newer = commit_waits(newer, vec![put(&db, 1, "newer")]);
+    commit_ok(&older, &[put(&db, 1, "older")]);
+    assert_eq!(joined(newer).err().map(|e| e.code), Some(Code::Aborted));
+}
+
+#[test]
+fn a_retry_has_priority_on_what_it_only_writes() {
+    let db = db();
+    let first = ReadWriteTxn::new(db.clone());
+    touch(&first, 1);
+    commit_at_once(&db, put(&db, 2, "winner"));
+    let lost = commit(&first, &[put(&db, 2, "lost")]).err().map(|e| e.code);
+    assert_eq!(lost, Some(Code::Aborted));
+    let retry = ReadWriteTxn::new(db.clone()).retrying(&first);
+    touch(&retry, 1);
+    let blind = commit_waits(ReadWriteTxn::new(db.clone()), vec![put(&db, 2, "blind")]);
+    commit_ok(&retry, &[put(&db, 2, "retry")]);
+    assert!(joined(blind).is_ok());
+}
+
+#[test]
+fn a_retried_transaction_holds_its_keys_only_while_it_is_open() {
+    let db = db();
+    let rolled_back = ReadWriteTxn::new(db.clone()).retrying(&aborted_on_key_1(&db));
+    rolled_back.rollback().unwrap_or_else(|e| panic!("{e}"));
+    commit_at_once(&db, put(&db, 1, "after a rollback"));
+    drop(ReadWriteTxn::new(db.clone()).retrying(&aborted_on_key_1(&db)));
+    commit_at_once(&db, put(&db, 1, "after a drop"));
+}
+
+#[test]
+fn a_second_retry_of_an_attempt_replaces_the_first() {
+    let db = db();
+    let first = aborted_on_key_1(&db);
+    // The client never learnt of this one, so it never ends it.
+    let _orphan = ReadWriteTxn::new(db.clone()).retrying(&first);
+    let retry = ReadWriteTxn::new(db.clone()).retrying(&first);
+    commit_ok(&retry, &[put(&db, 1, "retry")]);
+    commit_at_once(&db, put(&db, 1, "after"));
+}
+
+#[test]
+fn a_schema_change_ends_the_priority_of_retries() {
+    let db = db();
+    let _retry = ReadWriteTxn::new(db.clone()).retrying(&aborted_on_key_1(&db));
+    db.update_schema(|s| Ok((*s.schema).clone()))
+        .unwrap_or_else(|e| panic!("{e}"));
+    commit_at_once(&db, put(&db, 1, "after"));
+}
+
+#[test]
+fn a_schema_change_wakes_commits_that_wait_for_a_retry() {
+    let db = db();
+    let _retry = ReadWriteTxn::new(db.clone()).retrying(&aborted_on_key_1(&db));
+    let start = std::time::Instant::now();
+    let blind = commit_waits(ReadWriteTxn::new(db.clone()), vec![put(&db, 1, "blind")]);
+    db.update_schema(|s| Ok((*s.schema).clone()))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(joined(blind).err().map(|e| e.code), Some(Code::Aborted));
+    assert!(
+        start.elapsed() < Duration::from_secs(5),
+        "the commit waited for the retry's time to pass"
+    );
+}
+
+#[test]
+fn a_retry_that_a_failed_statement_invalidated_holds_nothing() {
+    let db = db();
+    let retry = ReadWriteTxn::new(db.clone()).retrying(&aborted_on_key_1(&db));
+    retry.dml_failed(&spanbolt_storage::Error::constraint(
+        Code::AlreadyExists,
+        "duplicate",
+    ));
+    commit_at_once(&db, put(&db, 1, "after"));
+}
+
+#[test]
+fn a_retry_of_a_transaction_that_did_not_abort_holds_nothing() {
+    let db = db();
+    let open = ReadWriteTxn::new(db.clone());
+    touch(&open, 1);
+    let _next = ReadWriteTxn::new(db.clone()).retrying(&open);
+    commit_at_once(&db, put(&db, 1, "free"));
+}
+
+/// Three retries are enough for a slow transaction among fast ones that keep writing its key.
+#[test]
+fn a_bounded_number_of_retries_gets_through_contention() {
+    let db = db();
+    let done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                    commit_ok(&ReadWriteTxn::new(db.clone()), &[put(&db, 1, "fast")]);
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            });
+        }
+        let mut last: Option<ReadWriteTxn> = None;
+        let attempts = (1..=4).find(|_| {
+            let mut txn = ReadWriteTxn::new(db.clone());
+            if let Some(previous) = &last {
+                txn = txn.retrying(previous);
+            }
+            touch(&txn, 1);
+            std::thread::sleep(Duration::from_millis(50));
+            let won = commit(&txn, &[put(&db, 1, "slow")]).is_ok();
+            last = Some(txn);
+            won
+        });
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(attempts, Some(2), "the first attempt loses, its retry wins");
+    });
+}

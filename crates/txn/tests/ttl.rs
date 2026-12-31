@@ -65,6 +65,7 @@ fn db_commit(db: &Database, ms: &[Mutation]) {
         drawn: &[],
         dml_now: &[],
         marks: Default::default(),
+        age: 0,
     })
     .expect("commit");
 }

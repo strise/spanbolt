@@ -7,7 +7,9 @@ use spanbolt_storage::{
     Catalog, DbState, Error, KeySet, Mutation, Result, Span, TableId, Target, Timestamp, Writer,
 };
 
-use crate::database::{CommitInput, CommitOutcome, Database, ReadSet, TimestampBound, Version};
+use crate::database::{
+    ClaimGuard, CommitInput, CommitOutcome, Database, Footprint, ReadSet, TimestampBound, Version,
+};
 
 /// Checks the `(table, column)`s pending a commit timestamp after a DML statement.
 pub type PendingCheck<'a> = dyn Fn(&[(TableId, usize)]) -> Result<()> + 'a;
@@ -46,6 +48,10 @@ struct Inner {
     /// The constraint error that invalidated the transaction (`Status::Invalid`), or the error
     /// its commit failed with (`Status::CommitFailed`).
     invalid: Option<Error>,
+    /// Once aborted: what the transaction touched, for the priority of its retry.
+    lost: Option<Arc<Footprint>>,
+    /// Of a retry: its priority on what its aborted attempt touched.
+    claim: Option<ClaimGuard>,
     /// Production's messages (else the emulator's) for a transaction used after its commit.
     prod: bool,
 }
@@ -56,6 +62,8 @@ pub struct ReadWriteTxn {
     inner: Mutex<Inner>,
     /// What change streams record of it beyond its rows.
     marks: crate::TxnMarks,
+    /// The order the first attempts began in: a retry keeps its first attempt's.
+    age: u64,
 }
 
 /// The state a read sees, with the spans it covers already recorded in the read set.
@@ -70,8 +78,10 @@ pub struct ReadView {
 impl ReadWriteTxn {
     pub fn new(db: Arc<Database>) -> ReadWriteTxn {
         let prod = db.latest().state.prod_messages;
+        let age = db.next_age();
         ReadWriteTxn {
             db,
+            age,
             inner: Mutex::new(Inner {
                 status: Status::Active,
                 snapshot: None,
@@ -83,10 +93,28 @@ impl ReadWriteTxn {
                 pending: Vec::new(),
                 commit: None,
                 invalid: None,
+                lost: None,
+                claim: None,
                 prod,
             }),
             marks: crate::TxnMarks::default(),
         }
+    }
+
+    /// Makes this transaction the retry of `previous`, if that one aborted. Spanner gives a retry
+    /// the lock priority of its first attempt, so it gets through under contention. Here commits
+    /// of younger transactions wait while they write what the aborted attempt read or tried to
+    /// write, until this one ends or 10 s have passed.
+    pub fn retrying(mut self, previous: &ReadWriteTxn) -> ReadWriteTxn {
+        if !Arc::ptr_eq(&self.db, &previous.db) {
+            return self;
+        }
+        let lost = previous.inner.lock().lost.clone();
+        if let Some(footprint) = lost {
+            self.age = previous.age;
+            self.inner.get_mut().claim = Some(self.db.claim(self.age, footprint));
+        }
+        self
     }
 
     /// Marks the transaction as sent with `exclude_txn_from_change_streams` (when `on`): change
@@ -150,6 +178,7 @@ impl ReadWriteTxn {
             inner.status = Status::Invalid;
             // The emulator keeps code and message only, without the ConstraintError detail.
             inner.invalid = Some(Error::new(e.code, e.message.clone()));
+            inner.claim = None;
         }
     }
 
@@ -306,13 +335,19 @@ impl ReadWriteTxn {
             dml_now: &inner.dml_now,
             drawn: &inner.drawn,
             marks: self.marks,
+            age: self.age,
         });
+        inner.claim = None;
         match &result {
             Ok(c) => {
                 inner.status = Status::Committed;
                 inner.commit = Some(*c);
             }
-            Err(e) if e.code == spanbolt_storage::Code::Aborted => inner.status = Status::Aborted,
+            Err(e) if e.code == spanbolt_storage::Code::Aborted => {
+                inner.status = Status::Aborted;
+                let reads = std::mem::take(&mut inner.reads);
+                inner.lost = Some(Arc::new(Footprint::new(catalog, reads, muts)));
+            }
             Err(e) => {
                 inner.status = Status::CommitFailed;
                 inner.invalid = Some(e.clone());
@@ -359,6 +394,7 @@ impl ReadWriteTxn {
             }
             _ => {}
         }
+        inner.claim = None;
         Ok(())
     }
 

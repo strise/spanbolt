@@ -179,6 +179,7 @@ fn phases(db: &Database, ids: &mut Uuids, explicit: bool) -> Result<Phases, BoxE
         dml_now: &[],
         drawn: &[],
         marks: Default::default(),
+        age: 0,
     })?;
     p.commit = t.elapsed();
     Ok(p)

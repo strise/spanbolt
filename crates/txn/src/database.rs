@@ -1,7 +1,7 @@
 use std::collections::{HashSet, VecDeque};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Weak};
+use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwap;
 use parking_lot::{Mutex, RwLock};
@@ -169,6 +169,19 @@ pub struct CommitInput<'a> {
     pub drawn: &'a [i64],
     /// What change streams record of the transaction beyond its rows.
     pub marks: crate::TxnMarks,
+    /// When the transaction's first attempt began, as [`Database::next_age`] counts.
+    pub age: u64,
+}
+
+/// How long a retried transaction keeps others off its keys, so that one its client abandoned
+/// doesn't abort them for good. Spanner lets go of an idle transaction's locks after 10 s too.
+pub(crate) const CLAIM_TIME: Duration = Duration::from_secs(10);
+
+/// The keys an open retry has priority on ([`crate::ReadWriteTxn::retrying`]).
+pub(crate) struct Claim {
+    age: u64,
+    reads: ReadSet,
+    since: Instant,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -189,6 +202,10 @@ pub struct Database {
     created: Arc<Version>,
     commit: Mutex<CommitLog>,
     abort_next: AtomicU32,
+    /// Counts the read-write transactions begun.
+    ages: AtomicU64,
+    /// The claims of open retries; a transaction holds the only strong reference to its own.
+    claims: Mutex<Vec<Weak<Claim>>>,
     dropped: AtomicBool,
     /// Sequence counters. Outside the versions: values drawn stay used whatever happens to the
     /// transaction that drew them.
@@ -282,6 +299,8 @@ impl Database {
             created,
             commit: Mutex::new(CommitLog::default()),
             abort_next: AtomicU32::new(0),
+            ages: AtomicU64::new(0),
+            claims: Mutex::new(Vec::new()),
             dropped: AtomicBool::new(false),
             sequences: Arc::new(Sequences::new()),
             changes: RwLock::new(changes),
@@ -387,6 +406,35 @@ impl Database {
 
     pub fn is_dropped(&self) -> bool {
         self.dropped.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn next_age(&self) -> u64 {
+        self.ages.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// Keeps younger transactions off `reads` until the claim is dropped or [`CLAIM_TIME`] passes.
+    pub(crate) fn claim(&self, age: u64, reads: ReadSet) -> Arc<Claim> {
+        let claim = Arc::new(Claim {
+            age,
+            reads,
+            since: Instant::now(),
+        });
+        self.claims.lock().push(Arc::downgrade(&claim));
+        claim
+    }
+
+    /// Aborts a commit that writes a key an older transaction's retry has a claim on.
+    fn check_claims(&self, age: u64, written: &[(Target, Key)]) -> Result<()> {
+        let mut claims = self.claims.lock();
+        let mut claimed = false;
+        claims.retain(|c| {
+            let Some(c) = c.upgrade().filter(|c| c.since.elapsed() < CLAIM_TIME) else {
+                return false;
+            };
+            claimed |= c.age < age && written.iter().any(|wk| c.reads.hit(wk.0, &wk.1));
+            true
+        });
+        if claimed { Err(aborted()) } else { Ok(()) }
     }
 
     /// Makes the next `n` commits fail with ABORTED.
@@ -597,6 +645,7 @@ impl Database {
         if let Some(start) = since {
             check_writes(&log, start, &written)?;
         }
+        self.check_claims(input.age, &written)?;
         if written.is_empty() {
             // Nothing changed: no new version, but the timestamp is still consumed.
             return Ok(CommitOutcome { ts, mutation_count });
@@ -846,8 +895,6 @@ fn check_writes(log: &CommitLog, start: usize, written: &[(Target, Key)]) -> Res
 
 #[cfg(test)]
 mod tests {
-    use std::time::Instant;
-
     use super::*;
 
     /// A read at a timestamp waits for the commit in flight. A commit after the timestamp that

@@ -834,3 +834,77 @@ fn compat_stale_read_fails_after_resolving_what_it_reads() {
     assert!(prod.read_only(stale).is_err());
     assert!(OpenReadOnlyTxn::begin(prod.clone(), stale).is_err());
 }
+
+/// Reads key `k` in `txn`.
+fn touch(txn: &ReadWriteTxn, k: i64) {
+    txn.read(|c| Ok((table_target(c)?, key(k))))
+        .unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// A transaction that read key 1 and lost it to another commit.
+fn aborted_on_key_1(db: &Arc<Database>) -> ReadWriteTxn {
+    let txn = ReadWriteTxn::new(db.clone());
+    touch(&txn, 1);
+    commit(&ReadWriteTxn::new(db.clone()), &[put(db, 1, "winner")])
+        .unwrap_or_else(|e| panic!("{e}"));
+    let lost = commit(&txn, &[put(db, 1, "lost")]).err().map(|e| e.code);
+    assert_eq!(lost, Some(Code::Aborted));
+    txn
+}
+
+#[test]
+fn a_retried_transaction_wins_over_a_younger_one() {
+    let db = db();
+    let first = aborted_on_key_1(&db);
+    let retry = ReadWriteTxn::new(db.clone()).retrying(&first);
+    touch(&retry, 1);
+    let younger = ReadWriteTxn::new(db.clone());
+    touch(&younger, 1);
+    let err = commit(&younger, &[put(&db, 1, "younger")])
+        .err()
+        .map(|e| e.code);
+    assert_eq!(err, Some(Code::Aborted));
+    commit(&ReadWriteTxn::new(db.clone()), &[put(&db, 2, "elsewhere")])
+        .unwrap_or_else(|e| panic!("a commit on other keys: {e}"));
+    commit(&retry, &[put(&db, 1, "retry")]).unwrap_or_else(|e| panic!("{e}"));
+    // Its keys are free again.
+    let after = ReadWriteTxn::new(db.clone()).retrying(&younger);
+    touch(&after, 1);
+    commit(&after, &[put(&db, 1, "after")]).unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn the_older_of_two_retried_transactions_wins() {
+    let db = db();
+    let older = aborted_on_key_1(&db);
+    let newer = aborted_on_key_1(&db);
+    let newer = ReadWriteTxn::new(db.clone()).retrying(&newer);
+    let older = ReadWriteTxn::new(db.clone()).retrying(&older);
+    touch(&newer, 1);
+    touch(&older, 1);
+    let err = commit(&newer, &[put(&db, 1, "newer")])
+        .err()
+        .map(|e| e.code);
+    assert_eq!(err, Some(Code::Aborted));
+    commit(&older, &[put(&db, 1, "older")]).unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn a_retried_transaction_holds_its_keys_only_while_it_is_open() {
+    let db = db();
+    let rolled_back = ReadWriteTxn::new(db.clone()).retrying(&aborted_on_key_1(&db));
+    rolled_back.rollback().unwrap_or_else(|e| panic!("{e}"));
+    drop(ReadWriteTxn::new(db.clone()).retrying(&aborted_on_key_1(&db)));
+    commit(&ReadWriteTxn::new(db.clone()), &[put(&db, 1, "free")])
+        .unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn a_retry_of_a_transaction_that_did_not_abort_holds_nothing() {
+    let db = db();
+    let open = ReadWriteTxn::new(db.clone());
+    touch(&open, 1);
+    let _next = ReadWriteTxn::new(db.clone()).retrying(&open);
+    commit(&ReadWriteTxn::new(db.clone()), &[put(&db, 1, "free")])
+        .unwrap_or_else(|e| panic!("{e}"));
+}

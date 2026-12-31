@@ -395,6 +395,79 @@ async fn inline_begin_and_conflicts() {
     assert!(sp.commit(commit()).await.is_ok());
 }
 
+/// A client retrying an aborted transaction on a multiplexed session names the attempt that
+/// aborted; the retry then wins over a transaction that began after that attempt.
+#[tokio::test]
+async fn a_retry_that_names_its_aborted_attempt_wins() {
+    let env = setup().await;
+    let regular = env.session(DB).await;
+    seed(&env, &regular).await;
+    let mut sp = env.spanner();
+    let session = sp
+        .create_session(pb::CreateSessionRequest {
+            database: DB.into(),
+            session: Some(pb::Session {
+                multiplexed: true,
+                ..Default::default()
+            }),
+        })
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .into_inner()
+        .name;
+    // Begins a transaction by reading row 1; `previous` is the attempt it retries.
+    let read_row = async |previous: &[u8]| {
+        let mut req = read_req(&session, keys(&["1"]));
+        req.transaction = Some(pb::TransactionSelector {
+            selector: Some(pb::transaction_selector::Selector::Begin(
+                pb::TransactionOptions {
+                    mode: Some(pb::transaction_options::Mode::ReadWrite(
+                        pb::transaction_options::ReadWrite {
+                            multiplexed_session_previous_transaction_id: previous.to_vec(),
+                            ..Default::default()
+                        },
+                    )),
+                    ..Default::default()
+                },
+            )),
+        });
+        env.spanner()
+            .read(req)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .into_inner()
+            .metadata
+            .and_then(|m| m.transaction)
+            .map(|t| t.id)
+            .unwrap_or_default()
+    };
+    let write_row = async |id: Vec<u8>| {
+        env.spanner()
+            .commit(pb::CommitRequest {
+                session: session.clone(),
+                transaction: Some(pb::commit_request::Transaction::TransactionId(id)),
+                mutations: vec![upsert(
+                    "Accounts",
+                    &["Id", "Balance"],
+                    vec![row(&["1", "0"])],
+                )],
+                ..Default::default()
+            })
+            .await
+            .map(|_| ())
+            .map_err(|e| e.code())
+    };
+    let first = read_row(&[]).await;
+    let winner = read_row(&[]).await;
+    assert_eq!(write_row(winner).await, Ok(()));
+    assert_eq!(write_row(first.clone()).await, Err(Code::Aborted));
+
+    let retry = read_row(&first).await;
+    let younger = read_row(&[]).await;
+    assert_eq!(write_row(younger).await, Err(Code::Aborted));
+    assert_eq!(write_row(retry).await, Ok(()));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn eight_concurrent_writers_never_abort() {
     let env = setup().await;

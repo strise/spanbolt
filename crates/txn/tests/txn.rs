@@ -957,6 +957,32 @@ fn a_schema_change_ends_the_priority_of_retries() {
 }
 
 #[test]
+fn a_schema_change_wakes_commits_that_wait_for_a_retry() {
+    let db = db();
+    let _retry = ReadWriteTxn::new(db.clone()).retrying(&aborted_on_key_1(&db));
+    let start = std::time::Instant::now();
+    let blind = commit_waits(ReadWriteTxn::new(db.clone()), vec![put(&db, 1, "blind")]);
+    db.update_schema(|s| Ok((*s.schema).clone()))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(joined(blind).err().map(|e| e.code), Some(Code::Aborted));
+    assert!(
+        start.elapsed() < Duration::from_secs(5),
+        "the commit waited for the retry's time to pass"
+    );
+}
+
+#[test]
+fn a_retry_that_a_failed_statement_invalidated_holds_nothing() {
+    let db = db();
+    let retry = ReadWriteTxn::new(db.clone()).retrying(&aborted_on_key_1(&db));
+    retry.dml_failed(&spanbolt_storage::Error::constraint(
+        Code::AlreadyExists,
+        "duplicate",
+    ));
+    commit_at_once(&db, put(&db, 1, "after"));
+}
+
+#[test]
 fn a_retry_of_a_transaction_that_did_not_abort_holds_nothing() {
     let db = db();
     let open = ReadWriteTxn::new(db.clone());

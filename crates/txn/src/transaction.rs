@@ -178,6 +178,7 @@ impl ReadWriteTxn {
             inner.status = Status::Invalid;
             // The emulator keeps code and message only, without the ConstraintError detail.
             inner.invalid = Some(Error::new(e.code, e.message.clone()));
+            inner.claim = None;
         }
     }
 

@@ -512,6 +512,9 @@ impl Database {
     /// Gives the retry of the transaction of `age` priority on what its aborted attempt touched,
     /// until the guard is dropped or [`CLAIM_TIME`] passes. It replaces the claim of an earlier
     /// retry of the same transaction, which the client may have lost track of.
+    ///
+    /// Taken under the commit lock: a commit past its check for claims has then been published,
+    /// and the retry reads what it wrote rather than losing to it.
     pub(crate) fn claim(&self, age: u64, footprint: Arc<Footprint>) -> ClaimGuard {
         let claim = Arc::new(Claim {
             age,
@@ -520,6 +523,7 @@ impl Database {
             ended: Mutex::new(false),
             end: Condvar::new(),
         });
+        let _commits = self.commit.lock();
         let mut claims = self.claims.lock();
         for c in claims.iter().filter(|c| c.age == age) {
             c.end();
@@ -921,6 +925,7 @@ impl Database {
     }
 
     fn publish(&self, log: &mut CommitLog, ts: Timestamp, state: DbState, written: WriteLog) {
+        let schema_change = matches!(written, WriteLog::Schema { .. });
         let version = Arc::new(Version {
             ts,
             state: Arc::new(state),
@@ -943,6 +948,12 @@ impl Database {
         while log.entries.len() > MAX_LOG {
             log.entries.pop_front();
             log.truncated = true;
+        }
+        if schema_change {
+            // It aborts every open transaction: nothing is left to wait for.
+            for claim in self.claims.lock().drain(..) {
+                claim.end();
+            }
         }
     }
 }
@@ -1049,5 +1060,28 @@ mod tests {
         .unwrap_or_else(|e| panic!("{e}"));
         assert!(db.latest().ts > read_ts);
         assert_eq!(seen.ts, before.ts);
+    }
+
+    /// A commit past its check for claims publishes without waiting. A retry must begin after
+    /// that, or the version it reads is stale at once and it loses again.
+    #[test]
+    fn a_retry_begins_after_the_commit_in_flight() {
+        let state = DbState::new(Schema::default()).unwrap_or_else(|e| panic!("{e}"));
+        let db = Database::new(Arc::new(Clock::default()), state);
+        let catalog = db.latest().state.catalog.clone();
+        let footprint = Arc::new(Footprint::new(&catalog, ReadSet::default(), &[]));
+        std::thread::scope(|s| {
+            let mut log = db.commit.lock();
+            let retry = s.spawn(|| {
+                let _claim = db.claim(0, footprint);
+                db.latest().ts
+            });
+            std::thread::sleep(Duration::from_millis(100));
+            let ts = db.clock.next_commit_ts();
+            let state = db.latest().state.without_rows();
+            db.publish(&mut log, ts, state, WriteLog::Keys(Arc::from([])));
+            drop(log);
+            assert_eq!(retry.join().unwrap_or_else(|_| panic!("retry")), ts);
+        });
     }
 }

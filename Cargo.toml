@@ -31,7 +31,7 @@ clap = { version = "4.6", features = ["derive", "env"] }
 dashmap = "6"
 imbl = "7"
 # The binary's allocator (crates/spanbolt). v2: on single-row commits v3 was ~0.5µs slower than glibc.
-mimalloc = { version = "0.1", default-features = false, features = ["v2"] }
+mimalloc = { version = "3.7", default-features = false, features = ["v2"] }
 parking_lot = "0.12"
 prost = "0.14"
 prost-types = "0.14"
